@@ -917,10 +917,16 @@ run_check "object-name length (check_object_name_length.py, #110)" \
 # posted to issue #110 only compare rendered object names; neither can
 # catch a fixed name sitting next to a release-derived selector (an
 # immutable field Argo CD cannot patch). This renders every add-on twice
-# -- the pre-#110 release name and this fix's own release name, including
-# the three pinned add-ons rendered at the identical name twice via the
-# real expected_release_name(), not skipped -- and fails on that one
-# pattern. --selftest runs first against synthetic fixtures.
+# -- the legacy, unconditionally cell-prefixed release name every cell
+# actually had before #110, and this fix's own keepLegacyReleaseNames=true
+# release name computed from the real expected_release_name() -- and
+# fails on that one pattern. For the three add-ons that set
+# selectorDerivesFromReleaseName, both sides are the identical
+# cell-prefixed name (zero churn on a cell that opts in, by design); for
+# the other eight, this models a cell with no cell.yaml, since
+# expected_release_name() gives those eight the same short name whether
+# or not keepLegacyReleaseNames is set. --selftest runs first against
+# synthetic fixtures.
 run_check "release-name object identity self-test (check_release_name_object_identity.py --selftest, #110)" \
   "${UV}" run --no-project -q --with "pyyaml==${PYTHON_YAML_VERSION}" \
   python3 "${SCRIPT_DIR}/check_release_name_object_identity.py" --selftest
