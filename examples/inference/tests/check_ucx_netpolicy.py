@@ -5,9 +5,12 @@ sglang/disagg-pd, sglang/disagg-pd-llmd).
 RFC #37 exception for sglang/disagg-pd: read against sgl-project/sglang's own source (the
 chart's pinned SGLANG_BUILD_COMMIT), SGLang's own control-plane channel between prefill and
 decode (every backend this chart renders, not only UCX) binds an OS-assigned ephemeral TCP
-port with no flag to pin it in this SGLang version, and transport.backend=MOONCAKE appears
-to open a second ephemeral port of its own -- a fixed port list can never name a port that
-does not exist until the engine process has started. A CPU stand-in reproduction confirmed
+port with no flag to pin it in this SGLang version, and transport.backend=MOONCAKE opens a
+second ephemeral port of its own the same way unless a legacy env var this chart does not set
+is used (see that chart's own templates/networkpolicy.yaml comment for the source citation).
+This chart's old, narrow port list (transport.bootstrapPort and, for UCX,
+transport.ucx.tcpPortRange) never named either port, and no narrow list ever could. A CPU
+stand-in reproduction confirmed
 on real hardware that the old, fixed-list rule blocks a plain TCP listener between the
 peer-labeled stand-ins on a port the list did not name, and that the podSelector-only rule
 below admits it without widening who counts as the peer role; it did not confirm this with
@@ -210,8 +213,9 @@ def peer_rule_has_no_ports(docs, role):
     """True only if THIS role's own NetworkPolicy has a rule scoped to exactly the peer role
     (ingress_rules_from_peer) that carries no "ports" key at all (matches every port) --
     sglang/disagg-pd's own fix (RFC #37): SGLang's control-plane channel between prefill and
-    decode binds an OS-assigned ephemeral port no fixed port list could ever name, so the
-    podSelector alone -- not a port list -- is what scopes this rule. False if a NetworkPolicy
+    decode binds an OS-assigned ephemeral port the old, narrow port list never named and no
+    narrow list ever could, so the podSelector alone -- not a port list -- is what scopes
+    this rule. False if a NetworkPolicy
     for this role was rendered but no rule scoped to exactly the peer role has an unrestricted
     "ports" key (every matching rule still carries a "ports" key, the pre-fix shape, or no rule
     is scoped to exactly the peer role at all). None if this role's own NetworkPolicy was not
@@ -322,7 +326,7 @@ def check_chart(helm, name, chart, ucx_sets, default_sets, extra_default_cases=(
             unrestricted = peer_rule_has_no_ports(udocs, role)
             check(f"{name}: {role}'s own NetworkPolicy admits the peer role ({PEER[role]}) on "
                   "every port (no port list -- see RFC #37: SGLang's own control-plane channel "
-                  "binds an OS-assigned ephemeral port no fixed list could ever name)",
+                  "binds an OS-assigned ephemeral port no narrow, fixed list ever named)",
                   unrestricted is True, repr(unrestricted))
             check(f"{name}: UCX selected: this chart's own default port range {first}-{last} "
                   "does not appear anywhere in the document (the peer rule carries no port "
@@ -468,10 +472,12 @@ def main():
                 ["transport.backend=NIXL", "transport.sglangNixlBackend=UCX"],
                 ["transport.backend=NIXL", "transport.sglangNixlBackend=LIBFABRIC"],
                 extra_default_cases=[("MOONCAKE", ["transport.backend=MOONCAKE"])],
-                # RFC #37 (confirmed on real hardware): SGLang's own control-plane channel
-                # between prefill and decode binds an OS-assigned ephemeral port no fixed
-                # port list could ever name, so this chart's peer-to-peer rule now admits
-                # every port, scoped by podSelector only. sglang/disagg-pd-llmd below is a
+                # RFC #37 (source reading; the NetworkPolicy effect confirmed with CPU
+                # stand-ins on real hardware, not the real engine): SGLang's own control-plane
+                # channel between prefill and decode binds an OS-assigned ephemeral port the
+                # old, narrow port list never named and no narrow list ever could, so this
+                # chart's peer-to-peer rule now admits every port, scoped by podSelector only.
+                # sglang/disagg-pd-llmd below is a
                 # separate chart (a different routing layer) this fix did not touch; it
                 # keeps the old, fixed-port-list contract until it is examined separately.
                 peer_ports_unrestricted=True)

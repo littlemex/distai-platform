@@ -37,9 +37,10 @@
   set. Mooncake's own legacy path shows a fixed port IS possible inside
   that library; this chart's SGLang version exposes no equivalent flag
   for its own default (non-legacy) ZMQ channel above, which is the one
-  that matters here. A
-  NetworkPolicy that enumerates a fixed port list can never admit a port
-  that does not exist until the process has already started, confirmed on
+  that matters here. This
+  rule's old, narrow port list (transport.bootstrapPort and, for UCX,
+  transport.ucx.tcpPortRange) did not include this ephemeral port, and no
+  narrow list ever could without naming it in advance -- confirmed on
   real hardware with a CPU stand-in reproduction (RFC #37): the old,
   fixed-list rule blocks a plain TCP listener between the peer-labeled
   stand-ins on a port the list does not name, and the podSelector-only
@@ -79,8 +80,9 @@
 ---
 # prefill and decode engines: the HTTP port (engine.port) only from this
 # release's own router; every port, with no port list, only from the
-# PEER role's own Pods (see the comment above for why a port list cannot
-# work here).
+# PEER role's own Pods (see the comment above for why a narrow port list
+# does not cover this role's own traffic, and why removing it is the
+# chosen fix).
 {{- range $role := list "prefill" "decode" }}
 {{- $peer := ternary "decode" "prefill" (eq $role "prefill") }}
 ---
