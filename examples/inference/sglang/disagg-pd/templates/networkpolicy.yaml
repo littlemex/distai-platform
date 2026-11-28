@@ -9,16 +9,21 @@
   ingress rule names the router the same way vllm/disagg-pd names its
   proxy.
 
-  transport.backend=NIXL with sglangNixlBackend=UCX needs the same fixed,
-  narrow TCP port range as ../../vllm/disagg-pd's own networkpolicy.yaml
-  -- see that file's comment for why, and values.yaml's own
-  transport.ucx.tcpPortRange for the value.
+  RFC #37: the peer-to-peer rule below admits every port from the peer
+  role's own Pods (podSelector only), not the old fixed list
+  (transport.bootstrapPort/transport.ucx.tcpPortRange) -- SGLang's own
+  control-plane channel binds an OS-assigned ephemeral port no narrow
+  list could ever name, and podSelector alone already scopes who counts
+  as the peer role. Source citations, the real-hardware confirmation and
+  the compared-and-rejected alternatives are in this chart's own README
+  (Known issues) and pull request #117 (Alternatives Considered).
 */}}
 ---
 # prefill and decode engines: the HTTP port (engine.port) only from this
-# release's own router, and the bootstrap port (transport.bootstrapPort,
-# SGLang's own PD handshake) only from the PEER role's own Pods.
-{{- $nixlUcx := and (eq $.Values.transport.backend "NIXL") (eq $.Values.transport.sglangNixlBackend "UCX") }}
+# release's own router; every port, with no port list, only from the
+# PEER role's own Pods (see the comment above for why a narrow port list
+# does not cover this role's own traffic, and why removing it is the
+# chosen fix).
 {{- range $role := list "prefill" "decode" }}
 {{- $peer := ternary "decode" "prefill" (eq $role "prefill") }}
 ---
@@ -45,13 +50,6 @@ spec:
         - podSelector:
             matchLabels:
               {{- include "disagg.selector" (dict "root" $ "component" $peer) | nindent 14 }}
-      ports:
-        - port: {{ $.Values.transport.bootstrapPort }}
-        {{- if $nixlUcx }}
-        {{- $ucxParts := splitList "-" (toString (dig "ucx" "tcpPortRange" "" $.Values.transport)) }}
-        - port: {{ index $ucxParts 0 | atoi }}
-          endPort: {{ index $ucxParts 1 | atoi }}
-        {{- end }}
     {{- if and $.Values.metrics.enabled $.Values.networkPolicy.metricsScrapeFrom }}
     - from:
         {{- toYaml $.Values.networkPolicy.metricsScrapeFrom | nindent 8 }}
