@@ -352,10 +352,19 @@ the dedicated follow-up, and `knownLatentBugIssue` on its own
 already-tracked, deliberately deferred limitation.
 
 **To stop deferring and let the three add-ons rename on your own
-schedule**, delete `keepLegacyReleaseNames` (or the whole `cell.yaml`)
-and let the cell sync once more -- the same one-time, self-healing
-rename every other add-on already goes through, now on your own cell,
-at a time of your choosing, never forced by this repository.
+schedule, this is NOT a self-healing sync** (unlike every other add-on
+this fix renames): `accel-neuron-device-plugin`'s/`accel-neuron-dra`'s
+own `DaemonSet`, and `jobset`'s own `Deployment`/`Service`s, keep their
+exact object name either way (`fullnameOverride`/a hand-written
+template), so deleting `keepLegacyReleaseNames` only changes their own
+`spec.selector` -- immutable on those kinds -- while Argo CD sees the
+SAME object name and tries to patch that selector in place instead of
+deleting and recreating the object. That sync fails (`ComparisonError`
+or a stuck `OutOfSync`); Argo CD does not resolve it on its own. Delete
+the affected `Deployment`/`DaemonSet` objects by hand first (a short
+outage for that one add-on, the same manual step this repository's own
+`#110` migration test used to compare identities across a cutover),
+then sync again, which recreates them under the short name cleanly.
 `selectorDerivesFromReleaseName: true` on `accel-neuron-device-plugin`'s
 and `accel-neuron-dra`'s own `addon.yaml`, and on every `jobset` cell
 marker, is a separate, permanent FACT about those three charts (their
