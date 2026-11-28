@@ -101,22 +101,13 @@ transport:
   # openucx/ucx @bcf0a63's src/uct/tcp/tcp_iface.c PORT_RANGE entry) fixes
   # the TCP port UCX's own TCP transport listens on for the actual KV
   # connection, instead of an unpredictable OS-picked ephemeral port.
-  # RFC #37: this value does NOT make the chart's own NetworkPolicy
-  # (templates/networkpolicy.yaml) able to name an exact port list for
-  # the prefill<->decode rule, because, read against SGLang's own source
-  # (python/sglang/srt/disaggregation/common/conn.py, every backend this
-  # chart renders), that control-plane channel binds a second,
-  # OS-assigned ephemeral port with no flag to pin it, and
-  # transport.backend=MOONCAKE opens a third, independent ephemeral port
-  # the same way unless the legacy MC_LEGACY_RPC_PORT_BINDING variable is
-  # set, which this chart does not set (see that template's own comment
-  # for the exact source line). That NetworkPolicy now
-  # allows every port from the peer role instead of a fixed list, for
-  # that reason, confirmed on real hardware with a CPU stand-in
-  # reproduction (see that template's own comment for what was and was
-  # not reconciled). This value still matters outside this chart,
-  # wherever a port needs to be nameable (a VPC security group, an
-  # external firewall).
+  # RFC #37: this value no longer lets the chart's own NetworkPolicy
+  # (templates/networkpolicy.yaml) name an exact port list for the
+  # prefill<->decode rule -- that rule now admits every port from the
+  # peer role instead (see that template's own comment, this chart's
+  # README Known issues, and this fix's pull request for why). This
+  # value still matters outside this chart, wherever a port needs to be
+  # nameable (a VPC security group, an external firewall).
   ucx:
     tcpPortRange: "20000-20063"
 
