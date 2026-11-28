@@ -16,7 +16,7 @@
   list could ever name, and podSelector alone already scopes who counts
   as the peer role. Source citations, the real-hardware confirmation and
   the compared-and-rejected alternatives are in this chart's own README
-  (Known issues) and this fix's pull request (Alternatives Considered).
+  (Known issues) and pull request #117 (Alternatives Considered).
 */}}
 ---
 # prefill and decode engines: the HTTP port (engine.port) only from this

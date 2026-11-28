@@ -7,7 +7,8 @@ chart's pinned SGLANG_BUILD_COMMIT), SGLang's own control-plane channel between 
 decode (every backend this chart renders, not only UCX) binds an OS-assigned ephemeral TCP
 port with no flag to pin it in this SGLang version, and transport.backend=MOONCAKE opens a
 second ephemeral port of its own the same way unless a legacy env var this chart does not set
-is used (see that chart's own templates/networkpolicy.yaml comment for the source citation).
+is used (see that chart's own README, Known issues, for the source citation with line
+numbers).
 This chart's old, narrow port list (transport.bootstrapPort and, for UCX,
 transport.ucx.tcpPortRange) never named either port, and no narrow list ever could. A CPU
 stand-in reproduction confirmed
@@ -15,8 +16,8 @@ on real hardware that the old, fixed-list rule blocks a plain TCP listener betwe
 peer-labeled stand-ins on a port the list did not name, and that the podSelector-only rule
 below admits it without widening who counts as the peer role; it did not confirm this with
 the real SGLang engine itself, and does not reconcile one earlier real round on this chart
-that served real traffic under the old, narrower rule (see this chart's own
-templates/networkpolicy.yaml comment). That chart's own peer-to-peer ingress rule therefore
+that served real traffic under the old, narrower rule (see this chart's own README, Known
+issues, "Unreconciled"). That chart's own peer-to-peer ingress rule therefore
 admits every port from the peer role (podSelector only, no port list at all), checked by
 `check_chart(..., peer_ports_unrestricted=True)` below instead of the port/endPort match this
 docstring otherwise describes. The other three charts still use the fixed-port-list contract

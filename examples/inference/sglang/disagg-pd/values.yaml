@@ -105,9 +105,11 @@ transport:
   # (templates/networkpolicy.yaml) name an exact port list for the
   # prefill<->decode rule -- that rule now admits every port from the
   # peer role instead (see that template's own comment, this chart's
-  # README Known issues, and this fix's pull request for why). This
+  # README Known issues, and pull request #117 for why). This
   # value still matters outside this chart, wherever a port needs to be
-  # nameable (a VPC security group, an external firewall).
+  # nameable (a VPC security group, an external firewall). See
+  # ../../vllm/disagg-pd/values.yaml's own transport.ucx.tcpPortRange
+  # comment for why this specific range (20000-20063).
   ucx:
     tcpPortRange: "20000-20063"
 
