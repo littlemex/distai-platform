@@ -304,6 +304,22 @@ def compare_and_report(path: str, addon: str, release_legacy: str, out_legacy: s
     for key in keys:
         legacy_list = legacy_docs.get(key, [])
         keep_true_list = keep_true_docs.get(key, [])
+        if len(legacy_list) != len(keep_true_list):
+            # zip() below would otherwise silently truncate to the shorter
+            # list, dropping whichever extra document(s) the longer side
+            # has from the comparison entirely -- found in review (C-53):
+            # a template that renders a different NUMBER of documents for
+            # the legacy vs. keepLegacyReleaseNames=true release name
+            # (conditional on something release-name-dependent) would
+            # have its own extra object(s) never compared either way,
+            # silently passing even if one of them is the exact hazard
+            # this script exists to catch.
+            violations.append(
+                f"{key}: legacy release name {release_legacy!r} rendered {len(legacy_list)} "
+                f"document(s) but keepLegacyReleaseNames=true release name {release_keep_true!r} "
+                f"rendered {len(keep_true_list)} -- cannot compare every object, treated as a "
+                f"violation rather than silently comparing only the first {min(len(legacy_list), len(keep_true_list))}"
+            )
         for legacy_doc, keep_true_doc in zip(legacy_list, keep_true_list):
             legacy_name = (legacy_doc.get("metadata") or {}).get("name", "")
             keep_true_name = (keep_true_doc.get("metadata") or {}).get("name", "")
@@ -509,6 +525,45 @@ def selftest() -> int:
                   "effect) is not flagged")
         else:
             print("FAIL selftest: a zero-diff render was wrongly flagged")
+            ok = False
+
+        # compare_and_report()'s own zip(legacy_list, keep_true_list) would
+        # otherwise silently truncate to the shorter list -- review found
+        # this (C-53): a template rendering a DIFFERENT NUMBER of documents
+        # for the same source path under the two release names would have
+        # its own extra document(s) never compared either way, even if one
+        # of them is the exact hazard this script exists to catch. Hand-
+        # written rendered text (no real chart needed, compare_and_report()
+        # only ever reads its own two string arguments): the legacy side
+        # renders two Deployments sharing one "# Source:" key, the
+        # keepLegacyReleaseNames=true side renders only one -- the second
+        # legacy Deployment (a real hazard: fixed name, changed selector)
+        # must not be silently dropped from the comparison.
+        count_mismatch_legacy = (
+            "# Source: mismatch-chart/templates/deploy.yaml\n"
+            "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: controller-one\n"
+            "spec:\n  selector:\n    matchLabels:\n      app.kubernetes.io/instance: legacy-release\n"
+            "---\n"
+            "# Source: mismatch-chart/templates/deploy.yaml\n"
+            "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: fixed-name-extra\n"
+            "spec:\n  selector:\n    matchLabels:\n      app.kubernetes.io/instance: legacy-release\n"
+        )
+        count_mismatch_keep_true = (
+            "# Source: mismatch-chart/templates/deploy.yaml\n"
+            "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: controller-one\n"
+            "spec:\n  selector:\n    matchLabels:\n      app.kubernetes.io/instance: keep-true-release\n"
+        )
+        before = len(FAILURES)
+        compare_and_report("count-mismatch-fixture", "selftest-count-mismatch", "legacy-release",
+                            count_mismatch_legacy, "keep-true-release", count_mismatch_keep_true)
+        caught_mismatch_count = len(FAILURES) > before
+        FAILURES.clear()
+        if caught_mismatch_count:
+            print("PASS selftest: a document-count mismatch between the two rendered sides is caught, "
+                  "not silently truncated by zip()")
+        else:
+            print("FAIL selftest: a document-count mismatch was NOT caught (zip() silently dropped the "
+                  "extra, possibly-hazardous document)")
             ok = False
 
         # longest_renderable_legacy_cell_len(): a 30-character add-on
