@@ -395,6 +395,21 @@ def main(root: str) -> int:
                         bool(enrich_revision) and "{{" not in enrich_revision,
                         f"got revision={enrich_revision!r}",
                     )
+                    # Not just "a literal" -- the specific literal "main".
+                    # gitops/cells/*/cell.yaml only takes effect once
+                    # merged to main (gitops/README.md's own "The Helm
+                    # release name" section), so this leg's own revision
+                    # pinning anything else would silently read a
+                    # different, possibly stale set of cell.yaml files
+                    # than every cell actually gets. Review found this
+                    # script previously only confirmed "not templated",
+                    # which a reverted-but-wrong literal (e.g. a feature
+                    # branch name left in by mistake) would still pass.
+                    check(
+                        f"{rel}'s merge generator's own Git enrichment revision is exactly \"main\"",
+                        enrich_revision == "main",
+                        f"got revision={enrich_revision!r}",
+                    )
                     check(
                         f"{rel}'s merge generator's own Git enrichment repoURL matches the sibling addon-files Git generator",
                         enrich.get("repoURL") == (git_children[0]["git"].get("repoURL") if git_children else None),

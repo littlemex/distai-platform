@@ -293,23 +293,53 @@ Moving an already-synced cell's root `Application` from a revision
 before this fix to one after it, with that cell's own
 `keepLegacyReleaseNames` still absent, renames every release-name-derived
 object for `karpenter`, `vigil-controller`, `kueue`,
-`accel-nvidia-device-plugin`, `accel-nvidia-dra`, both EFA advertisers,
-`dcgm-exporter`, and (if that cell ever registers one) `jobset` -- up to
-nine add-ons, confirmed by rendering every add-on under both
-`keepLegacyReleaseNames` shapes and diffing every rendered object (Argo
-CD prunes the old-named objects and creates the new-named ones,
-converging back to `Healthy`/`Synced` on its own -- see this fix's own
-pull request Test Results for which of these were exercised on a real
-cluster and how). No cell registered in this repository today has a
-`dcgm-exporter.yaml` marker, so this one renames nothing on a real
-cluster yet. `kueue`'s own admission webhooks (`Service`, both
-`WebhookConfiguration`s, and the `Secret` holding their TLS cert) rename
-together as part of that, and during the cutover, Pod creation in any
-namespace other than `kube-system`/`kueue-system` can fail with "no
-endpoints available for service" until the new
-`kueue-controller-manager` Pod comes up -- self-healing, no action
-required, but doing the revision bump outside a period of heavy Pod
-churn avoids it mattering in practice.
+`accel-nvidia-device-plugin`, `accel-nvidia-dra`, both EFA advertisers
+and `dcgm-exporter` -- eight add-ons, confirmed by rendering every
+add-on under both `keepLegacyReleaseNames` shapes and diffing every
+rendered object (Argo CD prunes the old-named objects and creates the
+new-named ones, converging back to `Healthy`/`Synced` on its own -- see
+this fix's own pull request Test Results for which of these were
+exercised on a real cluster and how). No cell registered in this
+repository today has a `dcgm-exporter.yaml` marker, so this one renames
+nothing on a real cluster yet. `kueue`'s own admission webhooks
+(`Service`, both `WebhookConfiguration`s, and the `Secret` holding their
+TLS cert) rename together as part of that, and during the cutover,
+creating a `Pod` or a `Deployment` in any namespace other than
+`kube-system`/`kueue-system` can fail with "no endpoints available for
+service" until the new `kueue-controller-manager` Pod comes up (`kueue`'s
+own mutating webhook intercepts `Deployment` creation cluster-wide, not
+only `kueue`-managed workloads) -- self-healing, no action required (Argo
+CD's own automated `selfHeal`/retry already covers it), but doing the
+revision bump outside a period of heavy workload churn avoids it
+mattering in practice. This specific interaction (`kueue`'s own webhook
+gap blocking unrelated `Deployment` creation during its own cutover) is
+not new to this fix and is tracked separately,
+[#122](https://github.com/littlemex/distai-platform/issues/122).
+
+**`jobset` is not in the clean-rename eight above -- on a cell that is
+moving across this fix's own revision boundary for the first time (no
+`cell.yaml`, whether or not that cell has `jobset` deployed already),
+`jobset`'s own first appearance on that cell can hit the exact same
+immutable-selector hazard `accel-neuron-device-plugin`/`accel-neuron-dra`
+hit below, confirmed on a real cluster**: the per-cell revision
+annotation this fix's own generators read updates before the
+`ApplicationSet` objects' own definitions finish re-syncing to the same
+revision, so `jobset`'s `Application` can render once, very briefly,
+under this fix's own `addons-optional.ApplicationSet.yaml` generator
+while that generator's template is still the pre-#110 one (no
+`releaseName` override at all, so Argo CD's own default -- the
+`Application`'s own cell-prefixed `metadata.name` -- applies) before the
+template catches up to this fix's own short-release-name one. The
+`jobset-controller` `Deployment` that briefly cell-prefixed render
+creates then blocks the immediate follow-up rename the same way an
+already-running cell's `accel-neuron-device-plugin`/`accel-neuron-dra`
+does: same object name, release-derived `spec.selector`, immutable.
+Treat `jobset` exactly like the other two below -- the manual-delete
+recovery two paragraphs down applies to it too. This was confirmed as
+far as reproducing the hazard itself on a real cluster; the manual-delete
+recovery step itself was exercised on a real cluster for
+`accel-neuron-device-plugin`/`accel-neuron-dra` only, not separately
+re-run for `jobset`.
 
 **If a cell is already running any of `jobset`, `accel-neuron-device-plugin`
 or `accel-neuron-dra` from before this fix, and you do not want those
