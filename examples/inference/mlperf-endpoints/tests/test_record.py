@@ -1,0 +1,348 @@
+"""Black-box tests for record.py, derived from the Issue #119 Phase 1
+specification only.
+
+Run with the standard library alone:
+
+    python3 -m unittest discover -s examples/inference/mlperf-endpoints/tests -p 'test_*.py'
+
+Every test runs record.py as a subprocess. The specification names three
+inputs: (a) the harness's own result_summary.json, (b) --meta PATH with the
+caller-supplied fields, (c) optionally --profile ADDRESS, plus --out PATH
+(stdout when absent). It does not name how (a) is passed. summary_args()
+below reads record.py --help once: if the help names an option containing
+"summary" or "result" (for example --result-summary), the file is passed
+through it; otherwise it is passed as the one positional argument. If the
+specification later fixes the form, narrow summary_args() to it.
+
+The specification does not list which keys --meta carries. The fixtures
+put every required input that is not a fixed literal in --meta: run_id,
+started_at, ended_at, workload, instance, software and cost. performance
+comes from (a); accuracy, issue and phase are fixed literals; profile and
+flagged_as default to null.
+"""
+
+import datetime
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+RECORD_PY = os.path.join(os.path.dirname(HERE), "record.py")
+
+TOP_LEVEL_KEYS = {
+    "run_id",
+    "issue",
+    "phase",
+    "workload",
+    "instance",
+    "software",
+    "performance",
+    "accuracy",
+    "cost",
+    "profile",
+    "flagged_as",
+    "started_at",
+    "ended_at",
+}
+
+PERFORMANCE = {"ttft_p50_ms": 12.3, "ttft_p90_ms": 40.1, "throughput_tps": 88.0}
+
+
+def make_meta():
+    """A well-formed --meta document (a fresh copy per call)."""
+    return {
+        "run_id": "test-run-0001",
+        "workload": {
+            "benchmark": "mlperf-endpoints-v1.0",
+            "harness": "mlcommons/endpoints",
+            "harness_ref": "v1.0.0-launch",
+            "mode": "online",
+            "load_pattern": "concurrency",
+            "concurrency": 4,
+            "dataset": "tests/assets/datasets/dummy_1k.jsonl",
+            "num_samples": 32,
+        },
+        "instance": {"type": "test-instance-type", "count": 1, "accelerator": "test-accelerator"},
+        "software": {
+            "chart": "examples/inference/vllm/agg-baseline",
+            "image_tag": "test-image-tag",
+            "model_id": "test-org/test-model",
+            "model_revision": "0123456789abcdef",
+        },
+        "cost": {
+            "granularity": "cell_day_coarse_estimate",
+            "estimate_usd": 0.125,
+            "basis": "test basis: 0.5 USD/h for 900 s",
+        },
+        "started_at": "2026-11-29T01:02:03+00:00",
+        "ended_at": "2026-11-29T01:17:03+00:00",
+    }
+
+
+def parse_iso(value):
+    """datetime from an ISO 8601 string; accepts a trailing Z on Python 3.9."""
+    if value.endswith("Z"):
+        value = value[:-1] + "+00:00"
+    return datetime.datetime.fromisoformat(value)
+
+
+_SUMMARY_ARGS = None
+
+
+def summary_args(path):
+    """The argv fragment that passes result_summary.json (module docstring)."""
+    global _SUMMARY_ARGS
+    if _SUMMARY_ARGS is None:
+        proc = subprocess.run(
+            [sys.executable, RECORD_PY, "--help"],
+            capture_output=True, text=True, timeout=60,
+        )
+        opts = re.findall(r"--[A-Za-z0-9][A-Za-z0-9_-]*", proc.stdout + proc.stderr)
+        named = sorted({o for o in opts if "summary" in o.lower() or "result" in o.lower()})
+        _SUMMARY_ARGS = named[0] if named else ""
+    return [_SUMMARY_ARGS, path] if _SUMMARY_ARGS else [path]
+
+
+class RecordTestBase(unittest.TestCase):
+    def setUp(self):
+        self.assertTrue(
+            os.path.isfile(RECORD_PY),
+            f"record.py not found at {RECORD_PY} (specification path "
+            "examples/inference/mlperf-endpoints/record.py)",
+        )
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = self._tmp.name
+        self.out_path = os.path.join(self.tmp, "record.json")
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def write(self, name, text):
+        path = os.path.join(self.tmp, name)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+        return path
+
+    def run_record(self, summary_text=None, meta=None, profile=None, out=True,
+                   summary_path=None):
+        """Run record.py; returns (CompletedProcess, parsed record or None).
+
+        summary_text None with summary_path None passes a path that does not
+        exist. out=False writes to stdout and parses stdout instead.
+        """
+        if summary_path is None:
+            summary_path = os.path.join(self.tmp, "result_summary.json")
+            if summary_text is not None:
+                self.write("result_summary.json", summary_text)
+        meta_path = self.write("meta.json", json.dumps(make_meta() if meta is None else meta))
+        argv = [sys.executable, RECORD_PY] + summary_args(summary_path) + ["--meta", meta_path]
+        if profile is not None:
+            argv += ["--profile", profile]
+        if out:
+            argv += ["--out", self.out_path]
+        proc = subprocess.run(argv, capture_output=True, text=True, timeout=120)
+        doc = None
+        if proc.returncode == 0:
+            if out:
+                if os.path.isfile(self.out_path):
+                    with open(self.out_path, encoding="utf-8") as f:
+                        doc = json.load(f)
+            else:
+                doc = json.loads(proc.stdout)
+        return proc, doc
+
+    def record(self, summary=None, meta=None, **kw):
+        """Run on well-formed input and check the invariant shape."""
+        text = json.dumps(PERFORMANCE if summary is None else summary)
+        proc, doc = self.run_record(text, meta, **kw)
+        self.assertEqual(
+            proc.returncode, 0,
+            f"record.py exited {proc.returncode} on a well-formed input\n"
+            f"stdout:\n{proc.stdout}\nstderr:\n{proc.stderr}",
+        )
+        self.assertIsNotNone(doc, "record.py exited 0 but wrote no --out file")
+        self.assertIsInstance(doc, dict, "the record must be one JSON object")
+        self.assertEqual(set(doc), TOP_LEVEL_KEYS, "top-level keys differ from the specification")
+        return doc
+
+    def assertRefused(self, proc, what, names):
+        """Non-zero exit, no --out file, and the message names the input."""
+        self.assertNotEqual(
+            proc.returncode, 0,
+            f"{what}: expected a non-zero exit, got 0\nstdout:\n{proc.stdout}",
+        )
+        self.assertFalse(
+            os.path.exists(self.out_path),
+            f"{what}: --out must not be written when a required input is missing",
+        )
+        message = (proc.stdout + proc.stderr).lower()
+        self.assertTrue(
+            any(n.lower() in message for n in names),
+            f"{what}: the error message names none of {names}\n"
+            f"stdout:\n{proc.stdout}\nstderr:\n{proc.stderr}",
+        )
+
+
+class TestHappyPath(RecordTestBase):
+    """(1) well-formed inputs produce the full record."""
+
+    def test_all_top_level_keys_present(self):
+        self.record()
+
+    def test_accuracy_is_the_literal_not_measured(self):
+        doc = self.record()
+        self.assertIsInstance(doc["accuracy"], str)
+        self.assertEqual(doc["accuracy"], "not_measured")
+
+    def test_performance_copied_verbatim(self):
+        doc = self.record()
+        self.assertIsInstance(doc["performance"], dict)
+        self.assertEqual(doc["performance"], PERFORMANCE)
+
+    def test_performance_copies_arbitrary_and_nested_keys(self):
+        summary = {
+            "some_metric_the_spec_never_named": 1,
+            "nested": {"p50": 1.5, "p99": [1, 2, 3]},
+            "label": "text value",
+            "zero_value": 0,
+            "null_value": None,
+        }
+        doc = self.record(summary=summary)
+        self.assertEqual(doc["performance"], summary)
+
+    def test_profile_and_flagged_as_null_without_profile(self):
+        doc = self.record()
+        self.assertIn("profile", doc)
+        self.assertIsNone(doc["profile"])
+        self.assertIn("flagged_as", doc)
+        self.assertIsNone(doc["flagged_as"])
+
+    def test_caller_supplied_fields_carried_through(self):
+        meta = make_meta()
+        doc = self.record(meta=meta)
+        self.assertEqual(doc["run_id"], meta["run_id"])
+        for key in ("workload", "instance", "software", "cost"):
+            self.assertEqual(doc[key], meta[key], f"{key} differs from the --meta input")
+
+    def test_timestamps_are_iso8601_and_unchanged_instants(self):
+        meta = make_meta()
+        doc = self.record(meta=meta)
+        for key in ("started_at", "ended_at"):
+            self.assertIsInstance(doc[key], str, f"{key} must be a string")
+            try:
+                got = parse_iso(doc[key])
+            except ValueError:
+                self.fail(f"{key}={doc[key]!r} is not an ISO 8601 timestamp")
+            self.assertEqual(got, parse_iso(meta[key]), f"{key} is a different instant than the input")
+
+    def test_stdout_when_no_out_given(self):
+        proc, doc = self.run_record(json.dumps(PERFORMANCE), out=False)
+        self.assertEqual(proc.returncode, 0, f"stderr:\n{proc.stderr}")
+        self.assertIsInstance(doc, dict)
+        self.assertEqual(set(doc), TOP_LEVEL_KEYS)
+        self.assertEqual(doc["performance"], PERFORMANCE)
+
+
+class TestProfile(RecordTestBase):
+    """(2) --profile ADDRESS is reflected in the record."""
+
+    def test_profile_reflects_the_address(self):
+        address = "s3://example-bucket/profiles/test-run-0001/"
+        doc = self.record(profile=address)
+        self.assertIsNotNone(doc["profile"], "profile must be non-null when --profile is given")
+        self.assertIn(
+            address, json.dumps(doc["profile"]),
+            "the --profile address does not appear in the profile field",
+        )
+
+
+class TestMissingRequiredInput(RecordTestBase):
+    """(3) and (6) a missing required input is refused, not defaulted."""
+
+    def assertMetaKeyRefused(self, key):
+        meta = make_meta()
+        del meta[key]
+        proc, _ = self.run_record(json.dumps(PERFORMANCE), meta)
+        self.assertRefused(proc, f"--meta without {key}", [key])
+
+    def test_missing_run_id(self):
+        self.assertMetaKeyRefused("run_id")
+
+    def test_missing_started_at(self):
+        self.assertMetaKeyRefused("started_at")
+
+    def test_missing_ended_at(self):
+        self.assertMetaKeyRefused("ended_at")
+
+    def test_missing_instance_not_emitted_as_empty(self):
+        self.assertMetaKeyRefused("instance")
+
+    def test_missing_workload(self):
+        self.assertMetaKeyRefused("workload")
+
+    def test_missing_software(self):
+        self.assertMetaKeyRefused("software")
+
+    def test_missing_cost_not_emitted_as_zero(self):
+        self.assertMetaKeyRefused("cost")
+
+    def test_performance_file_absent(self):
+        proc, _ = self.run_record(summary_text=None)
+        self.assertRefused(
+            proc, "result_summary.json absent",
+            ["performance", "result_summary", "summary", "no such file", "not found"],
+        )
+
+    def test_performance_file_empty(self):
+        proc, _ = self.run_record(summary_text="")
+        self.assertRefused(
+            proc, "result_summary.json is a 0-byte file",
+            ["performance", "result_summary", "summary", "empty", "json"],
+        )
+
+
+class TestEmptyPerformance(RecordTestBase):
+    """(4) an empty result_summary.json object is a valid 0-sample run."""
+
+    def test_empty_object_is_not_an_error(self):
+        doc = self.record(summary={})
+        self.assertEqual(doc["performance"], {})
+        self.assertEqual(doc["accuracy"], "not_measured")
+
+
+class TestLiterals(RecordTestBase):
+    """(5) valid JSON; issue and phase are the integers 119 and 1."""
+
+    def test_out_file_is_stdlib_json(self):
+        proc, _ = self.run_record(json.dumps(PERFORMANCE))
+        self.assertEqual(proc.returncode, 0, f"stderr:\n{proc.stderr}")
+        with open(self.out_path, encoding="utf-8") as f:
+            text = f.read()
+        try:
+            json.loads(text)
+        except ValueError as e:
+            self.fail(f"--out is not valid JSON: {e}")
+
+    def test_issue_and_phase_are_integers(self):
+        doc = self.record()
+        for key, want in (("issue", 119), ("phase", 1)):
+            self.assertIs(type(doc[key]), int, f"{key} must be a JSON integer, got {doc[key]!r}")
+            self.assertEqual(doc[key], want)
+
+    def test_meta_cannot_override_fixed_literals(self):
+        meta = make_meta()
+        meta.update({"issue": "999", "phase": 7, "accuracy": 0.5})
+        proc, doc = self.run_record(json.dumps(PERFORMANCE), meta)
+        if proc.returncode != 0:
+            return  # rejecting unknown/fixed keys in --meta is also acceptable
+        self.assertEqual(doc["issue"], 119)
+        self.assertEqual(doc["phase"], 1)
+        self.assertEqual(doc["accuracy"], "not_measured")
+
+
+if __name__ == "__main__":
+    unittest.main()
