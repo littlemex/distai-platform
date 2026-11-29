@@ -164,7 +164,7 @@ def check_cell_config_files(repo_root: str) -> None:
         ApplicationSets reconciling, for every cell, not just the two
         with the clash.
       - a key other than name/keepLegacyReleaseNames (#110/PR #116,
-        Fable 5.2 round 3): the Merge generator's own enrichment carries
+        review round 3): the Merge generator's own enrichment carries
         every field of a matching row over the base generator's own row,
         not only the merge key -- a future cell.yaml that (by mistake or
         by a later PR) added a `server:`/`project:`/`metadata:` key would

@@ -380,7 +380,7 @@ def main(root: str) -> int:
                         and bool(enrich.get("pathParamPrefix")),
                         f"got files={enrich.get('files')!r} pathParamPrefix={enrich.get('pathParamPrefix')!r}",
                     )
-                    # #110/PR #116 (Fable 5.2 round 3): a Merge generator's
+                    # #110/PR #116 (review round 3): a Merge generator's
                     # own children are evaluated independently, unlike a
                     # Matrix's second child -- a templated revision here
                     # (restoring the per-cluster annotation "for

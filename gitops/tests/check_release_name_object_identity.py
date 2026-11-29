@@ -50,9 +50,15 @@ actually have the fact set) and is reported as INFO, not a failure. For
 `accel-neuron-device-plugin`, `accel-neuron-dra` and `jobset`, opting in
 (`keepLegacyReleaseNames: true`) must reproduce the identical legacy
 release name -- this script renders that SAME release name twice via the
-real `expected_release_name()` call (not skipped, not assumed) and
-reports the resulting zero-diff explicitly, proving the opt-in path is a
-true no-op for an already-running cell's own objects.
+real `expected_release_name()` call and reports the resulting zero-diff
+explicitly, proving the opt-in path is a true no-op for an already-running
+cell's own objects. `accel-neuron-device-plugin` is the one exception:
+at the worst-case 32-character cell name its own legacy name already
+overflows Helm's 53-character cap on its own (`#114`, deliberately
+deferred, `knownLatentBugIssue` on its own `addon.yaml`), so BOTH sides
+fail to render there and the comparison is a `NOTE`, genuinely skipped,
+not performed -- `accel-neuron-dra` and `jobset` do not have this
+exemption and are always compared.
 
 This script never compares against `keepLegacyReleaseNames: false` (a
 brand new cell's own default): a fresh install establishes its own name
@@ -532,17 +538,21 @@ def selftest() -> int:
         # this (C-53): a template rendering a DIFFERENT NUMBER of documents
         # for the same source path under the two release names would have
         # its own extra document(s) never compared either way, even if one
-        # of them is the exact hazard this script exists to catch. Hand-
-        # written rendered text (no real chart needed, compare_and_report()
-        # only ever reads its own two string arguments): the legacy side
-        # renders two Deployments sharing one "# Source:" key, the
-        # keepLegacyReleaseNames=true side renders only one -- the second
-        # legacy Deployment (a real hazard: fixed name, changed selector)
-        # must not be silently dropped from the comparison.
+        # of them is the exact hazard this script exists to catch. Review
+        # also found the first version of this selftest was NOT
+        # discriminating: its own zip()-paired first document already
+        # differed in both name and selector, so compare_and_report()
+        # raised a violation through the OLD code path alone -- the test
+        # would still have passed with the new length check deleted
+        # entirely. Fixed by making the zip()-paired document IDENTICAL on
+        # both sides (same name, same selector -- no violation on its own),
+        # so the only object that could ever trigger a violation is the
+        # legacy side's own EXTRA document, which a reverted length check
+        # would make zip() silently drop before it is ever compared.
         count_mismatch_legacy = (
             "# Source: mismatch-chart/templates/deploy.yaml\n"
-            "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: controller-one\n"
-            "spec:\n  selector:\n    matchLabels:\n      app.kubernetes.io/instance: legacy-release\n"
+            "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: shared-name\n"
+            "spec:\n  selector:\n    matchLabels:\n      app.kubernetes.io/instance: shared-value\n"
             "---\n"
             "# Source: mismatch-chart/templates/deploy.yaml\n"
             "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: fixed-name-extra\n"
@@ -550,13 +560,13 @@ def selftest() -> int:
         )
         count_mismatch_keep_true = (
             "# Source: mismatch-chart/templates/deploy.yaml\n"
-            "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: controller-one\n"
-            "spec:\n  selector:\n    matchLabels:\n      app.kubernetes.io/instance: keep-true-release\n"
+            "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: shared-name\n"
+            "spec:\n  selector:\n    matchLabels:\n      app.kubernetes.io/instance: shared-value\n"
         )
         before = len(FAILURES)
         compare_and_report("count-mismatch-fixture", "selftest-count-mismatch", "legacy-release",
                             count_mismatch_legacy, "keep-true-release", count_mismatch_keep_true)
-        caught_mismatch_count = len(FAILURES) > before
+        caught_mismatch_count = any("document(s) but" in f for f in FAILURES[before:])
         FAILURES.clear()
         if caught_mismatch_count:
             print("PASS selftest: a document-count mismatch between the two rendered sides is caught, "

@@ -321,25 +321,31 @@ moving across this fix's own revision boundary for the first time (no
 `cell.yaml`, whether or not that cell has `jobset` deployed already),
 `jobset`'s own first appearance on that cell can hit the exact same
 immutable-selector hazard `accel-neuron-device-plugin`/`accel-neuron-dra`
-hit below, confirmed on a real cluster**: the per-cell revision
-annotation this fix's own generators read updates before the
-`ApplicationSet` objects' own definitions finish re-syncing to the same
-revision, so `jobset`'s `Application` can render once, very briefly,
-under this fix's own `addons-optional.ApplicationSet.yaml` generator
-while that generator's template is still the pre-#110 one (no
-`releaseName` override at all, so Argo CD's own default -- the
-`Application`'s own cell-prefixed `metadata.name` -- applies) before the
-template catches up to this fix's own short-release-name one. The
-`jobset-controller` `Deployment` that briefly cell-prefixed render
-creates then blocks the immediate follow-up rename the same way an
-already-running cell's `accel-neuron-device-plugin`/`accel-neuron-dra`
-does: same object name, release-derived `spec.selector`, immutable.
-Treat `jobset` exactly like the other two below -- the manual-delete
-recovery two paragraphs down applies to it too. This was confirmed as
-far as reproducing the hazard itself on a real cluster; the manual-delete
-recovery step itself was exercised on a real cluster for
-`accel-neuron-device-plugin`/`accel-neuron-dra` only, not separately
-re-run for `jobset`.
+hit below. Confirmed on a real cluster: the `jobset-controller`
+`Deployment` ends up with the SAME hazard error
+(`spec.selector ... field is immutable`) the other two hit, even though
+`jobset` had no prior marker file on that cell at all. The most likely
+mechanism, consistent with that error and with a separate, shorter
+diagnostic run that installed `jobset` fresh with no prior cutover in
+flight (which hit a different, unrelated error -- see the `kueue`
+paragraph above -- not this one): the per-cell revision annotation this
+fix's own generators read updates before the `ApplicationSet` objects'
+own definitions finish re-syncing to the same revision, so `jobset`'s
+`Application` can render once, very briefly, under this fix's own
+`addons-optional.ApplicationSet.yaml` generator while that generator's
+template is still the pre-#110 one (no `releaseName` override at all, so
+Argo CD's own default -- the `Application`'s own cell-prefixed
+`metadata.name` -- applies) before the template catches up to this fix's
+own short-release-name one, creating the `Deployment` that then blocks
+the immediate follow-up rename. This mechanism was not independently
+isolated and confirmed step-by-step on a real cluster (no live read of
+the `Deployment`'s own selector value mid-race); what IS confirmed
+directly is the hazard's own end state (the same immutable-selector
+error). Treat `jobset` exactly like the other two below regardless of
+the exact mechanism -- the manual-delete recovery two paragraphs down
+applies to it too. The manual-delete recovery step itself was exercised
+on a real cluster for `accel-neuron-device-plugin`/`accel-neuron-dra`
+only, not separately re-run for `jobset`.
 
 **If a cell is already running any of `jobset`, `accel-neuron-device-plugin`
 or `accel-neuron-dra` from before this fix, and you do not want those
