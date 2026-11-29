@@ -16,9 +16,14 @@ specification later fixes the form, narrow summary_args() to it.
 
 The specification does not list which keys --meta carries. The fixtures
 put every required input that is not a fixed literal in --meta: run_id,
-started_at, ended_at, workload, instance, software and cost. performance
-comes from (a); accuracy, issue and phase are fixed literals; profile and
+started_at, ended_at, workload, instance and software. performance comes
+from (a); accuracy, issue and phase are fixed literals; profile and
 flagged_as default to null.
+
+record.py's actual CLI takes cost through its own required --cost PATH
+(the JSON cost_estimate.py prints), not a key inside --meta -- meta.cost
+is accepted but silently ignored. run_record() below passes cost through
+--cost accordingly; see its own docstring.
 """
 
 import datetime
@@ -127,15 +132,12 @@ class RecordTestBase(unittest.TestCase):
             f.write(text)
         return path
 
-    # Integration finding (orchestrator, merging this branch onto the
-    # implementation): record.py's actual CLI takes cost as its own
-    # required --cost PATH (the JSON cost_estimate.py prints), not a key
-    # inside --meta -- meta.cost is accepted but silently ignored. This
-    # specification left the exact mechanism open ("(b) a small --meta
-    # JSON blob ... (c) optionally --profile"), so the implementation's
-    # choice (single-responsibility: the file that computes a cost is not
-    # the same file that describes the run) stands, and these tests pass
-    # cost through --cost explicitly instead of through meta.json.
+    # record.py takes cost as its own required --cost PATH (the JSON
+    # cost_estimate.py prints), not a key inside --meta -- meta.cost is
+    # accepted but silently ignored (single-responsibility: the file that
+    # computes a cost is not the same file that describes the run). These
+    # tests pass cost through --cost explicitly instead of through
+    # meta.json; see the module docstring above.
     _NO_COST = object()
 
     def run_record(self, summary_text=None, meta=None, profile=None, out=True,
@@ -283,6 +285,56 @@ class TestProfile(RecordTestBase):
             address, json.dumps(doc["profile"]),
             "the --profile address does not appear in the profile field",
         )
+
+    def test_profile_with_flagged_as_baseline_no_warning(self):
+        """A run flagged before it starts (meta.flagged_as) with --profile given
+        is the documented, unremarkable case (#118's own design): both fields
+        land in the record and nothing about this combination is refused."""
+        address = "results-test-run-0001/profile"
+        meta = make_meta()
+        meta["flagged_as"] = "baseline"
+        proc, doc = self.run_record(json.dumps(PERFORMANCE), meta, profile=address)
+        self.assertEqual(proc.returncode, 0, f"stderr:\n{proc.stderr}")
+        self.assertEqual(doc["flagged_as"], "baseline")
+        self.assertIn(address, json.dumps(doc["profile"]))
+
+
+class TestMultipleMetaFiles(RecordTestBase):
+    """--meta is repeatable; a later file wins on a key both files set."""
+
+    def test_later_meta_file_wins(self):
+        base = make_meta()
+        base["run_id"] = "from-first-file"
+        override = {"run_id": "from-second-file"}
+        base_path = self.write("meta-base.json", json.dumps(base))
+        override_path = self.write("meta-override.json", json.dumps(override))
+        summary_path = self.write("result_summary.json", json.dumps(PERFORMANCE))
+        cost_path = self.write("cost.json", json.dumps(base["cost"]))
+        argv = (
+            [sys.executable, RECORD_PY]
+            + summary_args(summary_path)
+            + ["--meta", base_path, "--meta", override_path, "--cost", cost_path, "--out", self.out_path]
+        )
+        proc = subprocess.run(argv, capture_output=True, text=True, timeout=120)
+        self.assertEqual(proc.returncode, 0, f"stdout:\n{proc.stdout}\nstderr:\n{proc.stderr}")
+        with open(self.out_path, encoding="utf-8") as f:
+            doc = json.load(f)
+        self.assertEqual(doc["run_id"], "from-second-file", "the later --meta file must win on run_id")
+        # A key only the first file set (not overridden by the second) must survive the merge.
+        self.assertEqual(doc["software"]["model_id"], base["software"]["model_id"])
+
+
+class TestZuluTimestamps(RecordTestBase):
+    """A 'Z'-suffixed UTC timestamp (what run-benchmark.sh's own started_at/
+    ended_at files actually contain) is accepted, not only a '+00:00' one."""
+
+    def test_z_suffix_timestamps_accepted(self):
+        meta = make_meta()
+        meta["started_at"] = "2026-11-29T01:02:03Z"
+        meta["ended_at"] = "2026-11-29T01:17:03Z"
+        doc = self.record(meta=meta)
+        self.assertEqual(parse_iso(doc["started_at"]), parse_iso(meta["started_at"]))
+        self.assertEqual(parse_iso(doc["ended_at"]), parse_iso(meta["ended_at"]))
 
 
 class TestMissingRequiredInput(RecordTestBase):

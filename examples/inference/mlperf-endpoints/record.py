@@ -45,6 +45,14 @@ ISSUE = 119
 PHASE = 1
 
 # Fixed by this example: the pinned harness, its mode and its dataset.
+# harness_ref names the tag this example targets; benchmark-job.yaml's own
+# HARNESS_REF (a commit the tag points to, for an integrity-checkable
+# archive URL -- see that file's own comment) is the thing actually
+# executed and is not read back here. If the two drift apart (HARNESS_REF
+# bumped to a commit past this tag without this constant being bumped to
+# match), the run's own harness-source.txt (the archive URL and its sha256,
+# written by the Job itself) is the authoritative record of what actually
+# ran, not this fixed string.
 WORKLOAD_FIXED = {
     "benchmark": "mlperf-endpoints-v1.0",
     "harness": "mlcommons/endpoints",
@@ -175,10 +183,10 @@ def build_record(meta: dict, summary: dict, cost: dict, profile: str | None) -> 
     if flagged_as is not None and (not isinstance(flagged_as, str) or not flagged_as.strip()):
         c.problems.append("meta.flagged_as must be a non-empty string or null")
 
-    # An empty result_summary.json ({}) is a valid outcome (for example a
-    # 0-sample run) and is not rejected: performance is copied verbatim
-    # below, empty or not -- see record.py's own module docstring and
-    # README.md's "Known issues".
+    # An empty result_summary.json ({}) is not rejected: whatever reason the
+    # harness had for writing no metrics (not a 0-sample run specifically --
+    # run-benchmark.sh's own NUM_SAMPLES is always 1 or more), performance is
+    # copied verbatim below, empty or not. See this module's own docstring.
 
     for key in ("granularity", "basis"):
         c.string(cost, key, "cost")

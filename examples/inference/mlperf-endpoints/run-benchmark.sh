@@ -68,14 +68,31 @@ export TARGET_URL MODEL_ID CONCURRENCY NUM_SAMPLES PROFILE
 envsubst '${TARGET_URL} ${MODEL_ID} ${CONCURRENCY} ${NUM_SAMPLES} ${PROFILE}' \
   <"$here/benchmark-job.yaml" | kubectl apply -n "$NAMESPACE" -f -
 
-echo "run-benchmark.sh: waiting for the benchmark pod"
-kubectl wait -n "$NAMESPACE" --for=condition=Ready pod -l job-name=mlperf-endpoints --timeout="$POD_TIMEOUT"
+echo "run-benchmark.sh: waiting for the Job controller to create the pod"
+# `kubectl wait -l ...` exits immediately with "no matching resources found"
+# if zero pods match the selector yet, which is true for a few moments right
+# after `kubectl apply` -- poll for existence first, then wait for Ready.
+pod_exist_waited=0
+until [ -n "$(kubectl get pods -n "$NAMESPACE" -l job-name=mlperf-endpoints -o name 2>/dev/null)" ]; do
+  [ "$pod_exist_waited" -lt 120 ] || die "no pod appeared for job mlperf-endpoints within 120s of kubectl apply"
+  sleep 2
+  pod_exist_waited=$((pod_exist_waited + 2))
+done
 pod="$(kubectl get pods -n "$NAMESPACE" -l job-name=mlperf-endpoints -o jsonpath='{.items[0].metadata.name}')"
-[ -n "$pod" ] || die "no pod found for job mlperf-endpoints"
+
+echo "run-benchmark.sh: waiting for $pod to be Ready"
+kubectl wait -n "$NAMESPACE" --for=condition=Ready "pod/$pod" --timeout="$POD_TIMEOUT"
 
 echo "run-benchmark.sh: waiting for $pod to finish (up to ${RUN_TIMEOUT_SECONDS}s)"
 waited=0
 until kubectl exec -n "$NAMESPACE" "$pod" -- test -e /results/exit-code 2>/dev/null; do
+  phase="$(kubectl get pod -n "$NAMESPACE" "$pod" -o jsonpath='{.status.phase}' 2>/dev/null || echo "")"
+  case "$phase" in
+    Failed|Unknown|"")
+      [ -n "$phase" ] || phase="(pod not found)"
+      die "pod $pod is $phase, not waiting out the full ${RUN_TIMEOUT_SECONDS}s; inspect with: kubectl describe pod -n $NAMESPACE $pod"
+      ;;
+  esac
   [ "$waited" -lt "$RUN_TIMEOUT_SECONDS" ] || die "the benchmark did not finish within ${RUN_TIMEOUT_SECONDS}s; inspect with: kubectl logs -n $NAMESPACE $pod"
   sleep 15
   waited=$((waited + 15))
@@ -86,7 +103,7 @@ kubectl exec -n "$NAMESPACE" "$pod" -- touch /results/.collected
 kubectl logs -n "$NAMESPACE" "$pod" >"$OUT_DIR/pod.log" 2>&1 || true
 
 bench_rc="$(tr -d '[:space:]' <"$OUT_DIR/exit-code")"
-[[ "$bench_rc" =~ ^[0-9]+$ ]] || die "unreadable exit code in $OUT_DIR/exit-code"
+[[ "$bench_rc" =~ ^(0|[1-9][0-9]*)$ ]] || die "unreadable exit code in $OUT_DIR/exit-code"
 
 python3 -I - "$OUT_DIR" "$RUN_ID" "$CONCURRENCY" "$NUM_SAMPLES" "$MODEL_ID" <<'EOF'
 import json, os, sys

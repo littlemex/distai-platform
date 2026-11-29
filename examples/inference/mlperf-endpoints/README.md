@@ -1,8 +1,10 @@
 # MLPerf Endpoints harness against this platform's serving charts
 
-This directory runs MLCommons' own MLPerf Endpoints v1.0 harness, [`mlcommons/endpoints`](https://github.com/mlcommons/endpoints) at tag `v1.0.0-launch` (Apache-2.0), against this platform's [`vllm/agg-baseline`](../vllm/agg-baseline/) chart, and writes one provisional run record per run. It is the first phase of [#119](https://github.com/littlemex/distai-platform/issues/119), the first inference-side plug-in of the run-record contract in [#118](https://github.com/littlemex/distai-platform/issues/118): prove that the official CLI, unmodified, completes a run against this platform's own chart with no server-side code change, and keep the CLI's own metrics output as it is.
+This directory runs MLCommons' own MLPerf Endpoints v1.0 harness, [`mlcommons/endpoints`](https://github.com/mlcommons/endpoints) at the commit tag `v1.0.0-launch` points to (Apache-2.0), against this platform's [`vllm/agg-baseline`](../vllm/agg-baseline/) chart, and writes one provisional run record per run. It is the first phase of [#119](https://github.com/littlemex/distai-platform/issues/119), the first inference-side plug-in of the run-record contract in [#118](https://github.com/littlemex/distai-platform/issues/118): prove that the official CLI, unmodified, completes a run against this platform's own chart with no server-side code change, and keep the CLI's own metrics output as it is.
 
-**This is not an MLPerf submission and not comparable to one.** The run uses a small stand-in model, the harness's own smoke-test dataset, a concurrency of 4 and a few dozen samples on one light-tier GPU, none of which an official run allows. The record makes no accuracy claim (`"accuracy": "not_measured"`) and no compliance claim of any kind; `enable_salt` and every other compliance flag are left unset. A number from this directory is evidence that the wiring works on this platform, nothing more.
+**This is not an MLPerf submission and not comparable to one.** The run uses a small stand-in model, the harness's own smoke-test dataset, a concurrency of 4 and a few dozen samples on one light-tier GPU, none of which an official run allows. The record makes no accuracy claim (`"accuracy": "not_measured"`, a fixed literal -- this example does not measure correctness at all, phase 1 or otherwise) and no compliance claim of any kind; `enable_salt` and every other compliance flag are left unset. A number from this directory is evidence that the wiring works on this platform, nothing more.
+
+**Status (2026-11-29): not yet run against a real GPU.** Everything below is static: it passes `examples/inference/tests/0.static.sh` (unit tests, `shellcheck`, `ruff`) but has not yet been exercised end to end on a live cluster. Two real-hardware verification attempts were made and both stopped during cluster bring-up tooling, before a GPU node was ever requested -- see [issue #119](https://github.com/littlemex/distai-platform/issues/119)'s own comment for the exact commands, stop points and root causes. This README's commands are the next session's own test plan, not evidence this phase already has.
 
 | Piece | What it does |
 | --- | --- |
@@ -21,15 +23,15 @@ The pieces are separate on purpose, as `run-load.sh` and `score.py` are in [`../
 | Requirement | Why |
 | --- | --- |
 | Everything [`vllm/agg-baseline`](../vllm/agg-baseline/README.md#prerequisites) needs: an EKS cluster with NVIDIA GPU nodes and the NVIDIA device plugin, nodes that can pull images from Docker Hub and weights from Hugging Face | The server under test |
-| One light-tier GPU node, for example a `g6.xlarge` (one NVIDIA L4, 24 GB) | The stand-in model and its KV cache fit one such GPU |
-| Nodes that can pull `python:3.12.8-slim-bookworm` from Docker Hub and reach `github.com` and the Python Package Index | The benchmark Job downloads the harness's source archive at the pinned tag and installs it at run time; no image is built |
+| One light-tier GPU node, for example a `g6.xlarge` (one NVIDIA L4, 24 GB) | Expected to fit, by arithmetic: `Qwen/Qwen2.5-0.5B-Instruct` is roughly 1 GB at BF16, well under 24 GB with room for its KV cache; not yet confirmed on real hardware (see Status above) |
+| Nodes that can pull `python:3.12.8-slim-bookworm` from Docker Hub and reach `github.com` and the Python Package Index | The benchmark Job downloads the harness's source archive at the pinned commit and installs it at run time; no image is built |
 | `kubectl`, Helm 3.8 or later, `envsubst` (GNU gettext) and Python 3.9 or later on your workstation | Installing the chart, rendering the Job, `cost_estimate.py` and `record.py` (standard library only) |
 
-The benchmark pod carries the label `app.kubernetes.io/name: load-replay`, because the serving charts' NetworkPolicy admits only pods with that label to the engine port; it is told apart from the shared load-replay Job by `app.kubernetes.io/component: mlperf-endpoints`. No chart value changes for this.
+The benchmark pod carries the label `app.kubernetes.io/name: load-replay`, because the serving charts' NetworkPolicy admits only pods with that label to the engine port; it is told apart from the shared load-replay Job by `app.kubernetes.io/component: mlperf-endpoints`. No chart value changes for this. The client pod itself requests 2 CPU / 4 Gi and carries no GPU toleration, so it is expected to schedule on the cluster's own system/CPU nodes, not the GPU node the chart's engine lands on; this has not been confirmed on real hardware either (see Status above).
 
 ## Deploy
 
-Deploy the chart with a small, ungated model. `Qwen/Qwen2.5-0.5B-Instruct` is the proposed stand-in: it fits one light-tier GPU and needs no Hugging Face token. It is only a parameter; any small chat model the chart can serve works, and the dataset needs no tool calling, so no tool-call parser is set.
+Deploy the chart with a small, ungated model. `Qwen/Qwen2.5-0.5B-Instruct` is the proposed stand-in: it is expected to fit one light-tier GPU (see Prerequisites) and needs no Hugging Face token. It is only a parameter; any small chat model the chart can serve works, and the dataset needs no tool calling, so no tool-call parser is set.
 
 ```bash
 git clone https://github.com/littlemex/distai-platform.git
@@ -37,15 +39,17 @@ cd distai-platform
 export NAMESPACE=mlperf-demo
 export RELEASE=agg
 export MODEL_ID=Qwen/Qwen2.5-0.5B-Instruct
-export MODEL_REVISION=main
+# This is the model repository's own main-branch commit as of 2026-11-29
+# (huggingface.co/api/models/Qwen/Qwen2.5-0.5B-Instruct, field "sha");
+# re-pin to a current commit before any run whose record you keep -- main
+# moves, and this value will eventually be stale.
+export MODEL_REVISION=7ae557604adf67be50417f59c2c2f167def9a775
 helm install "$RELEASE" examples/inference/vllm/agg-baseline \
   --namespace "$NAMESPACE" --create-namespace \
   --set model.name="$MODEL_ID" \
   --set model.revision="$MODEL_REVISION"
 kubectl rollout status deployment -n "$NAMESPACE" -l app.kubernetes.io/instance="$RELEASE" --timeout=40m
 ```
-
-Pin `MODEL_REVISION` to a commit of the model repository for any run whose record you keep; `main` moves.
 
 ## Run
 
@@ -85,7 +89,7 @@ python3 examples/inference/mlperf-endpoints/record.py \
 cat "$OUT_DIR/record.json"
 ```
 
-`run-benchmark.sh` reads `NAMESPACE`, `TARGET_URL`, `MODEL_ID` and `RUN_ID` (required), `CONCURRENCY` (default 4), `NUM_SAMPLES` (default 32), `PROFILE` (default 0, see below) and `OUT_DIR` (default `results-$RUN_ID`). It does not deploy the chart. It exits with the benchmark's own exit code, so a failed run stops the sequence before a record is written. Delete the Job with `kubectl delete job mlperf-endpoints -n "$NAMESPACE"` before the next run; the script refuses to start while it exists.
+`run-benchmark.sh` reads `NAMESPACE`, `TARGET_URL`, `MODEL_ID` and `RUN_ID` (required), `CONCURRENCY` (default 4), `NUM_SAMPLES` (default 32), `PROFILE` (default 0, see below) and `OUT_DIR` (default `results-$RUN_ID`). It does not deploy the chart. It exits with the benchmark's own exit code; the [Run](#run) sequence above is not itself `set -e`'d, but `record.py` refuses to write a record without a `result_summary.json` (a failed benchmark never writes one), so a failed run still does not produce a record even though later lines of the pasted sequence still execute. Delete the Job with `kubectl delete job mlperf-endpoints -n "$NAMESPACE"` before the next run; the script refuses to start while it exists.
 
 What lands in `results-$RUN_ID/`:
 
@@ -160,7 +164,7 @@ The first line is `not_measured`. The second lists the harness's own top-level s
 | `profile` | `--profile`, the address of a captured trace; null when omitted |
 | `flagged_as` | Optional `flagged_as` in a `--meta` file, for example `"baseline"`; null otherwise |
 
-`--meta` can be given several times; the files are merged in order, a later one winning on the same key. A missing or malformed required input (`run_id`, `workload`, `instance`, `software`, the summary, `cost`, `started_at`, `ended_at`) makes `record.py` exit 1 with one message naming every problem it found, and nothing is written.
+`--meta` can be given several times; the files are merged in order, a later one winning on the same key. Omitting a required *flag* entirely (`--summary`, `--meta`, `--cost`) is refused by `argparse` itself, exit code 2, before any of `record.py`'s own checks run. A required flag given but pointing at a missing, empty or malformed file, or a *file whose content* is missing a required key (`run_id`, `workload`, `instance`, `software`, `cost`'s own fields, `started_at`, `ended_at`), is refused by `record.py` itself, exit code 1, with one message naming every such problem together -- and nothing is written, either way.
 
 The cost is deliberately coarse: the serving instances' on-demand price over the benchmark's own wall-clock span, nothing else (no idle time before or after, storage, data transfer or discount). `cost_estimate.py` also takes `--duration-seconds` instead of the two timestamps.
 
@@ -185,15 +189,18 @@ kubectl cp -n "$NAMESPACE" "$ENGINE_POD:$PROFILER_DIR" "$OUT_DIR/profile"
 printf '{"flagged_as": "baseline"}\n' >"$OUT_DIR/flag.json"
 ```
 
-Then run the `cost_estimate.py` and `record.py` steps of [Run](#run) with `--meta "$OUT_DIR/flag.json" --profile "$OUT_DIR/profile"` added to `record.py`. The `profile` field holds the trace directory's address as given, for example `results-mlperf-endpoints-phase1-baseline1/profile` for the local copy, or an object-store location such as `s3://example-bucket/profiles/mlperf-endpoints-phase1-baseline1/` once the trace is uploaded. `record.py` warns when a profile is recorded without `flagged_as`.
+The decision this flag records -- that this run is a baseline, profiled from the start -- was already made and acted on two steps earlier, at `helm install ... $(profile-env.sh)`, before `run-benchmark.sh` ever ran; `flag.json` itself is written here only because `run-benchmark.sh` refuses to start if its own output directory (`$OUT_DIR`) already exists, so nothing can be written under it before that script runs.
+
+Then run the `cost_estimate.py` and `record.py` steps of [Run](#run) with `--meta "$OUT_DIR/flag.json" --profile "$OUT_DIR/profile"` added to `record.py`. The `profile` field holds the trace directory's address as given, for example `results-mlperf-endpoints-phase1-baseline1/profile` for the local copy, or an object-store location such as `s3://example-bucket/profiles/mlperf-endpoints-phase1-baseline1/` once the trace is uploaded. `record.py` warns (does not refuse) when a profile is recorded without `flagged_as`, since nothing today technically stops the environment variable from being set on a run nobody meant as a baseline.
 
 The trace directory is on the engine's cache volume (`/cache`, an `emptyDir` by default): copy it out before the engine pod is replaced. The profiler adds overhead to the server, so a profiled run's `performance` numbers are not comparable with an unprofiled run's.
 
 ## Known issues
 
-- The benchmark Job installs the harness from the GitHub source archive of tag `v1.0.0-launch`, not from a built image, so a run needs outbound access to `github.com` and the Python Package Index, and the harness's own Python dependencies resolve at install time. `pip-freeze.txt` records what was installed. Set `HARNESS_SHA256` in `benchmark-job.yaml` to require a known archive digest.
+- Not yet run against a real GPU or a real `vllm/agg-baseline` deployment (see Status above); every claim in this README about what the harness, the chart or the profiler actually do once this runs is from reading their own source and documentation, not from a local observation of this exact wiring.
+- The benchmark Job installs the harness from the GitHub source archive of the commit `HARNESS_REF` names, not from a built image, so a run needs outbound access to `github.com` and the Python Package Index, and the harness's own Python dependencies resolve, unpinned, at install time. `pip-freeze.txt` records what was actually installed for one run. The archive itself is checked against `HARNESS_SHA256` before anything is extracted (fails closed; `benchmark-job.yaml`'s own comment explains how that value was computed and how to recompute it for a different `HARNESS_REF`).
 - `TARGET_URL` is passed to `--endpoints` as the chart's base URL. The harness, not this directory, decides which OpenAI-compatible path it calls under it.
-- At the pinned vLLM image, `VLLM_TORCH_PROFILER_DIR` is the profiler switch this directory relies on; a later vLLM release may replace the environment variable with a command-line profiler configuration, which `profile-env.sh` would then have to follow.
+- `profile-env.sh` assumes the pinned vLLM image's `VLLM_TORCH_PROFILER_DIR` environment variable is still the profiler switch (confirmed against vLLM's own documentation at the time this was written, not against this exact pinned image tag's own source or a real run); a later vLLM release may replace it with a command-line profiler configuration, which `profile-env.sh` would then have to follow.
 - The client and the server share no clock: `started_at` and `ended_at` are taken in the benchmark pod around the CLI invocation.
 
 ## Clean up

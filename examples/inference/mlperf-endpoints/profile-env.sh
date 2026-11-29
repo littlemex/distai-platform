@@ -31,7 +31,7 @@ die() {
 : "${PROFILER_DIR:=/cache/profiler-output}" "${EXTRA_ENV_INDEX:=0}" "${FORMAT:=helm}"
 
 [[ "$PROFILER_DIR" =~ ^/[A-Za-z0-9._/-]+$ ]] || die "PROFILER_DIR must be an absolute path of letters, digits and . _ / -: $PROFILER_DIR"
-[[ "$EXTRA_ENV_INDEX" =~ ^[0-9]+$ ]] || die "EXTRA_ENV_INDEX must be a non-negative integer: $EXTRA_ENV_INDEX"
+[[ "$EXTRA_ENV_INDEX" =~ ^(0|[1-9][0-9]*)$ ]] || die "EXTRA_ENV_INDEX must be a non-negative integer: $EXTRA_ENV_INDEX"
 
 case "$FORMAT" in
   helm)

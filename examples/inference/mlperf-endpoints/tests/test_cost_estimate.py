@@ -13,10 +13,11 @@ scripts call) and parses its stdout as one JSON object:
 The specification says the hourly on-demand price (USD) and the wall-clock
 duration (seconds) are both passed explicitly, but does not name the
 options. cli_args() below reads cost_estimate.py --help once and uses the
-option whose name contains "price" and the one whose name contains
-"duration" or "second"; if the help names neither, the two values are
-passed as positional arguments in that order (price, then duration). If
-the specification later fixes the option names, narrow cli_args() to them.
+option whose name contains "price", "usd" or "hourly" (cost_estimate.py
+itself calls it --hourly-usd) and the one whose name contains "duration"
+or "second"; if the help names neither, the two values are passed as
+positional arguments in that order (price, then duration). If the
+specification later fixes the option names, narrow cli_args() to them.
 """
 
 import json
@@ -42,11 +43,10 @@ def _flags():
             capture_output=True, text=True, timeout=60,
         )
         opts = sorted(set(re.findall(r"--[A-Za-z0-9][A-Za-z0-9_-]*", proc.stdout + proc.stderr)))
-        # Integration finding (orchestrator, merging this branch onto the
-        # implementation): the specification left the price option's name
-        # open, and the implementation calls it --hourly-usd (no "price"
-        # substring at all). Widened to also match "usd"/"hourly" so this
-        # still finds it without hardcoding the exact name.
+        # The specification leaves the price option's name open, and
+        # cost_estimate.py calls it --hourly-usd (no "price" substring at
+        # all); matching "usd"/"hourly" too finds it without hardcoding
+        # the exact name.
         price = [o for o in opts if any(s in o.lower() for s in ("price", "usd", "hourly"))]
         duration = [o for o in opts if "duration" in o.lower() or "second" in o.lower()]
         _FLAGS = (price[0], duration[0]) if price and duration else (None, None)
@@ -107,6 +107,24 @@ class CostTestBase(unittest.TestCase):
         return doc
 
 
+_INSTANCE_FLAG = None
+
+
+def instance_count_flag():
+    """The option name for an instance count, discovered the same way as
+    cli_args() above (the specification does not fix this name either)."""
+    global _INSTANCE_FLAG
+    if _INSTANCE_FLAG is None:
+        proc = subprocess.run(
+            [sys.executable, COST_PY, "--help"],
+            capture_output=True, text=True, timeout=60,
+        )
+        opts = sorted(set(re.findall(r"--[A-Za-z0-9][A-Za-z0-9_-]*", proc.stdout + proc.stderr)))
+        found = [o for o in opts if "instance" in o.lower() and "count" in o.lower()]
+        _INSTANCE_FLAG = found[0] if found else ""
+    return _INSTANCE_FLAG
+
+
 class TestFormula(CostTestBase):
     """(1) estimate_usd = hourly_price * duration_seconds / 3600."""
 
@@ -125,6 +143,15 @@ class TestFormula(CostTestBase):
     def test_fractional_seconds(self):
         doc = self.estimate(10.0, 90.5)
         self.assertAlmostEqual(doc["estimate_usd"], 10.0 * 90.5 / 3600, places=6)
+
+    def test_instance_count_multiplies(self):
+        flag = instance_count_flag()
+        if not flag:
+            self.skipTest("cost_estimate.py --help names no instance-count option")
+        proc = self.run_cost(2.0, 3600, extra=[f"{flag}=3"])
+        self.assertEqual(proc.returncode, 0, f"stdout:\n{proc.stdout}\nstderr:\n{proc.stderr}")
+        doc = json.loads(proc.stdout)
+        self.assertAlmostEqual(doc["estimate_usd"], 2.0 * 3 * 3600 / 3600, places=6)
 
 
 class TestZeroDuration(CostTestBase):
