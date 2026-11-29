@@ -25,6 +25,8 @@ Shared measurement tools used by every example:
 
 How to measure with them is described in [`_shared/README.md`](_shared/README.md).
 
+[`mlperf-endpoints`](mlperf-endpoints/) is a separate measurement path, not part of the shared tools above: it runs MLCommons' own MLPerf Endpoints v1.0 reference harness, unmodified, against an already-deployed serving chart, at a reduced, explicitly non-submission scale ([#119](https://github.com/littlemex/distai-platform/issues/119) phase 1), and writes a provisional, performance-plus-accuracy-plus-cost run record under [#118](https://github.com/littlemex/distai-platform/issues/118)'s shape. See its own README for status.
+
 ## Status
 
 | Example | Built | Run on real hardware |
