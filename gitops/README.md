@@ -277,6 +277,170 @@ same five Karpenter CRDs (one as plain templates, one in a `crds/` folder
 skipped via `helm.skipCrds`), and a mismatched pair is exactly what the
 upgrade e2e's version-pair check exists to catch.
 
+### The Helm release name, `keepLegacyReleaseNames`, and what upgrading an already-running cell past #110 does
+
+Every `gitops/appsets/*.ApplicationSet.yaml` sets
+`spec.source.helm.releaseName` to the add-on's own name alone for every
+add-on, on every cell, with **no exception at all for a cell that has
+never set `keepLegacyReleaseNames`** (never `<cell>-<addon>`, the
+generated `Application`'s own `metadata.name`) --
+[#110](https://github.com/littlemex/distai-platform/issues/110). This is
+true today for every cell registered in this repository except
+`dp-110-jobsetpin-r1` (this PR's own disposable verification fixture,
+which does set `keepLegacyReleaseNames`), and for every cell created
+from here on unless it sets that same flag: a brand new cell never gets
+the legacy name for anything, by default.
+
+Moving an already-synced cell's root `Application` from a revision
+before this fix to one after it, with that cell's own
+`keepLegacyReleaseNames` still absent, renames every release-name-derived
+object for `karpenter`, `vigil-controller`, `kueue`,
+`accel-nvidia-device-plugin`, `accel-nvidia-dra`, both EFA advertisers
+and `dcgm-exporter` -- eight add-ons, confirmed by rendering every
+add-on under both `keepLegacyReleaseNames` shapes and diffing every
+rendered object (Argo CD prunes the old-named objects and creates the
+new-named ones, converging back to `Healthy`/`Synced` on its own -- see
+this fix's own pull request Test Results for which of these were
+exercised on a real cluster and how). No cell registered in this
+repository today has a `dcgm-exporter.yaml` marker, so this one renames
+nothing on a real cluster yet. `kueue`'s own admission webhooks
+(`Service`, both `WebhookConfiguration`s, and the `Secret` holding their
+TLS cert) rename together as part of that, and during the cutover,
+creating a `Pod` or a `Deployment` in any namespace other than
+`kube-system`/`kueue-system` can fail with "no endpoints available for
+service" until the new `kueue-controller-manager` Pod comes up (`kueue`'s
+own mutating webhook intercepts `Deployment` creation cluster-wide, not
+only `kueue`-managed workloads) -- self-healing, no action required (Argo
+CD's own automated `selfHeal`/retry already covers it), but doing the
+revision bump outside a period of heavy workload churn avoids it
+mattering in practice. This specific interaction (`kueue`'s own webhook
+gap blocking unrelated `Deployment` creation during its own cutover) is
+not new to this fix and is tracked separately,
+[#122](https://github.com/littlemex/distai-platform/issues/122).
+
+**`jobset` is not in the clean-rename eight above. If an already-running
+cell advances its own revision past this fix -- including when the ref
+that cell tracks moves, not only an explicit revision-pin bump -- the
+three add-ons whose own `spec.selector` is release-name-derived
+(`accel-neuron-device-plugin`, `accel-neuron-dra`, `jobset`) stay stuck
+until those objects are deleted by hand; `jobset` is one of the three,
+whether or not that cell already has `jobset` deployed.** Confirmed on a
+real cluster: the `jobset-controller` `Deployment` ends up with the SAME
+hazard error (`spec.selector ... field is immutable`) the other two hit,
+even though `jobset` had no prior marker file on that cell at all. The
+most likely mechanism, consistent with that error: the per-cell revision
+annotation this fix's own generators read updates before the
+`ApplicationSet` objects' own definitions finish re-syncing to the same
+revision, so `jobset`'s `Application` can render once, very briefly,
+under this fix's own `addons-optional.ApplicationSet.yaml` generator
+while that generator's template is still the pre-#110 one (no
+`releaseName` override at all, so Argo CD's own default -- the
+`Application`'s own cell-prefixed `metadata.name` -- applies) before the
+template catches up to this fix's own short-release-name one, creating
+the `Deployment` that then blocks the immediate follow-up rename. This
+mechanism was not independently isolated and confirmed step-by-step on a
+real cluster (no live read of the `Deployment`'s own selector value
+mid-race); what IS confirmed directly is the hazard's own end state (the
+same immutable-selector error). A separate, shorter diagnostic run that
+installed `jobset` fresh with no prior cutover in flight hit a different
+error instead (the pre-existing `kueue` webhook gap described above,
+also triggered by a cutover, just `kueue`'s own one rather than a
+revision bump past this fix -- not this selector hazard). Treat `jobset`
+exactly like the other two below regardless of the exact mechanism --
+the manual-delete recovery two paragraphs down applies to it too. The
+manual-delete recovery step itself was exercised
+on a real cluster for `accel-neuron-device-plugin`/`accel-neuron-dra`
+only, not separately re-run for `jobset`.
+
+**If a cell is already running any of `jobset`, `accel-neuron-device-plugin`
+or `accel-neuron-dra` from before this fix, and you do not want those
+three recreated, add `cell.yaml` *before, or in the same sync as*,
+bumping that cell's own revision past this commit** -- adding it
+afterward does not undo a rename that already happened. The new file is
+`gitops/cells/<your-cell>/cell.yaml`:
+
+```yaml
+name: <your-cell>
+keepLegacyReleaseNames: true
+```
+
+`name:` must equal the cell's own directory exactly (it is the merge key
+the ApplicationSet generators join on; a mismatch opts the cell out
+silently, which `gitops/tests/check_object_name_length.py`'s own
+`check_cell_config_files()` catches statically). Only `name:` and
+`keepLegacyReleaseNames:` are accepted in this file -- the same check
+rejects any other key, since the merge generator carries every field of
+a matching `cell.yaml` row onto the cluster's own row, not only the
+merge key, and a future stray key could silently override a cluster
+field this platform depends on (its own revision annotation, among
+others). This file only takes effect once merged to `main` -- the
+generators that read it use a fixed `main` revision, not the per-cell
+revision a cell's own targetRevision may point at, so it cannot be
+tested from a feature branch a cell happens to track, **and a change
+committed to `main` takes effect on every cell immediately, including
+one still pinned to an older revision for everything else** -- adding
+or removing `keepLegacyReleaseNames` on `main` can trigger the rename
+on that cell the next time it reconciles, independent of when that
+cell's own revision pin is bumped. With it set, `jobset`/`accel-neuron-device-plugin`/
+`accel-neuron-dra` keep their pre-#110 `<cell>-<addon>` release name on
+that one cell, indefinitely; every other add-on on that same cell still
+gets the short name. `accel-neuron-device-plugin` still has #110's own
+bug latently on a cell that sets this flag, once that cell's own name is
+27 characters or longer (no cell doing so today is that long);
+[#114](https://github.com/littlemex/distai-platform/issues/114) tracks
+the dedicated follow-up, and `knownLatentBugIssue` on its own
+`addon.yaml` is what keeps the static suite from failing on that
+already-tracked, deliberately deferred limitation.
+
+**To stop deferring and let the three add-ons rename on your own
+schedule, this is NOT a self-healing sync** (unlike every other add-on
+this fix renames): `accel-neuron-device-plugin`'s/`accel-neuron-dra`'s
+own `DaemonSet`s, and `jobset`'s own `Deployment`, keep their exact
+object name either way (`fullnameOverride`/a hand-written template), and
+their own `spec.selector` -- immutable on those kinds -- is
+release-name-derived, so deleting `keepLegacyReleaseNames` makes Argo CD
+try to patch that selector in place on the SAME object name instead of
+deleting and recreating the object. That sync fails (`ComparisonError`
+or a stuck `OutOfSync`); Argo CD does not resolve it on its own. Delete
+the affected `Deployment`/`DaemonSet` objects by hand first (a short
+outage for that one add-on, the same manual step this repository's own
+`#110` migration test used to compare identities across a cutover),
+then sync again, which recreates them under the short name cleanly.
+`jobset`'s own `Service`s (`jobset-metrics-service`,
+`jobset-webhook-service`) also keep their exact object name with a
+release-name-derived selector, but a `Service`'s own `spec.selector` is
+actually mutable in Kubernetes -- Argo CD patches it in place cleanly,
+no manual deletion needed for those two objects specifically; only the
+`Deployment`/`DaemonSet`s above need the manual step.
+`selectorDerivesFromReleaseName: true` on `accel-neuron-device-plugin`'s
+and `accel-neuron-dra`'s own `addon.yaml`, and on every `jobset` cell
+marker, is a separate, permanent FACT about those three charts (their
+own object name stays fixed by `fullnameOverride`/a hand-written
+template, but their own `spec.selector` is release-name-derived and
+immutable) -- it never changes per cell, and removing it would be
+incorrect regardless of `keepLegacyReleaseNames`.
+
+`cells.ApplicationSet.yaml` (capacity-pool, smoke and sharedfs-shares
+marker files) also sets this same `releaseName` -- unconditionally, with
+no `keepLegacyReleaseNames` branch at all (and no merge generator: none
+of its own add-ons have `selectorDerivesFromReleaseName`, so it never
+needed this), since this check found none of its own rendered objects
+(`NodePool`/`EC2NodeClass`/`ResourceFlavor`, `ClusterQueue`/`LocalQueue`,
+or `sharedfs-shares`' own `PersistentVolume`/`PersistentVolumeClaim`/
+`FilesystemShare` objects) derive their own `metadata.name` from the
+Helm release name at all -- each sets a fixed name from its own marker
+file's values or chart template directly, confirmed by rendering both
+release-name shapes and diffing every rendered object. `sharedfs` (the
+cluster-wide `sharedfs-controller` chart, reached through
+`addons-optional.ApplicationSet.yaml`'s own `cells/*/addons/sharedfs.yaml`
+marker, not through `cells.ApplicationSet.yaml`) renders unchanged for
+the same reason: its own `Deployment`/`Service` get a fixed name from
+the chart template, never the release name. An already-running cell
+therefore sees no object churn from either `cells.ApplicationSet.yaml`'s
+own line or `sharedfs`'s; only the add-ons named two paragraphs above
+actually rename anything, and only on a cell that never sets
+`keepLegacyReleaseNames`.
+
 Current pins, confirmed against each chart's own OCI manifest on
 2026-11-19 (see each `addon.yaml` for the full citation and content
 digest - recorded for audit, since Argo CD's `Application` CRD has no

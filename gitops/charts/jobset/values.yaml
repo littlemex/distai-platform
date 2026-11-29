@@ -1,14 +1,18 @@
 jobset:
-  # Stable object names, independent of the Application name. Without
-  # this, the upstream chart's own fullname helper prefixes every object
-  # with the Helm release name, which Argo CD sets to the generated
-  # Application's name ("<cell>-jobset", addons-optional.ApplicationSet.yaml),
-  # so the controller Deployment's name would differ per cell. With it,
-  # every cell runs `jobset-controller` and `jobset-webhook-service` in
-  # `jobset-system`, the names the upstream project's own documentation
-  # uses, and the README's copy-pasteable commands work unchanged on any
-  # cell. The webhook configurations' own names are hard-coded by the
-  # upstream chart and are unaffected either way.
+  # Stable object names, independent of the Application name -- the
+  # upstream chart's own fullname helper would otherwise prefix every
+  # object with the Helm release name. jobset's own cell marker sets
+  # selectorDerivesFromReleaseName: true (#110/PR #116), so without this
+  # override the controller Deployment's own name would be cell-dependent
+  # only on a cell whose own cell.yaml also sets keepLegacyReleaseNames:
+  # true (the release name there is still the legacy <cell>-jobset); on
+  # every other cell the release name is already the short jobset alone,
+  # so the object name would not be cell-dependent either way. This
+  # override stays load-bearing regardless: it is what keeps the
+  # controller Deployment's own name fixed across that
+  # keepLegacyReleaseNames transition, which is the exact property
+  # selectorDerivesFromReleaseName's own immutable-selector hazard
+  # depends on.
   fullnameOverride: jobset
 
   # Pinned by digest, the same discipline gitops/charts/dcgm-exporter/
