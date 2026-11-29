@@ -1,0 +1,187 @@
+# One MLPerf Endpoints run (mlcommons/endpoints, tag v1.0.0-launch) as a
+# Kubernetes Job: the `inference-endpoint` CLI in Concurrency mode against an
+# OpenAI-compatible endpoint already serving in this namespace.
+#
+# Render with envsubst, naming the variables explicitly so the shell
+# variables of the script below are left alone:
+#   envsubst '${TARGET_URL} ${MODEL_ID} ${CONCURRENCY} ${NUM_SAMPLES} ${PROFILE}'
+# and apply into the namespace of the target Service. run-benchmark.sh does
+# both, after validating the values; see README.md.
+#
+# The container is the client only: CPU, no GPU. It downloads the harness's
+# source archive at the pinned tag (the image has no git), installs it into a
+# virtual environment, and runs the harness's own CLI, unmodified, on the
+# harness's own smoke-test dataset from that archive. Everything lands in
+# /results: the harness's report directory, its result_summary.json copied
+# to /results/result_summary.json, the exact command, the log, the start and
+# end timestamps of the benchmark itself (installation excluded) and the
+# exit code.
+#
+# The pod keeps /results and waits there (up to RESULT_HOLD_SECONDS) until
+# /results/.collected exists, so the results can be copied out with
+# `kubectl cp` before the pod ends. The Job's own status is the run's
+# verdict: it fails when the harness failed or wrote no result_summary.json.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: mlperf-endpoints
+  labels:
+    app.kubernetes.io/name: mlperf-endpoints
+spec:
+  # A retried run would be a different run; a failure stays a failure.
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        # The serving charts' NetworkPolicy admits only pods labeled
+        # app.kubernetes.io/name=load-replay to the engine port: this
+        # client carries that label so it reaches the engine with no chart
+        # change, and app.kubernetes.io/component tells it apart from the
+        # shared load-replay Job.
+        app.kubernetes.io/name: load-replay
+        app.kubernetes.io/component: mlperf-endpoints
+    spec:
+      restartPolicy: Never
+      # The client never calls the Kubernetes API.
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: benchmark
+          # mlcommons/endpoints v1.0.0-launch requires Python 3.12 or later.
+          image: python:3.12.8-slim-bookworm
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/bash", "-c"]
+          args:
+            - |
+              set -u
+              cd /work || exit 1
+              rc=0
+              run() {
+                echo "== downloading mlcommons/endpoints $HARNESS_REF"
+                python3 -I - "$HARNESS_REF" "$HARNESS_SHA256" <<'EOF' || return 10
+              import hashlib, os, sys, tarfile, urllib.request
+              ref, want = sys.argv[1], sys.argv[2].strip().lower()
+              url = f"https://github.com/mlcommons/endpoints/archive/refs/tags/{ref}.tar.gz"
+              path = "/work/endpoints.tar.gz"
+              with urllib.request.urlopen(url, timeout=300) as resp, open(path, "wb") as f:
+                  f.write(resp.read())
+              with open(path, "rb") as f:
+                  got = hashlib.sha256(f.read()).hexdigest()
+              with open("/results/harness-source.txt", "w") as f:
+                  f.write(f"{url}\nsha256 {got}\n")
+              if want and want != got:
+                  sys.exit(f"harness archive sha256 {got} does not match HARNESS_SHA256 {want}")
+              os.makedirs("/work/src", exist_ok=True)
+              with tarfile.open(path) as tar:
+                  tar.extractall("/work/src", filter="data")
+              tops = os.listdir("/work/src")
+              if len(tops) != 1:
+                  sys.exit(f"expected one top-level directory in the archive, found {tops}")
+              os.symlink(os.path.join("/work/src", tops[0]), "/work/endpoints")
+              EOF
+                echo "== installing the harness"
+                python3 -m venv /work/venv || return 11
+                /work/venv/bin/pip install --no-cache-dir /work/endpoints \
+                  >/results/pip-install.log 2>&1 || { tail -n 50 /results/pip-install.log; return 11; }
+                /work/venv/bin/pip freeze >/results/pip-freeze.txt
+                dataset=/work/endpoints/tests/assets/datasets/dummy_1k.jsonl
+                [ -f "$dataset" ] || { echo "dataset not found in the archive: $dataset" >&2; return 12; }
+                set -- benchmark online \
+                  --load-pattern concurrency --concurrency "$BENCH_CONCURRENCY" \
+                  --endpoints "$BENCH_TARGET_URL" --model "$BENCH_MODEL_ID" \
+                  --dataset "$dataset" --num-samples "$BENCH_NUM_SAMPLES" \
+                  --report-dir /results/report
+                printf '%q ' inference-endpoint "$@" >/results/command.txt
+                echo >>/results/command.txt
+                if [ "$BENCH_PROFILE" = "1" ]; then
+                  profile_call start_profile || return 13
+                fi
+                date -u +%Y-%m-%dT%H:%M:%SZ >/results/started_at
+                bench_rc=0
+                /work/venv/bin/inference-endpoint "$@" 2>&1 | tee /results/harness.log
+                bench_rc=${PIPESTATUS[0]}
+                date -u +%Y-%m-%dT%H:%M:%SZ >/results/ended_at
+                if [ "$BENCH_PROFILE" = "1" ]; then
+                  profile_call stop_profile || [ "$bench_rc" -ne 0 ] || bench_rc=13
+                fi
+                [ "$bench_rc" -eq 0 ] || { echo "inference-endpoint exited $bench_rc" >&2; return "$bench_rc"; }
+                summary="$(find /results/report -name result_summary.json -type f | head -n 1)"
+                [ -n "$summary" ] || { echo "the harness wrote no result_summary.json under /results/report" >&2; return 14; }
+                cp "$summary" /results/result_summary.json
+              }
+              # vLLM's own torch profiler, started and stopped around the
+              # benchmark when PROFILE=1 (the engine must have been deployed
+              # with VLLM_TORCH_PROFILER_DIR set; see profile-env.sh).
+              profile_call() {
+                python3 -I - "$BENCH_TARGET_URL" "$1" <<'EOF'
+              import sys, urllib.request
+              base, action = sys.argv[1].rstrip("/"), sys.argv[2]
+              req = urllib.request.Request(f"{base}/{action}", data=b"", method="POST")
+              with urllib.request.urlopen(req, timeout=600) as resp:
+                  print(f"{action}: HTTP {resp.status}")
+              EOF
+              }
+              run || rc=$?
+              echo "$rc" >/results/exit-code
+              echo "benchmark exited $rc; waiting for /results/.collected"
+              waited=0
+              while [ ! -e /results/.collected ] && [ "$waited" -lt "$RESULT_HOLD_SECONDS" ]; do
+                sleep 5
+                waited=$((waited + 5))
+              done
+              exit "$rc"
+          env:
+            - name: BENCH_TARGET_URL
+              value: "${TARGET_URL}"
+            - name: BENCH_MODEL_ID
+              value: "${MODEL_ID}"
+            - name: BENCH_CONCURRENCY
+              value: "${CONCURRENCY}"
+            - name: BENCH_NUM_SAMPLES
+              value: "${NUM_SAMPLES}"
+            - name: BENCH_PROFILE
+              value: "${PROFILE}"
+            - name: HARNESS_REF
+              value: v1.0.0-launch
+            # Optional: the expected sha256 of the source archive. Empty
+            # skips the comparison; the downloaded archive's sha256 is
+            # always written to /results/harness-source.txt.
+            - name: HARNESS_SHA256
+              value: ""
+            - name: HOME
+              value: /work
+            - name: PIP_DISABLE_PIP_VERSION_CHECK
+              value: "1"
+            - name: RESULT_HOLD_SECONDS
+              value: "3600"
+          resources:
+            requests:
+              cpu: "2"
+              memory: 4Gi
+            limits:
+              memory: 4Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: results
+              mountPath: /results
+            - name: work
+              mountPath: /work
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: results
+          emptyDir: {}
+        - name: work
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
