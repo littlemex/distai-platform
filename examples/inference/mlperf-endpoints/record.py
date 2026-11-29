@@ -175,8 +175,10 @@ def build_record(meta: dict, summary: dict, cost: dict, profile: str | None) -> 
     if flagged_as is not None and (not isinstance(flagged_as, str) or not flagged_as.strip()):
         c.problems.append("meta.flagged_as must be a non-empty string or null")
 
-    if not summary:
-        c.problems.append("the harness summary has no keys: there is no performance output to record")
+    # An empty result_summary.json ({}) is a valid outcome (for example a
+    # 0-sample run) and is not rejected: performance is copied verbatim
+    # below, empty or not -- see record.py's own module docstring and
+    # README.md's "Known issues".
 
     for key in ("granularity", "basis"):
         c.string(cost, key, "cost")

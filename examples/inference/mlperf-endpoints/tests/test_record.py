@@ -127,19 +127,44 @@ class RecordTestBase(unittest.TestCase):
             f.write(text)
         return path
 
+    # Integration finding (orchestrator, merging this branch onto the
+    # implementation): record.py's actual CLI takes cost as its own
+    # required --cost PATH (the JSON cost_estimate.py prints), not a key
+    # inside --meta -- meta.cost is accepted but silently ignored. This
+    # specification left the exact mechanism open ("(b) a small --meta
+    # JSON blob ... (c) optionally --profile"), so the implementation's
+    # choice (single-responsibility: the file that computes a cost is not
+    # the same file that describes the run) stands, and these tests pass
+    # cost through --cost explicitly instead of through meta.json.
+    _NO_COST = object()
+
     def run_record(self, summary_text=None, meta=None, profile=None, out=True,
-                   summary_path=None):
+                   summary_path=None, cost=_NO_COST):
         """Run record.py; returns (CompletedProcess, parsed record or None).
 
         summary_text None with summary_path None passes a path that does not
         exist. out=False writes to stdout and parses stdout instead.
+        cost=_NO_COST (default) takes meta["cost"] (or make_meta()'s) and
+        passes it through --cost; cost=None omits --cost entirely (to test
+        that it is actually required); any other value is written verbatim
+        as the --cost file's content.
         """
         if summary_path is None:
             summary_path = os.path.join(self.tmp, "result_summary.json")
             if summary_text is not None:
                 self.write("result_summary.json", summary_text)
-        meta_path = self.write("meta.json", json.dumps(make_meta() if meta is None else meta))
+        meta_doc = make_meta() if meta is None else meta
+        meta_path = self.write("meta.json", json.dumps(meta_doc))
         argv = [sys.executable, RECORD_PY] + summary_args(summary_path) + ["--meta", meta_path]
+        if cost is not self._NO_COST:
+            if cost is not None:
+                cost_path = self.write("cost.json", json.dumps(cost))
+                argv += ["--cost", cost_path]
+            # cost is None: --cost is omitted entirely.
+        else:
+            cost_doc = meta_doc.get("cost", make_meta()["cost"])
+            cost_path = self.write("cost.json", json.dumps(cost_doc))
+            argv += ["--cost", cost_path]
         if profile is not None:
             argv += ["--profile", profile]
         if out:
@@ -288,7 +313,10 @@ class TestMissingRequiredInput(RecordTestBase):
         self.assertMetaKeyRefused("software")
 
     def test_missing_cost_not_emitted_as_zero(self):
-        self.assertMetaKeyRefused("cost")
+        # cost flows through --cost, not --meta (see run_record's docstring
+        # above); omitting --cost entirely is the real "missing" case.
+        proc, _ = self.run_record(json.dumps(PERFORMANCE), cost=None)
+        self.assertRefused(proc, "--cost omitted", ["cost"])
 
     def test_performance_file_absent(self):
         proc, _ = self.run_record(summary_text=None)

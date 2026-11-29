@@ -42,7 +42,12 @@ def _flags():
             capture_output=True, text=True, timeout=60,
         )
         opts = sorted(set(re.findall(r"--[A-Za-z0-9][A-Za-z0-9_-]*", proc.stdout + proc.stderr)))
-        price = [o for o in opts if "price" in o.lower()]
+        # Integration finding (orchestrator, merging this branch onto the
+        # implementation): the specification left the price option's name
+        # open, and the implementation calls it --hourly-usd (no "price"
+        # substring at all). Widened to also match "usd"/"hourly" so this
+        # still finds it without hardcoding the exact name.
+        price = [o for o in opts if any(s in o.lower() for s in ("price", "usd", "hourly"))]
         duration = [o for o in opts if "duration" in o.lower() or "second" in o.lower()]
         _FLAGS = (price[0], duration[0]) if price and duration else (None, None)
     return _FLAGS
