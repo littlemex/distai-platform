@@ -93,8 +93,10 @@ def expected_release_name(addon: str, addon_doc: dict, keep_legacy: bool) -> str
     `keepLegacyReleaseNames` (a decision, read from the new
     gitops/cells/<cell>/cell.yaml, absent/false by default) are true.
     Every add-on on every cell that never sets keepLegacyReleaseNames
-    -- every cell registered today, and every cell created from here on
-    -- gets its own short name alone, with no exception at all."""
+    -- every cell registered today except dp-110-jobsetpin-r1 (this
+    PR's own disposable verification fixture, which does set it), and
+    every cell created from here on unless it does the same -- gets its
+    own short name alone, with no exception at all."""
     if keep_legacy and addon_doc.get("selectorDerivesFromReleaseName"):
         return f"{WORST_CASE_CELL_NAME}-{addon}"
     return addon
@@ -392,9 +394,11 @@ def main(repo_root: str) -> int:
         addons_optional_files = sorted(glob.glob(os.path.join(repo_root, "gitops/cells/*/addons/*.yaml")))
 
         # Both shapes, every file: keep_legacy=False is every cell's own
-        # default (and every cell registered today, since none of them
-        # set keepLegacyReleaseNames) -- the shape that actually closes
-        # #110 and #114 for good. keep_legacy=True is the one an
+        # default, and every cell registered today except
+        # dp-110-jobsetpin-r1 (this PR's own disposable verification
+        # fixture, which does set keepLegacyReleaseNames) -- the shape
+        # that actually closes #110 and #114 for good. keep_legacy=True
+        # is the one an
         # already-running cell opts into for exactly the add-ons whose
         # own selectorDerivesFromReleaseName is true; every other add-on
         # still gets the short name even on that same cell.

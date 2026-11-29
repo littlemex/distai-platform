@@ -67,7 +67,9 @@ addon: accel-neuron-device-plugin
 # the fact that keeps this add-on at its pre-#110 release name, but only
 # on a cell whose own gitops/cells/<cell>/cell.yaml also sets
 # keepLegacyReleaseNames: true -- a cell that never sets that field (the
-# default, every cell today) gets this add-on's own short name, closing
+# default; every cell registered in this repository today except
+# dp-110-jobsetpin-r1, this PR's own disposable verification fixture)
+# gets this add-on's own short name, closing
 # #114 below for good on every such cell. A cell upgrading past this fix
 # that DOES already run this add-on (or accel-neuron-dra, or jobset) and
 # wants to avoid the rename must add its own cell.yaml before, or in the
@@ -80,7 +82,8 @@ selectorDerivesFromReleaseName: true
 # FAIL, so this tracked, deliberately deferred limitation does not
 # block every unrelated PR. Only reachable on a cell that sets
 # keepLegacyReleaseNames: true and whose own name is 27 characters or
-# longer -- no cell registered in this repository today does either.
+# longer -- no cell registered in this repository today does both (one,
+# dp-110-jobsetpin-r1, sets the flag; none has a name that long).
 knownLatentBugIssue: 114
 # RFC #41 Decision 1: gitops/addons/ is delivered unconditionally to
 # every cell, no opt-out, and check_addon_tiers.py requires every

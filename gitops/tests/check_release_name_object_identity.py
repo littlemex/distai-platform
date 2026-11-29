@@ -313,7 +313,7 @@ def compare_and_report(path: str, addon: str, release_legacy: str, out_legacy: s
         if len(legacy_list) != len(keep_true_list):
             # zip() below would otherwise silently truncate to the shorter
             # list, dropping whichever extra document(s) the longer side
-            # has from the comparison entirely -- found in review (C-53):
+            # has from the comparison entirely -- found in review:
             # a template that renders a different NUMBER of documents for
             # the legacy vs. keepLegacyReleaseNames=true release name
             # (conditional on something release-name-dependent) would
@@ -478,10 +478,14 @@ def selftest() -> int:
     """Proves this checker (a) catches the exact hazard it exists for --
     a fixed object name next to a release-derived selector -- (b) does
     not flag a clean rename where both the name and the selector change
-    together, and (c) does not flag an add-on rendered at the identical
-    release name twice (selectorDerivesFromReleaseName absent). All
-    three against synthetic fixture charts, never this repository's own
-    real ones."""
+    together, (c) does not flag an add-on rendered at the identical
+    release name twice (selectorDerivesFromReleaseName absent), and (d)
+    does not silently drop a selector-bearing object from the comparison
+    when the two sides render a different number of documents for the
+    same source key. All four against synthetic fixture charts (hand-
+    written rendered text for (d), real helm template output for the
+    other three), never this repository's own real ones. Also covers
+    the boundary-retry and fail-closed properties separately, below."""
     ok = True
     workdir = tempfile.mkdtemp(prefix="check-release-name-object-identity-selftest-")
     try:
@@ -535,7 +539,7 @@ def selftest() -> int:
 
         # compare_and_report()'s own zip(legacy_list, keep_true_list) would
         # otherwise silently truncate to the shorter list -- review found
-        # this (C-53): a template rendering a DIFFERENT NUMBER of documents
+        # this: a template rendering a DIFFERENT NUMBER of documents
         # for the same source path under the two release names would have
         # its own extra document(s) never compared either way, even if one
         # of them is the exact hazard this script exists to catch. Review

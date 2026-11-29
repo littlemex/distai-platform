@@ -85,7 +85,9 @@
 # The upgrade-mode e2e (decision 6/9) is a separate script, 2.upgrade.sh.
 #
 # Required environment (export before running):
-#   AWS_PROFILE, AWS_REGION, NAME, STATE_BUCKET, STATE_REGION,
+#   AWS_PROFILE, AWS_REGION, NAME (12 characters or longer -- #110/PR #116's
+#   own vigil-controller Sync regression check below needs more than 11 to
+#   be meaningful; this script refuses to run at all otherwise), STATE_BUCKET, STATE_REGION,
 #   ADMIN_PRINCIPAL_ARN, MY_CIDR, GITOPS_REVISION (a git ref of this
 #   repository, already pushed, whose gitops/ this test bootstraps --
 #   normally this PR's own branch tip, since the `stable` tag does not

@@ -218,9 +218,11 @@ spec:
           # so renaming would try to patch it instead of recreating),
           # and keepLegacyReleaseNames is a DECISION about the cell
           # (from gitops/cells/<cell>/cell.yaml, via the merge generator
-          # above -- absent/false for every cell registered today and
-          # every cell created from here on, so no cell gets this
-          # exception unless it explicitly opts in). See PR #116's own
+          # above -- absent/false for every cell registered today except
+          # dp-110-jobsetpin-r1 (this PR's own disposable verification
+          # fixture, which does opt in) and for every cell created from
+          # here on, so no cell gets this exception unless it explicitly
+          # opts in). See PR #116's own
           # "## Changes"/"## Alternatives Considered" for the full
           # mechanism, breakpoints and real-cluster evidence.
           releaseName: "{{ if and .selectorDerivesFromReleaseName .keepLegacyReleaseNames }}{{ .name }}-{{ .addon }}{{ else }}{{ .addon }}{{ end }}"

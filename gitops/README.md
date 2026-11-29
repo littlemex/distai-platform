@@ -285,9 +285,11 @@ add-on, on every cell, with **no exception at all for a cell that has
 never set `keepLegacyReleaseNames`** (never `<cell>-<addon>`, the
 generated `Application`'s own `metadata.name`) --
 [#110](https://github.com/littlemex/distai-platform/issues/110). This is
-true today for every cell registered in this repository, and for every
-cell created from here on: a brand new cell never gets the legacy name
-for anything.
+true today for every cell registered in this repository except
+`dp-110-jobsetpin-r1` (this PR's own disposable verification fixture,
+which does set `keepLegacyReleaseNames`), and for every cell created
+from here on unless it sets that same flag: a brand new cell never gets
+the legacy name for anything, by default.
 
 Moving an already-synced cell's root `Application` from a revision
 before this fix to one after it, with that cell's own
@@ -316,34 +318,37 @@ gap blocking unrelated `Deployment` creation during its own cutover) is
 not new to this fix and is tracked separately,
 [#122](https://github.com/littlemex/distai-platform/issues/122).
 
-**`jobset` is not in the clean-rename eight above -- on a cell that is
-moving across this fix's own revision boundary for the first time (no
-`cell.yaml`, whether or not that cell has `jobset` deployed already),
-`jobset`'s own first appearance on that cell can hit the exact same
-immutable-selector hazard `accel-neuron-device-plugin`/`accel-neuron-dra`
-hit below. Confirmed on a real cluster: the `jobset-controller`
-`Deployment` ends up with the SAME hazard error
-(`spec.selector ... field is immutable`) the other two hit, even though
-`jobset` had no prior marker file on that cell at all. The most likely
-mechanism, consistent with that error and with a separate, shorter
-diagnostic run that installed `jobset` fresh with no prior cutover in
-flight (which hit a different, unrelated error -- see the `kueue`
-paragraph above -- not this one): the per-cell revision annotation this
-fix's own generators read updates before the `ApplicationSet` objects'
-own definitions finish re-syncing to the same revision, so `jobset`'s
-`Application` can render once, very briefly, under this fix's own
-`addons-optional.ApplicationSet.yaml` generator while that generator's
-template is still the pre-#110 one (no `releaseName` override at all, so
-Argo CD's own default -- the `Application`'s own cell-prefixed
-`metadata.name` -- applies) before the template catches up to this fix's
-own short-release-name one, creating the `Deployment` that then blocks
-the immediate follow-up rename. This mechanism was not independently
-isolated and confirmed step-by-step on a real cluster (no live read of
-the `Deployment`'s own selector value mid-race); what IS confirmed
-directly is the hazard's own end state (the same immutable-selector
-error). Treat `jobset` exactly like the other two below regardless of
-the exact mechanism -- the manual-delete recovery two paragraphs down
-applies to it too. The manual-delete recovery step itself was exercised
+**`jobset` is not in the clean-rename eight above. If an already-running
+cell advances its own revision past this fix -- including when the ref
+that cell tracks moves, not only an explicit revision-pin bump -- the
+three add-ons whose own `spec.selector` is release-name-derived
+(`accel-neuron-device-plugin`, `accel-neuron-dra`, `jobset`) stay stuck
+until those objects are deleted by hand; `jobset` is one of the three,
+whether or not that cell already has `jobset` deployed.** Confirmed on a
+real cluster: the `jobset-controller` `Deployment` ends up with the SAME
+hazard error (`spec.selector ... field is immutable`) the other two hit,
+even though `jobset` had no prior marker file on that cell at all. The
+most likely mechanism, consistent with that error: the per-cell revision
+annotation this fix's own generators read updates before the
+`ApplicationSet` objects' own definitions finish re-syncing to the same
+revision, so `jobset`'s `Application` can render once, very briefly,
+under this fix's own `addons-optional.ApplicationSet.yaml` generator
+while that generator's template is still the pre-#110 one (no
+`releaseName` override at all, so Argo CD's own default -- the
+`Application`'s own cell-prefixed `metadata.name` -- applies) before the
+template catches up to this fix's own short-release-name one, creating
+the `Deployment` that then blocks the immediate follow-up rename. This
+mechanism was not independently isolated and confirmed step-by-step on a
+real cluster (no live read of the `Deployment`'s own selector value
+mid-race); what IS confirmed directly is the hazard's own end state (the
+same immutable-selector error). A separate, shorter diagnostic run that
+installed `jobset` fresh with no prior cutover in flight hit a different
+error instead (the pre-existing `kueue` webhook gap described above,
+also triggered by a cutover, just `kueue`'s own one rather than a
+revision bump past this fix -- not this selector hazard). Treat `jobset`
+exactly like the other two below regardless of the exact mechanism --
+the manual-delete recovery two paragraphs down applies to it too. The
+manual-delete recovery step itself was exercised
 on a real cluster for `accel-neuron-device-plugin`/`accel-neuron-dra`
 only, not separately re-run for `jobset`.
 
