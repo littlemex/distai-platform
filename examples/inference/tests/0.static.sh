@@ -220,6 +220,8 @@ PY
 fi
 run_check "score.py unit tests (unittest, stdlib only)" \
   "${PYTHON}" -m unittest discover -s "${SCORER}" -p 'test_*.py' -v
+run_check "mlperf-endpoints record.py and cost_estimate.py unit tests (unittest, stdlib only)" \
+  "${PYTHON}" -m unittest discover -s "${INFERENCE_ROOT}/mlperf-endpoints/tests" -p 'test_*.py' -v
 
 # ------------------------------------------- 4. helm lint, helm template
 
