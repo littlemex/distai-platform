@@ -130,6 +130,20 @@ helm upgrade --install karpenter oci://public.ecr.aws/karpenter/karpenter \
 kubectl -n kube-system rollout status deploy/karpenter --timeout=3m || fail "karpenter Ready"
 pass "karpenter installed and Ready"
 
+# capacity-pool's own templates render a Kueue ResourceFlavor unconditionally
+# (gitops/charts/capacity-pool/templates/resourceflavor.yaml); without Kueue's
+# CRDs installed, that object's apiVersion has no matching kind and the whole
+# release fails (found on attempt 1 of this verification). Kueue is not
+# otherwise needed here (the vllm/agg-baseline chart is a plain Deployment,
+# never admitted through a Kueue LocalQueue), but its CRDs are a real
+# dependency of this chart regardless -- same chart/version as
+# gitops/addons/kueue, controller left at its own defaults (no values).
+helm upgrade --install kueue oci://registry.k8s.io/kueue/charts/kueue \
+  --version 0.20.6 -n kueue-system --create-namespace --wait --timeout 5m \
+  || fail "install kueue"
+kubectl -n kueue-system rollout status deploy/kueue-controller-manager --timeout=3m || fail "kueue Ready"
+pass "kueue installed and Ready (for its CRDs; no ClusterQueue/LocalQueue used)"
+
 helm upgrade --install bench-gpu-pool gitops/charts/capacity-pool -n kube-system \
   --set clusterName="${CLUSTER_NAME}" \
   --set nodeRole="${NODE_ROLE}" \
