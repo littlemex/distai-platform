@@ -4192,13 +4192,44 @@ JSON
   pass "team-onboard.sh completed for team-a and team-b on the sharedfs cell"
 
   # ------------------------- 20c. Argo CD convergence
+  #
+  # sf_not_synced must never read "the API call or the JSON it returned
+  # was unusable" the same as "the list of problems is empty" -- those
+  # are opposite outcomes. A transient kubectl/API error (expired
+  # credentials, a throttled call, anything) makes the pipeline below
+  # fail with no stdout; piped through `[[ -z "$(...)" ]]` that reads as
+  # "nothing is wrong", the wrong direction for a convergence gate (a
+  # review round caught this before it ever ran against this exact
+  # cluster). Every error path below prints a non-empty diagnostic line
+  # instead, so sf_converged reads it as "not converged yet" and
+  # wait_until's own timeout (not a silent false pass) is what a genuine,
+  # persistent failure here surfaces as. The same function also refuses
+  # to call the list "converged" before SF_SHARES_APP (the Application
+  # step 20d's own seed-Job gate depends on next) has even been generated
+  # by the ApplicationSet yet -- an empty Application list, or one with
+  # only `root`, is vacuously "nothing is unsynced" without this check.
 
+  SF_SHARES_APP="${SF_CLUSTER}-sharedfs-shares"
   sf_not_synced() {
-    KUBECONFIG="${SF_KUBECONFIG}" k get applications.argoproj.io -n "${SF_ARGOCD_NS}" -o json | python3 -c "
+    local raw
+    if ! raw="$(KUBECONFIG="${SF_KUBECONFIG}" k get applications.argoproj.io -n "${SF_ARGOCD_NS}" -o json)"; then
+      echo "ERROR: kubectl get applications.argoproj.io -n ${SF_ARGOCD_NS} failed"
+      return 0
+    fi
+    printf '%s' "${raw}" | python3 -c "
 import json, sys
-d = json.load(sys.stdin)
+try:
+    d = json.load(sys.stdin)
+except ValueError as e:
+    print(f'ERROR: could not parse the Application list as JSON: {e}')
+    sys.exit(0)
+items = d.get('items', [])
+names = {a['metadata']['name'] for a in items}
+if '${SF_SHARES_APP}' not in names:
+    print('ERROR: ${SF_SHARES_APP} does not exist yet (the ApplicationSet has not generated this cell\'s own Applications)')
+    sys.exit(0)
 bad = []
-for a in d.get('items', []):
+for a in items:
     name = a['metadata']['name']
     sync = a.get('status', {}).get('sync', {}).get('status', 'Unknown')
     health = a.get('status', {}).get('health', {}).get('status', 'Unknown')
@@ -4210,7 +4241,8 @@ print(chr(10).join(bad))
   sf_converged() { [[ -z "$(sf_not_synced)" ]]; }
   wait_until 1800 20 "every sharedfs cell Application Synced (and Healthy where they report health)" sf_converged \
     || fail "sharedfs cell Applications not converged after 30 minutes: $(sf_not_synced)"
-  pass "every sharedfs cell Application Synced (and Healthy where they report health)"
+  SF_APP_NAMES="$(KUBECONFIG="${SF_KUBECONFIG}" k get applications.argoproj.io -n "${SF_ARGOCD_NS}" -o jsonpath='{.items[*].metadata.name}')"
+  pass "every sharedfs cell Application Synced (and Healthy where they report health): ${SF_APP_NAMES}"
 
   # ------------------------- 20d. PostSync seed Job gate
   #
@@ -4224,7 +4256,6 @@ print(chr(10).join(bad))
   # own outcome even after the hook-delete-policy's own HookSucceeded
   # deletes the Job object itself.
 
-  SF_SHARES_APP="${SF_CLUSTER}-sharedfs-shares"
   sf_seed_hook_phase() {
     KUBECONFIG="${SF_KUBECONFIG}" k get application "${SF_SHARES_APP}" -n "${SF_ARGOCD_NS}" -o json | python3 -c "
 import json, sys
@@ -4451,6 +4482,17 @@ YAML
   [[ -z "${sf_vpc_check_out}" || "${sf_vpc_check_out}" == "None" ]] || fail "VPC ${SF_VPC_ID} (sharedfs cell) still exists after destroy"
   pass "sharedfs cell VPC removed"
 
+  # .tmp-sharedfs-verify.sh's own sweep checked the EKS cluster object
+  # itself first, independently of the VPC/instance/ENI checks above (an
+  # EKS cluster's own control-plane ENIs live in the VPC, but the cluster
+  # API object is a separate resource terraform destroy must also have
+  # removed) -- carried over here, since nothing below re-derives it.
+  if ! sf_eks_out="$(aws_text aws eks describe-cluster --name "${SF_CLUSTER}" --region "${AWS_REGION}" --query 'cluster.name' --output text)"; then
+    fail "checking whether EKS cluster ${SF_CLUSTER} (sharedfs cell) still exists: ${sf_eks_out}"
+  fi
+  [[ -z "${sf_eks_out}" ]] || fail "EKS cluster ${SF_CLUSTER} (sharedfs cell) still exists after destroy"
+  pass "no EKS cluster ${SF_CLUSTER} remains"
+
   # report_leftovers above (instance/eni/nat/volume/launch-template, by
   # tag) does not cover the FSx file system, the ECR repository or the
   # fsx-csi-driver IAM role (#18's own resources, none of them tagged the
@@ -4479,7 +4521,9 @@ YAML
     rm -f "${sf_iam_err}"
     pass "no IAM role ${SF_CLUSTER}-fsx-csi-driver remains"
   else
-    fail "aws iam get-role for ${SF_CLUSTER}-fsx-csi-driver failed for a reason other than \"not found\": $(cat "${sf_iam_err}")"
+    sf_iam_err_content="$(cat "${sf_iam_err}")"
+    rm -f "${sf_iam_err}"
+    fail "aws iam get-role for ${SF_CLUSTER}-fsx-csi-driver failed for a reason other than \"not found\": ${sf_iam_err_content}"
   fi
 fi
 
