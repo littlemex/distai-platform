@@ -302,6 +302,75 @@ runner/run.sh --ref "${GITOPS_REVISION}" \
   -- bash gitops/tests/1.e2e.sh
 ```
 
+### sharedfs extension (issue #18, filed as #113, opt-in flag: `GITOPS_RUN_SHAREDFS_E2E=1`)
+
+Adds the `sharedfs` step's own real-hardware checks: a third, genuinely
+separate foundation cell (`SHAREDFS_CELL_NAME`, default
+`dp-18-sharedfs-r1`, the checked-in `gitops/cells/dp-18-sharedfs-r1/`
+fixture's own name) carrying the shared FSx for Lustre file system
+(`infra/foundation`'s `var.shared_fsx_lustre`), the `sharedfs` controller
+and `sharedfs-shares` charts, and two onboarded teams
+(`gitops/bootstrap/team-onboard.sh`). Off by default, for the same reason
+the accelerator extension above is: an FSx for Lustre file system and
+another EKS cluster (a second one if `GITOPS_RUN_ACCEL_E2E=0`, a third if
+it is also `1`, since this flag and `GITOPS_RUN_ACCEL_E2E` are independent
+of each other) are not free, and an ordinary `1.e2e.sh` run (any
+`NAME`) is unaffected. **The default is a cost control, not a statement
+that this extension is optional to run** -- set
+`GITOPS_RUN_SHAREDFS_E2E=1` for any pull request that changes
+`infra/foundation/fsx.tf`, `gitops/charts/sharedfs-controller/`,
+`gitops/charts/sharedfs-shares/`, `gitops/addon-catalog/sharedfs/`,
+`gitops/bootstrap/sharedfs-image-publish.sh`, `gitops/bootstrap/
+team-onboard.sh`, `gitops/cells/dp-18-sharedfs-r1/`, or the `sharedfs`
+step of `1.e2e.sh`/`0.static.sh` itself.
+
+This extension was folded in from a standalone script,
+`gitops/tests/.tmp-sharedfs-verify.sh` (PR #93, removed by this change);
+every one of its five checks below is unchanged from that script's own
+checks, real-machine confirmed there across eleven attempts (PR #93's own
+Test Results) before the fold-in -- only where they run (this permanent
+suite, instead of a script with a name and location that kept reading as
+disposable) has changed. The `vigil-controller` exclusion that script
+once needed is not carried over: issue #110 (fixed by PR #116, merged
+before this fold-in) removed the root cause, so this extension's own
+convergence wait holds every Application to the same bar the base suite's
+step 3c/12 waits already do.
+
+| Variable | Required | Meaning |
+| --- | --- | --- |
+| `GITOPS_RUN_SHAREDFS_E2E` | no (default `0`) | Set to `1` to run this extension |
+| `SHAREDFS_CELL_NAME` | no (default `dp-18-sharedfs-r1`) | Must name a checked-in `gitops/cells/<name>/` fixture carrying `capacity-pool/`, `sharedfs/` and `smoke/` -- unlike the base suite's `NAME`, there is no derive-from-`example-cell` fallback, since `example-cell` carries no `sharedfs/` parameter file and no `var.shared_fsx_lustre` apply |
+
+```bash
+runner/run.sh --ref "<this PR's branch, already pushed to GitHub>" \
+  --env AWS_PROFILE=default \
+  --env NAME=<any cell name unused by any other cell in this account, any region, 12 characters or longer> \
+  --env AWS_REGION=<region with an IAM Identity Center instance> \
+  --env STATE_BUCKET=<your Terraform state bucket> \
+  --env STATE_REGION=<region of that bucket> \
+  --env ADMIN_PRINCIPAL_ARN=<the principal running this test, normally the value runner/run.sh info prints> \
+  --env MY_CIDR=<the runner's own public IP/32, normally the value runner/run.sh info prints> \
+  --env GITOPS_REVISION=<this PR's branch, the same value passed to --ref above> \
+  --env GITOPS_BASE_REF=<a ref of infra/foundation before issue #25's access-policy-association change> \
+  --env ARGOCD_IDC_INSTANCE_ARN=<arn:aws:sso:::instance/ssoins-...> \
+  --env ARGOCD_IDC_REGION=<region of the Identity Center instance> \
+  --env ARGOCD_IDC_IDENTITY_STORE_ID=<the Identity Store ID behind that instance ARN, aws sso-admin describe-instance prints it> \
+  --env GITOPS_RUN_SHAREDFS_E2E=1 \
+  --detach \
+  -- bash gitops/tests/1.e2e.sh
+```
+
+This section's own example is written out in full, every variable the
+plain `1.e2e.sh` invocation above needs included explicitly, rather than
+the accelerator extension's own "every variable the plain invocation
+above already needs" shorthand -- that shorthand cannot itself be pasted
+and run, only read as "go assemble the rest yourself" (a review round
+caught this before it shipped). `sharedfs-image-publish.sh` downloads a
+`go${GO_VERSION}.linux-amd64.tar.gz` toolchain unconditionally (no
+`uname`-based platform detection, the same x86_64-only scoping this
+platform's own system node group already has): run this extension on a
+Linux/amd64 host specifically, not merely any Linux host and not macOS.
+
 ## Acceptance criteria -> checks
 
 | Acceptance criterion (issue #25) | Checked by |
@@ -340,6 +409,17 @@ runner/run.sh --ref "${GITOPS_REVISION}" \
 | The `accelerators` step reaches Healthy+Synced for the device-plugin releases before anything is asserted about them | `1.e2e.sh` `check_accel_layer1`'s own `app_healthy_synced` wait |
 | Both light-tier cells torn down with no leftover instance/ENI/launch template/volume | `1.e2e.sh` steps 15 and 19 (`report_leftovers`, parameterized per cell) |
 | DRA `addon.yaml` files pass static checks; not required to launch a real DRA node | `0.static.sh`; `1.e2e.sh` only asserts the DRA Application exists in a distinct namespace from its device-plugin sibling, never schedules a pod onto it |
+
+| Acceptance criterion (issue #18) | Checked by |
+| --- | --- |
+| A team claims and writes to its own checkpoint directory through an ordinary `PersistentVolumeClaim`, with no admin step per team | `1.e2e.sh` sharedfs check 1 (`GITOPS_RUN_SHAREDFS_E2E=1`) |
+| Static-PV registration with at least one read-write (`checkpoints`) and one read-only (`datasets`) share | `1.e2e.sh` steps 20d-20e (`FilesystemShare` CRDs Established, both objects Ready) |
+| Per-team write isolation: a second team's own `checkpoints-rw` claim never sees the first team's directory (a different, correctly-scoped mount root, not an in-mount denial); an ungranted namespace's claim stays unbound with the controller's own `NotGranted` event | `1.e2e.sh` sharedfs check 2 |
+| Both teams read an admin-seeded shared dataset; neither can write to it (`Read-only file system`, not merely `Permission denied`) | `1.e2e.sh` sharedfs check 3 |
+| A team's own `datasets-rw` (write) claim against the shared dataset also stays unbound, with the same `NotGranted` event | `1.e2e.sh` sharedfs check 5 |
+| A team's own onboarding identity can create a `PersistentVolumeClaim` in its own namespace and not in another team's | `1.e2e.sh` sharedfs check 4 |
+| The sharedfs cell torn down with no leftover EKS cluster, instance/ENI/launch template/volume, VPC, FSx file system, ECR repository or `fsx-csi-driver` IAM role | `1.e2e.sh` step 20k (an explicit `aws eks describe-cluster` absence check, `report_leftovers`, plus the FSx/ECR/IAM role checks neither of those two cover) |
+| Lustre project quotas (capacity-level isolation) | Deferred to a follow-up issue by PR #93's own text; not checked here or anywhere else in this platform yet |
 
 | Acceptance criterion (issue #50) | Checked by |
 | --- | --- |

@@ -40,6 +40,24 @@
 #      / `neuron-ls` inside it report exactly one device, and no pod of the
 #      other method's advertiser DaemonSet runs on that node; both cells
 #      are destroyed with the same tagged-leftover sweep.
+#   9. (issue #18, only with GITOPS_RUN_SHAREDFS_E2E=1) the `sharedfs`
+#      step, on a third, separately built foundation cell carrying the
+#      shared FSx for Lustre file system (var.shared_fsx_lustre): a team
+#      writes to and reads back its own checkpoint directory; a second
+#      team's own checkpoints-rw claim never sees the first team's
+#      directory (a different, correctly-scoped mount root) and an
+#      ungranted namespace's claim stays unbound with the controller's
+#      own NotGranted event; both teams read an admin-seeded shared
+#      dataset and neither can write to it (Read-only file system, not
+#      merely Permission denied); a team's own datasets-rw claim (write
+#      access to the shared dataset) stays unbound too, with the same
+#      NotGranted event; a team's own onboarding identity can create a
+#      PersistentVolumeClaim in its own namespace and not in the other
+#      team's. Folded in from the former gitops/tests/
+#      .tmp-sharedfs-verify.sh (PR #93), filed as this issue (#113) and
+#      real-machine confirmed there across eleven attempts before the
+#      fold-in; this extension changes none of that script's own
+#      checks, only where they run.
 #
 # GITOPS_RUN_ACCEL_E2E=1 coupling: this script's existing single cell
 # (NAME) IS the GPU accelerator cell. NAME must equal dp-a19-gpu-r3
@@ -54,6 +72,23 @@
 # (steps 16-19), reusing this run's ARGOCD_IDC_* inputs and temporary
 # Identity Center group (Identity Center stays in ARGOCD_IDC_REGION while
 # the cluster lives in ACCEL_TRN_REGION).
+#
+# GITOPS_RUN_SHAREDFS_E2E=1 coupling: a third, genuinely separate
+# foundation cell, SHAREDFS_CELL_NAME (default dp-18-sharedfs-r1, the
+# checked-in gitops/cells/dp-18-sharedfs-r1/ fixture's own name -- this
+# platform's only committed fixture carrying var.shared_fsx_lustre), in
+# AWS_REGION, built after the GPU/Trainium cells above are already
+# destroyed (regardless of whether GITOPS_RUN_ACCEL_E2E ran at all),
+# reusing this run's ARGOCD_IDC_* inputs and temporary Identity Center
+# group the same way the Trainium cell does. Unlike ensure_cell_fixture()'s
+# derive-from-example-cell fallback (step 0, any NAME), SHAREDFS_CELL_NAME
+# has no such fallback: example-cell carries no sharedfs/ parameter file
+# and no var.shared_fsx_lustre apply, so a SHAREDFS_CELL_NAME with no
+# matching checked-in fixture is refused by this script's own preflight,
+# before any AWS resource is touched -- the same fail-fast shape
+# .tmp-sharedfs-verify.sh's own NAME preflight check had (PR #93, after a
+# real-machine attempt built a whole EKS cluster and FSx file system
+# first and only then found zero cell-specific Applications generated).
 #
 # Step 11b also covers issue #27 (the capacity-pool chart's -rsv/-od/-flex
 # pools) on the same cell:
@@ -136,7 +171,14 @@
 #   chart's default requirements: amd64, category c/m/r, generation > 5),
 #   GITOPS_RUN_ACCEL_E2E (0 -- set to 1 to add issue #28's accelerator
 #   checks, item 8 above; 0 leaves this script's #25/#17 behavior
-#   unchanged).
+#   unchanged),
+#   GITOPS_RUN_SHAREDFS_E2E (0 -- set to 1 to add issue #18's sharedfs
+#   checks, item 9 above, on a third foundation cell; 0 leaves this
+#   script's #25/#17/#28 behavior unchanged), SHAREDFS_CELL_NAME
+#   (dp-18-sharedfs-r1 -- must name a checked-in gitops/cells/<name>/
+#   fixture carrying capacity-pool/sharedfs/smoke, see the
+#   GITOPS_RUN_SHAREDFS_E2E=1 coupling comment above; relevant only with
+#   GITOPS_RUN_SHAREDFS_E2E=1).
 # Required only when GITOPS_RUN_ACCEL_E2E=1:
 #   ACCEL_GPU_TEST_IMAGE -- an image with `nvidia-smi` on PATH (e.g. a
 #   CUDA base image; the NVIDIA container runtime injects the binary for
@@ -203,6 +245,8 @@ ACCEL_TRN_REGION="${ACCEL_TRN_REGION:-ap-southeast-4}"
 ACCEL_POD_TIMEOUT_SECONDS="${ACCEL_POD_TIMEOUT_SECONDS:-1800}"
 ACCEL_GPU_TEST_IMAGE="${ACCEL_GPU_TEST_IMAGE:-}"
 ACCEL_TRN_TEST_IMAGE="${ACCEL_TRN_TEST_IMAGE:-}"
+GITOPS_RUN_SHAREDFS_E2E="${GITOPS_RUN_SHAREDFS_E2E:-0}"
+SHAREDFS_CELL_NAME="${SHAREDFS_CELL_NAME:-dp-18-sharedfs-r1}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 GITOPS_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
@@ -271,6 +315,22 @@ TRN_ARGOCD_NS=""
 # named per run; empty until step 14b applies it. cleanup() deletes all
 # three by this name on any failure path that reaches it.
 GPU_FIXTURE_NAME=""
+
+# Issue #18/#113: the third (sharedfs) cell's own state, parallel to the
+# Trainium cell's TRN_* state above. Its own TF_DATA_DIR and kubeconfig
+# keep the first two cells' untouched; it shares AWS_REGION with the
+# first cell (FSx for Lustre needs no separate Region the way
+# trn2.3xlarge capacity did).
+SF_STATE_KEY="distai-platform/${AWS_REGION}/${SHAREDFS_CELL_NAME}/foundation"
+SF_TF_DATA_DIR="${WORK_DIR}/.terraform-sharedfs"
+SF_KUBECONFIG="${WORK_DIR}/kubeconfig-sharedfs"
+SF_TFVARS="${WORK_DIR}/e2e-sharedfs.tfvars.json"
+SF_APPLY_ATTEMPTED=0
+SF_DESTROYED=0
+SF_BOOTSTRAP_RAN=0
+SF_VPC_ID=""
+SF_ARGOCD_NS=""
+SF_IMAGE="public.ecr.aws/docker/library/busybox:1.37"
 
 # ---------------------------------------------------------------- helpers
 
@@ -865,6 +925,25 @@ cleanup() {
       fi
     fi
   fi
+  if [[ "${SF_APPLY_ATTEMPTED}" -eq 1 && "${SF_DESTROYED}" -eq 0 ]]; then
+    if [[ "${E2E_KEEP_ON_FAILURE}" == "1" ]]; then
+      info "E2E_KEEP_ON_FAILURE=1: leaving the sharedfs cell ${SHAREDFS_CELL_NAME} in place; destroy it with:"
+      info "TF_DATA_DIR=${SF_TF_DATA_DIR} ${TERRAFORM} -chdir=${FOUNDATION_ROOT} destroy -var-file=${SF_TFVARS}"
+    else
+      info "cleanup: the sharedfs cell ${SHAREDFS_CELL_NAME} did not reach a successful destroy; cleaning up"
+      if [[ "${SF_BOOTSTRAP_RAN}" -eq 1 ]] && KUBECONFIG="${SF_KUBECONFIG}" k get ns "${SF_ARGOCD_NS:-}" >/dev/null 2>&1; then
+        KUBECONFIG="${SF_KUBECONFIG}" k delete application root -n "${SF_ARGOCD_NS}" --cascade=background --ignore-not-found >/dev/null 2>&1
+      fi
+      TF_DATA_DIR="${SF_TF_DATA_DIR}" \
+        tf "${FOUNDATION_ROOT}" destroy -auto-approve -input=false -var-file="${SF_TFVARS}"
+      local sf_destroy_rc=$?
+      if [[ "${sf_destroy_rc}" -ne 0 ]]; then
+        log "FAIL cleanup: terraform destroy of the sharedfs cell exited ${sf_destroy_rc}; remove it by hand"
+      else
+        info "cleanup: terraform destroy of the sharedfs cell completed"
+      fi
+    fi
+  fi
   # A cleanup-side failure (a disposable branch or the Identity Center
   # group left behind) must not read as RESULT PASS with exit 0 -- every
   # acceptance-criteria check above can pass while this run still leaves
@@ -928,6 +1007,22 @@ if [[ "${GITOPS_RUN_ACCEL_E2E}" == "1" ]]; then
   [[ "${ACCEL_TRN_REGION}" != "${AWS_REGION}" || "${ACCEL_TRN_CELL_NAME}" != "${NAME}" ]] \
     || fail "GITOPS_RUN_ACCEL_E2E=1: the Trainium cell must differ from the GPU cell"
   pass "preflight (GITOPS_RUN_ACCEL_E2E=1): GPU cell ${NAME} in ${AWS_REGION}, Trainium cell ${ACCEL_TRN_CELL_NAME} in ${ACCEL_TRN_REGION}, fixtures and test images present"
+fi
+if [[ "${GITOPS_RUN_SHAREDFS_E2E}" == "1" ]]; then
+  # Fails here, before touching any AWS resource -- the same fail-fast
+  # shape .tmp-sharedfs-verify.sh's own NAME preflight check had (PR #93):
+  # a SHAREDFS_CELL_NAME with no matching fixture is not an error any
+  # earlier step below would surface (terraform apply, bootstrap.sh and
+  # sharedfs-image-publish.sh would all succeed regardless), and the
+  # convergence wait would then report zero cell-specific Applications
+  # "Synced" vacuously.
+  for sharedfs_required_dir in capacity-pool sharedfs smoke; do
+    compgen -G "${GITOPS_ROOT}/cells/${SHAREDFS_CELL_NAME}/${sharedfs_required_dir}/*.yaml" >/dev/null \
+      || fail "GITOPS_RUN_SHAREDFS_E2E=1: no gitops/cells/${SHAREDFS_CELL_NAME}/${sharedfs_required_dir}/*.yaml in this checkout (this issue's own fixture is dp-18-sharedfs-r1)"
+  done
+  [[ "${SHAREDFS_CELL_NAME}" != "${NAME}" && "${SHAREDFS_CELL_NAME}" != "${ACCEL_TRN_CELL_NAME}" ]] \
+    || fail "GITOPS_RUN_SHAREDFS_E2E=1: the sharedfs cell must differ from the GPU and Trainium cells"
+  pass "preflight (GITOPS_RUN_SHAREDFS_E2E=1): sharedfs cell ${SHAREDFS_CELL_NAME} in ${AWS_REGION}, fixture present"
 fi
 info "run ${RUN_ID}, work dir ${WORK_DIR}, repo ${GITOPS_REPO_URL}"
 report_stale_disposable_branches
@@ -3964,6 +4059,472 @@ JSON
   fi
   [[ -z "${trn_vpc_check_out}" || "${trn_vpc_check_out}" == "None" ]] || fail "VPC ${TRN_VPC_ID} (Trainium cell) still exists after destroy"
   pass "Trainium cell VPC removed"
+fi
+
+# ------------------- 20. sharedfs cell: per-team isolation (#18, #113, opt-in)
+#
+# Folded in from the former gitops/tests/.tmp-sharedfs-verify.sh (PR #93),
+# filed as this issue (#113) because that script's own five checks were
+# real and real-machine confirmed there (eleven attempts) but its name and
+# location still read as a disposable scratch script. Same shape
+# GITOPS_RUN_ACCEL_E2E above already uses: a third, genuinely separate
+# foundation cell (SHAREDFS_CELL_NAME, own state key, TF_DATA_DIR,
+# kubeconfig), built after the GPU/Trainium cells are already gone,
+# reusing this run's ARGOCD_IDC_* inputs and temporary Identity Center
+# group. Every check below is unchanged from .tmp-sharedfs-verify.sh's own
+# checks 1-5; only where they run (this permanent suite, gated by this
+# flag, instead of a standalone script) and the destination of the
+# IdC-group/image-publish/team-onboard steps (this run's own IDC_GROUP_ID
+# and GITOPS_REPO_URL/GITOPS_TEST_REPO_URL, rather than a disposable group
+# and a hardcoded URL) have changed. The vigil-controller exclusion
+# .tmp-sharedfs-verify.sh once needed is not carried over: #110 (fixed by
+# PR #116, merged before this fold-in) removed the root cause, and the
+# convergence wait below -- like the one at the top of this script -- now
+# holds every Application to the same bar.
+
+if [[ "${GITOPS_RUN_SHAREDFS_E2E}" == "1" ]]; then
+  sf_tf() { TF_DATA_DIR="${SF_TF_DATA_DIR}" tf "${FOUNDATION_ROOT}" "$@"; }
+
+  # run_sf_test_pod NAME NAMESPACE SA-OR-EMPTY PVC COMMAND: same shape as
+  # .tmp-sharedfs-verify.sh's own run_test_pod() -- every pod runs through
+  # team-a/team-b's own Pod Security "restricted" (runAsNonRoot, a
+  # non-zero runAsUser, no privilege escalation, every capability
+  # dropped, RuntimeDefault seccomp). runAsGroup 1000 matches checkpoints'
+  # own FilesystemShare provision.gid (sharedfs's own README: "Pods write
+  # as a member of the directory's group... fsGroup has no effect on
+  # these volumes").
+  run_sf_test_pod() {
+    local name="$1" ns="$2" sa="$3" pvc="$4" cmd="$5"
+    local sa_json=""
+    [[ -n "${sa}" ]] && sa_json="\"serviceAccountName\": \"${sa}\","
+    KUBECONFIG="${SF_KUBECONFIG}" k run "${name}" -n "${ns}" --image="${SF_IMAGE}" --restart=Never \
+      --overrides="{
+        \"spec\": {
+          ${sa_json}
+          \"securityContext\": {\"runAsNonRoot\": true, \"runAsUser\": 1000, \"runAsGroup\": 1000, \"seccompProfile\": {\"type\": \"RuntimeDefault\"}},
+          \"containers\": [{\"name\": \"${name}\", \"image\": \"${SF_IMAGE}\",
+            \"command\": [\"sh\", \"-c\", \"${cmd}\"],
+            \"securityContext\": {\"allowPrivilegeEscalation\": false, \"capabilities\": {\"drop\": [\"ALL\"]}},
+            \"volumeMounts\": [{\"name\": \"v\", \"mountPath\": \"/mnt\"}]}],
+          \"volumes\": [{\"name\": \"v\", \"persistentVolumeClaim\": {\"claimName\": \"${pvc}\"}}],
+          \"restartPolicy\": \"Never\"
+        }
+      }"
+  }
+
+  # ------------------------- 20a. foundation: EKS + shared FSx for Lustre
+
+  cat >"${SF_TFVARS}" <<JSON
+{
+  "name": "${SHAREDFS_CELL_NAME}",
+  "region": "${AWS_REGION}",
+  "endpoint_public_access_cidrs": ["${MY_CIDR}"],
+  "admin_principal_arns": ["${ADMIN_PRINCIPAL_ARN}"],
+  "argocd": {
+    "idc_instance_arn": "${ARGOCD_IDC_INSTANCE_ARN}",
+    "idc_region": "${ARGOCD_IDC_REGION}",
+    "role_mappings": [{"role": "ADMIN", "group_ids": ["${IDC_GROUP_ID}"]}]
+  },
+  "shared_fsx_lustre": {"deployment_type": "SCRATCH_2", "storage_capacity_gib": 1200, "skip_final_backup": true},
+  "tags": {"${TEST_TAG_KEY}": "${RUN_ID}"}
+}
+JSON
+
+  sf_tf init -input=false -reconfigure \
+    -backend-config="bucket=${STATE_BUCKET}" -backend-config="key=${SF_STATE_KEY}" \
+    -backend-config="region=${STATE_REGION}" -backend-config="use_lockfile=true" \
+    || fail "terraform init (sharedfs cell) with the S3 backend (key ${SF_STATE_KEY})"
+  sf_existing_state="$(sf_tf state list 2>&1)" || sf_existing_state=""
+  [[ "${sf_existing_state}" != *"No state file"* ]] || sf_existing_state=""
+  [[ -z "${sf_existing_state}" ]] \
+    || fail "state at key ${SF_STATE_KEY} already has resources, refusing to apply over it: $(tr '\n' ' ' <<<"${sf_existing_state}")"
+  pass "state at key ${SF_STATE_KEY} has no resources before apply"
+
+  SF_APPLY_ATTEMPTED=1
+  sf_tf apply -auto-approve -input=false -var-file="${SF_TFVARS}" \
+    || fail "terraform apply (sharedfs cell ${SHAREDFS_CELL_NAME}: EKS + shared FSx for Lustre SCRATCH_2 1200 GiB)"
+  pass "terraform apply of the sharedfs cell ${SHAREDFS_CELL_NAME}"
+
+  SF_CLUSTER="$(sf_tf output -raw cluster_name)"
+  SF_VPC_ID="$(sf_tf output -raw vpc_id)"
+  [[ "${SF_CLUSTER}" == "${SHAREDFS_CELL_NAME}" ]] \
+    || fail "sharedfs cell's cluster_name (${SF_CLUSTER}) differs from SHAREDFS_CELL_NAME (${SHAREDFS_CELL_NAME})"
+
+  aws eks update-kubeconfig --name "${SF_CLUSTER}" --region "${AWS_REGION}" --kubeconfig "${SF_KUBECONFIG}" >/dev/null \
+    || fail "aws eks update-kubeconfig (sharedfs cell)"
+
+  SF_ARGOCD_ARN="$(sf_tf output -raw argocd_capability_arn)"
+  CLUSTER="${SF_CLUSTER}" ARGOCD_ARN="${SF_ARGOCD_ARN}" \
+    wait_until 1200 30 "Argo CD capability ACTIVE (sharedfs cell)" argocd_active \
+    || fail "Argo CD capability of the sharedfs cell is not ACTIVE"
+  pass "Argo CD capability ACTIVE on the sharedfs cell"
+
+  SF_ARGOCD_NS="$(sf_tf output -raw argocd_namespace)"
+  [[ -n "${SF_ARGOCD_NS}" ]] || fail "sharedfs cell's argocd_namespace output is empty"
+  SF_TF_OUTPUTS_JSON="${WORK_DIR}/tf-outputs-sharedfs.json"
+  sf_tf output -json >"${SF_TF_OUTPUTS_JSON}" || fail "terraform output -json (sharedfs cell)"
+
+  KUBECONFIG="${SF_KUBECONFIG}" "${GITOPS_ROOT}/bootstrap/bootstrap.sh" \
+    --tf-outputs "${SF_TF_OUTPUTS_JSON}" --revision "${GITOPS_REVISION}" \
+    || fail "bootstrap.sh (sharedfs cell, --revision ${GITOPS_REVISION})"
+  SF_BOOTSTRAP_RAN=1
+  pass "bootstrap.sh completed on the sharedfs cell (--revision ${GITOPS_REVISION})"
+
+  # ------------------------- 20b. controller image, team onboarding
+
+  SF_ECR_URL="$(sf_tf output -raw sharedfs_controller_ecr_repository_url)"
+  KUBECONFIG="${SF_KUBECONFIG}" "${GITOPS_ROOT}/bootstrap/sharedfs-image-publish.sh" \
+    --ecr-repository-url "${SF_ECR_URL}" --region "${AWS_REGION}" \
+    --cluster-registration-namespace "${SF_ARGOCD_NS}" \
+    || fail "sharedfs-image-publish.sh (sharedfs cell, ecr repo ${SF_ECR_URL})"
+  pass "sharedfs-image-publish.sh published the controller image on the sharedfs cell"
+
+  # GITOPS_TEST_REPO_URL, not GITOPS_REPO_URL: team-onboard.sh's own
+  # --source-repo becomes the team AppProject's sourceRepos entry, which
+  # must match root-application.yaml's own hardcoded repoURL (with
+  # ".git") byte for byte to mean anything -- GITOPS_REPO_URL has that
+  # suffix stripped (see its own definition above).
+  for sf_team in team-a team-b; do
+    KUBECONFIG="${SF_KUBECONFIG}" "${GITOPS_ROOT}/bootstrap/team-onboard.sh" \
+      --team "${sf_team}" --tf-outputs "${SF_TF_OUTPUTS_JSON}" --source-repo "${GITOPS_TEST_REPO_URL}" \
+      || fail "team-onboard.sh --team ${sf_team} (sharedfs cell)"
+  done
+  pass "team-onboard.sh completed for team-a and team-b on the sharedfs cell"
+
+  # ------------------------- 20c. Argo CD convergence
+  #
+  # sf_not_synced must never read "the API call or the JSON it returned
+  # was unusable" the same as "the list of problems is empty" -- those
+  # are opposite outcomes. A transient kubectl/API error (expired
+  # credentials, a throttled call, anything) makes the pipeline below
+  # fail with no stdout; piped through `[[ -z "$(...)" ]]` that reads as
+  # "nothing is wrong", the wrong direction for a convergence gate (a
+  # review round caught this before it ever ran against this exact
+  # cluster). Every error path below prints a non-empty diagnostic line
+  # instead, so sf_converged reads it as "not converged yet" and
+  # wait_until's own timeout (not a silent false pass) is what a genuine,
+  # persistent failure here surfaces as. The same function also refuses
+  # to call the list "converged" before SF_SHARES_APP (the Application
+  # step 20d's own seed-Job gate depends on next) has even been generated
+  # by the ApplicationSet yet -- an empty Application list, or one with
+  # only `root`, is vacuously "nothing is unsynced" without this check.
+
+  SF_SHARES_APP="${SF_CLUSTER}-sharedfs-shares"
+  sf_not_synced() {
+    local raw
+    if ! raw="$(KUBECONFIG="${SF_KUBECONFIG}" k get applications.argoproj.io -n "${SF_ARGOCD_NS}" -o json)"; then
+      echo "ERROR: kubectl get applications.argoproj.io -n ${SF_ARGOCD_NS} failed"
+      return 0
+    fi
+    printf '%s' "${raw}" | python3 -c "
+import json, sys
+try:
+    d = json.load(sys.stdin)
+except ValueError as e:
+    print(f'ERROR: could not parse the Application list as JSON: {e}')
+    sys.exit(0)
+items = d.get('items', [])
+names = {a['metadata']['name'] for a in items}
+if '${SF_SHARES_APP}' not in names:
+    print('ERROR: ${SF_SHARES_APP} does not exist yet (the ApplicationSet has not generated this cell\'s own Applications)')
+    sys.exit(0)
+bad = []
+for a in items:
+    name = a['metadata']['name']
+    sync = a.get('status', {}).get('sync', {}).get('status', 'Unknown')
+    health = a.get('status', {}).get('health', {}).get('status', 'Unknown')
+    if sync != 'Synced' or health not in ('Healthy', 'Unknown'):
+        bad.append(f'{name}: sync={sync} health={health}')
+print(chr(10).join(bad))
+"
+  }
+  sf_converged() { [[ -z "$(sf_not_synced)" ]]; }
+  wait_until 1800 20 "every sharedfs cell Application Synced (and Healthy where they report health)" sf_converged \
+    || fail "sharedfs cell Applications not converged after 30 minutes: $(sf_not_synced)"
+  SF_APP_NAMES="$(KUBECONFIG="${SF_KUBECONFIG}" k get applications.argoproj.io -n "${SF_ARGOCD_NS}" -o jsonpath='{.items[*].metadata.name}')"
+  pass "every sharedfs cell Application Synced (and Healthy where they report health): ${SF_APP_NAMES}"
+
+  # ------------------------- 20d. PostSync seed Job gate
+  #
+  # Synced/Healthy alone reflects whether Argo CD applied an Application's
+  # regular objects, not whether templates/seed.yaml's own PostSync hook
+  # Job (which creates the checkpoints/datasets top-level directories the
+  # FilesystemShare objects below need to already exist) has itself
+  # finished. Read from the owning Application's own
+  # status.operationState.syncResult.resources entry for it, the one
+  # place Argo CD's own documented resource-result shape keeps a hook's
+  # own outcome even after the hook-delete-policy's own HookSucceeded
+  # deletes the Job object itself.
+
+  sf_seed_hook_phase() {
+    KUBECONFIG="${SF_KUBECONFIG}" k get application "${SF_SHARES_APP}" -n "${SF_ARGOCD_NS}" -o json | python3 -c "
+import json, sys
+d = json.load(sys.stdin)
+resources = d.get('status', {}).get('operationState', {}).get('syncResult', {}).get('resources', [])
+for r in resources:
+    if r.get('kind') == 'Job' and r.get('name') == 'sharedfs-seed-top-level-dirs':
+        print(r.get('hookPhase', ''))
+        break
+"
+  }
+  sf_seed_hook_succeeded() { [[ "$(sf_seed_hook_phase)" == "Succeeded" ]]; }
+  wait_until 300 10 "${SF_SHARES_APP}'s PostSync seed Job (sharedfs-seed-top-level-dirs) reports hookPhase Succeeded" sf_seed_hook_succeeded \
+    || fail "sharedfs-seed-top-level-dirs did not reach hookPhase Succeeded within 5 minutes (last seen: '$(sf_seed_hook_phase)')"
+  pass "sharedfs-seed-top-level-dirs reported hookPhase Succeeded"
+
+  # ------------------------- 20e. FilesystemShare CRDs Established + Ready
+  #
+  # kubectl wait --for=condition=Established on the CRD objects themselves
+  # blocks on the one condition that is actually true right when this is
+  # safe; the short retry loop after it is a second, independent guard
+  # against the discovery-cache half of the same race (a CRD reporting
+  # Established on the apiserver this call happens to hit does not
+  # guarantee a client-side discovery cache from a different apiserver
+  # has invalidated itself yet) -- both found real-machine, PR #93.
+
+  KUBECONFIG="${SF_KUBECONFIG}" k wait --for=condition=Established \
+    crd/filesystemshares.sharedfs.io crd/filesystemsharedirectories.sharedfs.io --timeout=120s \
+    || fail "FilesystemShare/FilesystemShareDirectory CRDs did not report Established"
+  sf_fss_resolvable() { KUBECONFIG="${SF_KUBECONFIG}" k get filesystemshares.sharedfs.io >/dev/null 2>&1; }
+  wait_until 60 5 "kubectl can resolve the fss (FilesystemShare) resource type" sf_fss_resolvable \
+    || fail "kubectl still cannot resolve the fss (FilesystemShare) resource type 60s after the CRD reported Established"
+  KUBECONFIG="${SF_KUBECONFIG}" k wait --for=condition=Ready \
+    filesystemshares.sharedfs.io/checkpoints filesystemshares.sharedfs.io/datasets --timeout=300s \
+    || fail "FilesystemShare checkpoints/datasets did not report Ready"
+  pass "FilesystemShare CRDs Established; checkpoints/datasets Ready"
+
+  SF_RESULTS_DIR="${WORK_DIR}/sharedfs-verify-results"
+  mkdir -p "${SF_RESULTS_DIR}"
+
+  # ------------------------- 20f. check 1: team-a writes and reads back
+
+  KUBECONFIG="${SF_KUBECONFIG}" k apply -n team-a --as=system:serviceaccount:team-a:team-a-deployer -f - <<'YAML' \
+    || fail "kubectl apply ckpt-a PVC (sharedfs check 1)"
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: ckpt-a
+spec:
+  storageClassName: checkpoints-rw
+  accessModes: [ReadWriteMany]
+  resources: {requests: {storage: 1Gi}}
+YAML
+  KUBECONFIG="${SF_KUBECONFIG}" k wait --for=jsonpath='{.status.phase}'=Bound pvc/ckpt-a -n team-a --timeout=120s \
+    || fail "pvc/ckpt-a (sharedfs check 1) never reached Bound"
+  run_sf_test_pod team-a-writer team-a team-a-deployer ckpt-a "echo team-a-secret > /mnt/hello.txt && cat /mnt/hello.txt"
+  KUBECONFIG="${SF_KUBECONFIG}" k wait --for=jsonpath='{.status.phase}'=Succeeded pod/team-a-writer -n team-a --timeout=180s \
+    || fail "pod/team-a-writer (sharedfs check 1) never reached Succeeded"
+  KUBECONFIG="${SF_KUBECONFIG}" k logs pod/team-a-writer -n team-a | tee "${SF_RESULTS_DIR}/check1-team-a-write.log"
+  grep -q team-a-secret "${SF_RESULTS_DIR}/check1-team-a-write.log" || fail "sharedfs check 1: team-a did not write and read back its own checkpoint"
+  pass "sharedfs check 1: team-a wrote and read back its own checkpoint"
+
+  # ------------------------- 20g. check 2: team-b isolation; ungranted namespace
+
+  KUBECONFIG="${SF_KUBECONFIG}" k apply -n team-b --as=system:serviceaccount:team-b:team-b-deployer -f - <<'YAML' \
+    || fail "kubectl apply ckpt-b PVC (sharedfs check 2)"
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: ckpt-b
+spec:
+  storageClassName: checkpoints-rw
+  accessModes: [ReadWriteMany]
+  resources: {requests: {storage: 1Gi}}
+YAML
+  KUBECONFIG="${SF_KUBECONFIG}" k wait --for=jsonpath='{.status.phase}'=Bound pvc/ckpt-b -n team-b --timeout=120s \
+    || fail "pvc/ckpt-b (sharedfs check 2) never reached Bound"
+  run_sf_test_pod team-b-reader team-b team-b-deployer ckpt-b "ls -la /mnt; cat /mnt/hello.txt 2>&1; echo ---; echo team-b-own-write > /mnt/own.txt && cat /mnt/own.txt"
+  KUBECONFIG="${SF_KUBECONFIG}" k wait --for=jsonpath='{.status.phase}'=Succeeded pod/team-b-reader -n team-b --timeout=180s \
+    || fail "pod/team-b-reader (sharedfs check 2) never reached Succeeded"
+  KUBECONFIG="${SF_KUBECONFIG}" k logs pod/team-b-reader -n team-b | tee "${SF_RESULTS_DIR}/check2-team-b-isolation.log"
+  grep -q "team-a-secret" "${SF_RESULTS_DIR}/check2-team-b-isolation.log" && fail "sharedfs check 2a: team-b read team-a's file"
+  grep -q "team-b-own-write" "${SF_RESULTS_DIR}/check2-team-b-isolation.log" || fail "sharedfs check 2a: team-b could not write to its own directory (the mount itself is broken, unrelated to isolation)"
+  # Part 1 above only proves hello.txt is not directly under /mnt; a mount
+  # (incorrectly) rooted at the whole file system would put it at
+  # /mnt/checkpoints/team-a/hello.txt instead, which the grep above would
+  # still miss, reading that case as a false PASS. ls -la /mnt (captured
+  # in the same log) is what actually distinguishes the two: a
+  # correctly-scoped mount's root carries no "checkpoints" entry at all.
+  grep -q "checkpoints" "${SF_RESULTS_DIR}/check2-team-b-isolation.log" && fail "sharedfs check 2a: team-b's own mount root shows a checkpoints/ entry -- this mount is rooted at the whole file system, not team-b's own directory"
+  pass "sharedfs check 2a: team-b's own checkpoints-rw mount is scoped to checkpoints/team-b, with no visibility into team-a's directory"
+  KUBECONFIG="${SF_KUBECONFIG}" k create namespace ungranted --dry-run=client -o yaml | KUBECONFIG="${SF_KUBECONFIG}" k apply -f -
+  KUBECONFIG="${SF_KUBECONFIG}" k apply -n ungranted -f - <<'YAML' \
+    || fail "kubectl apply ckpt-ungranted PVC (sharedfs check 2b)"
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: ckpt-ungranted
+spec:
+  storageClassName: checkpoints-rw
+  accessModes: [ReadWriteMany]
+  resources: {requests: {storage: 1Gi}}
+YAML
+  # 60s: this PVC should never bind (no team namespace list ever names
+  # "ungranted"), so a longer wait only gives more room for a real
+  # implementation bug to surface, never a false negative.
+  sleep 60
+  KUBECONFIG="${SF_KUBECONFIG}" k get pvc ckpt-ungranted -n ungranted -o json | tee "${SF_RESULTS_DIR}/check2b-ungranted-pvc.json" >/dev/null
+  KUBECONFIG="${SF_KUBECONFIG}" k describe pvc ckpt-ungranted -n ungranted | tee "${SF_RESULTS_DIR}/check2b-ungranted-pvc-events.log" >/dev/null
+  SF_PHASE="$(KUBECONFIG="${SF_KUBECONFIG}" k get pvc ckpt-ungranted -n ungranted -o jsonpath='{.status.phase}')"
+  [[ "${SF_PHASE}" != "Bound" ]] || fail "sharedfs check 2b: ungranted namespace's claim bound"
+  grep -q "NotGranted" "${SF_RESULTS_DIR}/check2b-ungranted-pvc-events.log" \
+    || fail "sharedfs check 2b: claim stayed unbound (${SF_PHASE:-Pending}), but no NotGranted event was reported -- the reason is not confirmed"
+  pass "sharedfs check 2b: ungranted namespace's claim stayed ${SF_PHASE:-Pending}, with the controller's own NotGranted event"
+
+  # ------------------------- 20h. check 3: shared dataset read-only
+
+  KUBECONFIG="${SF_KUBECONFIG}" k apply -n fs-admin -f - <<'YAML' \
+    || fail "kubectl apply datasets-seed PVC (sharedfs check 3)"
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: datasets-seed
+spec:
+  storageClassName: datasets-rw
+  accessModes: [ReadWriteMany]
+  resources: {requests: {storage: 1Gi}}
+YAML
+  KUBECONFIG="${SF_KUBECONFIG}" k wait --for=jsonpath='{.status.phase}'=Bound pvc/datasets-seed -n fs-admin --timeout=120s \
+    || fail "pvc/datasets-seed (sharedfs check 3) never reached Bound"
+  # Not run_sf_test_pod (uid 1000/gid 1000 fixed): templates/seed.yaml
+  # creates datasets as root:root 0755 (no provision, so no
+  # provision.gid/mode) -- only root can write directly under it.
+  # fs-admin's own Pod Security is baseline, not restricted, for exactly
+  # this reason.
+  KUBECONFIG="${SF_KUBECONFIG}" k run sf-seed -n fs-admin --image="${SF_IMAGE}" --restart=Never \
+    --overrides='{
+      "spec": {
+        "securityContext": {"runAsNonRoot": false, "runAsUser": 0, "seccompProfile": {"type": "RuntimeDefault"}},
+        "containers": [{"name": "sf-seed", "image": "'"${SF_IMAGE}"'",
+          "command": ["sh", "-c", "echo shared-dataset-content > /mnt/data.txt"],
+          "securityContext": {"allowPrivilegeEscalation": false, "capabilities": {"drop": ["ALL"]}},
+          "volumeMounts": [{"name": "v", "mountPath": "/mnt"}]}],
+        "volumes": [{"name": "v", "persistentVolumeClaim": {"claimName": "datasets-seed"}}],
+        "restartPolicy": "Never"
+      }
+    }' || fail "kubectl run sf-seed (sharedfs check 3)"
+  KUBECONFIG="${SF_KUBECONFIG}" k wait --for=jsonpath='{.status.phase}'=Succeeded pod/sf-seed -n fs-admin --timeout=180s \
+    || fail "pod/sf-seed (sharedfs check 3) never reached Succeeded"
+  for sf_team in team-a team-b; do
+    KUBECONFIG="${SF_KUBECONFIG}" k apply -n "${sf_team}" --as="system:serviceaccount:${sf_team}:${sf_team}-deployer" -f - <<YAML \
+      || fail "kubectl apply ds-${sf_team} PVC (sharedfs check 3)"
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: ds-${sf_team}
+spec:
+  storageClassName: datasets-ro
+  accessModes: [ReadOnlyMany]
+  resources: {requests: {storage: 1Gi}}
+YAML
+    KUBECONFIG="${SF_KUBECONFIG}" k wait --for=jsonpath='{.status.phase}'=Bound "pvc/ds-${sf_team}" -n "${sf_team}" --timeout=120s \
+      || fail "pvc/ds-${sf_team} (sharedfs check 3) never reached Bound"
+    run_sf_test_pod "ds-reader-${sf_team}" "${sf_team}" "${sf_team}-deployer" "ds-${sf_team}" "cat /mnt/data.txt; echo ---; echo team-write-attempt > /mnt/evil.txt 2>&1; echo RC=\$?"
+    KUBECONFIG="${SF_KUBECONFIG}" k wait --for=jsonpath='{.status.phase}'=Succeeded "pod/ds-reader-${sf_team}" -n "${sf_team}" --timeout=180s \
+      || fail "pod/ds-reader-${sf_team} (sharedfs check 3) never reached Succeeded"
+    KUBECONFIG="${SF_KUBECONFIG}" k logs "pod/ds-reader-${sf_team}" -n "${sf_team}" | tee "${SF_RESULTS_DIR}/check3-${sf_team}-dataset-read.log"
+    grep -q "shared-dataset-content" "${SF_RESULTS_DIR}/check3-${sf_team}-dataset-read.log" || fail "sharedfs check 3: ${sf_team} could not read the shared dataset"
+    # "Read-only file system" specifically, not also "Permission denied":
+    # a directory-permission denial alone (datasets is root:root 0755,
+    # above) would look the same without proving the datasets-ro mount
+    # itself enforces read-only access.
+    grep -q "Read-only file system" "${SF_RESULTS_DIR}/check3-${sf_team}-dataset-read.log" \
+      || fail "sharedfs check 3: ${sf_team}'s write attempt against datasets-ro did not fail with Read-only file system"
+  done
+  pass "sharedfs check 3: both teams read the admin-seeded dataset; neither could write to it"
+
+  # ------------------------- 20i. check 4: PVC RBAC is namespace-scoped
+
+  KUBECONFIG="${SF_KUBECONFIG}" k auth can-i create persistentvolumeclaims --as=system:serviceaccount:team-a:team-a-deployer -n team-a \
+    | tee "${SF_RESULTS_DIR}/check4-own-namespace.log" || true
+  KUBECONFIG="${SF_KUBECONFIG}" k auth can-i create persistentvolumeclaims --as=system:serviceaccount:team-a:team-a-deployer -n team-b \
+    | tee "${SF_RESULTS_DIR}/check4-cross-namespace.log" || true
+  grep -q "^yes" "${SF_RESULTS_DIR}/check4-own-namespace.log" || fail "sharedfs check 4: team-a-deployer cannot create a PVC in its own namespace"
+  grep -q "^no" "${SF_RESULTS_DIR}/check4-cross-namespace.log" || fail "sharedfs check 4: team-a-deployer can create a PVC in team-b's namespace"
+  pass "sharedfs check 4: a team's own onboarding identity can create a PVC in its own namespace only"
+
+  # ------------------------- 20j. check 5: datasets-rw never binds for a team
+
+  KUBECONFIG="${SF_KUBECONFIG}" k apply -n team-a --as=system:serviceaccount:team-a:team-a-deployer -f - <<'YAML' \
+    || fail "kubectl apply ds-rw-attempt PVC (sharedfs check 5)"
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: ds-rw-attempt
+spec:
+  storageClassName: datasets-rw
+  accessModes: [ReadWriteMany]
+  resources: {requests: {storage: 1Gi}}
+YAML
+  sleep 60
+  KUBECONFIG="${SF_KUBECONFIG}" k get pvc ds-rw-attempt -n team-a -o json | tee "${SF_RESULTS_DIR}/check5-datasets-rw-pvc.json" >/dev/null
+  KUBECONFIG="${SF_KUBECONFIG}" k describe pvc ds-rw-attempt -n team-a | tee "${SF_RESULTS_DIR}/check5-datasets-rw-pvc-events.log" >/dev/null
+  SF_PHASE="$(KUBECONFIG="${SF_KUBECONFIG}" k get pvc ds-rw-attempt -n team-a -o jsonpath='{.status.phase}')"
+  [[ "${SF_PHASE}" != "Bound" ]] || fail "sharedfs check 5: team-a's datasets-rw claim bound (a team should never get write access to the shared dataset)"
+  grep -q "NotGranted" "${SF_RESULTS_DIR}/check5-datasets-rw-pvc-events.log" \
+    || fail "sharedfs check 5: claim stayed unbound (${SF_PHASE:-Pending}), but no NotGranted event was reported -- the reason is not confirmed"
+  pass "sharedfs check 5: team-a's datasets-rw claim stayed ${SF_PHASE:-Pending}, with the controller's own NotGranted event"
+
+  # ------------------------- 20k. destroy
+
+  sf_destroy_start="$(date +%s)"
+  sf_tf destroy -auto-approve -input=false -var-file="${SF_TFVARS}" \
+    || fail "terraform destroy of the sharedfs cell"
+  SF_DESTROYED=1
+  pass "terraform destroy of the sharedfs cell completed ($(($(date +%s) - sf_destroy_start))s)"
+
+  report_leftovers "${E2E_LEFTOVER_GRACE_SECONDS}" "${SF_CLUSTER}" "${SF_VPC_ID}" \
+    || fail "resources tagged for the sharedfs cell remain after destroy"
+
+  if ! sf_vpc_check_out="$(aws_text aws ec2 describe-vpcs --vpc-ids "${SF_VPC_ID}" --query 'Vpcs[0].VpcId' --output text)"; then
+    fail "checking whether VPC ${SF_VPC_ID} (sharedfs cell) still exists: ${sf_vpc_check_out}"
+  fi
+  [[ -z "${sf_vpc_check_out}" || "${sf_vpc_check_out}" == "None" ]] || fail "VPC ${SF_VPC_ID} (sharedfs cell) still exists after destroy"
+  pass "sharedfs cell VPC removed"
+
+  # .tmp-sharedfs-verify.sh's own sweep checked the EKS cluster object
+  # itself first, independently of the VPC/instance/ENI checks above (an
+  # EKS cluster's own control-plane ENIs live in the VPC, but the cluster
+  # API object is a separate resource terraform destroy must also have
+  # removed) -- carried over here, since nothing below re-derives it.
+  if ! sf_eks_out="$(aws_text aws eks describe-cluster --name "${SF_CLUSTER}" --region "${AWS_REGION}" --query 'cluster.name' --output text)"; then
+    fail "checking whether EKS cluster ${SF_CLUSTER} (sharedfs cell) still exists: ${sf_eks_out}"
+  fi
+  [[ -z "${sf_eks_out}" ]] || fail "EKS cluster ${SF_CLUSTER} (sharedfs cell) still exists after destroy"
+  pass "no EKS cluster ${SF_CLUSTER} remains"
+
+  # report_leftovers above (instance/eni/nat/volume/launch-template, by
+  # tag) does not cover the FSx file system, the ECR repository or the
+  # fsx-csi-driver IAM role (#18's own resources, none of them tagged the
+  # way tag_filters() assumes, the IAM role account-global rather than
+  # VPC- or cluster-scoped) -- the same three checks
+  # .tmp-sharedfs-verify.sh's own cleanup() sweep had.
+  if ! sf_fsx_out="$(aws_text aws fsx describe-file-systems --region "${AWS_REGION}" \
+    --query "FileSystems[?Tags[?Key=='Name' && Value=='${SF_CLUSTER}-shared']].FileSystemId" --output text)"; then
+    fail "checking for a leftover FSx file system tagged Name=${SF_CLUSTER}-shared: ${sf_fsx_out}"
+  fi
+  [[ -z "${sf_fsx_out}" ]] || fail "FSx file system ${sf_fsx_out} (tagged Name=${SF_CLUSTER}-shared) still exists after destroy"
+  pass "no FSx file system tagged Name=${SF_CLUSTER}-shared remains"
+
+  if ! sf_ecr_out="$(aws_text aws ecr describe-repositories --region "${AWS_REGION}" \
+    --query "repositories[?starts_with(repositoryName, '${SF_CLUSTER}-')].repositoryName" --output text)"; then
+    fail "checking for leftover ECR repositories ${SF_CLUSTER}-*: ${sf_ecr_out}"
+  fi
+  [[ -z "${sf_ecr_out}" ]] || fail "ECR repositories ${sf_ecr_out} still exist after destroy"
+  pass "no ECR repository ${SF_CLUSTER}-* remains"
+
+  sf_iam_err="$(mktemp)"
+  if aws iam get-role --role-name "${SF_CLUSTER}-fsx-csi-driver" >/dev/null 2>"${sf_iam_err}"; then
+    rm -f "${sf_iam_err}"
+    fail "IAM role ${SF_CLUSTER}-fsx-csi-driver still exists after destroy"
+  elif grep -q "NoSuchEntity" "${sf_iam_err}"; then
+    rm -f "${sf_iam_err}"
+    pass "no IAM role ${SF_CLUSTER}-fsx-csi-driver remains"
+  else
+    sf_iam_err_content="$(cat "${sf_iam_err}")"
+    rm -f "${sf_iam_err}"
+    fail "aws iam get-role for ${SF_CLUSTER}-fsx-csi-driver failed for a reason other than \"not found\": ${sf_iam_err_content}"
+  fi
 fi
 
 git -C "${REPO_ROOT}" worktree remove --force "${BASE_WORKTREE}" >/dev/null 2>&1 || true
