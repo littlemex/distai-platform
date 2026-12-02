@@ -118,12 +118,10 @@ transport:
 prefill:
   replicas: 1
   gpusPerEngine: 1
-  # EFA devices per engine pod. Required by the LIBFABRIC backend. Real hardware,
-  # this chart's own pinned image (nixl==1.5.2): for a single-GPU engine
-  # (gpusPerEngine: 1), raising this from 1 to 2 adds a second LIBFABRIC rail, but
-  # each GPU's own memory registration still uses exactly 1 of them and striping
-  # never engages -- confirmed with the GPU in either NUMA domain and at
-  # --block-size 128. See the README's Known issues and Issue #121.
+  # EFA devices per engine pod. Required by the LIBFABRIC backend. At
+  # gpusPerEngine: 1 on g7.48xlarge, raising this past 1 is confirmed on real
+  # hardware not to stripe the transfer across more rails -- see the README's
+  # Known issues for the exact measurement and scope, and Issue #121.
   efaDevices: 1
   nodeSelectorValue: prefill
   extraNodeSelector: {}

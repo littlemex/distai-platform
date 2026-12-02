@@ -107,12 +107,10 @@ transport:
 prefill:
   replicas: 1
   gpusPerEngine: 1
-  # EFA devices per engine pod. Required by the LIBFABRIC backend. Real hardware,
-  # the identical pinned image this chart shares with ../disagg-pd (nixl==1.5.2):
-  # for a single-GPU engine (gpusPerEngine: 1), raising this from 1 to 2 adds a
-  # second LIBFABRIC rail, but each GPU's own memory registration still uses
-  # exactly 1 of them and striping never engages. See ../disagg-pd's README
-  # Known issues and Issue #121 (measured there, not independently re-run here).
+  # EFA devices per engine pod. Required by the LIBFABRIC backend. ../disagg-pd
+  # shares this chart's exact pinned image and measured, on real hardware, that
+  # raising this past 1 does not stripe a single-GPU engine's transfer -- see
+  # that chart's README Known issues (not independently re-run here) and #121.
   efaDevices: 1
   nodeSelectorValue: prefill
   extraNodeSelector: {}

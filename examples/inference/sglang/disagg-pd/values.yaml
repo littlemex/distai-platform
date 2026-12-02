@@ -120,11 +120,9 @@ prefill:
   replicas: 1
   gpusPerEngine: 1
   # EFA devices per engine pod. Required by every EFA transport
-  # (NIXL+LIBFABRIC, MOONCAKE+efa). Real hardware on ../../vllm/disagg-pd (same
-  # pinned nixl==1.5.2): for a single-GPU engine, raising this from 1 to 2 adds a
-  # second LIBFABRIC rail but each GPU's own registration still uses exactly 1 of
-  # them. Not independently re-run against this chart's own SGLang image -- see
-  # this chart's own README Known issues and Issue #121.
+  # (NIXL+LIBFABRIC, MOONCAKE+efa). On the LIBFABRIC backend specifically, a
+  # different chart measured raising this past 1 as a likely no-op for a
+  # single-GPU engine, not confirmed here -- see this chart's README and #121.
   efaDevices: 1
   nodeSelectorValue: prefill
   extraNodeSelector: {}
