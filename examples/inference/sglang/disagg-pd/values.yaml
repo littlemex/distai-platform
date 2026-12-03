@@ -121,7 +121,7 @@ prefill:
   gpusPerEngine: 1
   # EFA devices per engine pod. Required by every EFA transport
   # (NIXL+LIBFABRIC, MOONCAKE+efa). On the LIBFABRIC backend specifically, a
-  # different chart measured raising this past 1 as a likely no-op for a
+  # different chart measured raising this from 1 to 2 as a likely no-op for a
   # single-GPU engine, not confirmed here -- see this chart's README and #121.
   efaDevices: 1
   nodeSelectorValue: prefill
