@@ -141,7 +141,7 @@ class RecordTestBase(unittest.TestCase):
     _NO_COST = object()
 
     def run_record(self, summary_text=None, meta=None, profile=None, out=True,
-                   summary_path=None, cost=_NO_COST):
+                   summary_path=None, cost=_NO_COST, profile_status=None):
         """Run record.py; returns (CompletedProcess, parsed record or None).
 
         summary_text None with summary_path None passes a path that does not
@@ -150,6 +150,9 @@ class RecordTestBase(unittest.TestCase):
         passes it through --cost; cost=None omits --cost entirely (to test
         that it is actually required); any other value is written verbatim
         as the --cost file's content.
+        profile_status=None (default) omits --profile-status entirely;
+        any other value (a dict) is written verbatim as the
+        --profile-status file's own content.
         """
         if summary_path is None:
             summary_path = os.path.join(self.tmp, "result_summary.json")
@@ -169,6 +172,9 @@ class RecordTestBase(unittest.TestCase):
             argv += ["--cost", cost_path]
         if profile is not None:
             argv += ["--profile", profile]
+        if profile_status is not None:
+            profile_status_path = self.write("profile-status.json", json.dumps(profile_status))
+            argv += ["--profile-status", profile_status_path]
         if out:
             argv += ["--out", self.out_path]
         proc = subprocess.run(argv, capture_output=True, text=True, timeout=120)
@@ -297,6 +303,61 @@ class TestProfile(RecordTestBase):
         self.assertEqual(proc.returncode, 0, f"stderr:\n{proc.stderr}")
         self.assertEqual(doc["flagged_as"], "baseline")
         self.assertIn(address, json.dumps(doc["profile"]))
+
+
+class TestProfileStatus(RecordTestBase):
+    """(2b) --profile-status (#119 real-hardware finding, 2026-12-02): a
+    profiling failure is recorded as data, never a reason the run itself
+    has no record."""
+
+    def test_ok_status_requires_profile_address(self):
+        proc, _doc = self.run_record(json.dumps(PERFORMANCE), profile_status={"status": "ok"})
+        self.assertNotEqual(proc.returncode, 0, "status: ok with no --profile address must be refused")
+        self.assertIn("profile", (proc.stdout + proc.stderr).lower())
+
+    def test_ok_status_with_profile_address(self):
+        address = "results-test-run-0001/profile"
+        doc = self.record(profile=address, profile_status={"status": "ok"})
+        self.assertEqual(doc["profile"], address)
+
+    def test_failed_status_becomes_a_structured_profile_value(self):
+        doc = self.record(profile_status={"status": "failed", "reason": "POST start_profile failed: HTTP 404"})
+        self.assertEqual(
+            doc["profile"],
+            {"status": "failed", "reason": "POST start_profile failed: HTTP 404"},
+        )
+
+    def test_failed_status_does_not_fail_the_record(self):
+        """The whole point of this change: a benchmark that ran to completion
+        still produces a full record (performance/cost/etc.) even though its
+        profiler failed."""
+        doc = self.record(profile_status={"status": "failed", "reason": "HTTP 404"})
+        self.assertEqual(set(doc), TOP_LEVEL_KEYS)
+        self.assertEqual(doc["performance"], PERFORMANCE)
+
+    def test_failed_status_rejects_a_profile_address_too(self):
+        proc, _doc = self.run_record(
+            json.dumps(PERFORMANCE), profile="some/address",
+            profile_status={"status": "failed", "reason": "HTTP 404"},
+        )
+        self.assertNotEqual(proc.returncode, 0, "failed + an address together is a contradiction, must be refused")
+
+    def test_failed_status_without_reason_is_refused(self):
+        proc, _doc = self.run_record(json.dumps(PERFORMANCE), profile_status={"status": "failed"})
+        self.assertNotEqual(proc.returncode, 0, "status: failed with no reason must be refused")
+        self.assertIn("reason", (proc.stdout + proc.stderr).lower())
+
+    def test_unknown_status_value_is_refused(self):
+        proc, _doc = self.run_record(json.dumps(PERFORMANCE), profile_status={"status": "pending"})
+        self.assertNotEqual(proc.returncode, 0, "an unrecognized status value must be refused, not silently accepted")
+
+    def test_no_profile_status_file_keeps_old_string_behavior(self):
+        """Backward compatibility: PROFILE=0 never writes profile-status.json
+        at all, and --profile given alone (no --profile-status) must still
+        work exactly as before this change."""
+        address = "results-test-run-0001/profile"
+        doc = self.record(profile=address)
+        self.assertEqual(doc["profile"], address)
 
 
 class TestMultipleMetaFiles(RecordTestBase):

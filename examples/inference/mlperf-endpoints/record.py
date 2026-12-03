@@ -24,6 +24,17 @@ Inputs, all produced or supplied by the caller; nothing is re-derived here:
 * ``--cost``: the JSON object ``cost_estimate.py`` prints.
 * ``--profile`` (optional): the address of a captured profile trace,
   recorded as given; null when omitted.
+* ``--profile-status`` (optional): a JSON object written by
+  ``benchmark-job.yaml`` when ``PROFILE=1``, ``{"status": "ok"}`` or
+  ``{"status": "failed", "reason": "..."}``. A profiling failure (for
+  example the engine's own ``/start_profile`` returning an error) never
+  fails the run as a whole (real-hardware finding, 2026-12-02, issue
+  #119): ``status: "failed"`` is recorded as
+  ``"profile": {"status": "failed", "reason": "..."}`` in the record
+  instead of ``--profile``'s own address, so the benchmark's own
+  performance/accuracy/cost still produce a record even when the
+  profiler did not work. ``status: "ok"`` requires ``--profile`` (the
+  trace's own address) to also be given.
 
 The record is one JSON object, written to stdout or ``--out``. Any missing
 or malformed required input exits 1 with one message on stderr that names
@@ -149,7 +160,9 @@ class Checker:
             return None, None
 
 
-def build_record(meta: dict, summary: dict, cost: dict, profile: str | None) -> dict:
+def build_record(
+    meta: dict, summary: dict, cost: dict, profile: str | None, profile_status: dict | None
+) -> dict:
     c = Checker()
 
     run_id = c.string(meta, "run_id", "meta")
@@ -197,6 +210,34 @@ def build_record(meta: dict, summary: dict, cost: dict, profile: str | None) -> 
     if profile is not None and not profile.strip():
         c.problems.append("--profile is empty")
 
+    profile_value: str | dict | None
+    if profile_status is not None:
+        status = profile_status.get("status")
+        if status == "failed":
+            reason = profile_status.get("reason")
+            if not isinstance(reason, str) or not reason.strip():
+                c.problems.append(
+                    "--profile-status says failed but its reason is missing or not a non-empty string"
+                )
+                profile_value = None
+            else:
+                profile_value = {"status": "failed", "reason": reason}
+            if profile is not None:
+                c.problems.append(
+                    "--profile-status says failed; --profile (a trace address) must not also be given"
+                )
+        elif status == "ok":
+            if profile is None or not profile.strip():
+                c.problems.append("--profile-status says ok but --profile (the trace address) is missing")
+                profile_value = None
+            else:
+                profile_value = profile
+        else:
+            c.problems.append(f"--profile-status.status must be 'ok' or 'failed': {status!r}")
+            profile_value = None
+    else:
+        profile_value = profile
+
     if c.problems:
         raise InputError("; ".join(c.problems))
 
@@ -219,7 +260,7 @@ def build_record(meta: dict, summary: dict, cost: dict, profile: str | None) -> 
             "estimate_usd": cost["estimate_usd"],
             "basis": cost["basis"],
         },
-        "profile": profile,
+        "profile": profile_value,
         "flagged_as": flagged_as,
         "started_at": started_text,
         "ended_at": ended_text,
@@ -243,6 +284,12 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     )
     p.add_argument("--cost", required=True, help="JSON object printed by cost_estimate.py")
     p.add_argument("--profile", help="Address of a captured profile trace (default: none, recorded as null)")
+    p.add_argument(
+        "--profile-status",
+        help="JSON file benchmark-job.yaml writes when PROFILE=1: "
+        '{"status": "ok"} (then --profile is required) or '
+        '{"status": "failed", "reason": "..."} (--profile is then recorded as that failure, not an address)',
+    )
     p.add_argument("--out", help="Write the record here instead of stdout")
     return p.parse_args(argv)
 
@@ -255,7 +302,12 @@ def main(argv: list[str]) -> int:
             meta = deep_merge(meta, load_json_object(path, "meta file"))
         summary = load_json_object(args.summary, "harness summary")
         cost = load_json_object(args.cost, "cost file")
-        record = build_record(meta, summary, cost, args.profile)
+        profile_status = (
+            load_json_object(args.profile_status, "profile-status file")
+            if args.profile_status is not None
+            else None
+        )
+        record = build_record(meta, summary, cost, args.profile, profile_status)
     except InputError as e:
         print(f"record.py: {e}", file=sys.stderr)
         return 1

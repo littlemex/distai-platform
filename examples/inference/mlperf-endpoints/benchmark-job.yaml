@@ -118,32 +118,75 @@ spec:
                   --report-dir /results/report
                 printf '%q ' inference-endpoint "$@" >/results/command.txt
                 echo >>/results/command.txt
+                # A profiling failure never blocks the benchmark itself
+                # (real-hardware finding, 2026-12-02, issue #119): an
+                # earlier version returned early here, which meant a
+                # profiler-only problem (confirmed on real hardware --
+                # see profile-env.sh's own comment) silently stopped this
+                # phase's actual acceptance criterion, the harness run,
+                # from ever being attempted. profile_ok/profile_reason
+                # below are written to /results/profile-status.json
+                # regardless of outcome, so record.py can report a failed
+                # profile as data (profile: {status, reason}) rather than
+                # the run never producing a record at all.
+                profile_ok=1
+                profile_reason=""
                 if [ "$BENCH_PROFILE" = "1" ]; then
-                  profile_call start_profile || return 13
+                  if ! profile_call start_profile; then
+                    profile_ok=0
+                    profile_reason="POST start_profile failed (see pod.log for the HTTP response)"
+                    echo "WARNING: start_profile failed; continuing without a profile: $profile_reason" >&2
+                  fi
                 fi
                 date -u +%Y-%m-%dT%H:%M:%SZ >/results/started_at
                 bench_rc=0
                 /work/venv/bin/inference-endpoint "$@" 2>&1 | tee /results/harness.log
                 bench_rc=${PIPESTATUS[0]}
                 date -u +%Y-%m-%dT%H:%M:%SZ >/results/ended_at
+                if [ "$BENCH_PROFILE" = "1" ] && [ "$profile_ok" = "1" ]; then
+                  if ! profile_call stop_profile; then
+                    profile_ok=0
+                    profile_reason="POST stop_profile failed (see pod.log for the HTTP response); the benchmark's own result above is unaffected"
+                    echo "WARNING: stop_profile failed: $profile_reason" >&2
+                  fi
+                fi
                 if [ "$BENCH_PROFILE" = "1" ]; then
-                  profile_call stop_profile || [ "$bench_rc" -ne 0 ] || bench_rc=13
+                  if [ "$profile_ok" = "1" ]; then
+                    printf '{"status": "ok"}\n' >/results/profile-status.json
+                  else
+                    python3 -I - "$profile_reason" <<'EOF'
+              import json, sys
+              json.dump({"status": "failed", "reason": sys.argv[1]}, open("/results/profile-status.json", "w"))
+              EOF
+                  fi
                 fi
                 [ "$bench_rc" -eq 0 ] || { echo "inference-endpoint exited $bench_rc" >&2; return "$bench_rc"; }
                 summary="$(find /results/report -name result_summary.json -type f | head -n 1)"
                 [ -n "$summary" ] || { echo "the harness wrote no result_summary.json under /results/report" >&2; return 14; }
                 cp "$summary" /results/result_summary.json
               }
-              # vLLM's own torch profiler, started and stopped around the
-              # benchmark when PROFILE=1 (the engine must have been deployed
-              # with VLLM_TORCH_PROFILER_DIR set; see profile-env.sh).
+              # vLLM's own profiler, started and stopped around the
+              # benchmark when PROFILE=1 (the engine must have been
+              # deployed with the two --profiler-config.* flags
+              # profile-env.sh prints; see that file's own comment for why
+              # this is no longer an environment variable). A non-2xx
+              # response or a connection failure makes this function
+              # itself exit non-zero; run() above treats that as a
+              # recorded, non-fatal profiling failure, not a run failure.
               profile_call() {
                 python3 -I - "$BENCH_TARGET_URL" "$1" <<'EOF'
-              import sys, urllib.request
+              import sys, urllib.error, urllib.request
               base, action = sys.argv[1].rstrip("/"), sys.argv[2]
               req = urllib.request.Request(f"{base}/{action}", data=b"", method="POST")
-              with urllib.request.urlopen(req, timeout=600) as resp:
-                  print(f"{action}: HTTP {resp.status}")
+              try:
+                  with urllib.request.urlopen(req, timeout=600) as resp:
+                      print(f"{action}: HTTP {resp.status}")
+              except urllib.error.HTTPError as e:
+                  print(f"{action}: HTTP {e.code} {e.read()!r}", file=sys.stderr)
+                  sys.exit(1)
+              except OSError as e:
+                  print(f"{action}: {e}", file=sys.stderr)
+                  sys.exit(1)
               EOF
               }
               run || rc=$?
