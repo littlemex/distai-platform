@@ -107,7 +107,10 @@ transport:
 prefill:
   replicas: 1
   gpusPerEngine: 1
-  # EFA devices per engine pod. Required by the LIBFABRIC backend.
+  # EFA devices per engine pod. Required by the LIBFABRIC backend. ../disagg-pd
+  # shares this chart's exact pinned image and measured, on real hardware, that
+  # raising this from 1 to 2 does not stripe a single-GPU engine's transfer -- see
+  # that chart's README Known issues (not independently re-run here) and #121.
   efaDevices: 1
   nodeSelectorValue: prefill
   extraNodeSelector: {}
