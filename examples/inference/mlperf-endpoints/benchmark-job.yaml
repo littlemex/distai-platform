@@ -1,0 +1,262 @@
+# One MLPerf Endpoints run (mlcommons/endpoints, commit d3c57f2eba127c819e5
+# a8fd83101d9e5f4e15fce, the commit tag v1.0.0-launch points to as of this
+# writing) as a Kubernetes Job: the `inference-endpoint` CLI in Concurrency
+# mode against an OpenAI-compatible endpoint already serving in this
+# namespace.
+#
+# Render with envsubst, naming the variables explicitly so the shell
+# variables of the script below are left alone:
+#   envsubst '${TARGET_URL} ${MODEL_ID} ${CONCURRENCY} ${NUM_SAMPLES} ${PROFILE}'
+# and apply into the namespace of the target Service. run-benchmark.sh does
+# both, after validating the values; see README.md.
+#
+# The container is the client only: CPU, no GPU. It downloads the harness's
+# source archive at the pinned commit (the image has no git), checks its
+# sha256 against HARNESS_SHA256 before extracting anything (fails closed:
+# a tag can move, a commit's own tree cannot, and the digest below was
+# computed from that exact URL, not from the tag's own, differently-packed
+# archive -- GitHub's commit-archive and tag-archive endpoints do not
+# produce byte-identical tarballs for the same tree), installs it into a
+# virtual environment, and runs the harness's own CLI, unmodified, on the
+# harness's own smoke-test dataset from that archive. Everything lands in
+# /results: the harness's report directory, its result_summary.json copied
+# to /results/result_summary.json, the exact command, the log, the start and
+# end timestamps of the benchmark itself (installation excluded) and the
+# exit code.
+#
+# The harness's own Python dependencies still resolve unpinned from the
+# Python Package Index at install time (pip has no equivalent of a
+# content-addressed source pin for a package's own transitive dependency
+# tree without a lock file this directory does not yet generate);
+# `pip-freeze.txt` in the results records exactly what was installed for
+# one run, so a later run's drift is at least visible, not silent.
+#
+# The pod keeps /results and waits there (up to RESULT_HOLD_SECONDS) until
+# /results/.collected exists, so the results can be copied out with
+# `kubectl cp` before the pod ends. The Job's own status is the run's
+# verdict: it fails when the harness failed or wrote no result_summary.json.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: mlperf-endpoints
+  labels:
+    app.kubernetes.io/name: mlperf-endpoints
+spec:
+  # A retried run would be a different run; a failure stays a failure.
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        # The serving charts' NetworkPolicy admits only pods labeled
+        # app.kubernetes.io/name=load-replay to the engine port: this
+        # client carries that label so it reaches the engine with no chart
+        # change, and app.kubernetes.io/component tells it apart from the
+        # shared load-replay Job.
+        app.kubernetes.io/name: load-replay
+        app.kubernetes.io/component: mlperf-endpoints
+    spec:
+      restartPolicy: Never
+      # The client never calls the Kubernetes API.
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: benchmark
+          # mlcommons/endpoints v1.0.0-launch requires Python 3.12 or later.
+          image: python:3.12.8-slim-bookworm
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/bash", "-c"]
+          args:
+            - |
+              set -u
+              cd /work || exit 1
+              rc=0
+              run() {
+                echo "== downloading mlcommons/endpoints $HARNESS_REF"
+                python3 -I - "$HARNESS_REF" "$HARNESS_SHA256" <<'EOF' || return 10
+              import hashlib, os, sys, tarfile, urllib.request
+              ref, want = sys.argv[1], sys.argv[2].strip().lower()
+              if not want:
+                  sys.exit("HARNESS_SHA256 is empty: refusing to install an unverified archive "
+                           "(set it to the known digest, or to the literal string "
+                           "ALLOW_UNVERIFIED to deliberately skip the check)")
+              url = f"https://github.com/mlcommons/endpoints/archive/{ref}.tar.gz"
+              path = "/work/endpoints.tar.gz"
+              with urllib.request.urlopen(url, timeout=300) as resp, open(path, "wb") as f:
+                  f.write(resp.read())
+              with open(path, "rb") as f:
+                  got = hashlib.sha256(f.read()).hexdigest()
+              with open("/results/harness-source.txt", "w") as f:
+                  f.write(f"{url}\nsha256 {got}\n")
+              if want != "allow_unverified" and want != got:
+                  sys.exit(f"harness archive sha256 {got} does not match HARNESS_SHA256 {want}")
+              os.makedirs("/work/src", exist_ok=True)
+              with tarfile.open(path) as tar:
+                  tar.extractall("/work/src", filter="data")
+              tops = os.listdir("/work/src")
+              if len(tops) != 1:
+                  sys.exit(f"expected one top-level directory in the archive, found {tops}")
+              os.symlink(os.path.join("/work/src", tops[0]), "/work/endpoints")
+              EOF
+                echo "== installing the harness"
+                python3 -m venv /work/venv || return 11
+                /work/venv/bin/pip install --no-cache-dir /work/endpoints \
+                  >/results/pip-install.log 2>&1 || { tail -n 50 /results/pip-install.log; return 11; }
+                /work/venv/bin/pip freeze >/results/pip-freeze.txt
+                dataset=/work/endpoints/tests/assets/datasets/dummy_1k.jsonl
+                [ -f "$dataset" ] || { echo "dataset not found in the archive: $dataset" >&2; return 12; }
+                set -- benchmark online \
+                  --load-pattern concurrency --concurrency "$BENCH_CONCURRENCY" \
+                  --endpoints "$BENCH_TARGET_URL" --model "$BENCH_MODEL_ID" \
+                  --dataset "$dataset" --num-samples "$BENCH_NUM_SAMPLES" \
+                  --report-dir /results/report
+                printf '%q ' inference-endpoint "$@" >/results/command.txt
+                echo >>/results/command.txt
+                # A profiling failure never blocks the benchmark itself
+                # (real-hardware finding, 2026-12-02, issue #119): an
+                # earlier version returned early here, which meant a
+                # profiler-only problem (confirmed on real hardware --
+                # see profile-env.sh's own comment) silently stopped this
+                # phase's actual acceptance criterion, the harness run,
+                # from ever being attempted. profile_ok/profile_reason
+                # below are written to /results/profile-status.json
+                # regardless of outcome, so record.py can report a failed
+                # profile as data (profile: {status, reason}) rather than
+                # the run never producing a record at all.
+                profile_ok=1
+                profile_reason=""
+                if [ "$BENCH_PROFILE" = "1" ]; then
+                  if ! profile_call start_profile; then
+                    profile_ok=0
+                    profile_reason="POST start_profile failed (see pod.log for the HTTP response)"
+                    echo "WARNING: start_profile failed; continuing without a profile: $profile_reason" >&2
+                  fi
+                fi
+                date -u +%Y-%m-%dT%H:%M:%SZ >/results/started_at
+                bench_rc=0
+                /work/venv/bin/inference-endpoint "$@" 2>&1 | tee /results/harness.log
+                bench_rc=${PIPESTATUS[0]}
+                date -u +%Y-%m-%dT%H:%M:%SZ >/results/ended_at
+                if [ "$BENCH_PROFILE" = "1" ] && [ "$profile_ok" = "1" ]; then
+                  if ! profile_call stop_profile; then
+                    profile_ok=0
+                    profile_reason="POST stop_profile failed (see pod.log for the HTTP response); the benchmark's own result above is unaffected"
+                    echo "WARNING: stop_profile failed: $profile_reason" >&2
+                  fi
+                fi
+                if [ "$BENCH_PROFILE" = "1" ]; then
+                  if [ "$profile_ok" = "1" ]; then
+                    printf '{"status": "ok"}\n' >/results/profile-status.json
+                  else
+                    python3 -I - "$profile_reason" <<'EOF'
+              import json, sys
+              json.dump({"status": "failed", "reason": sys.argv[1]}, open("/results/profile-status.json", "w"))
+              EOF
+                  fi
+                fi
+                [ "$bench_rc" -eq 0 ] || { echo "inference-endpoint exited $bench_rc" >&2; return "$bench_rc"; }
+                summary="$(find /results/report -name result_summary.json -type f | head -n 1)"
+                [ -n "$summary" ] || { echo "the harness wrote no result_summary.json under /results/report" >&2; return 14; }
+                cp "$summary" /results/result_summary.json
+              }
+              # vLLM's own profiler, started and stopped around the
+              # benchmark when PROFILE=1 (the engine must have been
+              # deployed with the two --profiler-config.* flags
+              # profile-env.sh prints; see that file's own comment for why
+              # this is no longer an environment variable). A non-2xx
+              # response or a connection failure makes this function
+              # itself exit non-zero; run() above treats that as a
+              # recorded, non-fatal profiling failure, not a run failure.
+              profile_call() {
+                python3 -I - "$BENCH_TARGET_URL" "$1" <<'EOF'
+              import sys, urllib.error, urllib.request
+              base, action = sys.argv[1].rstrip("/"), sys.argv[2]
+              req = urllib.request.Request(f"{base}/{action}", data=b"", method="POST")
+              try:
+                  with urllib.request.urlopen(req, timeout=600) as resp:
+                      print(f"{action}: HTTP {resp.status}")
+              except urllib.error.HTTPError as e:
+                  print(f"{action}: HTTP {e.code} {e.read()!r}", file=sys.stderr)
+                  sys.exit(1)
+              except OSError as e:
+                  print(f"{action}: {e}", file=sys.stderr)
+                  sys.exit(1)
+              EOF
+              }
+              run || rc=$?
+              echo "$rc" >/results/exit-code
+              echo "benchmark exited $rc; waiting for /results/.collected"
+              waited=0
+              while [ ! -e /results/.collected ] && [ "$waited" -lt "$RESULT_HOLD_SECONDS" ]; do
+                sleep 5
+                waited=$((waited + 5))
+              done
+              exit "$rc"
+          env:
+            - name: BENCH_TARGET_URL
+              value: "${TARGET_URL}"
+            - name: BENCH_MODEL_ID
+              value: "${MODEL_ID}"
+            - name: BENCH_CONCURRENCY
+              value: "${CONCURRENCY}"
+            - name: BENCH_NUM_SAMPLES
+              value: "${NUM_SAMPLES}"
+            - name: BENCH_PROFILE
+              value: "${PROFILE}"
+            # The commit the v1.0.0-launch tag points to, read with
+            # `git rev-parse v1.0.0-launch` or the Git Data API
+            # (/repos/mlcommons/endpoints/git/refs/tags/v1.0.0-launch, then
+            # dereferencing the annotated tag object it names), confirmed
+            # against GitHub on 2026-11-29.
+            - name: HARNESS_REF
+              value: d3c57f2eba127c819e5a8fd83101d9e5f4e15fce
+            # Required: the archive is refused (not silently installed
+            # unverified) unless this matches. The value below is this
+            # exact commit's own GitHub codeload archive, computed on
+            # 2026-11-29 with:
+            #   curl -L https://github.com/mlcommons/endpoints/archive/d3c57f2eba127c819e5a8fd83101d9e5f4e15fce.tar.gz | sha256sum
+            # A commit-addressed archive's bytes do not change once
+            # computed (unlike a tag's own archive URL, which repacks
+            # whatever the tag currently points to); recompute and bump
+            # this value, deliberately, only when HARNESS_REF itself
+            # changes. Set to the literal string ALLOW_UNVERIFIED to skip
+            # the check -- never leave it empty, which this script now
+            # refuses to run with.
+            - name: HARNESS_SHA256
+              value: e61085808efc1ed58dc1ce17ad8a51d4977494b6b4447c007fe7ca8a0716b4b4
+            - name: HOME
+              value: /work
+            - name: PIP_DISABLE_PIP_VERSION_CHECK
+              value: "1"
+            - name: RESULT_HOLD_SECONDS
+              value: "3600"
+          resources:
+            requests:
+              cpu: "2"
+              memory: 4Gi
+            limits:
+              memory: 4Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: results
+              mountPath: /results
+            - name: work
+              mountPath: /work
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: results
+          emptyDir: {}
+        - name: work
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
