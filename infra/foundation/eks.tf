@@ -117,7 +117,10 @@ resource "aws_eks_cluster" "this" {
     subnet_ids              = local.cluster_subnet_ids
     endpoint_private_access = true
     endpoint_public_access  = true
-    public_access_cidrs     = var.endpoint_public_access_cidrs
+    # extra_public_access_cidrs is the supported way to add a guest's own
+    # egress IP (for example a devbox job's) to the allowlist without an
+    # out-of-band `aws eks update-cluster-config`; see its own description.
+    public_access_cidrs = concat(var.endpoint_public_access_cidrs, var.extra_public_access_cidrs)
   }
 
   encryption_config {
@@ -177,6 +180,54 @@ resource "aws_eks_access_policy_association" "admin" {
   access_scope {
     type = "cluster"
   }
+}
+
+# --- Guest access entries (var.guest_access) ---------------------------------
+#
+# A guest never gets AmazonEKSClusterAdminPolicy (aws_eks_access_policy_association.admin
+# above, cluster-wide admin, is for admin_principal_arns only). A guest gets
+# AmazonEKSAdminPolicy scoped to its own listed namespaces, and, only if it
+# asked for cluster_view, read-only AmazonEKSAdminViewPolicy at cluster scope
+# on top of that -- never write access outside its namespaces.
+locals {
+  guest_access_by_principal = { for g in var.guest_access : g.principal_arn => g }
+}
+
+resource "aws_eks_access_entry" "guest" {
+  for_each = local.guest_access_by_principal
+
+  cluster_name  = aws_eks_cluster.this.name
+  principal_arn = each.value.principal_arn
+  type          = "STANDARD"
+}
+
+resource "aws_eks_access_policy_association" "guest_namespace_admin" {
+  for_each = local.guest_access_by_principal
+
+  cluster_name  = aws_eks_cluster.this.name
+  principal_arn = each.value.principal_arn
+  policy_arn    = "arn:${local.partition}:eks::aws:cluster-access-policy/AmazonEKSAdminPolicy"
+
+  access_scope {
+    type       = "namespace"
+    namespaces = each.value.namespaces
+  }
+
+  depends_on = [aws_eks_access_entry.guest]
+}
+
+resource "aws_eks_access_policy_association" "guest_cluster_view" {
+  for_each = { for k, g in local.guest_access_by_principal : k => g if g.cluster_view }
+
+  cluster_name  = aws_eks_cluster.this.name
+  principal_arn = each.value.principal_arn
+  policy_arn    = "arn:${local.partition}:eks::aws:cluster-access-policy/AmazonEKSAdminViewPolicy"
+
+  access_scope {
+    type = "cluster"
+  }
+
+  depends_on = [aws_eks_access_entry.guest]
 }
 
 # --- vpc-cni Pod Identity role -----------------------------------------------

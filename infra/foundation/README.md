@@ -71,6 +71,39 @@ done
 
 Instead of `TF_VAR_*` variables you can keep the values in a `terraform.tfvars` file; start from [`terraform.tfvars.example`](./terraform.tfvars.example). `terraform.tfvars` is ignored by Git.
 
+## Letting another session or tool in (guest access)
+
+A cell is owned by whoever applies its `infra/foundation` state. A job or
+session that needs to use the cluster but did not create it -- for example a
+devbox job that needs to run pods here -- asks the owner for access through
+these two inputs; it does not call `eks:UpdateClusterConfig`,
+`eks:CreateAccessEntry` or `eks:AssociateAccessPolicy` itself. An
+out-of-band change made directly against the running cluster is not
+supported: the next `terraform apply` either reverts it (the guest loses
+access mid-run) or reports it as drift someone has to explain.
+
+- `guest_access`: one entry per guest principal, each with the namespaces it
+  may use, whether it also gets cluster-wide read access, and an informational
+  expiry date. Creates one `aws_eks_access_entry`, `AmazonEKSAdminPolicy`
+  scoped to those namespaces, and, if `cluster_view` is set, read-only
+  `AmazonEKSAdminViewPolicy` at cluster scope. A guest never gets
+  `AmazonEKSClusterAdminPolicy` (that stays reserved for `admin_principal_arns`).
+  `expires` is not enforced by Terraform; removing a guest once it is done, or
+  once `expires` has passed, is a second `apply` with that entry dropped from
+  the list (or the whole variable reset to `[]`), run by the owner.
+- `extra_public_access_cidrs`: extra IPv4 CIDRs appended to
+  `endpoint_public_access_cidrs`, for a guest's own egress IP. `0.0.0.0/0` is
+  always rejected; every other entry must be a single host (`/32`) unless
+  `allow_wide_extra_public_access_cidrs` is explicitly set.
+
+TODO: this layer's own Terraform state never contains a Kubernetes object
+(`gitops/README.md`: "Terraform's state graph never contains a Kubernetes
+object once a cell exists"), so `guest_access` cannot create the guest's
+namespace itself. Create it with `kubectl create namespace <name>` right
+after the `apply` that adds the guest (the owner runs this, from the same
+place it ran `apply`, e.g. the EC2 runner this project uses for all cluster
+work); it is not yet scripted here.
+
 ## Inputs
 
 | Name | Type | Default | Description |
@@ -81,7 +114,10 @@ Instead of `TF_VAR_*` variables you can keep the values in a `terraform.tfvars` 
 | `vpc_cidr` | `string` | `"10.0.0.0/16"` | VPC CIDR, prefix length /16 to /20 |
 | `single_nat_gateway` | `bool` | `true` | One NAT gateway for the VPC (test cells) instead of one per Availability Zone |
 | `endpoint_public_access_cidrs` | `list(string)` | (required) | IPv4 CIDRs allowed to reach the public API endpoint; must not be empty, and each entry must be a network address with prefix length `/8` or longer |
+| `extra_public_access_cidrs` | `list(string)` | `[]` | Extra IPv4 CIDRs appended to `endpoint_public_access_cidrs`, for example a guest's own egress IP (see "Letting another session or tool in" above); `0.0.0.0/0` is always rejected and every other entry must be `/32` unless `allow_wide_extra_public_access_cidrs` is set |
+| `allow_wide_extra_public_access_cidrs` | `bool` | `false` | Opt-in to allow an `extra_public_access_cidrs` entry wider than `/32`; does not relax the `0.0.0.0/0` rejection |
 | `admin_principal_arns` | `list(string)` | `[]` | IAM role or user ARNs given `AmazonEKSClusterAdminPolicy` through access entries |
+| `guest_access` | `list(object({ principal_arn, namespaces = list(string), cluster_view = optional(bool, false), expires }))` | `[]` | Guest principals (see "Letting another session or tool in" above): `AmazonEKSAdminPolicy` scoped to `namespaces`, plus cluster-wide read-only `AmazonEKSAdminViewPolicy` if `cluster_view`; `expires` (`YYYY-MM-DD`) is informational only |
 | `system_node_group` | `object({ instance_types = optional(list(string), ["m7i.large"]), size = optional(number, 2) })` | `{}` | System node group; x86_64 instance types only (the AMI type is `AL2023_x86_64_STANDARD`); `size` is the fixed node count (1 or more) |
 | `argocd` | `object({ idc_instance_arn = string, idc_region = string, role_mappings = list(object({ role = string, group_ids = list(string) })) })` | `null` | Create the managed Argo CD capability when set; `role` must be `ADMIN`, `EDITOR` or `VIEWER`, each used at most once, with a non-empty `group_ids` |
 | `shared_fsx_lustre` | `object({ deployment_type = optional(string, "SCRATCH_2"), storage_capacity_gib = optional(number, 1200), per_unit_storage_throughput = optional(number), file_system_type_version = optional(string, "2.15"), skip_final_backup = optional(bool, false) })` | `null` | Create a shared FSx for Lustre file system, its security group, the `aws-fsx-csi-driver` managed add-on and a container registry for the self-published sharedfs controller image when set (#18). `deployment_type` one of `SCRATCH_1`, `SCRATCH_2`, `PERSISTENT_1`, `PERSISTENT_2`; `storage_capacity_gib` 1200, 2400, or a multiple of 3600 for `SCRATCH_1`, or 1200 or a multiple of 2400 for the others (SSD); `per_unit_storage_throughput` required for `PERSISTENT_1`/`PERSISTENT_2`, left null otherwise; `file_system_type_version` defaults to `2.15` for every deployment type; `skip_final_backup` defaults to `false` (AWS's own safe default) |

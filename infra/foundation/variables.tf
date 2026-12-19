@@ -69,6 +69,82 @@ variable "endpoint_public_access_cidrs" {
   }
 }
 
+variable "extra_public_access_cidrs" {
+  description = "Extra IPv4 CIDRs allowed to reach the public Kubernetes API endpoint, appended to endpoint_public_access_cidrs. The supported way to let a session or tool outside this layer's own admin_principal_arns reach the endpoint (for example a devbox job's egress IP), so the owner's terraform stays the single source of truth for the endpoint allowlist; an out-of-band `aws eks update-cluster-config` is not supported and is reverted by the next apply. Default empty. 0.0.0.0/0 is always rejected. Every other entry must be a single host (/32) unless allow_wide_extra_public_access_cidrs is set."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for c in var.extra_public_access_cidrs : can(cidrhost(c, 0)) && !strcontains(c, ":")])
+    error_message = "Every entry of extra_public_access_cidrs must be a valid IPv4 CIDR."
+  }
+
+  validation {
+    condition     = alltrue([for c in var.extra_public_access_cidrs : c != "0.0.0.0/0"])
+    error_message = "extra_public_access_cidrs must never contain 0.0.0.0/0, regardless of allow_wide_extra_public_access_cidrs."
+  }
+
+  validation {
+    condition = var.allow_wide_extra_public_access_cidrs || alltrue([
+      for c in var.extra_public_access_cidrs :
+      try(tonumber(split("/", c)[1]) == 32 && cidrsubnet(c, 0, 0) == c, false)
+    ])
+    error_message = "Every entry of extra_public_access_cidrs must be a single host (prefix length /32) unless allow_wide_extra_public_access_cidrs is explicitly set to true; a guest is normally one known egress IP, not a range."
+  }
+
+  validation {
+    condition     = length(distinct(var.extra_public_access_cidrs)) == length(var.extra_public_access_cidrs)
+    error_message = "extra_public_access_cidrs must not contain duplicates."
+  }
+}
+
+variable "allow_wide_extra_public_access_cidrs" {
+  description = "Explicit opt-in to allow an extra_public_access_cidrs entry wider than /32. Does not relax the separate, unconditional rejection of 0.0.0.0/0. Default false: a guest's extra CIDR is normally one known egress IP."
+  type        = bool
+  default     = false
+}
+
+variable "guest_access" {
+  description = "Guest principals given scoped, time-boxed access to this cluster, declared here instead of granted out of band (for example by a devbox job running eks:CreateAccessEntry itself). Each entry creates one aws_eks_access_entry for principal_arn, AmazonEKSAdminPolicy scoped to the listed namespaces, and, if cluster_view is true, AmazonEKSAdminViewPolicy at cluster scope (read-only everywhere, not admin everywhere). No entry ever gets AmazonEKSClusterAdminPolicy. expires (YYYY-MM-DD) is informational only: Terraform does not time out an access entry by itself; removing an expired or finished guest is a second apply (guest_access=[] for that entry, or a sweep outside this layer), never a change the guest's own job makes. Default empty."
+  type = list(object({
+    principal_arn = string
+    namespaces    = list(string)
+    cluster_view  = optional(bool, false)
+    expires       = string
+  }))
+  default  = []
+  nullable = false
+
+  validation {
+    condition     = alltrue([for g in var.guest_access : can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:(role|user)/.+$", g.principal_arn))])
+    error_message = "Every guest_access[*].principal_arn must be an IAM role or user ARN (arn:aws:iam::<account>:role/<name>), not an STS assumed-role ARN."
+  }
+
+  validation {
+    condition     = length(distinct([for g in var.guest_access : g.principal_arn])) == length(var.guest_access)
+    error_message = "guest_access must not list the same principal_arn twice; list every namespace a guest needs in that one entry's namespaces."
+  }
+
+  validation {
+    condition     = alltrue([for g in var.guest_access : length(g.namespaces) > 0])
+    error_message = "Every guest_access[*].namespaces must contain at least one namespace."
+  }
+
+  validation {
+    condition = alltrue([
+      for g in var.guest_access : alltrue([
+        for ns in g.namespaces : can(regex("^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$", ns))
+      ])
+    ])
+    error_message = "Every guest_access[*].namespaces entry must be a valid Kubernetes namespace name (a DNS-1123 label: lowercase alphanumeric and '-')."
+  }
+
+  validation {
+    condition     = alltrue([for g in var.guest_access : can(regex("^[0-9]{4}-[0-9]{2}-[0-9]{2}$", g.expires))])
+    error_message = "Every guest_access[*].expires must be a date in YYYY-MM-DD form."
+  }
+}
+
 variable "admin_principal_arns" {
   description = "IAM role or user ARNs given cluster admin (AmazonEKSClusterAdminPolicy, cluster scope) through EKS access entries. The identity that runs Terraform is not given access implicitly; include it here to use kubectl."
   type        = list(string)
