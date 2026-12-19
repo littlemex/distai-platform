@@ -105,7 +105,7 @@ variable "allow_wide_extra_public_access_cidrs" {
 }
 
 variable "guest_access" {
-  description = "Guest principals given scoped, time-boxed access to this cluster, declared here instead of granted out of band (for example by a devbox job running eks:CreateAccessEntry itself). Each entry creates one aws_eks_access_entry for principal_arn, AmazonEKSAdminPolicy scoped to the listed namespaces, and, if cluster_view is true, AmazonEKSAdminViewPolicy at cluster scope (read-only everywhere, not admin everywhere). No entry ever gets AmazonEKSClusterAdminPolicy. expires (YYYY-MM-DD) is informational only: Terraform does not time out an access entry by itself; removing an expired or finished guest is a second apply (guest_access=[] for that entry, or a sweep outside this layer), never a change the guest's own job makes. Default empty."
+  description = "Guest principals given scoped, time-boxed access to this cluster, declared here instead of granted out of band (for example by a devbox job running eks:CreateAccessEntry itself). Each entry always creates one aws_eks_access_entry for principal_arn. Two shapes: (1) namespaces non-empty and/or cluster_view = true creates AmazonEKSAdminPolicy scoped to the listed namespaces, and, if cluster_view is true, AmazonEKSAdminViewPolicy at cluster scope (read-only everywhere, not admin everywhere); (2) namespaces = [] and cluster_view = false (the no-policy shape) creates the access entry alone, with no aws_eks_access_policy_association at all -- EKS still authenticates the principal, but grants it no access policy of its own, leaving authorization to Kubernetes-native RBAC (see the README's 'Letting another session or tool in' section for what owns the RoleBindings that then decide what the principal may do). No entry ever gets AmazonEKSClusterAdminPolicy. expires (YYYY-MM-DD) is informational only: Terraform does not time out an access entry by itself; removing an expired or finished guest is a second apply (guest_access=[] for that entry, or a sweep outside this layer), never a change the guest's own job makes. Default empty."
   type = list(object({
     principal_arn = string
     namespaces    = list(string)
@@ -123,11 +123,6 @@ variable "guest_access" {
   validation {
     condition     = length(distinct([for g in var.guest_access : g.principal_arn])) == length(var.guest_access)
     error_message = "guest_access must not list the same principal_arn twice; list every namespace a guest needs in that one entry's namespaces."
-  }
-
-  validation {
-    condition     = alltrue([for g in var.guest_access : length(g.namespaces) > 0])
-    error_message = "Every guest_access[*].namespaces must contain at least one namespace."
   }
 
   validation {

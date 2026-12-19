@@ -185,10 +185,22 @@ resource "aws_eks_access_policy_association" "admin" {
 # --- Guest access entries (var.guest_access) ---------------------------------
 #
 # A guest never gets AmazonEKSClusterAdminPolicy (aws_eks_access_policy_association.admin
-# above, cluster-wide admin, is for admin_principal_arns only). A guest gets
-# AmazonEKSAdminPolicy scoped to its own listed namespaces, and, only if it
-# asked for cluster_view, read-only AmazonEKSAdminViewPolicy at cluster scope
-# on top of that -- never write access outside its namespaces.
+# above, cluster-wide admin, is for admin_principal_arns only). A guest with
+# namespaces gets AmazonEKSAdminPolicy scoped to those namespaces, and, only
+# if it asked for cluster_view, read-only AmazonEKSAdminViewPolicy at cluster
+# scope on top of that -- never write access outside its namespaces.
+#
+# A guest with namespaces = [] and cluster_view = false gets the access entry
+# and nothing else: no aws_eks_access_policy_association at all, for any
+# policy. This is the no-policy shape (see guest_access's own description and
+# the README's "Letting another session or tool in" section): EKS still
+# authenticates the principal and maps it to its default Kubernetes username
+# (arn:aws:sts::<account>:assumed-role/<role>/{{SessionName}} for an assumed
+# role, unless kubernetes_username overrides it, which this resource does
+# not set), but grants it no RBAC by itself -- Kubernetes-native RBAC
+# (RoleBinding objects, outside this layer) decides what that username may
+# do, per session, and the caller that creates those RoleBindings is
+# responsible for them.
 locals {
   guest_access_by_principal = { for g in var.guest_access : g.principal_arn => g }
 }
@@ -202,7 +214,12 @@ resource "aws_eks_access_entry" "guest" {
 }
 
 resource "aws_eks_access_policy_association" "guest_namespace_admin" {
-  for_each = local.guest_access_by_principal
+  # Only for a guest that actually listed a namespace. A guest with
+  # namespaces = [] (the no-policy shape) gets no association here: an
+  # access_scope.namespaces of [] is not "no namespaces", it is a different,
+  # unwanted request to the EKS API, so this must be excluded by for_each,
+  # not sent with an empty list.
+  for_each = { for k, g in local.guest_access_by_principal : k => g if length(g.namespaces) > 0 }
 
   cluster_name  = aws_eks_cluster.this.name
   principal_arn = each.value.principal_arn
