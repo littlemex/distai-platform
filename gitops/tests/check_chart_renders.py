@@ -382,7 +382,8 @@ EXPECTED_FIXTURES = {
         "startup-taints", "startup-taints-with-accelerator-taint",
         "invalid-startup-taint-effect", "duplicate-startup-taint",
         "expire-after", "placement-group-name", "placement-group-id",
-        "placement-group-name-and-id",
+        "placement-group-name-and-id", "placement-group-whitespace-name",
+        "invalid-expire-after", "reserved-with-placement-group",
     },
     "smoke": {"default", "mem-quota"},
 }
@@ -393,7 +394,8 @@ EXPECTED_MUST_FAIL = {
     "invalid-instance-match-criteria", "invalid-taint-effect", "duplicate-taint",
     "empty-tag-value", "team-taint-no-value",
     "invalid-startup-taint-effect", "duplicate-startup-taint",
-    "placement-group-name-and-id",
+    "placement-group-name-and-id", "placement-group-whitespace-name",
+    "invalid-expire-after",
 }
 
 

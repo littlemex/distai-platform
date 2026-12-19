@@ -78,13 +78,19 @@ A cluster-strategy placement group matters most for a `reserved` pool
 backed by a user-procured On-Demand Capacity Reservation, as opposed to
 an AWS-provided Capacity Block, which already carries its own placement
 guarantees: [awslabs/awsome-distributed-ai's own ParallelCluster
-documentation](https://github.com/awslabs/awsome-distributed-ai/blob/main/architectures/aws-parallelcluster/README.md)
+documentation](https://github.com/awslabs/awsome-distributed-ai/blob/f29a252a946b35f0f51343d22a18b753ad58e25d/architectures/aws-parallelcluster/README.md#L378-L390)
 recommends a cluster placement group specifically for a user-procured
 ODCR, and recommends leaving placement groups off for an AWS-provided
 Capacity Block (enabling one there can conflict with the Capacity
-Block's own placement and cause an Insufficient Capacity Error). This
-chart does not itself choose that policy; it only lets a pool that wants
-a placement group ask for one.
+Block's own placement and cause an Insufficient Capacity Error). The
+same documentation also notes that a Capacity Reservation only reserves
+capacity inside the placement group it was itself created in ("create a
+cluster placement group first and use its name when reserving
+capacity") -- creating the group through this chart's
+`placementGroup.name`/`.id` after the Capacity Reservation already
+exists elsewhere does not retroactively move the reservation into it.
+This chart does not itself choose whether a pool should use one; it
+only lets a pool that wants a placement group ask for one.
 
 ### Taints and tolerations
 

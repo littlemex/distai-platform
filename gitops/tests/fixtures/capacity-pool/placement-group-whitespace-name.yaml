@@ -1,0 +1,14 @@
+# Static-check input (0.static.sh), expected to FAIL `helm template`:
+# placementGroup.name set to a whitespace-only string. The chart treats
+# this as "set" (not "unset"), consistent with reservation.tags' own
+# empty-key/empty-value check, and refuses it rather than silently
+# rendering an EC2NodeClass Karpenter's own CEL validation would reject
+# anyway (MinLength=1 after trimming is not how Kubernetes string
+# validation works, so this chart's own trim+empty check is the only
+# place this gets caught before a real cluster apply).
+clusterName: static-check-cluster
+nodeRole: static-check-node-role
+pool:
+  name: cpu-pg-whitespace
+placementGroup:
+  name: "   "

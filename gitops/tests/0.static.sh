@@ -659,6 +659,8 @@ expect_render_failure=(
   "capacity-pool/invalid-startup-taint-effect"
   "capacity-pool/duplicate-startup-taint"
   "capacity-pool/placement-group-name-and-id"
+  "capacity-pool/placement-group-whitespace-name"
+  "capacity-pool/invalid-expire-after"
 )
 must_fail() {
   local key="$1" f
