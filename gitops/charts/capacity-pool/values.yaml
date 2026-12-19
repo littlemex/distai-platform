@@ -46,18 +46,28 @@ pool:
     consolidationPolicy: WhenEmptyOrUnderutilized
     consolidateAfter: 60s
 
-  # NodePool.spec.template.spec.expireAfter (a plain pass-through string,
-  # like pool.disruption above). Empty by default: the field is omitted
-  # from the render entirely, so a pool that does not set this keeps
-  # Karpenter's own CRD default of "720h" (30 days) -- no behavior change
-  # for any existing pool. Set it to "Never" for a pool whose nodes must
-  # not be replaced on a timer (for example a reserved pool backing a
-  # capacity reservation held for an indefinite real-hardware test): with
-  # no expireAfter set, Karpenter forcefully drains and replaces every
-  # node in the pool every 30 days -- expiration is forceful disruption,
-  # so do-not-disrupt and PDBs only delay it (up to this chart's own
-  # terminationGracePeriod: 24h0m0s), they do not prevent it -- which
-  # stops a capacity reservation's own instance IDs from staying stable.
+  # NodePool.spec.template.spec.expireAfter, rendered as given once this
+  # chart's own regex check passes (nodepool.yaml's own
+  # "^(([0-9]+(s|m|h))+|Never)$" fail-branch) -- not a plain pass-through
+  # like pool.disruption above, which has no such check. Empty by
+  # default: the field is omitted from the render entirely, so a pool
+  # that does not set this keeps Karpenter's own CRD default of "720h"
+  # (30 days) -- no behavior change for any existing pool. Set it to
+  # "Never" for a pool whose nodes must not be replaced on a timer (for
+  # example a reserved pool backing a capacity reservation held for an
+  # indefinite real-hardware test): with no expireAfter set, Karpenter
+  # forcefully drains and replaces every node in the pool every 30 days
+  # -- expiration is forceful disruption, so do-not-disrupt and PDBs only
+  # delay it (up to this chart's own terminationGracePeriod: 24h0m0s),
+  # they do not prevent it -- which stops a capacity reservation's own
+  # instance IDs from staying stable. "Never" replacing nodes on this
+  # timer is necessary but not sufficient for that: pair it with a
+  # pool.disruption policy that does not retire an idle node either (this
+  # chart's own default, WhenEmptyOrUnderutilized with consolidateAfter:
+  # 60s, retires one in a minute) and with a do-not-disrupt Pod on every
+  # node -- see this chart's README "Placement groups" section and the
+  # worked reserved-pool example in gitops/tests/fixtures/capacity-pool/
+  # reserved-with-placement-group.yaml.
   # One or more repeated duration segments (`"^([0-9]+(s|m|h))+$"`, for
   # example "2160h" or "1h30m") are also accepted, matching the upstream
   # field's own pattern; this chart's own render fails on any other value
@@ -151,9 +161,10 @@ reservation:
 # EC2 placement group by name or by ID -- never created by this chart
 # (this chart never calls the EC2 API: the placement group is created the
 # same way as the pool's own Capacity Reservation, by hand or by another
-# tool, before this release exists; it also only reserves capacity inside
-# the placement group it was itself created in, so create the Capacity
-# Reservation in this same group, not merely alongside it). Empty by
+# tool, before this release exists; the Capacity Reservation, in turn,
+# only reserves capacity inside the placement group it was itself created
+# in, so create the Capacity Reservation in this same group, not merely
+# alongside it). Empty by
 # default (both name and id ""): no behavior change for a pool that does
 # not set this, and Karpenter launches its nodes into no particular
 # placement group. Exactly one of name/id must be set when either is
