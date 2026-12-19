@@ -42,6 +42,42 @@ match it "targeted" by default.
 {{- end }}
       instanceMatchCriteria: {{ $r.instanceMatchCriteria }}
 {{- end }}
+{{- /*
+placementGroup: selects an existing EC2 placement group by name or by ID
+(see values.yaml's own comment for why a pool would set this, and the
+chart README's "Placement groups" section for the awsome-distributed-ai
+precedent it cites). placementGroupSelector is a single object, not a
+list (unlike capacityReservationSelectorTerms above): Karpenter's own
+EC2NodeClass API (PlacementGroupSelector, pkg/apis/v1/ec2nodeclass.go)
+takes exactly one name or one id, confirmed against the pinned Karpenter
+chart version's own source -- rendered only when one of the two is
+non-empty after trimming; a value that is empty or whitespace-only after
+trimming, or setting both, is refused rather than silently preferring
+one field over the other or passing a value Karpenter's own CEL
+validation would reject anyway.
+*/}}
+{{- $pg := default (dict) .Values.placementGroup }}
+{{- $pgNameRaw := default "" $pg.name }}
+{{- $pgIdRaw := default "" $pg.id }}
+{{- if and $pgNameRaw (eq (trim $pgNameRaw) "") }}
+{{- fail "placementGroup.name must not be empty or whitespace-only" }}
+{{- end }}
+{{- if and $pgIdRaw (eq (trim $pgIdRaw) "") }}
+{{- fail "placementGroup.id must not be empty or whitespace-only" }}
+{{- end }}
+{{- $pgName := trim $pgNameRaw }}
+{{- $pgId := trim $pgIdRaw }}
+{{- if and $pgName $pgId }}
+{{- fail "placementGroup.name and placementGroup.id must not both be set; Karpenter's EC2NodeClass accepts only one placement group selector field" }}
+{{- end }}
+{{- if or $pgName $pgId }}
+  placementGroupSelector:
+{{- if $pgName }}
+    name: {{ $pgName | quote }}
+{{- else }}
+    id: {{ $pgId | quote }}
+{{- end }}
+{{- end }}
 {{- if .Values.pool.rootVolumeSizeGi }}
   # Overrides the AMI's own default root volume size; see
   # pool.rootVolumeSizeGi's own comment in values.yaml for why a pool

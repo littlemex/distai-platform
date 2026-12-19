@@ -89,6 +89,15 @@ capacity-pool.taints, not this helper).
 {{ toYaml . | indent 8 }}
 {{- end }}
       terminationGracePeriod: 24h0m0s
+{{- with .Values.pool.expireAfter }}
+{{- if not (regexMatch "^(([0-9]+(s|m|h))+|Never)$" (toString .)) }}
+{{- fail (printf "pool.expireAfter must be \"Never\" or one or more duration segments matching ^([0-9]+(s|m|h))+$ (got %q)" (toString .)) }}
+{{- end }}
+      # Overrides Karpenter's own CRD default ("720h"); see this value's
+      # own comment in values.yaml for why a pool would set this to
+      # "Never" rather than rely on the default.
+      expireAfter: {{ . | quote }}
+{{- end }}
   limits:
 {{ toYaml .Values.pool.limits | indent 4 }}
   disruption:

@@ -1,0 +1,11 @@
+# Static-check input (0.static.sh): placementGroup.name set, selecting an
+# existing EC2 placement group by name. check_chart_renders.py checks the
+# EC2NodeClass's spec.placementGroupSelector is exactly {name: <value>},
+# and that on-demand-default.yaml (which leaves placementGroup unset)
+# renders no placementGroupSelector key at all.
+clusterName: static-check-cluster
+nodeRole: static-check-node-role
+pool:
+  name: cpu-pg
+placementGroup:
+  name: static-check-placement-group

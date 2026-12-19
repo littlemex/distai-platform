@@ -1,0 +1,12 @@
+# Static-check input (0.static.sh), expected to FAIL `helm template`:
+# pool.expireAfter set to a value that matches neither "Never" nor
+# Karpenter's own repeated-duration-segment pattern
+# (^([0-9]+(s|m|h))+$) -- "30d" uses a unit ("d") Karpenter does not
+# accept. Caught at render time rather than deferred to a CEL/OpenAPI
+# failure at apply time, the same way reservation.instanceMatchCriteria
+# and taint effects already are.
+clusterName: static-check-cluster
+nodeRole: static-check-node-role
+pool:
+  name: cpu-bad-expire
+  expireAfter: "30d"

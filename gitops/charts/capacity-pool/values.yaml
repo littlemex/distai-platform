@@ -46,6 +46,43 @@ pool:
     consolidationPolicy: WhenEmptyOrUnderutilized
     consolidateAfter: 60s
 
+  # NodePool.spec.template.spec.expireAfter, rendered as given once this
+  # chart's own regex check passes (nodepool.yaml's own
+  # "^(([0-9]+(s|m|h))+|Never)$" fail-branch) -- not a plain pass-through
+  # like pool.disruption above, which has no such check. Empty by
+  # default: the field is omitted from the render entirely, so a pool
+  # that does not set this keeps Karpenter's own CRD default of "720h"
+  # (30 days) -- no behavior change for any existing pool. Set it to
+  # "Never" for a pool whose nodes must not be replaced on a timer (for
+  # example a reserved pool backing a capacity reservation held for an
+  # indefinite real-hardware test): with no expireAfter set, Karpenter
+  # forcefully drains and replaces every node in the pool every 30 days
+  # -- expiration is forceful disruption, so do-not-disrupt and PDBs only
+  # delay it (up to this chart's own terminationGracePeriod: 24h0m0s),
+  # they do not prevent it -- which stops a capacity reservation's own
+  # instance IDs from staying stable. "Never" replacing nodes on this
+  # timer is necessary but not sufficient for that: pair it with a
+  # pool.disruption policy that does not retire an idle node either (this
+  # chart's own default, WhenEmptyOrUnderutilized with consolidateAfter:
+  # 60s, retires one in a minute) and with a do-not-disrupt Pod on every
+  # node -- see this chart's README "Placement groups" section and the
+  # worked reserved-pool example in gitops/tests/fixtures/capacity-pool/
+  # reserved-with-placement-group.yaml.
+  # One or more repeated duration segments (`"^([0-9]+(s|m|h))+$"`, for
+  # example "2160h" or "1h30m") are also accepted, matching the upstream
+  # field's own pattern; this chart's own render fails on any other value
+  # (see nodepool.yaml), rather than deferring to a CEL/OpenAPI failure at
+  # apply time.
+  #
+  # Set this together with placementGroup below, at pool creation: a
+  # later edit to either field is expected to drift Karpenter's own
+  # NodeClaim (confirm against the pinned Karpenter version before
+  # relying on this for a live pool), which replaces the node -- the
+  # opposite of the stable instance IDs this field exists for. A fully
+  # consumed targeted reservation has no spare capacity for Karpenter to
+  # launch the replacement into.
+  expireAfter: ""
+
   # EC2NodeClass.spec.blockDeviceMappings' root volume size, as a plain
   # Kubernetes quantity string (e.g. "100Gi" or "150Gi"). Empty by
   # default: the EC2NodeClass renders no blockDeviceMappings at all, so a
@@ -119,6 +156,29 @@ pool:
 reservation:
   tags: {}
   instanceMatchCriteria: targeted
+
+# Renders EC2NodeClass.spec.placementGroupSelector, selecting an existing
+# EC2 placement group by name or by ID -- never created by this chart
+# (this chart never calls the EC2 API: the placement group is created the
+# same way as the pool's own Capacity Reservation, by hand or by another
+# tool, before this release exists; the Capacity Reservation, in turn,
+# only reserves capacity inside the placement group it was itself created
+# in, so create the Capacity Reservation in this same group, not merely
+# alongside it). Empty by
+# default (both name and id ""): no behavior change for a pool that does
+# not set this, and Karpenter launches its nodes into no particular
+# placement group. Exactly one of name/id must be set when either is
+# non-empty (whitespace-only counts as set and fails the render too,
+# consistent with reservation.tags' own empty-value check above) --
+# setting both fails the render: Karpenter's own EC2NodeClass API takes a
+# single object with one selector field, not a list, and not a pair
+# validated independently the way reservation.tags/instanceMatchCriteria
+# are. See the chart README's "Placement groups" section for the
+# awslabs/awsome-distributed-ai precedent this follows (a user-procured
+# ODCR wants one; an AWS-provided Capacity Block generally should not).
+placementGroup:
+  name: ""
+  id: ""
 
 # Optional accelerator-class fields shared by every accelerator vendor
 # (#19, #22). Values only: nothing here installs a device plugin or

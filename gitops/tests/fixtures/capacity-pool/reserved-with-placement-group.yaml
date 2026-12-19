@@ -1,0 +1,22 @@
+# Static-check input (0.static.sh): the motivating combination for both
+# new fields together -- capacityType: reserved (with reservation.tags),
+# placementGroup.name, pool.expireAfter: "Never", and
+# pool.rootVolumeSizeGi, all on the same pool. Every other fixture
+# exercises each field against the on-demand-default shape in isolation;
+# this one renders placementGroupSelector directly after
+# capacityReservationSelectorTerms (the one place the two blocks are
+# adjacent in ec2nodeclass.yaml) and alongside blockDeviceMappings, so
+# check_chart_renders.py's existing per-field assertions also cover this
+# neighboring-block shape, not only the isolated one.
+clusterName: static-check-cluster
+nodeRole: static-check-node-role
+pool:
+  name: gpu-rsv-pg
+  capacityType: reserved
+  expireAfter: "Never"
+  rootVolumeSizeGi: "100Gi"
+reservation:
+  tags:
+    distai-platform-e2e: static-check
+placementGroup:
+  name: static-check-placement-group
