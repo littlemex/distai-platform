@@ -1,0 +1,12 @@
+# Static-check input (0.static.sh), expected to FAIL `helm template`:
+# placementGroup.name and placementGroup.id both set. Karpenter's
+# EC2NodeClass.spec.placementGroupSelector accepts only one of the two
+# (pkg/apis/v1/ec2nodeclass.go, PlacementGroupSelector), so this chart
+# refuses rather than silently preferring one field over the other.
+clusterName: static-check-cluster
+nodeRole: static-check-node-role
+pool:
+  name: cpu-pg-both
+placementGroup:
+  name: static-check-placement-group
+  id: pg-0123456789abcdef0

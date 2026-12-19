@@ -28,10 +28,12 @@ nodes while Kueue's quota on the flavor still describes the reservation.
 | `pool.requirements` | no | amd64, `c`/`m`/`r` instance categories, generation > 5 | Every other Karpenter `NodePool` requirement, rendered after the generated capacity-type entry. An entry with key `karpenter.sh/capacity-type` fails the render |
 | `pool.limits` | no | `cpu: "32"` | Karpenter `NodePool` resource limits (see Quotas below) |
 | `pool.disruption` | no | `WhenEmptyOrUnderutilized`, `60s` | Karpenter `NodePool` disruption settings |
+| `pool.expireAfter` | no | `""` | `NodePool.spec.template.spec.expireAfter`, a plain pass-through string; empty renders no key at all, so Karpenter's own CRD default (`"720h"`) applies, same behavior as before this field existed. Set to `"Never"` for a pool whose nodes must not be replaced on a timer (for example a reserved pool backing a capacity reservation held indefinitely) |
 | `pool.rootVolumeSizeGi` | no | `""` | `EC2NodeClass` root volume size (e.g. `"100Gi"`); default renders no `blockDeviceMappings` at all, so the node's root volume stays the AMI's own default size |
 | `pool.networkInterfaces` | no | `[]` | `EC2NodeClass.spec.networkInterfaces`; empty by default (no extra ENI). Set this to request an EFA device on an EFA-capable instance type - Karpenter does not attach one on its own just because the instance type supports it (confirmed against upstream's NodeClasses doc, 2026-11-20). For a single-network-card type (one EFA interface, for example the `g7`/`g7e` sizes below `.24xlarge`): `[{networkCardIndex: 0, deviceIndex: 0, interfaceType: interface}, {networkCardIndex: 0, deviceIndex: 1, interfaceType: efa-only}]`. For a multi-card type, generate the list with [`tools/`](./tools/README.md) |
 | `reservation.tags` | when `reserved` | `{}` | Tags selecting the Capacity Reservation(s) or Capacity Block(s) backing a `reserved` pool. Must be non-empty, with no empty key or value, when `pool.capacityType` is `reserved`; ignored otherwise |
 | `reservation.instanceMatchCriteria` | no | `targeted` | `targeted` or `open`; any other value fails the render. Used only when `pool.capacityType` is `reserved` |
+| `placementGroup.name`, `.id` | no | `""`, `""` | Selects an existing EC2 placement group for `EC2NodeClass.spec.placementGroupSelector` by name or by id; never created by this chart. Rendered only when one of the two is non-empty; setting both fails the render (Karpenter's own `PlacementGroupSelector` accepts only one). See the Placement groups section below |
 | `accelerator.resourceName` | no | `""` | When set, rendered as the annotation `distai.dev/accelerator-resource-name` on the `NodePool` and the `ResourceFlavor` (for example `nvidia.com/gpu`, `aws.amazon.com/neuron`). Provenance only: no template branches on its value |
 | `pool.startupTaints` | no | `[]` | A plain list of `{key, value, effect}`, rendered as `NodePool.spec.template.spec.startupTaints` exactly as given ([#96](https://github.com/littlemex/distai-platform/issues/96)). Never mirrored as a `ResourceFlavor` toleration, unlike `accelerator.taint`/`tenancy.teamTaint` below |
 | `accelerator.taint.key`, `.value`, `.effect` | no | `""` | When `key` is set, a `NodePool` taint, mirrored as a `ResourceFlavor` toleration |
@@ -60,6 +62,29 @@ type in the same Availability Zone anywhere in the account, not only by
 this pool. Create the reservation itself as `targeted` too. Karpenter's
 `ReservedCapacity` feature gate, which `reserved` relies on, is on by
 default in the pinned Karpenter version.
+
+### Placement groups
+
+`placementGroup.name`/`.id` render `EC2NodeClass.spec.placementGroupSelector`,
+a single object (not a list, unlike `capacityReservationSelectorTerms`
+above): Karpenter's own `PlacementGroupSelector`
+(`pkg/apis/v1/ec2nodeclass.go`, confirmed against the pinned v1.15.2
+source) takes exactly one `name` or one `id`; setting both fails this
+chart's render rather than silently preferring one. The placement group
+itself is created the same way as a `reserved` pool's own Capacity
+Reservation -- by hand or by another tool, never by this chart.
+
+A cluster-strategy placement group matters most for a `reserved` pool
+backed by a user-procured On-Demand Capacity Reservation, as opposed to
+an AWS-provided Capacity Block, which already carries its own placement
+guarantees: [awslabs/awsome-distributed-ai's own ParallelCluster
+documentation](https://github.com/awslabs/awsome-distributed-ai/blob/main/architectures/aws-parallelcluster/README.md)
+recommends a cluster placement group specifically for a user-procured
+ODCR, and recommends leaving placement groups off for an AWS-provided
+Capacity Block (enabling one there can conflict with the Capacity
+Block's own placement and cause an Insufficient Capacity Error). This
+chart does not itself choose that policy; it only lets a pool that wants
+a placement group ask for one.
 
 ### Taints and tolerations
 

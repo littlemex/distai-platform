@@ -309,6 +309,32 @@ def check_capacity_pool(name: str, values: dict, docs: list[dict]) -> None:
         check(f"{label} NodePool node template carries exactly the expected labels {want_labels}",
               np_template_labels == want_labels, f"got {np_template_labels!r}")
 
+    # --- expireAfter (plain pass-through, empty default renders no key)
+    want_expire_after = pool.get("expireAfter") or ""
+    got_expire_after = np_spec.get("expireAfter")
+    if want_expire_after:
+        check(f"{label} NodePool spec.template.spec.expireAfter == {want_expire_after!r} (pool.expireAfter)",
+              got_expire_after == want_expire_after, f"got {got_expire_after!r}")
+    else:
+        check(f"{label} NodePool has no expireAfter (pool.expireAfter unset, Karpenter's own CRD default applies)",
+              got_expire_after is None, f"got {got_expire_after!r}")
+
+    # --- placementGroupSelector (single object, not a list; exactly one of
+    # name/id -- the must-fail fixture for setting both never reaches here)
+    placement_group = values.get("placementGroup") or {}
+    want_pg_name = placement_group.get("name") or ""
+    want_pg_id = placement_group.get("id") or ""
+    got_pg = (nc.get("spec") or {}).get("placementGroupSelector")
+    if want_pg_name:
+        check(f"{label} EC2NodeClass placementGroupSelector == {{'name': {want_pg_name!r}}} (placementGroup.name)",
+              got_pg == {"name": want_pg_name}, f"got {got_pg!r}")
+    elif want_pg_id:
+        check(f"{label} EC2NodeClass placementGroupSelector == {{'id': {want_pg_id!r}}} (placementGroup.id)",
+              got_pg == {"id": want_pg_id}, f"got {got_pg!r}")
+    else:
+        check(f"{label} EC2NodeClass has no placementGroupSelector (placementGroup unset)",
+              got_pg is None, f"got {got_pg!r}")
+
     resource_name = accelerator.get("resourceName")
     if resource_name:
         check(f"{label} NodePool carries annotation {ACCEL_ANNOTATION}={resource_name}",
@@ -355,6 +381,8 @@ EXPECTED_FIXTURES = {
         "empty-tag-value", "team-taint-no-value",
         "startup-taints", "startup-taints-with-accelerator-taint",
         "invalid-startup-taint-effect", "duplicate-startup-taint",
+        "expire-after", "placement-group-name", "placement-group-id",
+        "placement-group-name-and-id",
     },
     "smoke": {"default", "mem-quota"},
 }
@@ -365,6 +393,7 @@ EXPECTED_MUST_FAIL = {
     "invalid-instance-match-criteria", "invalid-taint-effect", "duplicate-taint",
     "empty-tag-value", "team-taint-no-value",
     "invalid-startup-taint-effect", "duplicate-startup-taint",
+    "placement-group-name-and-id",
 }
 
 

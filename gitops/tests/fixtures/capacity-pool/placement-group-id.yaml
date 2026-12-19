@@ -1,0 +1,10 @@
+# Static-check input (0.static.sh): placementGroup.id set instead of
+# placementGroup.name (the other half of the chart's two-field selector).
+# check_chart_renders.py checks the EC2NodeClass's
+# spec.placementGroupSelector is exactly {id: <value>}.
+clusterName: static-check-cluster
+nodeRole: static-check-node-role
+pool:
+  name: cpu-pg-id
+placementGroup:
+  id: pg-0123456789abcdef0

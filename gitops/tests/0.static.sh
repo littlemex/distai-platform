@@ -658,6 +658,7 @@ expect_render_failure=(
   "capacity-pool/team-taint-no-value"
   "capacity-pool/invalid-startup-taint-effect"
   "capacity-pool/duplicate-startup-taint"
+  "capacity-pool/placement-group-name-and-id"
 )
 must_fail() {
   local key="$1" f

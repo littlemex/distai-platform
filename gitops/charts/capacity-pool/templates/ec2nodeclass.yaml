@@ -42,6 +42,32 @@ match it "targeted" by default.
 {{- end }}
       instanceMatchCriteria: {{ $r.instanceMatchCriteria }}
 {{- end }}
+{{- /*
+placementGroup: selects an existing EC2 placement group by name or by ID
+(see values.yaml's own comment for why a pool would set this, and the
+awsome-distributed-ai precedent it cites). Rendered only when one of the
+two is non-empty; setting both is refused the same way
+reservation.tags/instanceMatchCriteria already refuse an invalid
+combination, rather than silently preferring one field over the other.
+*/}}
+{{- $pg := default (dict) .Values.placementGroup }}
+{{- $pgName := default "" $pg.name }}
+{{- $pgId := default "" $pg.id }}
+{{- if and $pgName $pgId }}
+{{- fail "placementGroup.name and placementGroup.id must not both be set; Karpenter's EC2NodeClass accepts only one placement group selector field" }}
+{{- end }}
+{{- if $pgName }}
+  # placementGroupSelector is a single object, not a list (unlike
+  # capacityReservationSelectorTerms above): Karpenter's own EC2NodeClass
+  # API (PlacementGroupSelector, pkg/apis/v1/ec2nodeclass.go) takes
+  # exactly one name or one id, confirmed against the upstream v1.15.2
+  # source.
+  placementGroupSelector:
+    name: {{ $pgName | quote }}
+{{- else if $pgId }}
+  placementGroupSelector:
+    id: {{ $pgId | quote }}
+{{- end }}
 {{- if .Values.pool.rootVolumeSizeGi }}
   # Overrides the AMI's own default root volume size; see
   # pool.rootVolumeSizeGi's own comment in values.yaml for why a pool

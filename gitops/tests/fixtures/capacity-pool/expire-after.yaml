@@ -1,0 +1,11 @@
+# Static-check input (0.static.sh): pool.expireAfter set to "Never",
+# otherwise the same shape as on-demand-default.yaml. check_chart_renders.py
+# checks the NodePool's spec.template.spec.expireAfter matches this value
+# exactly, and that on-demand-default.yaml (which leaves it unset) renders
+# no expireAfter key at all -- the default-empty, opt-in shape every other
+# pass-through field in this chart already follows.
+clusterName: static-check-cluster
+nodeRole: static-check-node-role
+pool:
+  name: cpu-noexpire
+  expireAfter: "Never"

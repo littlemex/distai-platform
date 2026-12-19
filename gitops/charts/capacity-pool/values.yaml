@@ -46,6 +46,22 @@ pool:
     consolidationPolicy: WhenEmptyOrUnderutilized
     consolidateAfter: 60s
 
+  # NodePool.spec.template.spec.expireAfter (a plain pass-through string,
+  # like pool.disruption above). Empty by default: the field is omitted
+  # from the render entirely, so a pool that does not set this keeps
+  # Karpenter's own CRD default of "720h" (30 days) -- no behavior change
+  # for any existing pool. Set it to "Never" for a pool whose nodes must
+  # not be replaced on a timer (for example a reserved pool backing a
+  # capacity reservation held for an indefinite real-hardware test): with
+  # no expireAfter set, Karpenter voluntarily drains and replaces every
+  # node in the pool every 30 days regardless of
+  # pool.disruption/do-not-disrupt, which stops a capacity reservation's
+  # own instance IDs from staying stable. A duration string
+  # (`"[0-9]+(s|m|h)"`, for example "2160h") is also accepted, matching
+  # the upstream field's own validation; any other value fails Karpenter's
+  # own CEL validation at apply time, not this chart's render.
+  expireAfter: ""
+
   # EC2NodeClass.spec.blockDeviceMappings' root volume size, as a plain
   # Kubernetes quantity string (e.g. "100Gi" or "150Gi"). Empty by
   # default: the EC2NodeClass renders no blockDeviceMappings at all, so a
@@ -119,6 +135,37 @@ pool:
 reservation:
   tags: {}
   instanceMatchCriteria: targeted
+
+# Renders EC2NodeClass.spec.placementGroupSelector, selecting an existing
+# EC2 placement group by name or by ID -- never created by this chart
+# (Terraform's state graph never contains a Kubernetes object, and this
+# chart never calls the EC2 API: the placement group is created the same
+# way as the pool's own Capacity Reservation, by hand or by another tool,
+# before this release exists). Empty by default (both name and id ""):
+# no behavior change for a pool that does not set this, and Karpenter
+# launches its nodes into no particular placement group. Exactly one of
+# name/id must be set when either is non-empty; setting both, or setting
+# one to a non-empty value while expecting the selector to fall back to
+# the other, fails the render -- Karpenter's own EC2NodeClass API accepts
+# only one selector field per placement group, the same shape this
+# chart's own reservation.tags/instanceMatchCriteria pair already follows
+# for a different field.
+#
+# A cluster-strategy placement group matters most for a pool backed by a
+# user-procured On-Demand Capacity Reservation (as opposed to an
+# AWS-provided Capacity Block, which already carries its own placement
+# guarantees): awslabs/awsome-distributed-ai's own ParallelCluster
+# documentation (architectures/aws-parallelcluster/README.md) recommends
+# a cluster placement group specifically for a user-procured ODCR, and
+# recommends leaving placement groups off when the reservation is instead
+# an AWS-provided Capacity Block (enabling one there can conflict with
+# the Capacity Block's own placement and cause an Insufficient Capacity
+# Error). This field does not itself choose that policy -- it only lets a
+# pool that wants a placement group ask for one; which pools should is an
+# operator decision made in the cell's own capacity-pool values file.
+placementGroup:
+  name: ""
+  id: ""
 
 # Optional accelerator-class fields shared by every accelerator vendor
 # (#19, #22). Values only: nothing here installs a device plugin or
