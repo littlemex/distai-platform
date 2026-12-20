@@ -633,8 +633,10 @@ run "extra_public_access_cidrs_appends_to_the_endpoint_allowlist" {
   }
 
   assert {
-    condition     = tolist(aws_eks_cluster.this.vpc_config[0].public_access_cidrs) == tolist(["203.0.113.0/24", "198.51.100.7/32"])
-    error_message = "the cluster's public_access_cidrs must be endpoint_public_access_cidrs with extra_public_access_cidrs appended, in that order."
+    # public_access_cidrs is a Set in the provider's own schema, so its
+    # element order is not meaningful; only set membership is asserted.
+    condition     = setequal(aws_eks_cluster.this.vpc_config[0].public_access_cidrs, ["203.0.113.0/24", "198.51.100.7/32"])
+    error_message = "the cluster's public_access_cidrs must be exactly endpoint_public_access_cidrs plus extra_public_access_cidrs."
   }
 }
 
