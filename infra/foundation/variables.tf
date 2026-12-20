@@ -158,6 +158,15 @@ variable "guest_access" {
     condition     = alltrue([for g in var.guest_access : try(timecmp("${g.expires}T23:59:59Z", plantimestamp()) >= 0, false)])
     error_message = "Every guest_access[*].expires must be today or later as of this plan/apply; list an already-expired guest in neither direction -- remove the entry instead of backdating it."
   }
+
+  validation {
+    # EKS allows at most one access entry per principal per cluster; listing the same ARN in
+    # both variables would make apply fail partway through (whichever access_entry resource
+    # EKS sees second gets a 409), and admin_principal_arns already means full cluster admin,
+    # so a guest_access entry for the same principal could never add anything narrower anyway.
+    condition     = length(setintersection(toset([for g in var.guest_access : g.principal_arn]), toset(var.admin_principal_arns))) == 0
+    error_message = "A guest_access[*].principal_arn must not also appear in admin_principal_arns: EKS allows only one access entry per principal, and admin_principal_arns already grants that principal full cluster admin."
+  }
 }
 
 variable "admin_principal_arns" {

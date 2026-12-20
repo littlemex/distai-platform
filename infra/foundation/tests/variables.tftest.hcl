@@ -722,6 +722,40 @@ run "guest_access_rejects_an_invalid_namespace_name" {
   expect_failures = [var.guest_access]
 }
 
+run "guest_access_rejects_a_principal_already_in_admin_principal_arns" {
+  command = plan
+
+  variables {
+    admin_principal_arns = ["arn:aws:iam::111122223333:role/distai-platform-runner"]
+    guest_access = [{
+      principal_arn = "arn:aws:iam::111122223333:role/distai-platform-runner"
+      namespaces    = ["devbox-job"]
+      cluster_view  = false
+      expires       = "2026-12-31"
+    }]
+  }
+
+  expect_failures = [var.guest_access]
+}
+
+run "guest_access_cluster_view_entry_is_tagged_with_its_expires_date" {
+  command = plan
+
+  variables {
+    guest_access = [{
+      principal_arn = "arn:aws:iam::111122223333:role/devbox-grant-us-east-2"
+      namespaces    = ["devbox-job1"]
+      cluster_view  = false
+      expires       = "2026-12-31"
+    }]
+  }
+
+  assert {
+    condition     = aws_eks_access_entry.guest["arn:aws:iam::111122223333:role/devbox-grant-us-east-2"].tags["distai-platform/guest-expires"] == "2026-12-31"
+    error_message = "the guest's access entry must be tagged with its own expires date, so it can be audited without reading this file."
+  }
+}
+
 run "guest_access_rejects_a_namespace_without_the_devbox_prefix" {
   command = plan
 

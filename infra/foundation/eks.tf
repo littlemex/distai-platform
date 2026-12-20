@@ -222,6 +222,13 @@ resource "aws_eks_access_entry" "guest" {
   cluster_name  = aws_eks_cluster.this.name
   principal_arn = each.value.principal_arn
   type          = "STANDARD"
+
+  # expires is not enforced by Terraform or by EKS, but tagging the access entry with it means
+  # `aws eks list-access-entries` plus `describe-access-entry` (or a Config/Security Hub rule
+  # watching this tag) can find an overdue guest even by someone who has never read this file.
+  tags = {
+    "distai-platform/guest-expires" = each.value.expires
+  }
 }
 
 resource "aws_eks_access_policy_association" "guest_namespace_admin" {
