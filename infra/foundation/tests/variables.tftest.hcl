@@ -581,3 +581,203 @@ run "shared_fsx_lustre_null_creates_nothing_and_needs_no_validation" {
     shared_fsx_lustre = null
   }
 }
+
+run "extra_public_access_cidrs_rejects_the_whole_internet" {
+  command = plan
+
+  variables {
+    # 0.0.0.0/0 is rejected even if allow_wide_extra_public_access_cidrs is
+    # set: that flag only opts into a CIDR wider than /32, never into the
+    # whole internet.
+    extra_public_access_cidrs            = ["0.0.0.0/0"]
+    allow_wide_extra_public_access_cidrs = true
+  }
+
+  expect_failures = [var.extra_public_access_cidrs]
+}
+
+run "extra_public_access_cidrs_rejects_a_wide_cidr_without_opt_in" {
+  command = plan
+
+  variables {
+    extra_public_access_cidrs = ["203.0.113.0/24"]
+  }
+
+  expect_failures = [var.extra_public_access_cidrs]
+}
+
+run "extra_public_access_cidrs_accepts_a_wide_cidr_with_opt_in" {
+  command = plan
+
+  variables {
+    extra_public_access_cidrs            = ["203.0.113.0/24"]
+    allow_wide_extra_public_access_cidrs = true
+  }
+}
+
+run "extra_public_access_cidrs_rejects_duplicates" {
+  command = plan
+
+  variables {
+    extra_public_access_cidrs = ["198.51.100.7/32", "198.51.100.7/32"]
+  }
+
+  expect_failures = [var.extra_public_access_cidrs]
+}
+
+run "extra_public_access_cidrs_appends_to_the_endpoint_allowlist" {
+  command = plan
+
+  variables {
+    extra_public_access_cidrs = ["198.51.100.7/32"]
+  }
+
+  assert {
+    condition     = tolist(aws_eks_cluster.this.vpc_config[0].public_access_cidrs) == tolist(["203.0.113.0/24", "198.51.100.7/32"])
+    error_message = "the cluster's public_access_cidrs must be endpoint_public_access_cidrs with extra_public_access_cidrs appended, in that order."
+  }
+}
+
+run "guest_access_rejects_an_assumed_role_arn" {
+  command = plan
+
+  variables {
+    # the identity a job actually authenticates as (an STS assumed-role
+    # ARN) is never what an access entry's principal_arn names; EKS itself
+    # requires the IAM role or user ARN, not the assumed-role session ARN.
+    guest_access = [{
+      principal_arn = "arn:aws:sts::111122223333:assumed-role/devbox-grant-us-east-2/job-abc123"
+      namespaces    = ["devbox-abc123"]
+      cluster_view  = false
+      expires       = "2026-12-31"
+    }]
+  }
+
+  expect_failures = [var.guest_access]
+}
+
+run "guest_access_rejects_duplicate_principals" {
+  command = plan
+
+  variables {
+    guest_access = [
+      {
+        principal_arn = "arn:aws:iam::111122223333:role/devbox-grant-us-east-2"
+        namespaces    = ["devbox-a"]
+        cluster_view  = false
+        expires       = "2026-12-31"
+      },
+      {
+        principal_arn = "arn:aws:iam::111122223333:role/devbox-grant-us-east-2"
+        namespaces    = ["devbox-b"]
+        cluster_view  = false
+        expires       = "2026-12-31"
+      },
+    ]
+  }
+
+  expect_failures = [var.guest_access]
+}
+
+run "guest_access_rejects_an_invalid_namespace_name" {
+  command = plan
+
+  variables {
+    guest_access = [{
+      principal_arn = "arn:aws:iam::111122223333:role/devbox-grant-us-east-2"
+      namespaces    = ["Devbox_Job"] # uppercase and underscore are not a valid DNS-1123 label
+      cluster_view  = false
+      expires       = "2026-12-31"
+    }]
+  }
+
+  expect_failures = [var.guest_access]
+}
+
+run "guest_access_rejects_a_malformed_expires_date" {
+  command = plan
+
+  variables {
+    guest_access = [{
+      principal_arn = "arn:aws:iam::111122223333:role/devbox-grant-us-east-2"
+      namespaces    = ["devbox-job"]
+      cluster_view  = false
+      expires       = "31-12-2026"
+    }]
+  }
+
+  expect_failures = [var.guest_access]
+}
+
+run "guest_access_no_policy_shape_creates_the_access_entry_alone" {
+  command = plan
+
+  # namespaces = [] and cluster_view = false: the access entry is created,
+  # but neither policy association is, for this principal. Authorization
+  # is left to a Kubernetes-native RoleBinding the caller creates outside
+  # this layer's state.
+  variables {
+    guest_access = [{
+      principal_arn = "arn:aws:iam::111122223333:role/devbox-grant-us-east-2"
+      namespaces    = []
+      cluster_view  = false
+      expires       = "2026-12-31"
+    }]
+  }
+
+  assert {
+    condition     = contains(keys(aws_eks_access_entry.guest), "arn:aws:iam::111122223333:role/devbox-grant-us-east-2")
+    error_message = "the no-policy shape must still create the access entry itself."
+  }
+
+  assert {
+    condition     = !contains(keys(aws_eks_access_policy_association.guest_namespace_admin), "arn:aws:iam::111122223333:role/devbox-grant-us-east-2")
+    error_message = "a guest_access entry with namespaces = [] must get no namespace-scoped policy association."
+  }
+
+  assert {
+    condition     = !contains(keys(aws_eks_access_policy_association.guest_cluster_view), "arn:aws:iam::111122223333:role/devbox-grant-us-east-2")
+    error_message = "a guest_access entry with cluster_view = false must get no cluster-view policy association."
+  }
+}
+
+run "guest_access_namespace_shape_scopes_admin_policy_to_its_namespaces" {
+  command = plan
+
+  variables {
+    guest_access = [{
+      principal_arn = "arn:aws:iam::111122223333:role/devbox-grant-us-east-2"
+      namespaces    = ["devbox-job1"]
+      cluster_view  = true
+      expires       = "2026-12-31"
+    }]
+  }
+
+  assert {
+    condition     = aws_eks_access_policy_association.guest_namespace_admin["arn:aws:iam::111122223333:role/devbox-grant-us-east-2"].policy_arn == "arn:aws:eks::aws:cluster-access-policy/AmazonEKSAdminPolicy"
+    error_message = "a guest_access entry with namespaces set must get AmazonEKSAdminPolicy, never AmazonEKSClusterAdminPolicy."
+  }
+
+  assert {
+    condition     = tolist(aws_eks_access_policy_association.guest_namespace_admin["arn:aws:iam::111122223333:role/devbox-grant-us-east-2"].access_scope[0].namespaces) == tolist(["devbox-job1"])
+    error_message = "the guest's namespace-scoped association must list exactly the namespaces it asked for."
+  }
+
+  assert {
+    condition     = aws_eks_access_policy_association.guest_cluster_view["arn:aws:iam::111122223333:role/devbox-grant-us-east-2"].policy_arn == "arn:aws:eks::aws:cluster-access-policy/AmazonEKSAdminViewPolicy"
+    error_message = "cluster_view = true must get AmazonEKSAdminViewPolicy, which is read-only, never a write policy."
+  }
+}
+
+run "guest_access_null_creates_no_guest_resources" {
+  command = plan
+
+  variables {
+    guest_access = []
+  }
+
+  assert {
+    condition     = length(aws_eks_access_entry.guest) == 0
+    error_message = "an empty guest_access must create no guest access entries."
+  }
+}
