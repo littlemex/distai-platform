@@ -1,0 +1,52 @@
+# Parameter file for cells.ApplicationSet.yaml's Git file generator, same
+# shape as cells/dp-a19-gpu-r3/capacity-pool/gpu.yaml. Verification cell for
+# issue #81 (LLDB accelerator plugins on an RL job): up to two on-demand
+# g7.48xlarge nodes (8 GPUs each) with both EFA interfaces attached, so the
+# same job can run once over NCCL's socket transport and once over EFA.
+# Not for merge: this file lives on a verify/ branch only.
+addon: capacity-pool-g7
+wave: capacity
+dir: gitops/charts/capacity-pool
+namespace: kube-system
+values:
+  pool:
+    name: g7
+    capacityType: on-demand
+    requirements:
+      - key: kubernetes.io/arch
+        operator: In
+        values: ["amd64"]
+      - key: node.kubernetes.io/instance-type
+        operator: In
+        values: ["g7.48xlarge"]
+    limits:
+      cpu: "384"
+    disruption:
+      consolidationPolicy: WhenEmpty
+      consolidateAfter: 30m
+    rootVolumeSizeGi: "400Gi"
+    # gitops/charts/capacity-pool/tools/fixtures/g7.48xlarge.networkInterfaces.yaml
+    networkInterfaces:
+      - networkCardIndex: 0
+        deviceIndex: 0
+        interfaceType: interface
+      - networkCardIndex: 0
+        deviceIndex: 1
+        interfaceType: efa-only
+      - networkCardIndex: 1
+        deviceIndex: 1
+        interfaceType: efa-only
+  accelerator:
+    resourceName: nvidia.com/gpu
+    taint:
+      key: nvidia.com/gpu
+      value: "true"
+      effect: NoSchedule
+    methodLabel:
+      key: distai.dev/nvidia-gpu-method
+      value: device-plugin
+valuesFrom:
+  - helmKey: clusterName
+    param: name
+  - helmKey: nodeRole
+    annotationKey: distai.dev.annotations/karpenter-node-role

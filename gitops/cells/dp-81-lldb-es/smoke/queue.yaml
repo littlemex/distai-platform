@@ -1,0 +1,11 @@
+# Same shape as cells/dp-a19-gpu-r3/smoke/queue.yaml, pointed at this
+# cell's g7 ResourceFlavor.
+addon: smoke
+wave: capacity
+dir: gitops/charts/smoke
+namespace: distai-smoke
+values:
+  clusterQueue:
+    resourceFlavor: g7
+    acceleratorResource: nvidia.com/gpu
+    acceleratorQuota: "1"
