@@ -117,7 +117,10 @@ resource "aws_eks_cluster" "this" {
     subnet_ids              = local.cluster_subnet_ids
     endpoint_private_access = true
     endpoint_public_access  = true
-    public_access_cidrs     = var.endpoint_public_access_cidrs
+    # extra_public_access_cidrs is the supported way to add a guest's own
+    # egress IP (for example a devbox job's) to the allowlist without an
+    # out-of-band `aws eks update-cluster-config`; see its own description.
+    public_access_cidrs = concat(var.endpoint_public_access_cidrs, var.extra_public_access_cidrs)
   }
 
   encryption_config {
@@ -177,6 +180,91 @@ resource "aws_eks_access_policy_association" "admin" {
   access_scope {
     type = "cluster"
   }
+}
+
+# --- Guest access entries (var.guest_access) ---------------------------------
+#
+# A guest never gets AmazonEKSClusterAdminPolicy (aws_eks_access_policy_association.admin
+# above, cluster-wide admin, is for admin_principal_arns only). A guest with
+# namespaces gets AmazonEKSAdminPolicy scoped to those namespaces, and, only
+# if it asked for cluster_view, read-only AmazonEKSViewPolicy at cluster
+# scope on top of that -- never write access outside its namespaces, and
+# never Secret-read access outside them either: AmazonEKSViewPolicy (unlike
+# AmazonEKSAdminViewPolicy, deliberately not used here) does not include
+# core/v1 Secret among its readable kinds, so cluster_view cannot be used to
+# read another namespace's Pod Identity-unrelated Secrets cluster-wide.
+#
+# A guest with namespaces = [] and cluster_view = false gets the access entry
+# and nothing else: no aws_eks_access_policy_association at all, for any
+# policy. This is the no-policy shape (see guest_access's own description and
+# the README's "Letting another session or tool in" section): EKS still
+# authenticates the principal and maps it to its default Kubernetes username
+# (arn:aws:sts::<account>:assumed-role/<role>/{{SessionName}} for an assumed
+# role, unless kubernetes_username overrides it, which this resource does
+# not set), but grants it no RBAC by itself -- Kubernetes-native RBAC
+# (RoleBinding objects, outside this layer) decides what that username may
+# do, per session, and the caller that creates those RoleBindings is
+# responsible for them. This shape's own safety rests on a precondition this
+# layer cannot enforce by itself: whatever credential broker lets more than
+# one session assume principal_arn must itself constrain the AssumeRole
+# RoleSessionName to a value the calling session does not get to pick (and
+# should also set, and have the trust policy require, sts:SourceIdentity),
+# otherwise any session of that role could claim any other session's
+# RoleBinding by naming itself the same way. See the README's "Letting
+# another session or tool in" section.
+locals {
+  guest_access_by_principal = { for g in var.guest_access : g.principal_arn => g }
+}
+
+resource "aws_eks_access_entry" "guest" {
+  for_each = local.guest_access_by_principal
+
+  cluster_name  = aws_eks_cluster.this.name
+  principal_arn = each.value.principal_arn
+  type          = "STANDARD"
+
+  # expires is not enforced by Terraform or by EKS, but tagging the access entry with it means
+  # `aws eks list-access-entries` plus `describe-access-entry` (or a Config/Security Hub rule
+  # watching this tag) can find an overdue guest even by someone who has never read this file.
+  tags = {
+    "distai-platform/guest-expires" = each.value.expires
+  }
+}
+
+resource "aws_eks_access_policy_association" "guest_namespace_admin" {
+  # Only for a guest that actually listed a namespace. A guest with
+  # namespaces = [] (the no-policy shape) gets no association here: an
+  # access_scope.namespaces of [] is not "no namespaces", it is a different,
+  # unwanted request to the EKS API, so this must be excluded by for_each,
+  # not sent with an empty list.
+  for_each = { for k, g in local.guest_access_by_principal : k => g if length(g.namespaces) > 0 }
+
+  cluster_name  = aws_eks_cluster.this.name
+  principal_arn = each.value.principal_arn
+  policy_arn    = "arn:${local.partition}:eks::aws:cluster-access-policy/AmazonEKSAdminPolicy"
+
+  access_scope {
+    type       = "namespace"
+    namespaces = each.value.namespaces
+  }
+
+  depends_on = [aws_eks_access_entry.guest]
+}
+
+resource "aws_eks_access_policy_association" "guest_cluster_view" {
+  for_each = { for k, g in local.guest_access_by_principal : k => g if g.cluster_view }
+
+  cluster_name  = aws_eks_cluster.this.name
+  principal_arn = each.value.principal_arn
+  # AmazonEKSViewPolicy, not AmazonEKSAdminViewPolicy: read-only, and it does not include
+  # core/v1 Secret, so a guest's cluster_view cannot read another namespace's Secrets.
+  policy_arn = "arn:${local.partition}:eks::aws:cluster-access-policy/AmazonEKSViewPolicy"
+
+  access_scope {
+    type = "cluster"
+  }
+
+  depends_on = [aws_eks_access_entry.guest]
 }
 
 # --- vpc-cni Pod Identity role -----------------------------------------------

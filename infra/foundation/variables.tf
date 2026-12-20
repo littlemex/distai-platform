@@ -69,6 +69,106 @@ variable "endpoint_public_access_cidrs" {
   }
 }
 
+variable "extra_public_access_cidrs" {
+  description = "Extra IPv4 CIDRs allowed to reach the public Kubernetes API endpoint, appended to endpoint_public_access_cidrs. The supported way to let a session or tool outside this layer's own admin_principal_arns reach the endpoint (for example a devbox job's egress IP), so the owner's terraform stays the single source of truth for the endpoint allowlist; an out-of-band `aws eks update-cluster-config` is not supported and is reverted by the next apply. Default empty. 0.0.0.0/0 is always rejected. Every entry must already be in canonical network form (its host bits zero). Every entry must be a single host (/32) unless allow_wide_extra_public_access_cidrs is set, in which case a prefix as wide as /16 is still the floor -- the opt-in widens the per-entry limit, it does not remove one."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for c in var.extra_public_access_cidrs : can(cidrhost(c, 0)) && !strcontains(c, ":")])
+    error_message = "Every entry of extra_public_access_cidrs must be a valid IPv4 CIDR."
+  }
+
+  validation {
+    condition     = alltrue([for c in var.extra_public_access_cidrs : c != "0.0.0.0/0"])
+    error_message = "extra_public_access_cidrs must never contain 0.0.0.0/0, regardless of allow_wide_extra_public_access_cidrs."
+  }
+
+  validation {
+    # Canonical form (the host bits must already be zero) is required unconditionally, in both
+    # branches below: cidrsubnet(c, 0, 0) == c is true only when c already names its own network
+    # address, so "10.0.0.1/24" (a host address wearing a /24) is rejected either way.
+    condition = alltrue([
+      for c in var.extra_public_access_cidrs : try(cidrsubnet(c, 0, 0) == c, false)
+    ])
+    error_message = "Every entry of extra_public_access_cidrs must be in canonical network form (for example 10.0.0.0/24, not 10.0.0.1/24)."
+  }
+
+  validation {
+    condition = alltrue([
+      for c in var.extra_public_access_cidrs :
+      var.allow_wide_extra_public_access_cidrs ? tonumber(split("/", c)[1]) >= 16 : tonumber(split("/", c)[1]) == 32
+    ])
+    error_message = "Every entry of extra_public_access_cidrs must be a single host (prefix length /32) unless allow_wide_extra_public_access_cidrs is explicitly set to true, in which case /16 is still the floor; a guest is normally one known egress IP, not a range, and the opt-in is for a small range, not an arbitrarily wide one."
+  }
+
+  validation {
+    condition     = length(distinct(var.extra_public_access_cidrs)) == length(var.extra_public_access_cidrs)
+    error_message = "extra_public_access_cidrs must not contain duplicates."
+  }
+}
+
+variable "allow_wide_extra_public_access_cidrs" {
+  description = "Explicit opt-in to allow an extra_public_access_cidrs entry wider than /32. Does not relax the separate, unconditional rejection of 0.0.0.0/0. Default false: a guest's extra CIDR is normally one known egress IP."
+  type        = bool
+  default     = false
+}
+
+variable "guest_access" {
+  description = "Guest principals given scoped, time-boxed access to this cluster, declared here instead of granted out of band (for example by a devbox job running eks:CreateAccessEntry itself). Each entry always creates one aws_eks_access_entry for principal_arn. Three shapes, by namespaces and cluster_view: (1) namespaces non-empty creates AmazonEKSAdminPolicy scoped to those namespaces, plus AmazonEKSViewPolicy at cluster scope if cluster_view is also true; (2) namespaces = [] and cluster_view = true creates only the cluster-scoped AmazonEKSViewPolicy (no namespace admin at all); (3) namespaces = [] and cluster_view = false (the no-policy shape) creates the access entry alone, with no aws_eks_access_policy_association -- EKS still authenticates the principal, but grants it no access policy of its own, leaving authorization to Kubernetes-native RBAC (see the README's 'Letting another session or tool in' section for what owns the RoleBindings that then decide what the principal may do). cluster_view uses AmazonEKSViewPolicy, not AmazonEKSAdminViewPolicy: the latter can also read every namespace's Secret objects, which a guest that only asked to see nodes, pods and CRD-backed status does not need. Every namespace must start with `devbox-`, so a guest can never be given admin over a namespace this layer, an add-on, or another tenant already owns; two guest_access entries can never share one namespace either. No entry ever gets AmazonEKSClusterAdminPolicy. expires (YYYY-MM-DD, must be today or later as of the apply) is informational only: Terraform does not time out an access entry by itself and does not re-check expires between applies; removing an expired or finished guest is a second apply (guest_access=[] for that entry) or an out-of-band sweep of the Kubernetes RoleBindings a caller created for it (never a change the guest's own job makes to this layer's state). Default empty."
+  type = list(object({
+    principal_arn = string
+    namespaces    = list(string)
+    cluster_view  = optional(bool, false)
+    expires       = string
+  }))
+  default  = []
+  nullable = false
+
+  validation {
+    condition     = alltrue([for g in var.guest_access : can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:(role|user)/.+$", g.principal_arn))])
+    error_message = "Every guest_access[*].principal_arn must be an IAM role or user ARN (arn:aws:iam::<account>:role/<name>), not an STS assumed-role ARN."
+  }
+
+  validation {
+    condition     = length(distinct([for g in var.guest_access : g.principal_arn])) == length(var.guest_access)
+    error_message = "guest_access must not list the same principal_arn twice; list every namespace a guest needs in that one entry's namespaces."
+  }
+
+  validation {
+    condition = alltrue([
+      for g in var.guest_access : alltrue([
+        for ns in g.namespaces : can(regex("^devbox-[a-z0-9]([-a-z0-9]{0,54}[a-z0-9])?$", ns))
+      ])
+    ])
+    error_message = "Every guest_access[*].namespaces entry must be a valid Kubernetes namespace name starting with the reserved prefix 'devbox-' (a DNS-1123 label otherwise: lowercase alphanumeric and '-'); a guest is never given admin over kube-system, default, argocd, a team namespace, or any other namespace this layer or a caller did not create for it."
+  }
+
+  validation {
+    condition     = length(flatten([for g in var.guest_access : g.namespaces])) == length(distinct(flatten([for g in var.guest_access : g.namespaces])))
+    error_message = "Two guest_access entries must never list the same namespace; a shared namespace would let one guest's AmazonEKSAdminPolicy reach another guest's objects in it."
+  }
+
+  validation {
+    condition     = alltrue([for g in var.guest_access : can(regex("^[0-9]{4}-[0-9]{2}-[0-9]{2}$", g.expires)) && can(timeadd("${g.expires}T00:00:00Z", "0s"))])
+    error_message = "Every guest_access[*].expires must be a real calendar date in YYYY-MM-DD form (for example not 2026-13-45 or 2026-02-30)."
+  }
+
+  validation {
+    condition     = alltrue([for g in var.guest_access : try(timecmp("${g.expires}T23:59:59Z", plantimestamp()) >= 0, false)])
+    error_message = "Every guest_access[*].expires must be today or later as of this plan/apply; list an already-expired guest in neither direction -- remove the entry instead of backdating it."
+  }
+
+  validation {
+    # EKS allows at most one access entry per principal per cluster; listing the same ARN in
+    # both variables would make apply fail partway through (whichever access_entry resource
+    # EKS sees second gets a 409), and admin_principal_arns already means full cluster admin,
+    # so a guest_access entry for the same principal could never add anything narrower anyway.
+    condition     = length(setintersection(toset([for g in var.guest_access : g.principal_arn]), toset(var.admin_principal_arns))) == 0
+    error_message = "A guest_access[*].principal_arn must not also appear in admin_principal_arns: EKS allows only one access entry per principal, and admin_principal_arns already grants that principal full cluster admin."
+  }
+}
+
 variable "admin_principal_arns" {
   description = "IAM role or user ARNs given cluster admin (AmazonEKSClusterAdminPolicy, cluster scope) through EKS access entries. The identity that runs Terraform is not given access implicitly; include it here to use kubectl."
   type        = list(string)
