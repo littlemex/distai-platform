@@ -77,20 +77,32 @@ A cell is owned by whoever applies its `infra/foundation` state. A job or
 session that needs to use the cluster but did not create it -- for example a
 devbox job that needs to run pods here -- asks the owner for access through
 these two inputs; it does not call `eks:UpdateClusterConfig`,
-`eks:CreateAccessEntry` or `eks:AssociateAccessPolicy` itself. An
-out-of-band change made directly against the running cluster is not
-supported: the next `terraform apply` either reverts it (the guest loses
-access mid-run) or reports it as drift someone has to explain.
+`eks:CreateAccessEntry` or `eks:AssociateAccessPolicy` itself. The owner
+should back this with IAM (or an SCP) that denies those three calls, against
+this cell's cluster ARN, to every principal except the one Terraform itself
+runs as: unlike the endpoint's `public_access_cidrs` (an in-place attribute
+of `aws_eks_cluster.this`, which the next `apply` always reconciles back to
+this layer's own inputs), an access entry or policy association created
+out-of-band is not state Terraform owns, so a plan against unchanged
+`guest_access` neither reverts it nor reports it as drift -- it is simply
+invisible until someone runs `aws eks list-access-entries` by hand. Audit
+that list against `guest_access` and `admin_principal_arns` periodically if
+you cannot add the deny.
 
 - `guest_access`: one entry per guest principal, each with the namespaces it
   may use, whether it also gets cluster-wide read access, and an informational
-  expiry date. Always creates one `aws_eks_access_entry`. Two shapes:
-  - `{ principal_arn, namespaces = ["ns", ...], cluster_view, expires }` with
-    `namespaces` non-empty and/or `cluster_view = true`: also creates
-    `AmazonEKSAdminPolicy` scoped to those namespaces, and, if `cluster_view`
-    is set, read-only `AmazonEKSAdminViewPolicy` at cluster scope.
-  - `{ principal_arn, namespaces = [], cluster_view = false, expires }` (the
-    **no-policy shape**): creates the access entry alone, with no
+  expiry date. Always creates one `aws_eks_access_entry`. Three shapes, by
+  `namespaces` and `cluster_view`:
+  - `namespaces` non-empty: also creates `AmazonEKSAdminPolicy` scoped to
+    those namespaces, plus, if `cluster_view` is also set, read-only
+    `AmazonEKSViewPolicy` at cluster scope on top.
+  - `namespaces = []` and `cluster_view = true`: only the cluster-scoped
+    `AmazonEKSViewPolicy` above, no namespace admin at all -- for a guest
+    that only needs to read nodes, pods and CRD-backed status cluster-wide
+    (for example, to read how many GPUs a node has allocatable), never to
+    write anywhere.
+  - `namespaces = []` and `cluster_view = false` (the **no-policy shape**):
+    creates the access entry alone, with no
     `aws_eks_access_policy_association` at all. EKS still authenticates the
     principal and maps it to its default Kubernetes username
     (`arn:aws:sts::<account>:assumed-role/<role>/{{SessionName}}` for an
@@ -104,19 +116,45 @@ access mid-run) or reports it as drift someone has to explain.
     and hand each one a different set of permissions through RBAC, rather
     than through a new Terraform apply per session.
 
-  A guest never gets `AmazonEKSClusterAdminPolicy` (that stays reserved for
-  `admin_principal_arns`) in either shape. `expires` is not enforced by
-  Terraform; removing a guest once it is done, or once `expires` has passed,
-  is a second `apply` with that entry dropped from the list (or the whole
+  `AmazonEKSViewPolicy` is used for `cluster_view`, not
+  `AmazonEKSAdminViewPolicy`: the latter can also read every namespace's
+  `Secret` objects cluster-wide, which a guest that only asked for read
+  access does not need and should not have. A guest never gets
+  `AmazonEKSClusterAdminPolicy` (that stays reserved for
+  `admin_principal_arns`) in any shape.
+
+  Every `namespaces` entry must start with the reserved prefix `devbox-`,
+  and two `guest_access` entries can never list the same namespace: this
+  stops a `guest_access` entry from ever naming `kube-system`, `default`,
+  `argocd`, a team's own namespace, or another guest's namespace.
+  `expires` (`YYYY-MM-DD`) must be a real calendar date that is today or
+  later as of the `apply` that sets it, but it is not re-checked by any
+  later `apply` and Terraform does not expire an entry by itself on that
+  date; removing a guest once it is done, or once `expires` has passed, is
+  a second `apply` with that entry dropped from the list (or the whole
   variable reset to `[]`), run by the owner. Kubernetes objects for a
   no-policy guest -- its namespace and its `RoleBinding`s -- are entirely
   outside Terraform's state (see the TODO below) and carry the labels
   `devbox.job` and `devbox.expires`, so the owner can find and remove
   everything belonging to one guest session without having tracked it here.
+
+  **Precondition this layer cannot check by itself.** The no-policy shape,
+  and in fact any shape shared by more than one session of the same
+  `principal_arn`, is only as safe as whatever credential broker lets a
+  caller assume that role: that broker must itself fix each session's
+  `RoleSessionName` to something the calling session does not get to pick
+  (devbox's own `credd`, for example, derives it from the OS process that
+  asked, never from agent input), and should set `sts:SourceIdentity` to
+  the same value and have the role's trust policy require it. Without that,
+  any session able to assume `principal_arn` can name itself after another
+  session and inherit that session's own `RoleBinding`.
 - `extra_public_access_cidrs`: extra IPv4 CIDRs appended to
-  `endpoint_public_access_cidrs`, for a guest's own egress IP. `0.0.0.0/0` is
-  always rejected; every other entry must be a single host (`/32`) unless
-  `allow_wide_extra_public_access_cidrs` is explicitly set.
+  `endpoint_public_access_cidrs`, for a guest's own egress IP. Every entry
+  must already be in canonical network form. `0.0.0.0/0` is always rejected;
+  every other entry must be a single host (`/32`) unless
+  `allow_wide_extra_public_access_cidrs` is explicitly set, in which case
+  `/16` is still the floor -- the opt-in widens the limit, it does not
+  remove it.
 
 TODO: this layer's own Terraform state never contains a Kubernetes object
 (`gitops/README.md`: "Terraform's state graph never contains a Kubernetes
@@ -142,7 +180,7 @@ its `RoleBinding`(s) the same way, with the `devbox.job` and
 | `extra_public_access_cidrs` | `list(string)` | `[]` | Extra IPv4 CIDRs appended to `endpoint_public_access_cidrs`, for example a guest's own egress IP (see "Letting another session or tool in" above); `0.0.0.0/0` is always rejected and every other entry must be `/32` unless `allow_wide_extra_public_access_cidrs` is set |
 | `allow_wide_extra_public_access_cidrs` | `bool` | `false` | Opt-in to allow an `extra_public_access_cidrs` entry wider than `/32`; does not relax the `0.0.0.0/0` rejection |
 | `admin_principal_arns` | `list(string)` | `[]` | IAM role or user ARNs given `AmazonEKSClusterAdminPolicy` through access entries |
-| `guest_access` | `list(object({ principal_arn, namespaces = list(string), cluster_view = optional(bool, false), expires }))` | `[]` | Guest principals (see "Letting another session or tool in" above). `namespaces` non-empty and/or `cluster_view = true`: `AmazonEKSAdminPolicy` scoped to `namespaces`, plus cluster-wide read-only `AmazonEKSAdminViewPolicy` if `cluster_view`. `namespaces = []` and `cluster_view = false`: the no-policy shape, access entry only, no policy association; authorization is left to Kubernetes RBAC. `expires` (`YYYY-MM-DD`) is informational only in both shapes |
+| `guest_access` | `list(object({ principal_arn, namespaces = list(string), cluster_view = optional(bool, false), expires }))` | `[]` | Guest principals (see "Letting another session or tool in" above). Every `namespaces` entry must start with `devbox-`, and no two entries may share a namespace. `namespaces` non-empty: `AmazonEKSAdminPolicy` scoped to `namespaces`, plus cluster-wide read-only `AmazonEKSViewPolicy` (never `AmazonEKSAdminViewPolicy`, which can also read Secrets) if `cluster_view`. `namespaces = []` and `cluster_view = true`: only the cluster-wide `AmazonEKSViewPolicy`. `namespaces = []` and `cluster_view = false`: the no-policy shape, access entry only, no policy association; authorization is left to Kubernetes RBAC. `expires` (`YYYY-MM-DD`) must be today or later at apply time; it is informational only after that (not re-checked, not enforced) |
 | `system_node_group` | `object({ instance_types = optional(list(string), ["m7i.large"]), size = optional(number, 2) })` | `{}` | System node group; x86_64 instance types only (the AMI type is `AL2023_x86_64_STANDARD`); `size` is the fixed node count (1 or more) |
 | `argocd` | `object({ idc_instance_arn = string, idc_region = string, role_mappings = list(object({ role = string, group_ids = list(string) })) })` | `null` | Create the managed Argo CD capability when set; `role` must be `ADMIN`, `EDITOR` or `VIEWER`, each used at most once, with a non-empty `group_ids` |
 | `shared_fsx_lustre` | `object({ deployment_type = optional(string, "SCRATCH_2"), storage_capacity_gib = optional(number, 1200), per_unit_storage_throughput = optional(number), file_system_type_version = optional(string, "2.15"), skip_final_backup = optional(bool, false) })` | `null` | Create a shared FSx for Lustre file system, its security group, the `aws-fsx-csi-driver` managed add-on and a container registry for the self-published sharedfs controller image when set (#18). `deployment_type` one of `SCRATCH_1`, `SCRATCH_2`, `PERSISTENT_1`, `PERSISTENT_2`; `storage_capacity_gib` 1200, 2400, or a multiple of 3600 for `SCRATCH_1`, or 1200 or a multiple of 2400 for the others (SSD); `per_unit_storage_throughput` required for `PERSISTENT_1`/`PERSISTENT_2`, left null otherwise; `file_system_type_version` defaults to `2.15` for every deployment type; `skip_final_backup` defaults to `false` (AWS's own safe default) |

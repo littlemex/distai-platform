@@ -187,8 +187,12 @@ resource "aws_eks_access_policy_association" "admin" {
 # A guest never gets AmazonEKSClusterAdminPolicy (aws_eks_access_policy_association.admin
 # above, cluster-wide admin, is for admin_principal_arns only). A guest with
 # namespaces gets AmazonEKSAdminPolicy scoped to those namespaces, and, only
-# if it asked for cluster_view, read-only AmazonEKSAdminViewPolicy at cluster
-# scope on top of that -- never write access outside its namespaces.
+# if it asked for cluster_view, read-only AmazonEKSViewPolicy at cluster
+# scope on top of that -- never write access outside its namespaces, and
+# never Secret-read access outside them either: AmazonEKSViewPolicy (unlike
+# AmazonEKSAdminViewPolicy, deliberately not used here) does not include
+# core/v1 Secret among its readable kinds, so cluster_view cannot be used to
+# read another namespace's Pod Identity-unrelated Secrets cluster-wide.
 #
 # A guest with namespaces = [] and cluster_view = false gets the access entry
 # and nothing else: no aws_eks_access_policy_association at all, for any
@@ -200,7 +204,14 @@ resource "aws_eks_access_policy_association" "admin" {
 # not set), but grants it no RBAC by itself -- Kubernetes-native RBAC
 # (RoleBinding objects, outside this layer) decides what that username may
 # do, per session, and the caller that creates those RoleBindings is
-# responsible for them.
+# responsible for them. This shape's own safety rests on a precondition this
+# layer cannot enforce by itself: whatever credential broker lets more than
+# one session assume principal_arn must itself constrain the AssumeRole
+# RoleSessionName to a value the calling session does not get to pick (and
+# should also set, and have the trust policy require, sts:SourceIdentity),
+# otherwise any session of that role could claim any other session's
+# RoleBinding by naming itself the same way. See the README's "Letting
+# another session or tool in" section.
 locals {
   guest_access_by_principal = { for g in var.guest_access : g.principal_arn => g }
 }
@@ -238,7 +249,9 @@ resource "aws_eks_access_policy_association" "guest_cluster_view" {
 
   cluster_name  = aws_eks_cluster.this.name
   principal_arn = each.value.principal_arn
-  policy_arn    = "arn:${local.partition}:eks::aws:cluster-access-policy/AmazonEKSAdminViewPolicy"
+  # AmazonEKSViewPolicy, not AmazonEKSAdminViewPolicy: read-only, and it does not include
+  # core/v1 Secret, so a guest's cluster_view cannot read another namespace's Secrets.
+  policy_arn = "arn:${local.partition}:eks::aws:cluster-access-policy/AmazonEKSViewPolicy"
 
   access_scope {
     type = "cluster"

@@ -615,6 +615,32 @@ run "extra_public_access_cidrs_accepts_a_wide_cidr_with_opt_in" {
   }
 }
 
+run "extra_public_access_cidrs_rejects_wider_than_the_16_floor_even_with_opt_in" {
+  command = plan
+
+  variables {
+    # the opt-in widens the per-entry limit from /32 to /16, it does not
+    # remove the limit entirely.
+    extra_public_access_cidrs            = ["10.0.0.0/8"]
+    allow_wide_extra_public_access_cidrs = true
+  }
+
+  expect_failures = [var.extra_public_access_cidrs]
+}
+
+run "extra_public_access_cidrs_rejects_a_non_canonical_cidr_even_with_opt_in" {
+  command = plan
+
+  variables {
+    # 198.51.100.1/24 has non-zero host bits for a /24 (its network address
+    # is 198.51.100.0/24); this must be rejected regardless of the opt-in.
+    extra_public_access_cidrs            = ["198.51.100.1/24"]
+    allow_wide_extra_public_access_cidrs = true
+  }
+
+  expect_failures = [var.extra_public_access_cidrs]
+}
+
 run "extra_public_access_cidrs_rejects_duplicates" {
   command = plan
 
@@ -696,6 +722,78 @@ run "guest_access_rejects_an_invalid_namespace_name" {
   expect_failures = [var.guest_access]
 }
 
+run "guest_access_rejects_a_namespace_without_the_devbox_prefix" {
+  command = plan
+
+  variables {
+    # a syntactically valid DNS-1123 label that does not start with the
+    # reserved "devbox-" prefix must still be rejected, so a guest_access
+    # entry can never name kube-system, default, argocd, or a team's own
+    # namespace.
+    guest_access = [{
+      principal_arn = "arn:aws:iam::111122223333:role/devbox-grant-us-east-2"
+      namespaces    = ["argocd"]
+      cluster_view  = false
+      expires       = "2026-12-31"
+    }]
+  }
+
+  expect_failures = [var.guest_access]
+}
+
+run "guest_access_rejects_two_guests_sharing_a_namespace" {
+  command = plan
+
+  variables {
+    guest_access = [
+      {
+        principal_arn = "arn:aws:iam::111122223333:role/devbox-grant-us-east-2"
+        namespaces    = ["devbox-shared"]
+        cluster_view  = false
+        expires       = "2026-12-31"
+      },
+      {
+        principal_arn = "arn:aws:iam::111122223333:role/devbox-master-us-east-2"
+        namespaces    = ["devbox-shared"]
+        cluster_view  = false
+        expires       = "2026-12-31"
+      },
+    ]
+  }
+
+  expect_failures = [var.guest_access]
+}
+
+run "guest_access_rejects_an_already_expired_date" {
+  command = plan
+
+  variables {
+    guest_access = [{
+      principal_arn = "arn:aws:iam::111122223333:role/devbox-grant-us-east-2"
+      namespaces    = ["devbox-job"]
+      cluster_view  = false
+      expires       = "2020-01-01"
+    }]
+  }
+
+  expect_failures = [var.guest_access]
+}
+
+run "guest_access_rejects_a_calendar_date_that_does_not_exist" {
+  command = plan
+
+  variables {
+    guest_access = [{
+      principal_arn = "arn:aws:iam::111122223333:role/devbox-grant-us-east-2"
+      namespaces    = ["devbox-job"]
+      cluster_view  = false
+      expires       = "2026-02-30" # shaped like YYYY-MM-DD, but February has no 30th
+    }]
+  }
+
+  expect_failures = [var.guest_access]
+}
+
 run "guest_access_rejects_a_malformed_expires_date" {
   command = plan
 
@@ -766,8 +864,8 @@ run "guest_access_namespace_shape_scopes_admin_policy_to_its_namespaces" {
   }
 
   assert {
-    condition     = aws_eks_access_policy_association.guest_cluster_view["arn:aws:iam::111122223333:role/devbox-grant-us-east-2"].policy_arn == "arn:aws:eks::aws:cluster-access-policy/AmazonEKSAdminViewPolicy"
-    error_message = "cluster_view = true must get AmazonEKSAdminViewPolicy, which is read-only, never a write policy."
+    condition     = aws_eks_access_policy_association.guest_cluster_view["arn:aws:iam::111122223333:role/devbox-grant-us-east-2"].policy_arn == "arn:aws:eks::aws:cluster-access-policy/AmazonEKSViewPolicy"
+    error_message = "cluster_view = true must get AmazonEKSViewPolicy (read-only, no Secret access), never AmazonEKSAdminViewPolicy or a write policy."
   }
 }
 
