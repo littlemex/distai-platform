@@ -155,7 +155,7 @@ variable "guest_access" {
   }
 
   validation {
-    condition     = alltrue([for g in var.guest_access : timecmp("${g.expires}T23:59:59Z", plantimestamp()) >= 0])
+    condition     = alltrue([for g in var.guest_access : try(timecmp("${g.expires}T23:59:59Z", plantimestamp()) >= 0, false)])
     error_message = "Every guest_access[*].expires must be today or later as of this plan/apply; list an already-expired guest in neither direction -- remove the entry instead of backdating it."
   }
 }
