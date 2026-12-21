@@ -4,7 +4,7 @@ This note records the measurements behind issue [#81](https://github.com/littlem
 
 Facts in this note were captured on 2026-12-20, between about 16:00 and 19:30 UTC, except the section [Measurements with the example's image](#measurements-with-the-examples-image), which was captured on 2026-12-21. The backend is on a fork that changes daily, so treat every behavior below as a property of the pinned commit, not of LLDB in general.
 
-The programs, scripts, manifests, changes to the miles example, the commands, and the small result files behind the tables are on the branch `exp/81-lldb-measurements`, which is not merged, at commit [`EXP_SHA`](https://github.com/littlemex/distai-platform/tree/EXP_SHA/measurements/81-lldb); its [`README.md`](https://github.com/littlemex/distai-platform/blob/EXP_SHA/measurements/81-lldb/README.md) maps every table of this note to its files and commands. Each table below names its sources there.
+The programs, scripts, manifests, changes to the miles example, the commands, and the small result files behind the tables are on the branch `exp/81-lldb-measurements`, which is not merged, at commit [`a84158c32003fe4b2ef4766c9877dce3979e2de4`](https://github.com/littlemex/distai-platform/tree/a84158c32003fe4b2ef4766c9877dce3979e2de4/measurements/81-lldb); its [`README.md`](https://github.com/littlemex/distai-platform/blob/a84158c32003fe4b2ef4766c9877dce3979e2de4/measurements/81-lldb/README.md) maps every table of this note to its files and commands. Each table below names its sources there.
 
 ## Answer
 
@@ -21,13 +21,13 @@ Use it for post-mortem analysis of GPU core files and for debugging small, isola
 | Driver | 595.91.07 (CUDA debugger API 13.2.172); CUDA toolkit in the image 13.0 |
 | Cluster | Amazon EKS 1.37, Amazon Linux 2023 GPU nodes, NVIDIA device plugin |
 | RL workload | GRPO from [`awslabs/awsome-distributed-ai` `examples/training/miles` at `f29a252a`](https://github.com/awslabs/awsome-distributed-ai/tree/f29a252a946b35f0f51343d22a18b753ad58e25d/examples/training/miles), disaggregated (`COLOCATE=false`): trainer (Megatron) and rollout engines (SGLang) on separate GPUs |
-| Small programs | CUDA programs written for the test: a vector add, a shared-memory kernel, a device `assert`, an illegal-address store, a kernel that spins until told to stop, a fixed-work kernel launched in a loop, a two-GPU program; a Triton 3.6 vector add; the TLX (`triton-utlx` 3.9.0.post26) warp-specialization tutorials; a PyTorch training loop (two 4096 x 4096 linear layers, AdamW). Sources: [`small-programs/src/`](https://github.com/littlemex/distai-platform/tree/EXP_SHA/measurements/81-lldb/small-programs/src) |
+| Small programs | CUDA programs written for the test: a vector add, a shared-memory kernel, a device `assert`, an illegal-address store, a kernel that spins until told to stop, a fixed-work kernel launched in a loop, a two-GPU program; a Triton 3.6 vector add; the TLX (`triton-utlx` 3.9.0.post26) warp-specialization tutorials; a PyTorch training loop (two 4096 x 4096 linear layers, AdamW). Sources: [`small-programs/src/`](https://github.com/littlemex/distai-platform/tree/a84158c32003fe4b2ef4766c9877dce3979e2de4/measurements/81-lldb/small-programs/src) |
 
 The NVIDIA backend needs two things on the node, and the NVIDIA container toolkit already provides both to any Pod that requests `nvidia.com/gpu`: the driver's `libcudadebugger.so.1` of the same version as the driver, and the `/dev/nvidia*` device files (including `nvidia-uvm-tools`). The CUDA debugger API headers are vendored in the fork, so building needs no CUDA toolkit; only compiling CUDA programs does. The fork's documentation states that a build reads GPU core files and attaches to drivers of the same CUDA major release (13.x here) and not of another.
 
 ## What the debugger sees on sm_120
 
-Sources: the programs, LLDB command files and outputs in [`small-programs/`](https://github.com/littlemex/distai-platform/tree/EXP_SHA/measurements/81-lldb/small-programs).
+Sources: the programs, LLDB command files and outputs in [`small-programs/`](https://github.com/littlemex/distai-platform/tree/a84158c32003fe4b2ef4766c9877dce3979e2de4/measurements/81-lldb/small-programs).
 
 | Item | Result |
 | --- | --- |
@@ -53,7 +53,7 @@ Behaviors that look wrong were found along the way and added to [#49](https://gi
 
 ## Constraints
 
-Sources: [`small-programs/`](https://github.com/littlemex/distai-platform/tree/EXP_SHA/measurements/81-lldb/small-programs) for the small programs (`bench.cu` is the fixed-work kernel launched in a loop, with 5.2 ms, 0.53 ms or 0.02 ms per launch), [`rl/`](https://github.com/littlemex/distai-platform/tree/EXP_SHA/measurements/81-lldb/rl) for the RL processes.
+Sources: [`small-programs/`](https://github.com/littlemex/distai-platform/tree/a84158c32003fe4b2ef4766c9877dce3979e2de4/measurements/81-lldb/small-programs) for the small programs (`bench.cu` is the fixed-work kernel launched in a loop, with 5.2 ms, 0.53 ms or 0.02 ms per launch), [`rl/`](https://github.com/littlemex/distai-platform/tree/a84158c32003fe4b2ef4766c9877dce3979e2de4/measurements/81-lldb/rl) for the RL processes.
 
 | Item | Compared with | Result |
 | --- | --- | --- |
@@ -71,7 +71,7 @@ Starting the job with `EAGER` did not change its speed on its own: in the two-no
 
 With the backend at this commit, such a process did not reliably resume after LLDB detached from it: in the RL runs of issue #81, a SGLang rollout scheduler and a Megatron trainer rank 0, each attached on the CPU side only and detached without resuming, blocked forever in their next CUDA call, and another trainer rank 0, which kept training after a GPU attach and a CPU-only attach, blocked after 20 further stop-and-continue cycles; of small programs attached on the GPU side, the 5 with kernels of 0.53 ms or longer resumed and the 3 that launched 0.02 ms kernels or ran a PyTorch training loop did not. Why some processes resumed is not known.
 
-Every process listed below was started with `CUDA_MODULE_LOADING=EAGER CUDA_DISABLE_FUNCTION_LAZY_FINALIZATION=1`. "CPU only" means LLDB attached, read threads, stacks and modules, and detached without resuming the process; "GPU" means LLDB also resumed the CPU and waited up to 60 s (RL) or 181-183 s (small programs) for the GPU target to stop. Sources: [`rl/lldb/`](https://github.com/littlemex/distai-platform/tree/EXP_SHA/measurements/81-lldb/rl/lldb), [`rl/runs/`](https://github.com/littlemex/distai-platform/tree/EXP_SHA/measurements/81-lldb/rl/runs), [`small-programs/raw/`](https://github.com/littlemex/distai-platform/tree/EXP_SHA/measurements/81-lldb/small-programs/raw), and the commands in the branch's [`README.md`](https://github.com/littlemex/distai-platform/blob/EXP_SHA/measurements/81-lldb/README.md).
+Every process listed below was started with `CUDA_MODULE_LOADING=EAGER CUDA_DISABLE_FUNCTION_LAZY_FINALIZATION=1`. "CPU only" means LLDB attached, read threads, stacks and modules, and detached without resuming the process; "GPU" means LLDB also resumed the CPU and waited up to 60 s (RL) or 181-183 s (small programs) for the GPU target to stop. Sources: [`rl/lldb/`](https://github.com/littlemex/distai-platform/tree/a84158c32003fe4b2ef4766c9877dce3979e2de4/measurements/81-lldb/rl/lldb), [`rl/runs/`](https://github.com/littlemex/distai-platform/tree/a84158c32003fe4b2ef4766c9877dce3979e2de4/measurements/81-lldb/rl/runs), [`small-programs/raw/`](https://github.com/littlemex/distai-platform/tree/a84158c32003fe4b2ef4766c9877dce3979e2de4/measurements/81-lldb/small-programs/raw), and the commands in the branch's [`README.md`](https://github.com/littlemex/distai-platform/blob/a84158c32003fe4b2ef4766c9877dce3979e2de4/measurements/81-lldb/README.md).
 
 | Run | Process | Attach | After the detach |
 | --- | --- | --- | --- |
@@ -92,7 +92,7 @@ In R2 the driver loaded `libcudadebugger.so.1` into every process that LLDB atta
 
 ## The RL runs
 
-GRPO from the awsome-distributed-ai miles example, with changes needed for this cell: no KubeRay or FSx for Lustre in the cell, so plain Pods and a Service for Ray and node-local storage; and sm_120 needed `--attention-backend unfused`, `--attention-dropout 0.0`, `--hidden-dropout 0.0`, `--attention-softmax-in-fp32` and `--accumulate-allreduce-grads-in-fp32`, because Transformer Engine's fused attention produced NaN log-probabilities and gradients. Evaluation was turned off during the measured steps. Every answer reached the 1,024-token limit, so the reward and the gradient norm stayed 0: these runs measure step time, not learning. Sources: the changes to the example in [`rl/miles/`](https://github.com/littlemex/distai-platform/tree/EXP_SHA/measurements/81-lldb/rl/miles) (one environment file per run, and the diff of `recipe/run_grpo_qwen3_4b.sh` against `f29a252a`), the Ray Pods in [`rl/manifests/`](https://github.com/littlemex/distai-platform/tree/EXP_SHA/measurements/81-lldb/rl/manifests), and the per-rollout timings in [`rl/runs/`](https://github.com/littlemex/distai-platform/tree/EXP_SHA/measurements/81-lldb/rl/runs) (`r1-main`, `r2-socket`, `r2-efa`), extracted from the job logs with [`rl/scripts/parse_run.py`](https://github.com/littlemex/distai-platform/blob/EXP_SHA/measurements/81-lldb/rl/scripts/parse_run.py).
+GRPO from the awsome-distributed-ai miles example, with changes needed for this cell: no KubeRay or FSx for Lustre in the cell, so plain Pods and a Service for Ray and node-local storage; and sm_120 needed `--attention-backend unfused`, `--attention-dropout 0.0`, `--hidden-dropout 0.0`, `--attention-softmax-in-fp32` and `--accumulate-allreduce-grads-in-fp32`, because Transformer Engine's fused attention produced NaN log-probabilities and gradients. Evaluation was turned off during the measured steps. Every answer reached the 1,024-token limit, so the reward and the gradient norm stayed 0: these runs measure step time, not learning. Sources: the changes to the example in [`rl/miles/`](https://github.com/littlemex/distai-platform/tree/a84158c32003fe4b2ef4766c9877dce3979e2de4/measurements/81-lldb/rl/miles) (one environment file per run, and the diff of `recipe/run_grpo_qwen3_4b.sh` against `f29a252a`), the Ray Pods in [`rl/manifests/`](https://github.com/littlemex/distai-platform/tree/a84158c32003fe4b2ef4766c9877dce3979e2de4/measurements/81-lldb/rl/manifests), and the per-rollout timings in [`rl/runs/`](https://github.com/littlemex/distai-platform/tree/a84158c32003fe4b2ef4766c9877dce3979e2de4/measurements/81-lldb/rl/runs) (`r1-main`, `r2-socket`, `r2-efa`), extracted from the job logs with [`rl/scripts/parse_run.py`](https://github.com/littlemex/distai-platform/blob/a84158c32003fe4b2ef4766c9877dce3979e2de4/measurements/81-lldb/rl/scripts/parse_run.py).
 
 | Run | Model | Trainer | Rollout | Transport | Step time (median of rollouts 1 to N, and range) | Breakdown (median) |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -100,13 +100,13 @@ GRPO from the awsome-distributed-ai miles example, with changes needed for this 
 | R2 socket (`r2-socket`) | Qwen3-1.7B | Node B, TP2 x DP2 = 4 GPUs | Node A, 6 engines x 1 GPU | `NCCL_NET=Socket` (TCP over the primary network interface) | 25.35 s, N = 9 (23.43-28.05 s) | Generation 9.65 s, training 14.95 s, weight sync 0.094 s |
 | R2 EFA (`r2-efa`) | Qwen3-1.7B | Same | Same | EFA (aws-ofi-nccl 1.19.0, libfabric provider `efa`, fabric `efa`, 2 interfaces) | 24.13 s, N = 9 (22.88-27.23 s) | Generation 8.48 s, training 15.02 s, weight sync 0.094 s |
 
-The EFA run's median step is 1.22 s (4.8%) and its median generation 1.17 s shorter than the socket run's; the step ranges of the two runs overlap, and the slowest rollouts (1, 6 and 7) are the same in both. For EFA, NCCL (`NCCL_DEBUG=INFO`) printed `NET/OFI Selected provider is efa, fabric is efa-direct (found 2 nics)`, then `NET/OFI Selected provider is efa, fabric is efa (found 2 nics)` and `NET/OFI Using transport protocol SENDRECV` ([`rl/runs/r2-efa.nccl-excerpt.txt`](https://github.com/littlemex/distai-platform/blob/EXP_SHA/measurements/81-lldb/rl/runs/r2-efa.nccl-excerpt.txt)), so the transfers used the `efa` fabric; the receiver's stack below is in the functions of libfabric's EFA RDM endpoint (`efa_rdm_*`).
+The EFA run's median step is 1.22 s (4.8%) and its median generation 1.17 s shorter than the socket run's; the step ranges of the two runs overlap, and the slowest rollouts (1, 6 and 7) are the same in both. For EFA, NCCL (`NCCL_DEBUG=INFO`) printed `NET/OFI Selected provider is efa, fabric is efa-direct (found 2 nics)`, then `NET/OFI Selected provider is efa, fabric is efa (found 2 nics)` and `NET/OFI Using transport protocol SENDRECV` ([`rl/runs/r2-efa.nccl-excerpt.txt`](https://github.com/littlemex/distai-platform/blob/a84158c32003fe4b2ef4766c9877dce3979e2de4/measurements/81-lldb/rl/runs/r2-efa.nccl-excerpt.txt)), so the transfers used the `efa` fabric; the receiver's stack below is in the functions of libfabric's EFA RDM endpoint (`efa_rdm_*`).
 
 miles' `update_weights_time` reads 0.094 s for both transports because it measures until the host has queued the broadcast and the RPC has returned, not until the transfer completes.
 
 ## Socket and EFA as seen from the debugger
 
-The weight sync of the disaggregated job is an NCCL broadcast from the trainer to the rollout engines. The same broadcast was run outside miles with [`rl/scripts/bcast_bench.py`](https://github.com/littlemex/distai-platform/blob/EXP_SHA/measurements/81-lldb/rl/scripts/bcast_bench.py): 3.2 GiB (3.44 GB; 7 buffers of bf16, 6 of 512 MiB and one of 204.8 MiB) from 1 rank on node B to 6 ranks on node A, timed to `torch.cuda.synchronize()` on every rank, 5 times after one warm-up ([`rl/runs/bcast-summary.txt`](https://github.com/littlemex/distai-platform/blob/EXP_SHA/measurements/81-lldb/rl/runs/bcast-summary.txt)).
+The weight sync of the disaggregated job is an NCCL broadcast from the trainer to the rollout engines. The same broadcast was run outside miles with [`rl/scripts/bcast_bench.py`](https://github.com/littlemex/distai-platform/blob/a84158c32003fe4b2ef4766c9877dce3979e2de4/measurements/81-lldb/rl/scripts/bcast_bench.py): 3.2 GiB (3.44 GB; 7 buffers of bf16, 6 of 512 MiB and one of 204.8 MiB) from 1 rank on node B to 6 ranks on node A, timed to `torch.cuda.synchronize()` on every rank, 5 times after one warm-up ([`rl/runs/bcast-summary.txt`](https://github.com/littlemex/distai-platform/blob/a84158c32003fe4b2ef4766c9877dce3979e2de4/measurements/81-lldb/rl/runs/bcast-summary.txt)).
 
 | Measured | Socket | EFA |
 | --- | --- | --- |
@@ -126,7 +126,7 @@ flowchart LR
   end
 ```
 
-CPU-side attaches (lazy processes, no continue) compared the two transports. The transfer rows come from the same broadcast run longer (60 times over socket, 300 times over EFA), with LLDB attached once to the sending rank and once to one receiving rank in the middle of a transfer. Sources: [`rl/lldb/snap-bcast/`](https://github.com/littlemex/distai-platform/tree/EXP_SHA/measurements/81-lldb/rl/lldb/snap-bcast) and [`rl/runs/`](https://github.com/littlemex/distai-platform/tree/EXP_SHA/measurements/81-lldb/rl/runs) (`bcast-*-long-*`), and for the RL processes the snapshots in [`rl/lldb/`](https://github.com/littlemex/distai-platform/tree/EXP_SHA/measurements/81-lldb/rl/lldb).
+CPU-side attaches (lazy processes, no continue) compared the two transports. The transfer rows come from the same broadcast run longer (60 times over socket, 300 times over EFA), with LLDB attached once to the sending rank and once to one receiving rank in the middle of a transfer. Sources: [`rl/lldb/snap-bcast/`](https://github.com/littlemex/distai-platform/tree/a84158c32003fe4b2ef4766c9877dce3979e2de4/measurements/81-lldb/rl/lldb/snap-bcast) and [`rl/runs/`](https://github.com/littlemex/distai-platform/tree/a84158c32003fe4b2ef4766c9877dce3979e2de4/measurements/81-lldb/rl/runs) (`bcast-*-long-*`), and for the RL processes the snapshots in [`rl/lldb/`](https://github.com/littlemex/distai-platform/tree/a84158c32003fe4b2ef4766c9877dce3979e2de4/measurements/81-lldb/rl/lldb).
 
 | Compared | Socket | EFA |
 | --- | --- | --- |
@@ -142,7 +142,7 @@ CPU-side attaches (lazy processes, no continue) compared the two transports. The
 
 ## Cost of looking at a running job
 
-All on lazy processes of the two-node job over `NCCL_NET=Socket` (run `r2-socket-lazylldb`, 30 rollouts), CPU side only, one SGLang scheduler out of 6 and trainer rank 0. The medians are that run's (step 25.33 s, generation 9.67 s, training 14.62 s; [`rl/runs/r2-socket-lazylldb.timings-with-ts.txt`](https://github.com/littlemex/distai-platform/blob/EXP_SHA/measurements/81-lldb/rl/runs/r2-socket-lazylldb.timings-with-ts.txt)); "Process stopped for" is from the attach to the detach. Sources: [`rl/lldb/snap-socket-lazy/`](https://github.com/littlemex/distai-platform/tree/EXP_SHA/measurements/81-lldb/rl/lldb/snap-socket-lazy) and [`rl/scripts/podsnap.py`](https://github.com/littlemex/distai-platform/blob/EXP_SHA/measurements/81-lldb/rl/scripts/podsnap.py).
+All on lazy processes of the two-node job over `NCCL_NET=Socket` (run `r2-socket-lazylldb`, 30 rollouts), CPU side only, one SGLang scheduler out of 6 and trainer rank 0. The medians are that run's (step 25.33 s, generation 9.67 s, training 14.62 s; [`rl/runs/r2-socket-lazylldb.timings-with-ts.txt`](https://github.com/littlemex/distai-platform/blob/a84158c32003fe4b2ef4766c9877dce3979e2de4/measurements/81-lldb/rl/runs/r2-socket-lazylldb.timings-with-ts.txt)); "Process stopped for" is from the attach to the detach. Sources: [`rl/lldb/snap-socket-lazy/`](https://github.com/littlemex/distai-platform/tree/a84158c32003fe4b2ef4766c9877dce3979e2de4/measurements/81-lldb/rl/lldb/snap-socket-lazy) and [`rl/scripts/podsnap.py`](https://github.com/littlemex/distai-platform/blob/a84158c32003fe4b2ef4766c9877dce3979e2de4/measurements/81-lldb/rl/scripts/podsnap.py).
 
 | Observation | Process stopped for | Effect | Job |
 | --- | --- | --- | --- |
@@ -158,7 +158,7 @@ A sampling profiler built on the debugger (the third row) was rejected: each sam
 
 ## Permissions
 
-Sources: [`small-programs/k8s/`](https://github.com/littlemex/distai-platform/tree/EXP_SHA/measurements/81-lldb/small-programs/k8s) and [`small-programs/raw/`](https://github.com/littlemex/distai-platform/tree/EXP_SHA/measurements/81-lldb/small-programs/raw) (`06*`), and for the example's Pods [`example-image/`](https://github.com/littlemex/distai-platform/tree/EXP_SHA/measurements/81-lldb/example-image).
+Sources: [`small-programs/k8s/`](https://github.com/littlemex/distai-platform/tree/a84158c32003fe4b2ef4766c9877dce3979e2de4/measurements/81-lldb/small-programs/k8s) and [`small-programs/raw/`](https://github.com/littlemex/distai-platform/tree/a84158c32003fe4b2ef4766c9877dce3979e2de4/measurements/81-lldb/small-programs/raw) (`06*`), and for the example's Pods [`example-image/`](https://github.com/littlemex/distai-platform/tree/a84158c32003fe4b2ef4766c9877dce3979e2de4/measurements/81-lldb/example-image).
 
 | Item | Result |
 | --- | --- |
@@ -185,7 +185,7 @@ No comparable GPU-side debugger was found in the AWS Neuron SDK documentation fo
 
 ## Measurements with the example's image
 
-Measured on 2026-12-21 between about 01:00 and 03:40 UTC with the image that [`examples/tools/gpu-debug/`](../../examples/tools/gpu-debug/README.md) builds (the same fork commit, built on the CUDA 13.2 development image, run on Ubuntu 24.04) on a `g7.2xlarge` (1 x RTX PRO 4500 Blackwell, the same driver) and a `c7a.medium` with no GPU. Sources: the example's own steps, and the commands and logs in [`example-image/`](https://github.com/littlemex/distai-platform/tree/EXP_SHA/measurements/81-lldb/example-image).
+Measured on 2026-12-21 between about 01:00 and 03:40 UTC with the image that [`examples/tools/gpu-debug/`](../../examples/tools/gpu-debug/README.md) builds (the same fork commit, built on the CUDA 13.2 development image, run on Ubuntu 24.04) on a `g7.2xlarge` (1 x RTX PRO 4500 Blackwell, the same driver) and a `c7a.medium` with no GPU. Sources: the example's own steps, and the commands and logs in [`example-image/`](https://github.com/littlemex/distai-platform/tree/a84158c32003fe4b2ef4766c9877dce3979e2de4/measurements/81-lldb/example-image).
 
 | Item | Result |
 | --- | --- |
