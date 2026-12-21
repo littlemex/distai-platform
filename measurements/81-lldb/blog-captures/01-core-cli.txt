@@ -1,0 +1,50 @@
+(lldb) target create --core /cores/illegal-address.nvcudmp
+Core file '/cores/illegal-address.nvcudmp' (nvptx64) was loaded.
+(lldb) thread list
+Process 1 stopped
+  224 thread(s): blockIdx(x=0 y=0 z=0) threadIdx(x=* y=0 z=0)
+    illegal-address.cubin`badStore(int*, int) at illegal-address.cu:13
+
+* 32 thread(s): blockIdx(x=0 y=0 z=0) threadIdx(x=[64...95] y=0 z=0), stop reason = CUDA Exception(30): Warp MMU Fault at 0x7f7a9f6f3c10
+    illegal-address.cubin`badStore(int*, int) at illegal-address.cu:12
+(lldb) bt
+* thread #65, name = 'blockIdx(x=0 y=0 z=0) threadIdx(x=64 y=0 z=0)', stop reason = CUDA Exception(30): Warp MMU Fault at 0x7f7a9f6f3c10
+  * frame #0: 0x00007f7a9f6f3c40 illegal-address.cubin`badStore(p=generic#0x00007f7a98200000, n=1024) at illegal-address.cu:13
+(lldb) thread select 78
+* thread #78, name = 'blockIdx(x=0 y=0 z=0) threadIdx(x=77 y=0 z=0)', stop reason = CUDA Exception(30): Warp MMU Fault at 0x7f7a9f6f3c10
+    frame #0: 0x00007f7a9f6f3c40 illegal-address.cubin`badStore(p=generic#0x0000000000000010, n=1024) at illegal-address.cu:13
+   10     int *q = (i == 77) ? reinterpret_cast<int *>(0x10) : p;
+   11     // The faulting store.
+   12     q[i % n] = i;
+-> 13   }
+   14
+   15   int main() {
+   16     int *p = nullptr;
+(lldb) frame variable i q
+(int) i = 77
+(int *) q = generic#0x0000000000000010
+(lldb) register read PC errorPC
+      PC = 0x00007f7a9f6f3c40 illegal-address.cubin`badStore(int*, int) + 1600 at illegal-address.cu:13  illegal-address.cubin`badStore(int*, int) + 1600 at illegal-address.cu:13
+ errorPC = 0x00007f7a9f6f3c10 illegal-address.cubin`badStore(int*, int) + 1552 at illegal-address.cu:12  illegal-address.cubin`badStore(int*, int) + 1552 at illegal-address.cu:12
+(lldb) disassemble -p -c 6
+illegal-address.cubin`badStore:
+->  0x7f7a9f6f3c40 <+1600>: ERRBAR
+    0x7f7a9f6f3c50 <+1616>: CGAERRBAR
+    0x7f7a9f6f3c60 <+1632>: EXIT
+    0x7f7a9f6f3c70 <+1648>: MEMBAR.SC.VC
+    0x7f7a9f6f3c80 <+1664>: ERRBAR
+    0x7f7a9f6f3c90 <+1680>: CGAERRBAR
+(lldb)
+
+
+
+
+
+
+
+
+
+
+
+
+memcpyA3DtoA3D.cubin │ CUDA Exception(30): Warp MMU Fault at 0x7f7a9f6f3c10

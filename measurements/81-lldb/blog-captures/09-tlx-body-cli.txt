@@ -1,0 +1,105 @@
+(lldb) target create "/root/tlxvenv/bin/python"
+Current executable set to '/root/tlxvenv/bin/python' (x86_64).
+(lldb) settings set -- target.run-args  "/root/cap/src/tlx_ws.py"
+(lldb) breakpoint set -n add2_warp_specialized_kernel
+Breakpoint 1: no locations (pending).
+WARNING:  Unable to resolve breakpoint to any actual locations.
+(lldb) run
+Process 8898 launched: '/root/tlxvenv/bin/python' (x86_64)
+Process 8898 stopped and restarted: thread 1 received signal: SIGCHLD
+Process 8898 stopped and restarted: thread 1 received signal: SIGCHLD
+Process 8898 stopped and restarted: thread 1 received signal: SIGCHLD
+/root/tlxvenv/lib/python3.12/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default wi
+ll change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.
+  warn_once(FP_FUSION_DEFAULT_WARNING)
+Process 8898 stopped and restarted: thread 1 received signal: SIGCHLD
+Process 8898 stopped and restarted: thread 1 received signal: SIGCHLD
+1 location added to breakpoint 1
+Target 0: (python) stopped.
+Process 1 stopped
+* thread #1, name = 'blockIdx(x=0 y=0 z=0) threadIdx(x=64 y=0 z=0)', stop reason = breakpoint 1.1
+    frame #0: 0x00007ffc8f72eaa0 add2_warp_specialized_kernel.cubin`add2_warp_specialized_kernel at vector-add2.py:83
+   80   ):
+   81       pid = tl.program_id(axis=0)
+   82       block_start = pid * BLOCK_SIZE
+-> 83       with tlx.async_tasks():
+   84           with tlx.async_task("default"):
+   85               offsets = block_start + tl.arange(0, BLOCK_SIZE)
+   86               mask = offsets < n_elements
+(lldb) breakpoint delete -f
+All breakpoints removed. (1 breakpoint)
+(lldb) breakpoint set -f vector-add2.py -l 89
+Breakpoint 2: where = add2_warp_specialized_kernel.cubin`add2_warp_specialized_kernel + 736, address = 0x00007ffc8f72ece0
+(lldb) breakpoint set -f vector-add2.py -l 96
+Breakpoint 3: where = add2_warp_specialized_kernel.cubin`add2_warp_specialized_kernel + 2752, address = 0x00007ffc8f72f4c0
+(lldb) continue
+Process 1 resuming
+Process 1 stopped
+* thread #33, name = 'blockIdx(x=0 y=0 z=0) threadIdx(x=96 y=0 z=0)', stop reason = breakpoint 2.1
+    frame #0: 0x00007ffc8f72ece0 add2_warp_specialized_kernel.cubin`add2_warp_specialized_kernel at vector-add2.py:89
+   86               mask = offsets < n_elements
+   87               x = tl.load(x_ptr + offsets, mask=mask)
+   88               y = tl.load(y_ptr + offsets, mask=mask)
+-> 89               output = x + y
+   90               tl.store(z_ptr + offsets, output, mask=mask)
+   91           with tlx.async_task(num_warps=4):
+   92               offsets = block_start + tl.arange(0, BLOCK_SIZE)
+(lldb) thread list
+Process 1 stopped
+  192 thread(s): blockIdx(x=* y=0 z=0) threadIdx(x=[64...127] y=0 z=0)
+    add2_warp_specialized_kernel.cubin`add2_warp_specialized_kernel at vector-add2.py:89
+
+* 10304 thread(s): blockIdx(x=[0...81] y=0 z=0) threadIdx(x=[0...127] y=0 z=0), stop reason = breakpoint 2.1
+    add2_warp_specialized_kernel.cubin`add2_warp_specialized_kernel at vector-add2.py:89
+
+  1344 thread(s): blockIdx(x=* y=0 z=0) threadIdx(x=[192...223] y=0 z=0)
+    add2_warp_specialized_kernel.cubin`add2_warp_specialized_kernel at vector-add2.py:96
+
+  7872 thread(s): blockIdx(x=[0...81] y=0 z=0) threadIdx(x=* y=0 z=0)
+    add2_warp_specialized_kernel.cubin`add2_warp_specialized_kernel at vector-add2.py:83
+
+  1280 thread(s): blockIdx(x=* y=0 z=0) threadIdx(x=[192...223] y=0 z=0), stop reason = breakpoint 3.1
+    add2_warp_specialized_kernel.cubin`add2_warp_specialized_kernel at vector-add2.py:96
+(lldb) frame variable
+(lldb) register read PC
+      PC = 0x00007ffc8f72ece0 add2_warp_specialized_kernel.cubin`add2_warp_specialized_kernel + 736  add2_warp_specialized_kernel.cubin`add2_warp_specialized_kernel + 736
+(lldb) disassemble -p -c 6
+add2_warp_specialized_kernel.cubin`add2_warp_specialized_kernel:
+->  0x7ffc8f72ece0 <+736>: FADD R12,R20,R12
+    0x7ffc8f72ecf0 <+752>: FADD R13,R21,R13
+    0x7ffc8f72ed00 <+768>: FADD R14,R22,R14
+    0x7ffc8f72ed10 <+784>: FADD R15,R23,R15
+    0x7ffc8f72ed20 <+800>: FADD R16,R24,R16
+    0x7ffc8f72ed30 <+816>: FADD R17,R25,R17
+(lldb) thread select 481
+* thread #481, name = 'blockIdx(x=1 y=0 z=0) threadIdx(x=192 y=0 z=0)'
+    frame #0: 0x00007ffc8f72f4c0 add2_warp_specialized_kernel.cubin`add2_warp_specialized_kernel at vector-add2.py:96
+   93               mask = offsets < n_elements
+   94               a = tl.load(a_ptr + offsets, mask=mask)
+   95               b = tl.load(b_ptr + offsets, mask=mask)
+-> 96               output = a + b
+   97               tl.store(c_ptr + offsets, output, mask=mask)
+   98
+   99
+(lldb) register read PC
+      PC = 0x00007ffc8f72f4c0 add2_warp_specialized_kernel.cubin`add2_warp_specialized_kernel + 2752  add2_warp_specialized_kernel.cubin`add2_warp_specialized_kernel + 2752
+(lldb) disassemble -p -c 6
+add2_warp_specialized_kernel.cubin`add2_warp_specialized_kernel:
+->  0x7ffc8f72f4c0 <+2752>: FADD R36,R44,R36
+    0x7ffc8f72f4d0 <+2768>: FADD R37,R45,R37
+    0x7ffc8f72f4e0 <+2784>: FADD R38,R46,R38
+    0x7ffc8f72f4f0 <+2800>: FADD R39,R47,R39
+    0x7ffc8f72f500 <+2816>: @!P5 STG.E.128 desc[UR6][R2.64],R36
+    0x7ffc8f72f510 <+2832>: ISETP.NE.AND P5,PT,R4,RZ,PT
+(lldb) thread select 1
+* thread #1, name = 'blockIdx(x=0 y=0 z=0) threadIdx(x=64 y=0 z=0)'
+    frame #0: 0x00007ffc8f72ece0 add2_warp_specialized_kernel.cubin`add2_warp_specialized_kernel at vector-add2.py:89
+   86               mask = offsets < n_elements
+   87               x = tl.load(x_ptr + offsets, mask=mask)
+   88               y = tl.load(y_ptr + offsets, mask=mask)
+-> 89               output = x + y
+   90               tl.store(z_ptr + offsets, output, mask=mask)
+   91           with tlx.async_task(num_warps=4):
+   92               offsets = block_start + tl.arange(0, BLOCK_SIZE)
+(lldb)
+deviceGraphScheduler.cubin

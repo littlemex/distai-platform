@@ -1,0 +1,50 @@
+| LLDB (F1) | Target (F2) | Process (F3) | Thread (F4) | View (F5) | Help (F6) |
+┌──<Sources>───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐┌──<Threads>───────────────────────────┐
+│ add2_warp_specialized_kernel.cubin`add2_warp_specialized_kernel                                                                                              ││ ◆─process 1                          │
+│  79 │     BLOCK_SIZE: tl.constexpr,                                                                                                                          ││ ├─◆─thread #1: tid = 0x0001          │
+│  80 │ ):                                                                                                                                                     ││ ├─◆─thread #2: tid = 0x0002          │
+│  81 │     pid = tl.program_id(axis=0)                                                                                                                        ││ ├─◆─thread #3: tid = 0x0003          │
+│  82 │     block_start = pid * BLOCK_SIZE                                                                                                                     ││ ├─◆─thread #4: tid = 0x0004          │
+│  83 │     with tlx.async_tasks():                                                                                                                            ││ ├─◆─thread #5: tid = 0x0005          │
+│  84 │         with tlx.async_task("default"):                                                                                                                ││ ├─◆─thread #6: tid = 0x0006          │
+│  85 │             offsets = block_start + tl.arange(0, BLOCK_SIZE)                                                                                           ││ ├─◆─thread #7: tid = 0x0007          │
+│  86 │             mask = offsets < n_elements                                                                                                                ││ ├─◆─thread #8: tid = 0x0008          │
+│  87 │             x = tl.load(x_ptr + offsets, mask=mask)                                                                                                    ││ ├─◆─thread #9: tid = 0x0009          │
+│  88 │             y = tl.load(y_ptr + offsets, mask=mask)                                                                                                    ││ ├─◆─thread #10: tid = 0x000a         │
+│  89 │◆            output = x + y                                                                                                 <<< Thread 33: breakpoint 2.││ ├─◆─thread #11: tid = 0x000b         │
+│  90 │             tl.store(z_ptr + offsets, output, mask=mask)                                                                                               ││ ├─◆─thread #12: tid = 0x000c         │
+│  91 │         with tlx.async_task(num_warps=4):                                                                                                              ││ ├─◆─thread #13: tid = 0x000d         │
+│  92 │             offsets = block_start + tl.arange(0, BLOCK_SIZE)                                                                                           ││ ├─◆─thread #14: tid = 0x000e         │
+│  93 │             mask = offsets < n_elements                                                                                                                ││ ├─◆─thread #15: tid = 0x000f         │
+│  94 │             a = tl.load(a_ptr + offsets, mask=mask)                                                                                                    ││ ├─◆─thread #16: tid = 0x0010         │
+│  95 │             b = tl.load(b_ptr + offsets, mask=mask)                                                                                                    ││ ├─◆─thread #17: tid = 0x0011         │
+│  96 │             output = a + b                                                                                                                             ││ ├─◆─thread #18: tid = 0x0012         │
+│  97 │             tl.store(c_ptr + offsets, output, mask=mask)                                                                                               ││ ├─◆─thread #19: tid = 0x0013         │
+│  98 │                                                                                                                                                        ││ ├─◆─thread #20: tid = 0x0014         │
+│  99 │                                                                                                                                                        ││ ├─◆─thread #21: tid = 0x0015         │
+│ 100 │ def add2_warp_specialized(x: torch.Tensor, y: torch.Tensor, a: torch.Tensor,                                                                           ││ ├─◆─thread #22: tid = 0x0016         │
+│ 101 │                           b: torch.Tensor):                                                                                                            ││ ├─◆─thread #23: tid = 0x0017         │
+│ 102 │     output1 = torch.empty_like(x)                                                                                                                      ││ ├─◆─thread #24: tid = 0x0018         │
+│ 103 │     output2 = torch.empty_like(a)                                                                                                                      ││ ├─◆─thread #25: tid = 0x0019         │
+│ 104 │     assert x.device == DEVICE and y.device == DEVICE and output1.device == DEVICE                                                                      ││ ├─◆─thread #26: tid = 0x001a         │
+│ 105 │     n_elements = output1.numel()                                                                                                                       ││ ├─◆─thread #27: tid = 0x001b         │
+│ 106 │                                                                                                                                                        ││ ├─◆─thread #28: tid = 0x001c         │
+│ 107 │     def grid(meta):                                                                                                                                    ││ ├─◆─thread #29: tid = 0x001d         │
+│ 108 │         return (triton.cdiv(n_elements, meta["BLOCK_SIZE"]), )                                                                                         ││ ├─◆─thread #30: tid = 0x001e         │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘│ ├─◆─thread #31: tid = 0x001f         │
+┌──<Variables>─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐│ ├─◆─thread #32: tid = 0x0020         │
+│                                                                                                                                                              ││ ├─◆─thread #33: tid = 0x0021, stop re│
+│                                                                                                                                                              ││ │ └─#0: add2_warp_specialized_kernel │
+│                                                                                                                                                              ││ ├─◆─thread #34: tid = 0x0022, stop re│
+│                                                                                                                                                              ││ ├─◆─thread #35: tid = 0x0023, stop re│
+│                                                                                                                                                              ││ ├─◆─thread #36: tid = 0x0024, stop re│
+│                                                                                                                                                              ││ ├─◆─thread #37: tid = 0x0025, stop re│
+│                                                                                                                                                              ││ ├─◆─thread #38: tid = 0x0026, stop re│
+│                                                                                                                                                              ││ ├─◆─thread #39: tid = 0x0027, stop re│
+│                                                                                                                                                              ││ ├─◆─thread #40: tid = 0x0028, stop re│
+│                                                                                                                                                              ││ ├─◆─thread #41: tid = 0x0029, stop re│
+│                                                                                                                                                              ││ ├─◆─thread #42: tid = 0x002a, stop re│
+│                                                                                                                                                              ││ ├─◆─thread #43: tid = 0x002b, stop re│
+│                                                                                                                                                              ││ ├─◆─thread #44: tid = 0x002c, stop re│
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘└──────────────────────────────────────┘
+Process:     1    stopped               Thread: 0x0021      Frame:   0  PC = 0x00007ffc8f72ece0

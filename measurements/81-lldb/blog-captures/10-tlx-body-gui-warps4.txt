@@ -1,0 +1,50 @@
+| LLDB (F1) | Target (F2) | Process (F3) | Thread (F4) | View (F5) | Help (F6) |
+lqq<Sources>qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqklqq<Threads>qqqqqqqqqqqqqqqqqqqqqqqqqqqk
+x add2_warp_specialized_kernel.cubin`add2_warp_specialized_kernel                                                                                              xx tq`qthread #437: tid = 0x06b5        x
+x  86 x             mask = offsets < n_elements                                                                                                                xx tq`qthread #438: tid = 0x06b6        x
+x  87 x             x = tl.load(x_ptr + offsets, mask=mask)                                                                                                    xx tq`qthread #439: tid = 0x06b7        x
+x  88 x             y = tl.load(y_ptr + offsets, mask=mask)                                                                                                    xx tq`qthread #440: tid = 0x06b8        x
+x  89 x             output = x + y                                                                                                                             xx tq`qthread #441: tid = 0x06b9        x
+x  90 x             tl.store(z_ptr + offsets, output, mask=mask)                                                                                               xx tq`qthread #442: tid = 0x06ba        x
+x  91 x         with tlx.async_task(num_warps=4):                                                                                                              xx tq`qthread #443: tid = 0x06bb        x
+x  92 x             offsets = block_start + tl.arange(0, BLOCK_SIZE)                                                                                           xx tq`qthread #444: tid = 0x06bc        x
+x  93 x             mask = offsets < n_elements                                                                                                                xx tq`qthread #445: tid = 0x06bd        x
+x  94 x             a = tl.load(a_ptr + offsets, mask=mask)                                                                                                    xx tq`qthread #446: tid = 0x06be        x
+x  95 x             b = tl.load(b_ptr + offsets, mask=mask)                                                                                                    xx tq`qthread #447: tid = 0x06bf        x
+x  96 x`            output = a + b                                                                                                                             xx tq`qthread #448: tid = 0x06c0        x
+x  97 x             tl.store(c_ptr + offsets, output, mask=mask)                                                                                               xx tq`qthread #449: tid = 0x06c1        x
+x  98 x                                                                                                                                                        xx tq`qthread #450: tid = 0x06c2        x
+x  99 x                                                                                                                                                        xx tq`qthread #451: tid = 0x06c3        x
+x 100 x def add2_warp_specialized(x: torch.Tensor, y: torch.Tensor, a: torch.Tensor,                                                                           xx tq`qthread #452: tid = 0x06c4        x
+x 101 x                           b: torch.Tensor):                                                                                                            xx tq`qthread #453: tid = 0x06c5        x
+x 102 x     output1 = torch.empty_like(x)                                                                                                                      xx tq`qthread #454: tid = 0x06c6        x
+x 103 x     output2 = torch.empty_like(a)                                                                                                                      xx tq`qthread #455: tid = 0x06c7        x
+x 104 x     assert x.device == DEVICE and y.device == DEVICE and output1.device == DEVICE                                                                      xx tq`qthread #456: tid = 0x06c8        x
+x 105 x     n_elements = output1.numel()                                                                                                                       xx tq`qthread #457: tid = 0x06c9        x
+x 106 x                                                                                                                                                        xx tq`qthread #458: tid = 0x06ca        x
+x 107 x     def grid(meta):                                                                                                                                    xx tq`qthread #459: tid = 0x06cb        x
+x 108 x         return (triton.cdiv(n_elements, meta["BLOCK_SIZE"]), )                                                                                         xx tq`qthread #460: tid = 0x06cc        x
+x 109 x                                                                                                                                                        xx tq`qthread #461: tid = 0x06cd        x
+x 110 x     add2_warp_specialized_kernel[grid](x,                                                                                                              xx tq`qthread #462: tid = 0x06ce        x
+x 111 x                                        y,                                                                                                              xx tq`qthread #463: tid = 0x06cf        x
+x 112 x                                        output1,                                                                                                        xx tq`qthread #464: tid = 0x06d0        x
+x 113 x                                        a,                                                                                                              xx tq`qthread #465: tid = 0x06d1        x
+x 114 x                                        b,                                                                                                              xx tq`qthread #466: tid = 0x06d2        x
+x 115 x                                        output2,                                                                                                        xx tq`qthread #467: tid = 0x06d3        x
+mqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqjx tq`qthread #468: tid = 0x06d4        x
+lqq<Variables>qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqkx tq`qthread #469: tid = 0x06d5        x
+x                                                                                                                                                              xx tq`qthread #470: tid = 0x06d6        x
+x                                                                                                                                                              xx tq`qthread #471: tid = 0x06d7        x
+x                                                                                                                                                              xx tq`qthread #472: tid = 0x06d8        x
+x                                                                                                                                                              xx tq`qthread #473: tid = 0x06d9        x
+x                                                                                                                                                              xx tq`qthread #474: tid = 0x06da        x
+x                                                                                                                                                              xx tq`qthread #475: tid = 0x06db        x
+x                                                                                                                                                              xx tq`qthread #476: tid = 0x06dc        x
+x                                                                                                                                                              xx tq`qthread #477: tid = 0x06dd        x
+x                                                                                                                                                              xx tq`qthread #478: tid = 0x06de        x
+x                                                                                                                                                              xx tq`qthread #479: tid = 0x06df        x
+x                                                                                                                                                              xx tq`qthread #480: tid = 0x06e0        x
+x                                                                                                                                                              xx tq`qthread #481: tid = 0x06e1        x
+x                                                                                                                                                              xx x mq#0: add2_warp_specialized_kernel x
+mqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqjmqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqj
+Process:     1    stopped               Thread: 0x06e1      Frame:   0  PC = 0x00007ffc8f72f4c0

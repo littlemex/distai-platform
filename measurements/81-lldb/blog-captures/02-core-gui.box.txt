@@ -1,0 +1,50 @@
+| LLDB (F1) | Target (F2) | Process (F3) | Thread (F4) | View (F5) | Help (F6) |
+┌──<Sources>───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐┌──<Threads>───────────────────────────┐
+│ illegal-address.cubin`badStore(int*, int)                                                                                                                    ││ ├─◆─thread #21: tid = 0x0015         │
+│  1 │ // A kernel in which exactly one thread (global index 77) stores through a bad                                                                          ││ ├─◆─thread #22: tid = 0x0016         │
+│  2 │ // pointer, which raises a CUDA "Warp MMU Fault" at the store. Used by the                                                                              ││ ├─◆─thread #23: tid = 0x0017         │
+│  3 │ // README to produce a GPU core file and to read it back with LLDB.                                                                                     ││ ├─◆─thread #24: tid = 0x0018         │
+│  4 │ #include <cstdio>                                                                                                                                       ││ ├─◆─thread #25: tid = 0x0019         │
+│  5 │ #include <cuda_runtime.h>                                                                                                                               ││ ├─◆─thread #26: tid = 0x001a         │
+│  6 │                                                                                                                                                         ││ ├─◆─thread #27: tid = 0x001b         │
+│  7 │ __global__ void badStore(int *p, int n) {                                                                                                               ││ ├─◆─thread #28: tid = 0x001c         │
+│  8 │   int i = blockIdx.x * blockDim.x + threadIdx.x;                                                                                                        ││ ├─◆─thread #29: tid = 0x001d         │
+│  9 │   // Thread 77 gets the pointer 0x10 and stores to q[77] (address 0x144); the others into p.                                                            ││ ├─◆─thread #30: tid = 0x001e         │
+│ 10 │   int *q = (i == 77) ? reinterpret_cast<int *>(0x10) : p;                                                                                               ││ ├─◆─thread #31: tid = 0x001f         │
+│ 11 │   // The faulting store.                                                                                                                                ││ ├─◆─thread #32: tid = 0x0020         │
+│ 12 │   q[i % n] = i;                                                                                                                                         ││ ├─◆─thread #33: tid = 0x0021         │
+│ 13 │◆}                                                                                     <<< Thread 65: CUDA Exception(30): Warp MMU Fault at 0x7f7a9f6f3c1││ ├─◆─thread #34: tid = 0x0022         │
+│ 14 │                                                                                                                                                         ││ ├─◆─thread #35: tid = 0x0023         │
+│ 15 │ int main() {                                                                                                                                            ││ ├─◆─thread #36: tid = 0x0024         │
+│ 16 │   int *p = nullptr;                                                                                                                                     ││ ├─◆─thread #37: tid = 0x0025         │
+│ 17 │   cudaMalloc(&p, 1024 * sizeof(int));                                                                                                                   ││ ├─◆─thread #38: tid = 0x0026         │
+│ 18 │   badStore<<<4, 256>>>(p, 1024);                                                                                                                        ││ ├─◆─thread #39: tid = 0x0027         │
+│ 19 │   cudaError_t e = cudaDeviceSynchronize();                                                                                                              ││ ├─◆─thread #40: tid = 0x0028         │
+│ 20 │   printf("cudaDeviceSynchronize: %s\n", cudaGetErrorString(e));                                                                                         ││ ├─◆─thread #41: tid = 0x0029         │
+│ 21 │   return e == cudaSuccess ? 0 : 1;                                                                                                                      ││ ├─◆─thread #42: tid = 0x002a         │
+│ 22 │ }                                                                                                                                                       ││ ├─◆─thread #43: tid = 0x002b         │
+│ 23 │                                                                                                                                                         ││ ├─◆─thread #44: tid = 0x002c         │
+│                                                                                                                                                              ││ ├─◆─thread #45: tid = 0x002d         │
+│                                                                                                                                                              ││ ├─◆─thread #46: tid = 0x002e         │
+│                                                                                                                                                              ││ ├─◆─thread #47: tid = 0x002f         │
+│                                                                                                                                                              ││ ├─◆─thread #48: tid = 0x0030         │
+│                                                                                                                                                              ││ ├─◆─thread #49: tid = 0x0031         │
+│                                                                                                                                                              ││ ├─◆─thread #50: tid = 0x0032         │
+│                                                                                                                                                              ││ ├─◆─thread #51: tid = 0x0033         │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘│ ├─◆─thread #52: tid = 0x0034         │
+┌──<Variables>─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐│ ├─◆─thread #53: tid = 0x0035         │
+│ ◆─(int *) p = generic#0x00007f7a98200000                                                                                                                     ││ ├─◆─thread #54: tid = 0x0036         │
+│ (int) n = 1024                                                                                                                                               ││ ├─◆─thread #55: tid = 0x0037         │
+│ (int) i = 64                                                                                                                                                 ││ ├─◆─thread #56: tid = 0x0038         │
+│ ◆─(int *) q = generic#0x00007f7a98200000                                                                                                                     ││ ├─◆─thread #57: tid = 0x0039         │
+│                                                                                                                                                              ││ ├─◆─thread #58: tid = 0x003a         │
+│                                                                                                                                                              ││ ├─◆─thread #59: tid = 0x003b         │
+│                                                                                                                                                              ││ ├─◆─thread #60: tid = 0x003c         │
+│                                                                                                                                                              ││ ├─◆─thread #61: tid = 0x003d         │
+│                                                                                                                                                              ││ ├─◆─thread #62: tid = 0x003e         │
+│                                                                                                                                                              ││ ├─◆─thread #63: tid = 0x003f         │
+│                                                                                                                                                              ││ ├─◆─thread #64: tid = 0x0040         │
+│                                                                                                                                                              ││ ├─◆─thread #65: tid = 0x0041, stop re│
+│                                                                                                                                                              ││ │ └─#0: badStore(int*, int) + 1600   │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘└──────────────────────────────────────┘
+Process:     1    stopped               Thread: 0x0041      Frame:   0  PC = 0x00007f7a9f6f3c40

@@ -1,0 +1,50 @@
+| LLDB (F1) | Target (F2) | Process (F3) | Thread (F4) | View (F5) | Help (F6) |
+lqq<Sources>qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqklqq<Threads>qqqqqqqqqqqqqqqqqqqqqqqqqqqk
+x add_kernel.cubin`add_kernel                                                                                                                                  xx `qprocess 1                          x
+x  1 x import os, sys, torch, triton, triton.language as tl                                                                                                    xx tq`qthread #1: tid = 0x0001, stop reax
+x  2 x                                                                                                                                                         xx x mq#0: add_kernel + 240             x
+x  3 x @triton.jit                                                                                                                                             xx tq`qthread #2: tid = 0x0002, stop reax
+x  4 x def add_kernel(x_ptr, y_ptr, out_ptr, n, BLOCK: tl.constexpr):                                                                                          xx tq`qthread #3: tid = 0x0003, stop reax
+x  5 x     pid = tl.program_id(axis=0)                                                                                                                         xx tq`qthread #4: tid = 0x0004, stop reax
+x  6 x     offs = pid * BLOCK + tl.arange(0, BLOCK)                                                                                                            xx tq`qthread #5: tid = 0x0005, stop reax
+x  7 x     mask = offs < n                                                                                                                                     xx tq`qthread #6: tid = 0x0006, stop reax
+x  8 x     x = tl.load(x_ptr + offs, mask=mask)                                                                                                                xx tq`qthread #7: tid = 0x0007, stop reax
+x  9 x     y = tl.load(y_ptr + offs, mask=mask)                                                                                                                xx tq`qthread #8: tid = 0x0008, stop reax
+x 10 x     out = x * 2.0 + y          # TRITON_LINE                                                                                                            xx tq`qthread #9: tid = 0x0009, stop reax
+x 11 x`    tl.store(out_ptr + offs, out, mask=mask)                                                                                <<< Thread 1: breakpoint 1.1xx tq`qthread #10: tid = 0x000a, stop rex
+x 12 x                                                                                                                                                         xx tq`qthread #11: tid = 0x000b, stop rex
+x 13 x n = 1 << 16                                                                                                                                             xx tq`qthread #12: tid = 0x000c, stop rex
+x 14 x x = torch.arange(n, device="cuda", dtype=torch.float32)                                                                                                 xx tq`qthread #13: tid = 0x000d, stop rex
+x 15 x y = torch.ones(n, device="cuda", dtype=torch.float32)                                                                                                   xx tq`qthread #14: tid = 0x000e, stop rex
+x 16 x o = torch.empty_like(x)                                                                                                                                 xx tq`qthread #15: tid = 0x000f, stop rex
+x 17 x iters = int(sys.argv[1]) if len(sys.argv) > 1 else 3                                                                                                    xx tq`qthread #16: tid = 0x0010, stop rex
+x 18 x for _ in range(iters):                                                                                                                                  xx tq`qthread #17: tid = 0x0011, stop rex
+x 19 x     add_kernel[(triton.cdiv(n, 1024),)](x, y, o, n, BLOCK=1024)                                                                                         xx tq`qthread #18: tid = 0x0012, stop rex
+x 20 x torch.cuda.synchronize()                                                                                                                                xx tq`qthread #19: tid = 0x0013, stop rex
+x 21 x print("triton", triton.__version__, "o[5]=", o[5].item(), "file", __file__, flush=True)                                                                 xx tq`qthread #20: tid = 0x0014, stop rex
+x 22 x                                                                                                                                                         xx tq`qthread #21: tid = 0x0015, stop rex
+x                                                                                                                                                              xx tq`qthread #22: tid = 0x0016, stop rex
+x                                                                                                                                                              xx tq`qthread #23: tid = 0x0017, stop rex
+x                                                                                                                                                              xx tq`qthread #24: tid = 0x0018, stop rex
+x                                                                                                                                                              xx tq`qthread #25: tid = 0x0019, stop rex
+x                                                                                                                                                              xx tq`qthread #26: tid = 0x001a, stop rex
+x                                                                                                                                                              xx tq`qthread #27: tid = 0x001b, stop rex
+x                                                                                                                                                              xx tq`qthread #28: tid = 0x001c, stop rex
+x                                                                                                                                                              xx tq`qthread #29: tid = 0x001d, stop rex
+mqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqjx tq`qthread #30: tid = 0x001e, stop rex
+lqq<Variables>qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqkx tq`qthread #31: tid = 0x001f, stop rex
+x                                                                                                                                                              xx tq`qthread #32: tid = 0x0020, stop rex
+x                                                                                                                                                              xx tq`qthread #33: tid = 0x0021, stop rex
+x                                                                                                                                                              xx tq`qthread #34: tid = 0x0022, stop rex
+x                                                                                                                                                              xx tq`qthread #35: tid = 0x0023, stop rex
+x                                                                                                                                                              xx tq`qthread #36: tid = 0x0024, stop rex
+x                                                                                                                                                              xx tq`qthread #37: tid = 0x0025, stop rex
+x                                                                                                                                                              xx tq`qthread #38: tid = 0x0026, stop rex
+x                                                                                                                                                              xx tq`qthread #39: tid = 0x0027, stop rex
+x                                                                                                                                                              xx tq`qthread #40: tid = 0x0028, stop rex
+x                                                                                                                                                              xx tq`qthread #41: tid = 0x0029, stop rex
+x                                                                                                                                                              xx tq`qthread #42: tid = 0x002a, stop rex
+x                                                                                                                                                              xx tq`qthread #43: tid = 0x002b, stop rex
+x                                                                                                                                                              xx tq`qthread #44: tid = 0x002c, stop rex
+mqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqjmqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqj
+Process:     1    stopped               Thread: 0x0001      Frame:   0  PC = 0x00007ffc8cf759f0

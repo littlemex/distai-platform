@@ -1,0 +1,32 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: lldb-ui
+  namespace: gpu-debug-ui
+  labels: {app: lldb-ui}
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  nodeSelector:
+    karpenter.sh/nodepool: g7s
+  tolerations:
+  - key: nvidia.com/gpu
+    operator: Exists
+    effect: NoSchedule
+  containers:
+  - name: main
+    image: radixark/miles@sha256:ca0bb593dd6f4011b444f64d478b72c213e4c70421f4d7f94e593a709562429e
+    command: ["sleep", "infinity"]
+    env:
+    - {name: NVIDIA_DRIVER_CAPABILITIES, value: "compute,utility"}
+    resources:
+      requests: {cpu: "4", memory: 16Gi, nvidia.com/gpu: 1}
+      limits: {memory: 24Gi, nvidia.com/gpu: 1}
+    securityContext:
+      capabilities:
+        add: ["SYS_PTRACE"]
+    volumeMounts:
+    - {name: shm, mountPath: /dev/shm}
+  volumes:
+  - name: shm
+    emptyDir: {medium: Memory, sizeLimit: 4Gi}

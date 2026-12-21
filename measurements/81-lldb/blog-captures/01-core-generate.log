@@ -1,0 +1,8 @@
+total 992
+-rwxr-xr-x. 1 root root 1014904 Dec 21 13:44 illegal-address-debug
+2026-12-21T22:45:24+0900
+Starting GPU coredump generation, set the CUDA_COREDUMP_SHOW_PROGRESS environment variable to 1 to enable more detailed output
+bash: line 1:  1064 Aborted                 (core dumped) CUDA_ENABLE_COREDUMP_ON_EXCEPTION=1 CUDA_COREDUMP_FILE=/cores/illegal-address.nvcudmp ./illegal-address-debug
+exit=134
+total 11540
+-rw-r--r--. 1 root root 11813308 Dec 21 13:45 illegal-address.nvcudmp

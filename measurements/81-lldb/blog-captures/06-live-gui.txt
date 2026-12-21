@@ -1,0 +1,50 @@
+| LLDB (F1) | Target (F2) | Process (F3) | Thread (F4) | View (F5) | Help (F6) |
+lqq<Sources>qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqklqq<Threads>qqqqqqqqqqqqqqqqqqqqqqqqqqqk
+x illegal-address.cubin`badStore(int*, int)                                                                                                                    xx `qprocess 1                          x
+x  1 x // A kernel in which exactly one thread (global index 77) stores through a bad                                                                          xx tq`qthread #1: tid = 0x0001, stop reax
+x  2 x // pointer, which raises a CUDA "Warp MMU Fault" at the store. Used by the                                                                              xx x mq#0: badStore(int*, int) + 160    x
+x  3 x // README to produce a GPU core file and to read it back with LLDB.                                                                                     xx tq`qthread #2: tid = 0x0002, stop reax
+x  4 x #include <cstdio>                                                                                                                                       xx tq`qthread #3: tid = 0x0003, stop reax
+x  5 x #include <cuda_runtime.h>                                                                                                                               xx tq`qthread #4: tid = 0x0004, stop reax
+x  6 x                                                                                                                                                         xx tq`qthread #5: tid = 0x0005, stop reax
+x  7 x __global__ void badStore(int *p, int n) {                                                                                                               xx tq`qthread #6: tid = 0x0006, stop reax
+x  8 x`  int i = blockIdx.x * blockDim.x + threadIdx.x;                                                                            <<< Thread 1: breakpoint 1.1xx tq`qthread #7: tid = 0x0007, stop reax
+x  9 x   // Thread 77 gets the pointer 0x10 and stores to q[77] (address 0x144); the others into p.                                                            xx tq`qthread #8: tid = 0x0008, stop reax
+x 10 x   int *q = (i == 77) ? reinterpret_cast<int *>(0x10) : p;                                                                                               xx tq`qthread #9: tid = 0x0009, stop reax
+x 11 x   // The faulting store.                                                                                                                                xx tq`qthread #10: tid = 0x000a, stop rex
+x 12 x   q[i % n] = i;                                                                                                                                         xx tq`qthread #11: tid = 0x000b, stop rex
+x 13 x }                                                                                                                                                       xx tq`qthread #12: tid = 0x000c, stop rex
+x 14 x                                                                                                                                                         xx tq`qthread #13: tid = 0x000d, stop rex
+x 15 x int main() {                                                                                                                                            xx tq`qthread #14: tid = 0x000e, stop rex
+x 16 x   int *p = nullptr;                                                                                                                                     xx tq`qthread #15: tid = 0x000f, stop rex
+x 17 x   cudaMalloc(&p, 1024 * sizeof(int));                                                                                                                   xx tq`qthread #16: tid = 0x0010, stop rex
+x 18 x   badStore<<<4, 256>>>(p, 1024);                                                                                                                        xx tq`qthread #17: tid = 0x0011, stop rex
+x 19 x   cudaError_t e = cudaDeviceSynchronize();                                                                                                              xx tq`qthread #18: tid = 0x0012, stop rex
+x 20 x   printf("cudaDeviceSynchronize: %s\n", cudaGetErrorString(e));                                                                                         xx tq`qthread #19: tid = 0x0013, stop rex
+x 21 x   return e == cudaSuccess ? 0 : 1;                                                                                                                      xx tq`qthread #20: tid = 0x0014, stop rex
+x 22 x }                                                                                                                                                       xx tq`qthread #21: tid = 0x0015, stop rex
+x 23 x                                                                                                                                                         xx tq`qthread #22: tid = 0x0016, stop rex
+x                                                                                                                                                              xx tq`qthread #23: tid = 0x0017, stop rex
+x                                                                                                                                                              xx tq`qthread #24: tid = 0x0018, stop rex
+x                                                                                                                                                              xx tq`qthread #25: tid = 0x0019, stop rex
+x                                                                                                                                                              xx tq`qthread #26: tid = 0x001a, stop rex
+x                                                                                                                                                              xx tq`qthread #27: tid = 0x001b, stop rex
+x                                                                                                                                                              xx tq`qthread #28: tid = 0x001c, stop rex
+x                                                                                                                                                              xx tq`qthread #29: tid = 0x001d, stop rex
+mqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqjx tq`qthread #30: tid = 0x001e, stop rex
+lqq<Variables>qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqkx tq`qthread #31: tid = 0x001f, stop rex
+x `q(int *) p = generic#0x00007ffdd2a00000                                                                                                                     xx tq`qthread #32: tid = 0x0020, stop rex
+x (int) n = 1024                                                                                                                                               xx tq`qthread #33: tid = 0x0021, stop rex
+x (int) i                                                                                                                                                      xx tq`qthread #34: tid = 0x0022, stop rex
+x `q(int *) q                                                                                                                                                  xx tq`qthread #35: tid = 0x0023, stop rex
+x                                                                                                                                                              xx tq`qthread #36: tid = 0x0024, stop rex
+x                                                                                                                                                              xx tq`qthread #37: tid = 0x0025, stop rex
+x                                                                                                                                                              xx tq`qthread #38: tid = 0x0026, stop rex
+x                                                                                                                                                              xx tq`qthread #39: tid = 0x0027, stop rex
+x                                                                                                                                                              xx tq`qthread #40: tid = 0x0028, stop rex
+x                                                                                                                                                              xx tq`qthread #41: tid = 0x0029, stop rex
+x                                                                                                                                                              xx tq`qthread #42: tid = 0x002a, stop rex
+x                                                                                                                                                              xx tq`qthread #43: tid = 0x002b, stop rex
+x                                                                                                                                                              xx tq`qthread #44: tid = 0x002c, stop rex
+mqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqjmqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqj
+Process:     1    stopped               Thread: 0x0001      Frame:   0  PC = 0x00007ffddf6f41a0

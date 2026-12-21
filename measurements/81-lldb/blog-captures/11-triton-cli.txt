@@ -1,0 +1,50 @@
+(lldb) target create "python3"
+Current executable set to '/usr/bin/python3' (x86_64).
+(lldb) settings set -- target.run-args  "/root/cap/src/tri_add.py" "3"
+(lldb) breakpoint set -f tri_add.py -l 11
+Breakpoint 1: no locations (pending).
+WARNING:  Unable to resolve breakpoint to any actual locations.
+(lldb) run
+Process 9449 launched: '/usr/bin/python3' (x86_64)
+Process 9449 stopped and restarted: thread 1 received signal: SIGCHLD
+Process 9449 stopped and restarted: thread 1 received signal: SIGCHLD
+Process 9449 stopped and restarted: thread 1 received signal: SIGCHLD
+Process 9449 stopped and restarted: thread 1 received signal: SIGCHLD
+1 location added to breakpoint 1
+Target 0: (python3) stopped.
+Process 1 stopped
+* thread #1, name = 'blockIdx(x=0 y=0 z=0) threadIdx(x=32 y=0 z=0)', stop reason = breakpoint 1.1
+    frame #0: 0x00007ffc8cf759f0 add_kernel.cubin`add_kernel at tri_add.py:11
+   8        x = tl.load(x_ptr + offs, mask=mask)
+   9        y = tl.load(y_ptr + offs, mask=mask)
+   10       out = x * 2.0 + y          # TRITON_LINE
+-> 11       tl.store(out_ptr + offs, out, mask=mask)
+   12
+   13   n = 1 << 16
+   14   x = torch.arange(n, device="cuda", dtype=torch.float32)
+(lldb) target list
+Current targets:
+  target #0: /usr/bin/python3 ( arch=x86_64-unknown-linux-gnu, platform=host, pid=9449, state=stopped )
+* target #1: NVIDIA GPU Session ( arch=nvptx64-nvidia-cuda, platform=nvgpu, pid=1, state=stopped )
+(lldb) thread list
+Process 1 stopped
+* 8192 thread(s): blockIdx(x=[0...63] y=0 z=0) threadIdx(x=[0...127] y=0 z=0), stop reason = breakpoint 1.1
+    add_kernel.cubin`add_kernel at tri_add.py:11
+(lldb) frame variable
+(lldb) register read PC
+      PC = 0x00007ffc8cf759f0 add_kernel.cubin`add_kernel + 240  add_kernel.cubin`add_kernel + 240
+(lldb) disassemble -p -c 8
+add_kernel.cubin`add_kernel:
+->  0x7ffc8cf759f0 <+240>: LDC.64 R22,c[0x0][0x390]
+    0x7ffc8cf75a00 <+256>: SHF.L.U32 R0,R0,0x2,RZ
+    0x7ffc8cf75a10 <+272>: LOP3.LUT R0,R0,0x1fc,RZ,0xc0,!PT
+    0x7ffc8cf75a20 <+288>: LEA R25,R25,R0,0xa
+    0x7ffc8cf75a30 <+304>: ISETP.GE.AND P0,PT,R25.reuse,UR6,PT
+    0x7ffc8cf75a40 <+320>: IADD3 R0,PT,PT,R25.reuse,0x200,RZ
+    0x7ffc8cf75a50 <+336>: IMAD.WIDE R2,R25,0x4,R2
+    0x7ffc8cf75a60 <+352>: IMAD.WIDE R20,R25,0x4,R20
+(lldb) source info
+Lines found in module `add_kernel.cubin
+[0x00007ffc8cf759f0-0x00007ffc8cf75a00): /root/cap/src/tri_add.py:11
+(lldb)
+deviceGraphScheduler.cubin │ breakpoint 1.1

@@ -1,0 +1,50 @@
+(lldb) target create "./illegal-address-debug"
+Current executable set to '/root/cap/bin/illegal-address-debug' (x86_64).
+(lldb) breakpoint set -n badStore
+Breakpoint 1: where = illegal-address-debug`badStore(int*, int) + 36 at illegal-address.cu:13:1, address = 0x0000000000008fcd
+(lldb) run
+Process 3954 launched: '/root/cap/bin/illegal-address-debug' (x86_64)
+1 location added to breakpoint 1
+Target 0: (illegal-address-debug) stopped.
+Process 1 stopped
+* thread #1, name = 'blockIdx(x=0 y=0 z=0) threadIdx(x=0 y=0 z=0)', stop reason = breakpoint 1.1
+    frame #0: 0x00007ffddf6f41a0 illegal-address.cubin`badStore(p=generic#0x00007ffdd2a00000, n=1024) at illegal-address.cu:8
+   5    #include <cuda_runtime.h>
+   6
+   7    __global__ void badStore(int *p, int n) {
+-> 8      int i = blockIdx.x * blockDim.x + threadIdx.x;
+   9      // Thread 77 gets the pointer 0x10 and stores to q[77] (address 0x144); the others into p.
+   10     int *q = (i == 77) ? reinterpret_cast<int *>(0x10) : p;
+   11     // The faulting store.
+(lldb) target list
+Current targets:
+  target #0: /root/cap/bin/illegal-address-debug ( arch=x86_64-unknown-linux-gnu, platform=host, pid=3954, state=stopped )
+* target #1: NVIDIA GPU Session ( arch=nvptx64-nvidia-cuda, platform=nvgpu, pid=1, state=stopped )
+(lldb) thread list
+Process 1 stopped
+* 1024 thread(s): blockIdx(x=[0...3] y=0 z=0) threadIdx(x=[0...255] y=0 z=0), stop reason = breakpoint 1.1
+    illegal-address.cubin`badStore(int*, int) at illegal-address.cu:8
+(lldb) frame variable
+(int *) p = generic#0x00007ffdd2a00000
+(int) n = 1024
+(int) i = <variable not available>
+
+(int *) q = <variable not available>
+
+(lldb) target select 0
+Current targets:
+* target #0: /root/cap/bin/illegal-address-debug ( arch=x86_64-unknown-linux-gnu, platform=host, pid=3954, state=stopped )
+  target #1: NVIDIA GPU Session ( arch=nvptx64-nvidia-cuda, platform=nvgpu, pid=1, state=stopped )
+(lldb) thread list
+Process 3954 stopped
+* thread #1: tid = 3954, 0x00007ffff241e996 libcuda.so.1`___lldb_unnamed_symbol_21e920 + 118, name = 'illegal-address', stop reason = target sync with target #1
+  thread #2: tid = 3965, 0x00007ffff7c074fd libc.so.6`__poll + 77, name = 'cuda00001400006'
+  thread #3: tid = 3967, 0x00007ffff7c16072 libc.so.6`epoll_wait + 82, name = 'illegal-address'
+  thread #4: tid = 3972, 0x00007ffff7c074fd libc.so.6`__poll + 77, name = 'cuda-EvtHandlr'
+  thread #5: tid = 3974, 0x00007ffff7c074fd libc.so.6`__poll + 77, name = 'illegal-address'
+(lldb) target select 1
+Current targets:
+  target #0: /root/cap/bin/illegal-address-debug ( arch=x86_64-unknown-linux-gnu, platform=host, pid=3954, state=stopped )
+* target #1: NVIDIA GPU Session ( arch=nvptx64-nvidia-cuda, platform=nvgpu, pid=1, state=stopped )
+(lldb)
+deviceGraphScheduler.cubin │ breakpoint 1.1

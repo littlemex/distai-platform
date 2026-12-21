@@ -1,0 +1,50 @@
+| LLDB (F1) | Target (F2) | Process (F3) | Thread (F4) | View (F5) | Help (F6) |
+lqq<Sources>qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqklqq<Threads>qqqqqqqqqqqqqqqqqqqqqqqqqqqk
+x add2_warp_specialized_kernel.cubin`add2_warp_specialized_kernel                                                                                              xx `qprocess 1                          x
+x  73 x     y_ptr,                                                                                                                                             xx tq`qthread #1: tid = 0x0001, stop reax
+x  74 x     z_ptr,                                                                                                                                             xx x mq#0: add2_warp_specialized_kernel x
+x  75 x     a_ptr,                                                                                                                                             xx tq`qthread #2: tid = 0x0002, stop reax
+x  76 x     b_ptr,                                                                                                                                             xx tq`qthread #3: tid = 0x0003, stop reax
+x  77 x     c_ptr,                                                                                                                                             xx tq`qthread #4: tid = 0x0004, stop reax
+x  78 x     n_elements,                                                                                                                                        xx tq`qthread #5: tid = 0x0005, stop reax
+x  79 x     BLOCK_SIZE: tl.constexpr,                                                                                                                          xx tq`qthread #6: tid = 0x0006, stop reax
+x  80 x ):                                                                                                                                                     xx tq`qthread #7: tid = 0x0007, stop reax
+x  81 x     pid = tl.program_id(axis=0)                                                                                                                        xx tq`qthread #8: tid = 0x0008, stop reax
+x  82 x     block_start = pid * BLOCK_SIZE                                                                                                                     xx tq`qthread #9: tid = 0x0009, stop reax
+x  83 x`    with tlx.async_tasks():                                                                                                <<< Thread 1: breakpoint 1.1xx tq`qthread #10: tid = 0x000a, stop rex
+x  84 x         with tlx.async_task("default"):                                                                                                                xx tq`qthread #11: tid = 0x000b, stop rex
+x  85 x             offsets = block_start + tl.arange(0, BLOCK_SIZE)                                                                                           xx tq`qthread #12: tid = 0x000c, stop rex
+x  86 x             mask = offsets < n_elements                                                                                                                xx tq`qthread #13: tid = 0x000d, stop rex
+x  87 x             x = tl.load(x_ptr + offsets, mask=mask)                                                                                                    xx tq`qthread #14: tid = 0x000e, stop rex
+x  88 x             y = tl.load(y_ptr + offsets, mask=mask)                                                                                                    xx tq`qthread #15: tid = 0x000f, stop rex
+x  89 x             output = x + y                                                                                                                             xx tq`qthread #16: tid = 0x0010, stop rex
+x  90 x             tl.store(z_ptr + offsets, output, mask=mask)                                                                                               xx tq`qthread #17: tid = 0x0011, stop rex
+x  91 x         with tlx.async_task(num_warps=4):                                                                                                              xx tq`qthread #18: tid = 0x0012, stop rex
+x  92 x             offsets = block_start + tl.arange(0, BLOCK_SIZE)                                                                                           xx tq`qthread #19: tid = 0x0013, stop rex
+x  93 x             mask = offsets < n_elements                                                                                                                xx tq`qthread #20: tid = 0x0014, stop rex
+x  94 x             a = tl.load(a_ptr + offsets, mask=mask)                                                                                                    xx tq`qthread #21: tid = 0x0015, stop rex
+x  95 x             b = tl.load(b_ptr + offsets, mask=mask)                                                                                                    xx tq`qthread #22: tid = 0x0016, stop rex
+x  96 x             output = a + b                                                                                                                             xx tq`qthread #23: tid = 0x0017, stop rex
+x  97 x             tl.store(c_ptr + offsets, output, mask=mask)                                                                                               xx tq`qthread #24: tid = 0x0018, stop rex
+x  98 x                                                                                                                                                        xx tq`qthread #25: tid = 0x0019, stop rex
+x  99 x                                                                                                                                                        xx tq`qthread #26: tid = 0x001a, stop rex
+x 100 x def add2_warp_specialized(x: torch.Tensor, y: torch.Tensor, a: torch.Tensor,                                                                           xx tq`qthread #27: tid = 0x001b, stop rex
+x 101 x                           b: torch.Tensor):                                                                                                            xx tq`qthread #28: tid = 0x001c, stop rex
+x 102 x     output1 = torch.empty_like(x)                                                                                                                      xx tq`qthread #29: tid = 0x001d, stop rex
+mqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqjx tq`qthread #30: tid = 0x001e, stop rex
+lqq<Variables>qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqkx tq`qthread #31: tid = 0x001f, stop rex
+x                                                                                                                                                              xx tq`qthread #32: tid = 0x0020, stop rex
+x                                                                                                                                                              xx tq`qthread #33: tid = 0x0021, stop rex
+x                                                                                                                                                              xx tq`qthread #34: tid = 0x0022, stop rex
+x                                                                                                                                                              xx tq`qthread #35: tid = 0x0023, stop rex
+x                                                                                                                                                              xx tq`qthread #36: tid = 0x0024, stop rex
+x                                                                                                                                                              xx tq`qthread #37: tid = 0x0025, stop rex
+x                                                                                                                                                              xx tq`qthread #38: tid = 0x0026, stop rex
+x                                                                                                                                                              xx tq`qthread #39: tid = 0x0027, stop rex
+x                                                                                                                                                              xx tq`qthread #40: tid = 0x0028, stop rex
+x                                                                                                                                                              xx tq`qthread #41: tid = 0x0029, stop rex
+x                                                                                                                                                              xx tq`qthread #42: tid = 0x002a, stop rex
+x                                                                                                                                                              xx tq`qthread #43: tid = 0x002b, stop rex
+x                                                                                                                                                              xx tq`qthread #44: tid = 0x002c, stop rex
+mqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqjmqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqj
+Process:     1    stopped               Thread: 0x0001      Frame:   0  PC = 0x00007ffc8f72eaa0

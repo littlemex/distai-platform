@@ -1,0 +1,17 @@
+# captured 2026-12-21T22:45:11+0900
+$ nvidia-smi --query-gpu=name,driver_version --format=csv
+name, driver_version
+NVIDIA RTX PRO 4500 Blackwell Server Edition, 595.91.07
+$ lldb --version
+lldb version 22.0.0git (https://github.com/clayborg/llvm-project.git revision ebc66f262920ab78385b12fb42be1c9e37a57dfb)
+  clang revision ebc66f262920ab78385b12fb42be1c9e37a57dfb
+  llvm revision ebc66f262920ab78385b12fb42be1c9e37a57dfb
+$ tmux -V
+tmux 3.4
+$ nvcc --version | tail -2
+Cuda compilation tools, release 13.0, V13.0.88
+Build cuda_13.0.r13.0/compiler.36424714_0
+$ /root/tlxvenv/bin/python -c ...
+triton 3.9.0 triton-utlx 3.9.0.post26
+$ python3 -c ... (system triton)
+triton 3.6.0 torch 2.11.0+cu130
