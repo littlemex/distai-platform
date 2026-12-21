@@ -66,7 +66,7 @@ The image sets no `NVIDIA_VISIBLE_DEVICES`, so a container of it that was not al
 
 The commands run from the root of a clone of this repository, in one shell. Set the values in the first block for your cell. `BUILD_NODEPOOL` and `GPU_NODEPOOL` are names of Karpenter NodePools in it. `NAMESPACE` must be a namespace for this example only: step 2 labels it and step 6 deletes it with everything in it. A value that is empty stops the commands that use it (`${VAR:?}`). Step 5 can be run again as it is (the verification run did so); it adds another ephemeral container each time, since ephemeral containers cannot be removed from a Pod. The other steps use `apply`, `--dry-run=client` and `--ignore-not-found` so that they can be repeated after the steps before them, but each was run once.
 
-The outputs below are from one run of these steps from a fresh clone of this repository on 2026-12-21 (04:04 to 04:34 UTC), in `zsh` with kubectl 1.37.4, with `NAMESPACE=gpu-debug-verify` and an `ECR_REPOSITORY` of the cell, and nothing else changed in the first block. Lines that are left out are marked `...`.
+The outputs below are from one run of these steps from a fresh clone of this repository on 2026-12-21 (04:04 to 04:34 UTC), except those of step 4, which are from a run of steps 3 and 4 at 05:26 UTC after the copy loop was added, in `zsh` with kubectl 1.37.4, with `NAMESPACE=gpu-debug-verify` and an `ECR_REPOSITORY` of the cell, and nothing else changed in the first block. Lines that are left out are marked `...`.
 
 ### 1. Set the environment
 
@@ -175,7 +175,7 @@ A workload of your own gets a core file of the same kind by setting the `CUDA_*`
 
 ### 4. Read the core file on a node with no GPU
 
-The core file is copied out of the GPU Pod through the machine that runs `kubectl`, and into a Pod that has no GPU. `kubectl cp` streams the file through the API server. During the verification, the stream out of the GPU Pod was reset in some of the copies (2 of 6 in a row in a separate test), and `kubectl cp` then exited with status 1 and left a shorter file (for example 10,280,443 of 11,813,868 bytes); LLDB reads such a file with `warning: GPU corefile appears truncated`. The `for` loop repeats the copy until `kubectl cp` succeeds, at most 5 times, and the line after the copy into the reader Pod compares the SHA-256 of the file in both Pods. The reader Pod landed on a `c7a.medium`, which has no `nvidia.com/gpu`, no `/dev/nvidia*` and no CUDA driver library, and LLDB reads the same threads, exception, line, variables and registers there.
+The core file is copied out of the GPU Pod through the machine that runs `kubectl`, and into a Pod that has no GPU. `kubectl cp` streams the file through the API server. During the verification, the stream out of the GPU Pod was reset in some of the copies (2 of 6 in a row in a separate test), and `kubectl cp` then exited with status 1 and left a shorter file (for example 10,280,443 of 11,813,868 bytes); LLDB reads such a file with `warning: GPU corefile appears truncated`. The `for` loop repeats the copy until `kubectl cp` succeeds, at most 5 times, and the line after the copy into the reader Pod compares the SHA-256 of the file in both Pods. In the run below, the first two copies were reset and the third succeeded; the network addresses and timestamps of those messages are replaced by `...`. The reader Pod landed on a `c7a.medium`, which has no `nvidia.com/gpu`, no `/dev/nvidia*` and no CUDA driver library, and LLDB reads the same threads, exception, line, variables and registers there.
 
 ```bash
 for i in {1..5}; do kubectl -n "$NAMESPACE" cp gpu-debug-core:/cores/illegal-address.nvcudmp "$CORE_DIR/illegal-address.nvcudmp" && break; done
@@ -190,31 +190,39 @@ kubectl -n "$NAMESPACE" exec gpu-debug-core-reader -- lldb -b -o "target create 
 
 ```text
 tar: Removing leading `/' from member names
+E1221 ... v2.go:168] "Copying stderr failed" err="read message: read tcp ...->...: read: connection reset by peer"
+E1221 ... v2.go:151] "Copying stdout failed" err="read message: read tcp ...->...: read: connection reset by peer"
+error: error reading from error stream: read message: read tcp ...->...: read: connection reset by peer
+tar: Removing leading `/' from member names
+E1221 ... v2.go:168] "Copying stderr failed" err="next reader: read tcp ...->...: read: connection reset by peer"
+E1221 ... v2.go:151] "Copying stdout failed" err="next reader: read tcp ...->...: read: connection reset by peer"
+error: error reading from error stream: next reader: read tcp ...->...: read: connection reset by peer
+tar: Removing leading `/' from member names
 pod/gpu-debug-core-reader created
 pod/gpu-debug-core-reader condition met
 c7a.medium nvidia.com/gpu=
 ls: cannot access '/dev/nvidia*': No such file or directory
 0
+the same core file in both Pods
 (lldb) target create --core /cores/illegal-address.nvcudmp
 Core file '/cores/illegal-address.nvcudmp' (nvptx64) was loaded.
 (lldb) thread list
 Process 1 stopped
   224 thread(s): blockIdx(x=0 y=0 z=0) threadIdx(x=* y=0 z=0)
     illegal-address.cubin`badStore(int*, int) at illegal-address.cu:13
-
-* 32 thread(s): blockIdx(x=0 y=0 z=0) threadIdx(x=[64...95] y=0 z=0), stop reason = CUDA Exception(30): Warp MMU Fault at 0x7f3a4f6f3c10
+* 32 thread(s): blockIdx(x=0 y=0 z=0) threadIdx(x=[64...95] y=0 z=0), stop reason = CUDA Exception(30): Warp MMU Fault at 0x7f650b6f3c10
     illegal-address.cubin`badStore(int*, int) at illegal-address.cu:12
 (lldb) frame variable
-(int *) p = generic#0x00007f3a48200000
+(int *) p = generic#0x00007f6504200000
 (int) n = 1024
 (int) i = 64
-(int *) q = generic#0x00007f3a48200000
+(int *) q = generic#0x00007f6504200000
 (lldb) register read PC errorPC
-      PC = 0x00007f3a4f6f3c40 illegal-address.cubin`badStore(int*, int) + 1600 at illegal-address.cu:13  illegal-address.cubin`badStore(int*, int) + 1600 at illegal-address.cu:13
- errorPC = 0x00007f3a4f6f3c10 illegal-address.cubin`badStore(int*, int) + 1552 at illegal-address.cu:12  illegal-address.cubin`badStore(int*, int) + 1552 at illegal-address.cu:12
+      PC = 0x00007f650b6f3c40 illegal-address.cubin`badStore(int*, int) + 1600 at illegal-address.cu:13  illegal-address.cubin`badStore(int*, int) + 1600 at illegal-address.cu:13
+ errorPC = 0x00007f650b6f3c10 illegal-address.cubin`badStore(int*, int) + 1552 at illegal-address.cu:12  illegal-address.cubin`badStore(int*, int) + 1552 at illegal-address.cu:12
 (lldb) thread select 78
-* thread #78, name = 'blockIdx(x=0 y=0 z=0) threadIdx(x=77 y=0 z=0)', stop reason = CUDA Exception(30): Warp MMU Fault at 0x7f3a4f6f3c10
-    frame #0: 0x00007f3a4f6f3c40 illegal-address.cubin`badStore(p=generic#0x0000000000000010, n=1024) at illegal-address.cu:13
+* thread #78, name = 'blockIdx(x=0 y=0 z=0) threadIdx(x=77 y=0 z=0)', stop reason = CUDA Exception(30): Warp MMU Fault at 0x7f650b6f3c10
+    frame #0: 0x00007f650b6f3c40 illegal-address.cubin`badStore(p=generic#0x0000000000000010, n=1024) at illegal-address.cu:13
 (lldb) frame variable i q
 (int) i = 77
 (int *) q = generic#0x0000000000000010
