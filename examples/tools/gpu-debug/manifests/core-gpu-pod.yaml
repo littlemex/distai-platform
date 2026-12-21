@@ -1,0 +1,73 @@
+# A GPU Pod in which a CUDA program crashes and the CUDA driver writes a GPU
+# core file. The CUDA_* variables below are what a workload of your own sets to
+# get the same core file. With them, the failing process waits for the core
+# file to be written and then aborts (exit code 134) instead of returning the
+# CUDA error to the program, and the kernel hands its CPU core to the node's
+# crash handler (README.md, Known issues). The GPU core file holds the
+# process's GPU memory, such as model weights and batches. It goes to an
+# emptyDir at /cores; copy it out before deleting the Pod.
+#
+# The Pod meets Pod Security "restricted" and runs as UID 1000 (the image's
+# "ubuntu" user). Its RuntimeDefault seccomp profile rejects the personality()
+# call with which LLDB turns off address randomization for a program it
+# launches, so README.md starts LLDB with "settings set target.disable-aslr
+# false".
+#
+# __IMAGE__ (the image of step 2 by digest) and __GPU_NODEPOOL__ are replaced
+# by the sed command in README.md.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: gpu-debug-core
+  labels:
+    app.kubernetes.io/name: gpu-debug
+    app.kubernetes.io/component: core
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 1000
+    runAsGroup: 1000
+    seccompProfile:
+      type: RuntimeDefault
+  nodeSelector:
+    karpenter.sh/nodepool: __GPU_NODEPOOL__
+  tolerations:
+    - key: nvidia.com/gpu
+      operator: Exists
+      effect: NoSchedule
+  containers:
+    - name: app
+      image: __IMAGE__
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: ["ALL"]
+      command: ["sleep", "3600"]
+      env:
+        # Write a GPU core file when a kernel raises a CUDA exception. The
+        # process then aborts, as it would have failed without this variable.
+        # Do not add CUDA_ENABLE_CPU_COREDUMP_ON_EXCEPTION=0: the process then
+        # continues and the failing CUDA call returns success (README.md,
+        # Known issues).
+        - name: CUDA_ENABLE_COREDUMP_ON_EXCEPTION
+          value: "1"
+        # A fixed name keeps the README's commands copy-pasteable. A job with
+        # several processes uses %h (host name) and %p (process ID) in it.
+        - name: CUDA_COREDUMP_FILE
+          value: /cores/illegal-address.nvcudmp
+      resources:
+        limits:
+          nvidia.com/gpu: 1
+          memory: 8Gi
+        requests:
+          cpu: "1"
+          memory: 4Gi
+      volumeMounts:
+        - name: cores
+          mountPath: /cores
+  volumes:
+    - name: cores
+      emptyDir:
+        sizeLimit: 10Gi

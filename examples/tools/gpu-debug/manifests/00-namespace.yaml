@@ -1,0 +1,16 @@
+# A namespace for this example only. Step 2 of README.md creates it unless it
+# exists; step 6 deletes it only when it carries the label
+# app.kubernetes.io/name=gpu-debug below. The build
+# Job needs Unconfined seccomp and AppArmor profiles, which Pod Security
+# "baseline" rejects, and privilege escalation; the Pods and the debugger
+# container meet "restricted". This manifest sets no enforce level, so the cluster's
+# default applies, and labels warn and audit with "baseline" so that kubectl
+# prints which objects would not pass it. See "Permissions" in README.md.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: __NAMESPACE__
+  labels:
+    app.kubernetes.io/name: gpu-debug
+    pod-security.kubernetes.io/warn: baseline
+    pod-security.kubernetes.io/audit: baseline

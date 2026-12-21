@@ -1,0 +1,109 @@
+# Builds ../Dockerfile with rootless BuildKit inside the cluster and pushes the
+# image to Amazon ECR. The build context (the Dockerfile and src/) comes from
+# the ConfigMap gpu-debug-build-context, and the registry login from the
+# Secret gpu-debug-push; README.md creates both.
+#
+# __PUSH_IMAGE__ (the image by tag) and __BUILD_NODEPOOL__ are replaced by the
+# sed command in README.md.
+# The requests are sized from the build's measured duration, ephemeral storage
+# and memory, which are in README.md (step 2) and the design note; the memory
+# request also covers the link steps, which the sampling can miss. It requests
+# no GPU; the toleration only lets it run on a GPU node pool when no CPU node
+# pool has nodes this large.
+#
+# --oci-worker-no-process-sandbox: without a privileged container, rootless
+# BuildKit runs the RUN steps in its own PID namespace, so a build step can see
+# and signal the daemon, which holds the registry login. See "Permissions" in
+# README.md.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: gpu-debug-build
+  labels:
+    app.kubernetes.io/name: gpu-debug
+    app.kubernetes.io/component: build
+spec:
+  backoffLimit: 0
+  # Fails the build after 60 minutes (it took 23 to 25), so that a hung build
+  # does not keep the node and the registry login.
+  activeDeadlineSeconds: 3600
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gpu-debug
+        app.kubernetes.io/component: build
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      nodeSelector:
+        karpenter.sh/nodepool: __BUILD_NODEPOOL__
+      tolerations:
+        - key: nvidia.com/gpu
+          operator: Exists
+          effect: NoSchedule
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+      containers:
+        - name: buildkit
+          image: moby/buildkit:v0.18.2-rootless@sha256:95da42806e4e3e3d3cb72f84286446ab5aa60e9c69c521e8b4c72d0c283b4593
+          env:
+            - name: BUILDKITD_FLAGS
+              value: --oci-worker-no-process-sandbox
+            - name: DOCKER_CONFIG
+              value: /home/user/.docker
+          command:
+            - buildctl-daemonless.sh
+          args:
+            - build
+            - --frontend
+            - dockerfile.v0
+            - --local
+            - context=/workspace
+            - --local
+            - dockerfile=/workspace
+            - --output
+            - type=image,name=__PUSH_IMAGE__,push=true
+            - --progress=plain
+          securityContext:
+            allowPrivilegeEscalation: true
+            seccompProfile:
+              type: Unconfined
+            appArmorProfile:
+              type: Unconfined
+          resources:
+            requests:
+              cpu: "6"
+              memory: 24Gi
+              ephemeral-storage: 20Gi
+            limits:
+              memory: 28Gi
+              ephemeral-storage: 40Gi
+          volumeMounts:
+            - name: context
+              mountPath: /workspace
+            - name: docker-config
+              mountPath: /home/user/.docker
+            - name: buildkit-state
+              mountPath: /home/user/.local/share/buildkit
+      volumes:
+        - name: context
+          configMap:
+            name: gpu-debug-build-context
+            items:
+              - key: Dockerfile
+                path: Dockerfile
+              - key: illegal-address.cu
+                path: src/illegal-address.cu
+              - key: gpu-heartbeat.cu
+                path: src/gpu-heartbeat.cu
+        - name: docker-config
+          secret:
+            secretName: gpu-debug-push
+            items:
+              - key: .dockerconfigjson
+                path: config.json
+        - name: buildkit-state
+          emptyDir: {}
