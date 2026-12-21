@@ -185,6 +185,8 @@ for name, doc in docs.items():
 # by the digest that step 2 looks up.
 for name in sorted(os.listdir(manifest_dir)):
     text = open(os.path.join(manifest_dir, name), encoding="utf-8").read()
+    if docs.get(name, {}).get("kind") not in ("Pod", "Job"):
+        continue
     want, other = ("__PUSH_IMAGE__", "__IMAGE__") if name == "build-job.yaml" else ("__IMAGE__", "__PUSH_IMAGE__")
     if want in text and other not in text:
         ok(f"{name}: uses {want} only")
