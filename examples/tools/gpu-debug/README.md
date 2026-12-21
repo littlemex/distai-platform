@@ -67,7 +67,7 @@ The image sets no `NVIDIA_VISIBLE_DEVICES`, so a container of it that was not al
 
 The commands run from the root of a clone of this repository, in one shell. Set the values in the first block for your cell. `BUILD_NODEPOOL` and `GPU_NODEPOOL` are names of Karpenter NodePools in it. `NAMESPACE` must be a namespace for this example only: step 2 creates it unless it exists, and step 6 deletes it with everything in it, but only when it carries the label `app.kubernetes.io/name=gpu-debug` that step 2 gives it. An empty value stops `render` and every command that writes `${VAR:?}`, which includes the namespace checks of steps 2 and 6; the other `kubectl -n "$NAMESPACE"` lines do not check it and would use the default namespace of the `kubectl` context. Step 5 can be run again as it is (the verification run did so); it adds another ephemeral container each time, since ephemeral containers cannot be removed from a Pod. The other steps use `apply`, `--dry-run=client` and `--ignore-not-found` so that they can be repeated after the steps before them, but each was run once.
 
-The outputs below are from one run of these steps from a fresh clone of this repository on 2026-12-21 (06:46 to 07:16 UTC), in GNU `bash` 5.2 with kubectl 1.37.4, with `NAMESPACE=gpu-debug-verify` and an `ECR_REPOSITORY` of the cell, and nothing else changed in the first block. Lines that are left out are marked `...`.
+The outputs below are from one run of these steps from a fresh clone of this repository on 2026-12-21 (08:46 to 09:17 UTC), in GNU `bash` 5.2 with kubectl 1.37.4, with `NAMESPACE=gpu-debug-verify` and `ECR_REPOSITORY=gpu-debug-verify`, and nothing else changed in the first block. Lines that are left out are marked `...`.
 
 ### 1. Set the environment
 
@@ -121,13 +121,13 @@ echo "$IMAGE_REF"
 ...
 secret "gpu-debug-push" deleted from gpu-debug-verify namespace
 NAME              STATUS     COMPLETIONS   DURATION   AGE
-gpu-debug-build   Complete   1/1           23m        23m
+gpu-debug-build   Complete   1/1           24m        24m
 job.batch/gpu-debug-build condition met
-#17 0.479 lldb version 22.0.0git (https://github.com/clayborg/llvm-project.git revision ebc66f262920ab78385b12fb42be1c9e37a57dfb)
-#17 0.700 lldb version 22.0.0git (https://github.com/clayborg/llvm-project.git revision ebc66f262920ab78385b12fb42be1c9e37a57dfb)
-#19 pushing manifest for .../gpu-debug:lldb-ebc66f26-cuda13.2@sha256:aeddc5f25573b689bd08c9a989a8aaed58414036f44c3e2dabe13b4f826e79fc
-#19 pushing manifest for .../gpu-debug:lldb-ebc66f26-cuda13.2@sha256:aeddc5f25573b689bd08c9a989a8aaed58414036f44c3e2dabe13b4f826e79fc 0.2s done
-.../gpu-debug@sha256:aeddc5f25573b689bd08c9a989a8aaed58414036f44c3e2dabe13b4f826e79fc
+#17 0.385 lldb version 22.0.0git (https://github.com/clayborg/llvm-project.git revision ebc66f262920ab78385b12fb42be1c9e37a57dfb)
+#17 0.605 lldb version 22.0.0git (https://github.com/clayborg/llvm-project.git revision ebc66f262920ab78385b12fb42be1c9e37a57dfb)
+#20 pushing manifest for .../gpu-debug-verify:lldb-ebc66f26-cuda13.2@sha256:7659d490676718d8faf4d3aa6d4ff652c11ca6661ab3cec897dafc6f5f88d63e
+#20 pushing manifest for .../gpu-debug-verify:lldb-ebc66f26-cuda13.2@sha256:7659d490676718d8faf4d3aa6d4ff652c11ca6661ab3cec897dafc6f5f88d63e 0.2s done
+.../gpu-debug-verify@sha256:7659d490676718d8faf4d3aa6d4ff652c11ca6661ab3cec897dafc6f5f88d63e
 ```
 
 To use the image again later, in a new shell or after step 6 (the image stays in the repository while the Job does not), set the environment of step 1 and look up the digest without the Job:
@@ -158,12 +158,12 @@ kubectl -n "$NAMESPACE" exec gpu-debug-core -- lldb -b -o "target create --core 
 ```text
 pod/gpu-debug-core created
 pod/gpu-debug-core condition met
-.../gpu-debug@sha256:aeddc5f25573b689bd08c9a989a8aaed58414036f44c3e2dabe13b4f826e79fc
+.../gpu-debug-verify@sha256:7659d490676718d8faf4d3aa6d4ff652c11ca6661ab3cec897dafc6f5f88d63e
 gpu-debug-core runs the image of step 2
 Starting GPU coredump generation, set the CUDA_COREDUMP_SHOW_PROGRESS environment variable to 1 to enable more detailed output
 command terminated with exit code 134
 total 11540
--rw-r--r--. 1 ubuntu ubuntu 11813868 Dec 21 07:10 illegal-address.nvcudmp
+-rw-r--r--. 1 ubuntu ubuntu 11813868 Dec 21 09:11 illegal-address.nvcudmp
 (lldb) target create --core /cores/illegal-address.nvcudmp
 Core file '/cores/illegal-address.nvcudmp' (nvptx64) was loaded.
 (lldb) thread list
@@ -171,30 +171,30 @@ Process 1 stopped
   224 thread(s): blockIdx(x=0 y=0 z=0) threadIdx(x=* y=0 z=0)
     illegal-address.cubin`badStore(int*, int) at illegal-address.cu:13
 
-* 32 thread(s): blockIdx(x=0 y=0 z=0) threadIdx(x=[64...95] y=0 z=0), stop reason = CUDA Exception(30): Warp MMU Fault at 0x7f0e0f6f3c10
+* 32 thread(s): blockIdx(x=0 y=0 z=0) threadIdx(x=[64...95] y=0 z=0), stop reason = CUDA Exception(30): Warp MMU Fault at 0x7f5b1f6f3c10
     illegal-address.cubin`badStore(int*, int) at illegal-address.cu:12
 (lldb) thread backtrace
-* thread #65, name = 'blockIdx(x=0 y=0 z=0) threadIdx(x=64 y=0 z=0)', stop reason = CUDA Exception(30): Warp MMU Fault at 0x7f0e0f6f3c10
-  * frame #0: 0x00007f0e0f6f3c40 illegal-address.cubin`badStore(p=generic#0x00007f0e02200000, n=1024) at illegal-address.cu:13
+* thread #65, name = 'blockIdx(x=0 y=0 z=0) threadIdx(x=64 y=0 z=0)', stop reason = CUDA Exception(30): Warp MMU Fault at 0x7f5b1f6f3c10
+  * frame #0: 0x00007f5b1f6f3c40 illegal-address.cubin`badStore(p=generic#0x00007f5b18200000, n=1024) at illegal-address.cu:13
 (lldb) frame variable
-(int *) p = generic#0x00007f0e02200000
+(int *) p = generic#0x00007f5b18200000
 (int) n = 1024
 (int) i = 64
-(int *) q = generic#0x00007f0e02200000
+(int *) q = generic#0x00007f5b18200000
 (lldb) register read PC errorPC
-      PC = 0x00007f0e0f6f3c40 illegal-address.cubin`badStore(int*, int) + 1600 at illegal-address.cu:13  illegal-address.cubin`badStore(int*, int) + 1600 at illegal-address.cu:13
- errorPC = 0x00007f0e0f6f3c10 illegal-address.cubin`badStore(int*, int) + 1552 at illegal-address.cu:12  illegal-address.cubin`badStore(int*, int) + 1552 at illegal-address.cu:12
+      PC = 0x00007f5b1f6f3c40 illegal-address.cubin`badStore(int*, int) + 1600 at illegal-address.cu:13  illegal-address.cubin`badStore(int*, int) + 1600 at illegal-address.cu:13
+ errorPC = 0x00007f5b1f6f3c10 illegal-address.cubin`badStore(int*, int) + 1552 at illegal-address.cu:12  illegal-address.cubin`badStore(int*, int) + 1552 at illegal-address.cu:12
 (lldb) disassemble -p -c 3
 illegal-address.cubin`badStore:
-->  0x7f0e0f6f3c40 <+1600>: ERRBAR 
-    0x7f0e0f6f3c50 <+1616>: CGAERRBAR 
-    0x7f0e0f6f3c60 <+1632>: EXIT   
+->  0x7f5b1f6f3c40 <+1600>: ERRBAR 
+    0x7f5b1f6f3c50 <+1616>: CGAERRBAR 
+    0x7f5b1f6f3c60 <+1632>: EXIT   
 (lldb) thread select 78
 (lldb) frame variable i q
-* thread #78, name = 'blockIdx(x=0 y=0 z=0) threadIdx(x=77 y=0 z=0)', stop reason = CUDA Exception(30): Warp MMU Fault at 0x7f0e0f6f3c10
-    frame #0: 0x00007f0e0f6f3c40 illegal-address.cubin`badStore(p=generic#0x0000000000000010, n=1024) at illegal-address.cu:13
 (int) i = 77
 (int *) q = generic#0x0000000000000010
+* thread #78, name = 'blockIdx(x=0 y=0 z=0) threadIdx(x=77 y=0 z=0)', stop reason = CUDA Exception(30): Warp MMU Fault at 0x7f5b1f6f3c10
+    frame #0: 0x00007f5b1f6f3c40 illegal-address.cubin`badStore(p=generic#0x0000000000000010, n=1024) at illegal-address.cu:13
 ```
 
 A workload of your own gets a core file of the same kind by setting the `CUDA_*` variables of [`manifests/core-gpu-pod.yaml`](manifests/core-gpu-pod.yaml) and writing to a volume that outlives the Pod. Only core files of 11 to 20 MB, from the small programs of the design note, were measured; size the volume for the GPU memory of the job's processes, which a core file can contain. That memory includes the job's model weights and the batches it was working on, so the core file is as sensitive as the job's data: anyone who can `exec` into the Pod or read the volume can read `/cores`, and the CPU core file of the aborting process goes to the node's crash handler (see [Known issues](#known-issues)), where anyone with access to the node can read it. For a core file of several GB, do not copy it through `kubectl cp` as step 4 does; mount the volume that holds it in the reader Pod instead. Build the code with `-G` for variables, or with `-lineinfo` for lines, registers and SASS without variables.
@@ -219,7 +219,7 @@ kubectl -n "$NAMESPACE" exec gpu-debug-core-reader -- lldb -b -o "target create 
 tar: Removing leading `/' from member names
 pod/gpu-debug-core-reader created
 pod/gpu-debug-core-reader condition met
-.../gpu-debug@sha256:aeddc5f25573b689bd08c9a989a8aaed58414036f44c3e2dabe13b4f826e79fc
+.../gpu-debug-verify@sha256:7659d490676718d8faf4d3aa6d4ff652c11ca6661ab3cec897dafc6f5f88d63e
 gpu-debug-core-reader runs the image of step 2
 c7a.medium nvidia.com/gpu=
 ls: cannot access '/dev/nvidia*': No such file or directory
@@ -232,19 +232,19 @@ Process 1 stopped
   224 thread(s): blockIdx(x=0 y=0 z=0) threadIdx(x=* y=0 z=0)
     illegal-address.cubin`badStore(int*, int) at illegal-address.cu:13
 
-* 32 thread(s): blockIdx(x=0 y=0 z=0) threadIdx(x=[64...95] y=0 z=0), stop reason = CUDA Exception(30): Warp MMU Fault at 0x7f0e0f6f3c10
+* 32 thread(s): blockIdx(x=0 y=0 z=0) threadIdx(x=[64...95] y=0 z=0), stop reason = CUDA Exception(30): Warp MMU Fault at 0x7f5b1f6f3c10
     illegal-address.cubin`badStore(int*, int) at illegal-address.cu:12
 (lldb) frame variable
-(int *) p = generic#0x00007f0e02200000
+(int *) p = generic#0x00007f5b18200000
 (int) n = 1024
 (int) i = 64
-(int *) q = generic#0x00007f0e02200000
+(int *) q = generic#0x00007f5b18200000
 (lldb) register read PC errorPC
-      PC = 0x00007f0e0f6f3c40 illegal-address.cubin`badStore(int*, int) + 1600 at illegal-address.cu:13  illegal-address.cubin`badStore(int*, int) + 1600 at illegal-address.cu:13
- errorPC = 0x00007f0e0f6f3c10 illegal-address.cubin`badStore(int*, int) + 1552 at illegal-address.cu:12  illegal-address.cubin`badStore(int*, int) + 1552 at illegal-address.cu:12
+      PC = 0x00007f5b1f6f3c40 illegal-address.cubin`badStore(int*, int) + 1600 at illegal-address.cu:13  illegal-address.cubin`badStore(int*, int) + 1600 at illegal-address.cu:13
+ errorPC = 0x00007f5b1f6f3c10 illegal-address.cubin`badStore(int*, int) + 1552 at illegal-address.cu:12  illegal-address.cubin`badStore(int*, int) + 1552 at illegal-address.cu:12
 (lldb) thread select 78
-* thread #78, name = 'blockIdx(x=0 y=0 z=0) threadIdx(x=77 y=0 z=0)', stop reason = CUDA Exception(30): Warp MMU Fault at 0x7f0e0f6f3c10
-    frame #0: 0x00007f0e0f6f3c40 illegal-address.cubin`badStore(p=generic#0x0000000000000010, n=1024) at illegal-address.cu:13
+* thread #78, name = 'blockIdx(x=0 y=0 z=0) threadIdx(x=77 y=0 z=0)', stop reason = CUDA Exception(30): Warp MMU Fault at 0x7f5b1f6f3c10
+    frame #0: 0x00007f5b1f6f3c40 illegal-address.cubin`badStore(p=generic#0x0000000000000010, n=1024) at illegal-address.cu:13
 (lldb) frame variable i q
 (int) i = 77
 (int *) q = generic#0x0000000000000010
@@ -252,7 +252,7 @@ Process 1 stopped
 
 ### 5. Look at the CPU side of a running GPU process
 
-`gpu-heartbeat` stands in for a stuck workload. `kubectl debug --profile=restricted` adds an ephemeral container with this image to its Pod, named `DEBUG_CONTAINER` (a new name each time the step runs), sharing the process namespace of the container `app` and running as the same UID with no capabilities; the first `for` loop waits up to 5 minutes for it to run, and the second prints the image of the target container and of the ephemeral container and compares it with `IMAGE_REF`. LLDB takes the executable through `/proc/PID/exe` and maps every file path to `/proc/PID/root/`, so that the target's own libraries (`libcuda.so.1` is mounted only into the target container) are found. Before that, the command refuses to attach when the target's environment sets `CUDA_MODULE_LOADING=EAGER` or `CUDA_DISABLE_FUNCTION_LAZY_FINALIZATION=1`, the two variables of the processes that did not resume; it reads `/proc/PID/environ`, which holds the variables the process was started with, so a variable set by the program itself after its start is not seen. LLDB then attaches, prints the stacks of all threads and detaches without resuming in between. The process keeps running. LLDB stops it from the attach to the detach, for 0.047 to 0.170 s (5 attaches); in the second of the attach the launch rate dropped from 953 to 912 launches per second, and it came back. The stop time was measured separately, with the same commands and timestamps around the attach, in the design note's [measurements with the example's image](../../../docs/design-notes/lldb-gpu-debugging.md#measurements-with-the-examples-image).
+`gpu-heartbeat` stands in for a stuck workload. `kubectl debug --profile=restricted` adds an ephemeral container with this image to its Pod, named `DEBUG_CONTAINER` (a new name each time the step runs), sharing the process namespace of the container `app` and running as the same UID with no capabilities; the first `for` loop waits up to 5 minutes for it to run, and the second prints the image of the target container and of the ephemeral container and compares it with `IMAGE_REF`. LLDB takes the executable through `/proc/PID/exe` and maps every file path to `/proc/PID/root/`, so that the target's own libraries (`libcuda.so.1` is mounted only into the target container) are found. Before that, the command refuses to attach when the target's environment sets `CUDA_MODULE_LOADING=EAGER` or `CUDA_DISABLE_FUNCTION_LAZY_FINALIZATION=1`, the two variables of the processes that did not resume; it reads `/proc/PID/environ`, which holds the variables the process was started with, so a variable set by the program itself after its start is not seen. LLDB then attaches, prints the stacks of all threads and detaches without resuming in between. The process keeps running. LLDB stops it from the attach to the detach, for 0.047 to 0.170 s (5 attaches); in the second of the attach the launch rate dropped from 954 to 911 launches per second, and it came back. The stop time was measured separately, with the same commands and timestamps around the attach, in the design note's [measurements with the example's image](../../../docs/design-notes/lldb-gpu-debugging.md#measurements-with-the-examples-image).
 
 ```bash
 kubectl -n "$NAMESPACE" delete pod gpu-debug-core gpu-debug-core-reader --ignore-not-found
@@ -276,10 +276,10 @@ pod "gpu-debug-core-reader" deleted from gpu-debug-verify namespace
 pod/gpu-debug-target created
 pod/gpu-debug-target condition met
 Targeting container "app". If you don't see processes from this container it may be because the container runtime doesn't support this feature.
-app .../gpu-debug@sha256:aeddc5f25573b689bd08c9a989a8aaed58414036f44c3e2dabe13b4f826e79fc
+app .../gpu-debug-verify@sha256:7659d490676718d8faf4d3aa6d4ff652c11ca6661ab3cec897dafc6f5f88d63e
 app runs the image of step 2
-lldb-1797837184 .../gpu-debug@sha256:aeddc5f25573b689bd08c9a989a8aaed58414036f44c3e2dabe13b4f826e79fc
-lldb-1797837184 runs the image of step 2
+lldb-1797844436 .../gpu-debug-verify@sha256:7659d490676718d8faf4d3aa6d4ff652c11ca6661ab3cec897dafc6f5f88d63e
+lldb-1797844436 runs the image of step 2
 (lldb) target create /proc/1/exe
 Current executable set to '/proc/1/exe' (x86_64).
 (lldb) target modules search-paths add / /proc/1/root/
@@ -288,27 +288,26 @@ Process 1 stopped
 * thread #1, name = 'gpu-heartbeat', stop reason = signal SIGSTOP
 ...
 (lldb) thread backtrace all
-warning: Executable binary changed from "/proc/1/exe" to "/opt/gpu-debug/bin/gpu-heartbeat".
 * thread #1, name = 'gpu-heartbeat', stop reason = signal SIGSTOP
-  * frame #0: 0x00007faa7f016483 libcuda.so.1`___lldb_unnamed_symbol_416420 + 99
-    frame #1: 0x00007faa7ee1e9af libcuda.so.1`___lldb_unnamed_symbol_21e920 + 143
-    frame #2: 0x00007faa7ee3e2ff libcuda.so.1`___lldb_unnamed_symbol_23e280 + 127
+  * frame #0: 0x00007f506b8fdc1c [vdso]`___lldb_unnamed_symbol_bb0 + 108
+    frame #1: 0x00007f506b52076d libc.so.6`clock_gettime + 29
+    frame #2: 0x00007f5065d02684 libcuda.so.1`___lldb_unnamed_symbol_302660 + 36
 ...
-    frame #9: 0x00007faa7ef1341a libcuda.so.1`cuCtxSynchronize_v2 + 26
-    frame #10: 0x000055da8e5d36bd gpu-heartbeat`libcudart_static_ff466e58390a44a174cd1b2084ede65f6033356c + 141
-    frame #11: 0x000055da8e611d05 gpu-heartbeat`cudaDeviceSynchronize + 405
-    frame #12: 0x000055da8e5d1d73 gpu-heartbeat`main + 239
+    frame #9: 0x0000555da8b0ed05 gpu-heartbeat`cudaDeviceSynchronize + 405
+    frame #10: 0x0000555da8aced73 gpu-heartbeat`main + 239
+    frame #11: 0x00007f506b45e1ca libc.so.6`___lldb_unnamed_symbol_2a150 + 122
+    frame #12: 0x00007f506b45e28b libc.so.6`__libc_start_main + 139
 ...
   thread #2, name = 'cuda00001400006', stop reason = signal SIGSTOP
-    frame #0: 0x00007faa846373dd libc.so.6`__poll + 77
-    frame #1: 0x00007faa7ef038d7 libcuda.so.1`___lldb_unnamed_symbol_303790 + 327
+    frame #0: 0x00007f506b54f3dd libc.so.6`__poll + 77
+    frame #1: 0x00007f5065d038d7 libcuda.so.1`___lldb_unnamed_symbol_303790 + 327
 ...
 (lldb) detach
 Process 1 detached
-t=13 launches_per_s=911.7
-t=1 launches_per_s=952.9
-t=25 launches_per_s=953.3
-t=26 launches_per_s=953.4
+t=13 launches_per_s=910.7
+t=2 launches_per_s=953.9
+t=25 launches_per_s=954.5
+t=26 launches_per_s=954.5
 ```
 
 Without the `search-paths` line, LLDB looks for `libcuda.so.1` in its own container, does not find it, and the frames inside the driver have no module. Do the same against a process of your own only when it was started without those two variables (see [Known issues](#known-issues)), and when it runs as the non-root UID that the ephemeral container gets (see [Permissions](#permissions)); Python processes show C frames only, so `py-spy dump --native` is the better first look for them.
@@ -345,20 +344,20 @@ kubectl -n "$NAMESPACE" exec -it gpu-debug-core -- lldb -o "settings set target.
 Current executable set to '/opt/gpu-debug/bin/illegal-address-debug' (x86_64).
 (lldb) settings set target.disable-aslr false
 (lldb) run
-Process 75 launched: '/opt/gpu-debug/bin/illegal-address-debug' (x86_64)
+Process 74 launched: '/opt/gpu-debug/bin/illegal-address-debug' (x86_64)
 gpu-debug-core: CUDA coredump is not supported with other CUDA debugging tools. Disabling coredump.
 
 Target 0: (illegal-address-debug) stopped.
 (lldb) Process 1 stopped
-* thread #65, name = 'blockIdx(x=0 y=0 z=0) threadIdx(x=64 y=0 z=0)', stop reason = CUDA Exception(30): Warp MMU Fault at 0x7f28cb6f4710
-    frame #0: 0x00007f28cb6f4740 illegal-address.cubin`badStore(p=generic#0x00007f28c4a00000, n=1024) at illegal-address.cu:13
+* thread #65, name = 'blockIdx(x=0 y=0 z=0) threadIdx(x=64 y=0 z=0)', stop reason = CUDA Exception(30): Warp MMU Fault at 0x7fd54d6f4710
+    frame #0: 0x00007fd54d6f4740 illegal-address.cubin`badStore(p=generic#0x00007fd546a00000, n=1024) at illegal-address.cu:13
 target list
 Current targets:
-  target #0: /opt/gpu-debug/bin/illegal-address-debug ( arch=x86_64-unknown-linux-gnu, platform=host, pid=75, state=stopped )
+  target #0: /opt/gpu-debug/bin/illegal-address-debug ( arch=x86_64-unknown-linux-gnu, platform=host, pid=74, state=stopped )
 * target #1: NVIDIA GPU Session ( arch=nvptx64-nvidia-cuda, platform=nvgpu, pid=1, state=stopped )
 (lldb) thread select 78
-(lldb) * thread #78, name = 'blockIdx(x=0 y=0 z=0) threadIdx(x=77 y=0 z=0)', stop reason = CUDA Exception(30): Warp MMU Fault at 0x7f28cb6f4710
-    frame #0: 0x00007f28cb6f4740 illegal-address.cubin`badStore(p=generic#0x0000000000000010, n=1024) at illegal-address.cu:13
+(lldb) * thread #78, name = 'blockIdx(x=0 y=0 z=0) threadIdx(x=77 y=0 z=0)', stop reason = CUDA Exception(30): Warp MMU Fault at 0x7fd54d6f4710
+    frame #0: 0x00007fd54d6f4740 illegal-address.cubin`badStore(p=generic#0x0000000000000010, n=1024) at illegal-address.cu:13
 frame variable i q
 (int) i = 77
 (int *) q = generic#0x0000000000000010
