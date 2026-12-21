@@ -5,7 +5,7 @@
 #
 # __IMAGE__ and __BUILD_NODEPOOL__ are replaced by the sed command in README.md.
 # Measured on 8 vCPUs (g7.2xlarge): 23 to 25 minutes from the start of the Pod
-# to the push, at most 13.8 GiB of ephemeral storage and 6.3 GiB of memory
+# to the push, at most 14.1 GiB of ephemeral storage and 9.7 GiB of memory
 # (working set, sampled every 30 s). The requests leave room above that; the
 # memory request also covers the link steps, which the sampling can miss. It
 # requests no GPU; the toleration only lets it run on a GPU node pool when no

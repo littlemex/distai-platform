@@ -18,7 +18,7 @@ The measurements behind every statement about what works and what does not are i
 | Debugging a small kernel that reproduces a problem, including a Triton kernel | Run the program under LLDB in a GPU Pod: breakpoints by kernel name or source line (`.cu`, or `.py` for Triton), warps and lanes, registers, memory, instruction step |
 | The CPU side of a process that seems stuck | `kubectl debug` attaches an ephemeral container with LLDB to the Pod, takes the native stacks of every thread and detaches; the process continues |
 
-**Do not attach it to a live training or inference process that was started with `CUDA_MODULE_LOADING=EAGER`, which is the only way LLDB sees the GPU side of a running process.** With the backend at this commit, such a process did not reliably resume after LLDB detached from it: in the RL runs of the design note, a SGLang rollout scheduler and a Megatron trainer rank 0, each attached on the CPU side only and detached without resuming, blocked forever in their next CUDA call, and another trainer rank 0, which kept training after a GPU attach and a CPU-only attach, blocked after 20 further stop-and-continue cycles; of small programs attached on the GPU side, the 5 with kernels of 0.53 ms or longer resumed and the 3 that launched 0.02 ms kernels or ran a PyTorch training loop did not. Why some processes resumed is not known. The measurements are in the [design note](../../../docs/design-notes/lldb-gpu-debugging.md#eager-processes-after-an-attach) and tracked in [#49](https://github.com/littlemex/distai-platform/issues/49). For the Python stacks of a running job use `py-spy dump --nonblocking`; for a collective that hangs, PyTorch's Flight Recorder; for live GPU debugging on NVIDIA, `cuda-gdb`.
+**Do not attach it to a live training or inference process that was started with `CUDA_MODULE_LOADING=EAGER`, which is the only way LLDB sees the GPU side of a running process.** With the backend at this commit, such a process did not reliably resume after LLDB detached from it: in the RL runs of issue #81, a SGLang rollout scheduler and a Megatron trainer rank 0, each attached on the CPU side only and detached without resuming, blocked forever in their next CUDA call, and another trainer rank 0, which kept training after a GPU attach and a CPU-only attach, blocked after 20 further stop-and-continue cycles; of small programs attached on the GPU side, the 5 with kernels of 0.53 ms or longer resumed and the 3 that launched 0.02 ms kernels or ran a PyTorch training loop did not. Why some processes resumed is not known. The measurements are in the [design note](../../../docs/design-notes/lldb-gpu-debugging.md#eager-processes-after-an-attach) and tracked in [#49](https://github.com/littlemex/distai-platform/issues/49). For the Python stacks of a running job use `py-spy dump --nonblocking`; for a collective that hangs, PyTorch's Flight Recorder; for live GPU debugging on NVIDIA, `cuda-gdb`.
 
 ## What is in this directory
 
@@ -61,7 +61,7 @@ The image sets no `NVIDIA_VISIBLE_DEVICES`, so a container of it that was not al
 
 The commands run from the root of a clone of this repository, in one shell. Set the values in the first block for your cell. `BUILD_NODEPOOL` and `GPU_NODEPOOL` are names of Karpenter NodePools in it. `NAMESPACE` must be a namespace for this example only: step 2 labels it and step 6 deletes it with everything in it. A value that is empty stops the commands that use it (`${VAR:?}`), and every step can be run again.
 
-The outputs below are from one run of these steps from a fresh clone of this repository on 2026-12-21, in `zsh` with kubectl 1.37.4, with `NAMESPACE` and `ECR_REPOSITORY` set to other values. Lines that are left out are marked `...`.
+The outputs below are from one run of these steps from a fresh clone of this repository on 2026-12-21 (02:47 to 03:27 UTC), in `zsh` with kubectl 1.37.4, with `NAMESPACE=gpu-debug-verify` and an `ECR_REPOSITORY` of the cell, and nothing else changed in the first block. Lines that are left out are marked `...`.
 
 ### 1. Set the environment
 
@@ -84,7 +84,7 @@ cd examples/tools/gpu-debug
 
 ### 2. Build the image in the cluster
 
-The build took 23 to 25 minutes on a `g7.2xlarge` (8 vCPUs), most of it compiling LLVM, clang and LLDB, and used at most 13.8 GiB of ephemeral storage; the Job requests 20 GiB. The registry login reaches `kubectl` on standard input, never on a command line, as a Docker config in the Secret `gpu-debug-push`; it is valid for 12 hours and is deleted after the build. If the build fails, `kubectl wait` returns only at its timeout; `kubectl -n "$NAMESPACE" get job gpu-debug-build` in another shell shows `Failed`, and `kubectl -n "$NAMESPACE" logs job/gpu-debug-build` the reason.
+The build took 23 to 25 minutes on a `g7.2xlarge` (8 vCPUs), most of it compiling LLVM, clang and LLDB, and used at most 14.1 GiB of ephemeral storage; the Job requests 20 GiB. The registry login reaches `kubectl` on standard input, never on a command line, as a Docker config in the Secret `gpu-debug-push`; it is valid for 12 hours and is deleted after the build. If the build fails, `kubectl wait` returns only at its timeout; `kubectl -n "$NAMESPACE" get job gpu-debug-build` in another shell shows `Failed`, and `kubectl -n "$NAMESPACE" logs job/gpu-debug-build` the reason.
 
 ```bash
 aws ecr describe-repositories --region "$AWS_REGION" --repository-names "$ECR_REPOSITORY" >/dev/null 2>&1 || aws ecr create-repository --region "$AWS_REGION" --repository-name "$ECR_REPOSITORY" --image-scanning-configuration scanOnPush=true
@@ -99,18 +99,21 @@ kubectl -n "$NAMESPACE" wait --for=condition=Complete job/gpu-debug-build --time
 kubectl -n "$NAMESPACE" delete secret gpu-debug-push
 ```
 
-`kubectl apply` prints a Pod Security warning for the build Job's `Unconfined` profiles (see [Permissions](#permissions)). The Job completes (`1/1`), and the last stage of the build ran `lldb --version` in the runtime image:
+`kubectl apply` prints a Pod Security warning for the build Job's `Unconfined` profiles (see [Permissions](#permissions)). The Job completes (`1/1`), and the last stage of the build ran `lldb --version` in the runtime image (the `grep` matches it twice, and the push line twice; the registry host is replaced by `...` here):
 
 ```text
+job.batch/gpu-debug-build condition met
 NAME              STATUS     COMPLETIONS   DURATION   AGE
-gpu-debug-build   Complete   1/1           23m        24m
-#17 0.340 lldb version 22.0.0git (https://github.com/clayborg/llvm-project.git revision ebc66f262920ab78385b12fb42be1c9e37a57dfb)
-#19 pushing manifest for .../gpu-debug:lldb-ebc66f26-cuda13.2@sha256:... 0.2s done
+gpu-debug-build   Complete   1/1           23m        23m
+#17 0.479 lldb version 22.0.0git (https://github.com/clayborg/llvm-project.git revision ebc66f262920ab78385b12fb42be1c9e37a57dfb)
+#17 0.702 lldb version 22.0.0git (https://github.com/clayborg/llvm-project.git revision ebc66f262920ab78385b12fb42be1c9e37a57dfb)
+#19 pushing manifest for .../gpu-debug:lldb-ebc66f26-cuda13.2@sha256:481c98eff9584a3fa53fe96876b08cdeb42874a772521197a428d43a5e541046
+#19 pushing manifest for .../gpu-debug:lldb-ebc66f26-cuda13.2@sha256:481c98eff9584a3fa53fe96876b08cdeb42874a772521197a428d43a5e541046 0.2s done
 ```
 
 ### 3. Produce a GPU core file and read it on the GPU node
 
-The program aborts (exit code 134) after the driver has written the core file, about 11 MB. LLDB opens the core file as a GPU target: the warp of threads 64 to 95 stopped with `Warp MMU Fault`, and `errorPC` points at the store on line 12 of `src/illegal-address.cu`. The fault is reported for the whole warp and LLDB selects its first thread (64); selecting thread 78 (thread index 77) shows the bad pointer.
+The program aborts (exit code 134) after the driver has written the core file, about 11 MB. LLDB opens the core file as a GPU target: the warp of threads 64 to 95 stopped with `Warp MMU Fault`, and `errorPC` points at the store on line 12 of `src/illegal-address.cu`. The fault is reported for the whole warp and LLDB selects its first thread (64); selecting thread 78 (thread index 77) shows the bad pointer. In batch mode LLDB prints the status of `thread select` after the next command's output.
 
 ```bash
 render manifests/core-gpu-pod.yaml | kubectl -n "$NAMESPACE" apply -f -
@@ -121,9 +124,12 @@ kubectl -n "$NAMESPACE" exec gpu-debug-core -- lldb -b -o "target create --core 
 ```
 
 ```text
+pod/gpu-debug-core created
+pod/gpu-debug-core condition met
 Starting GPU coredump generation, set the CUDA_COREDUMP_SHOW_PROGRESS environment variable to 1 to enable more detailed output
 command terminated with exit code 134
--rw-r--r--. 1 root root 11813868 Dec 21 01:09 illegal-address.nvcudmp
+total 11540
+-rw-r--r--. 1 ubuntu ubuntu 11813868 Dec 21 03:12 illegal-address.nvcudmp
 (lldb) target create --core /cores/illegal-address.nvcudmp
 Core file '/cores/illegal-address.nvcudmp' (nvptx64) was loaded.
 (lldb) thread list
@@ -131,23 +137,30 @@ Process 1 stopped
   224 thread(s): blockIdx(x=0 y=0 z=0) threadIdx(x=* y=0 z=0)
     illegal-address.cubin`badStore(int*, int) at illegal-address.cu:13
 
-* 32 thread(s): blockIdx(x=0 y=0 z=0) threadIdx(x=[64...95] y=0 z=0), stop reason = CUDA Exception(30): Warp MMU Fault at 0x7f62ab6f3c10
+* 32 thread(s): blockIdx(x=0 y=0 z=0) threadIdx(x=[64...95] y=0 z=0), stop reason = CUDA Exception(30): Warp MMU Fault at 0x7f17a36f3c10
     illegal-address.cubin`badStore(int*, int) at illegal-address.cu:12
+(lldb) thread backtrace
+* thread #65, name = 'blockIdx(x=0 y=0 z=0) threadIdx(x=64 y=0 z=0)', stop reason = CUDA Exception(30): Warp MMU Fault at 0x7f17a36f3c10
+  * frame #0: 0x00007f17a36f3c40 illegal-address.cubin`badStore(p=generic#0x00007f179c200000, n=1024) at illegal-address.cu:13
 (lldb) frame variable
-(int *) p = generic#0x00007f62a4200000
+(int *) p = generic#0x00007f179c200000
 (int) n = 1024
 (int) i = 64
-(int *) q = generic#0x00007f62a4200000
+(int *) q = generic#0x00007f179c200000
 (lldb) register read PC errorPC
-      PC = 0x00007f62ab6f3c40 illegal-address.cubin`badStore(int*, int) + 1600 at illegal-address.cu:13
- errorPC = 0x00007f62ab6f3c10 illegal-address.cubin`badStore(int*, int) + 1552 at illegal-address.cu:12
+      PC = 0x00007f17a36f3c40 illegal-address.cubin`badStore(int*, int) + 1600 at illegal-address.cu:13  illegal-address.cubin`badStore(int*, int) + 1600 at illegal-address.cu:13
+ errorPC = 0x00007f17a36f3c10 illegal-address.cubin`badStore(int*, int) + 1552 at illegal-address.cu:12  illegal-address.cubin`badStore(int*, int) + 1552 at illegal-address.cu:12
 (lldb) disassemble -p -c 3
-->  0x7f62ab6f3c40 <+1600>: ERRBAR
-    0x7f62ab6f3c50 <+1616>: CGAERRBAR
-    0x7f62ab6f3c60 <+1632>: EXIT
+illegal-address.cubin`badStore:
+->  0x7f17a36f3c40 <+1600>: ERRBAR
+    0x7f17a36f3c50 <+1616>: CGAERRBAR
+    0x7f17a36f3c60 <+1632>: EXIT
+(lldb) thread select 78
 (lldb) frame variable i q
 (int) i = 77
 (int *) q = generic#0x0000000000000010
+* thread #78, name = 'blockIdx(x=0 y=0 z=0) threadIdx(x=77 y=0 z=0)', stop reason = CUDA Exception(30): Warp MMU Fault at 0x7f17a36f3c10
+    frame #0: 0x00007f17a36f3c40 illegal-address.cubin`badStore(p=generic#0x0000000000000010, n=1024) at illegal-address.cu:13
 ```
 
 A workload of your own gets the same core file by setting the `CUDA_*` variables of [`manifests/core-gpu-pod.yaml`](manifests/core-gpu-pod.yaml) and writing to a volume that outlives the Pod. Build the code with `-G` for variables, or with `-lineinfo` for lines, registers and SASS without variables.
@@ -167,6 +180,9 @@ kubectl -n "$NAMESPACE" exec gpu-debug-core-reader -- lldb -b -o "target create 
 ```
 
 ```text
+tar: Removing leading `/' from member names
+pod/gpu-debug-core-reader created
+pod/gpu-debug-core-reader condition met
 c7a.medium nvidia.com/gpu=
 ls: cannot access '/dev/nvidia*': No such file or directory
 0
@@ -177,8 +193,19 @@ Process 1 stopped
   224 thread(s): blockIdx(x=0 y=0 z=0) threadIdx(x=* y=0 z=0)
     illegal-address.cubin`badStore(int*, int) at illegal-address.cu:13
 
-* 32 thread(s): blockIdx(x=0 y=0 z=0) threadIdx(x=[64...95] y=0 z=0), stop reason = CUDA Exception(30): Warp MMU Fault at 0x7f62ab6f3c10
+* 32 thread(s): blockIdx(x=0 y=0 z=0) threadIdx(x=[64...95] y=0 z=0), stop reason = CUDA Exception(30): Warp MMU Fault at 0x7f17a36f3c10
     illegal-address.cubin`badStore(int*, int) at illegal-address.cu:12
+(lldb) frame variable
+(int *) p = generic#0x00007f179c200000
+(int) n = 1024
+(int) i = 64
+(int *) q = generic#0x00007f179c200000
+(lldb) register read PC errorPC
+      PC = 0x00007f17a36f3c40 illegal-address.cubin`badStore(int*, int) + 1600 at illegal-address.cu:13  illegal-address.cubin`badStore(int*, int) + 1600 at illegal-address.cu:13
+ errorPC = 0x00007f17a36f3c10 illegal-address.cubin`badStore(int*, int) + 1552 at illegal-address.cu:12  illegal-address.cubin`badStore(int*, int) + 1552 at illegal-address.cu:12
+(lldb) thread select 78
+* thread #78, name = 'blockIdx(x=0 y=0 z=0) threadIdx(x=77 y=0 z=0)', stop reason = CUDA Exception(30): Warp MMU Fault at 0x7f17a36f3c10
+    frame #0: 0x00007f17a36f3c40 illegal-address.cubin`badStore(p=generic#0x0000000000000010, n=1024) at illegal-address.cu:13
 (lldb) frame variable i q
 (int) i = 77
 (int *) q = generic#0x0000000000000010
@@ -186,7 +213,7 @@ Process 1 stopped
 
 ### 5. Look at the CPU side of a running GPU process
 
-`gpu-heartbeat` stands in for a stuck workload. `kubectl debug --profile=restricted` adds an ephemeral container with this image to its Pod, sharing the process namespace of the container `app` and running as the same UID with no capabilities. LLDB takes the executable through `/proc/PID/exe` and maps every file path to `/proc/PID/root/`, so that the target's own libraries (`libcuda.so.1` is mounted only into the target container) are found; it then attaches, prints the stacks of all threads and detaches without resuming in between. The process keeps running. LLDB stops it from the attach to the detach, for 0.045 s (median of 5 attaches in a row); in the second of the attach the launch rate dropped from 953 to 911 launches per second, and it came back.
+`gpu-heartbeat` stands in for a stuck workload. `kubectl debug --profile=restricted` adds an ephemeral container with this image to its Pod, sharing the process namespace of the container `app` and running as the same UID with no capabilities. LLDB takes the executable through `/proc/PID/exe` and maps every file path to `/proc/PID/root/`, so that the target's own libraries (`libcuda.so.1` is mounted only into the target container) are found; it then attaches, prints the stacks of all threads and detaches without resuming in between. The process keeps running. LLDB stops it from the attach to the detach, for 0.047 s (median of 5 attaches in a row); in the second of the attach the launch rate dropped from 953 to 912 launches per second, and it came back. The stop time was measured separately, with the same commands and timestamps around the attach, in the design note's [measurements with the example's image](../../../docs/design-notes/lldb-gpu-debugging.md#measurements-with-the-examples-image).
 
 ```bash
 kubectl -n "$NAMESPACE" delete pod gpu-debug-core gpu-debug-core-reader
@@ -201,25 +228,39 @@ kubectl -n "$NAMESPACE" logs gpu-debug-target -c app --tail=2
 ```
 
 ```text
+pod "gpu-debug-core" deleted from gpu-debug-verify namespace
+pod "gpu-debug-core-reader" deleted from gpu-debug-verify namespace
+pod/gpu-debug-target created
+pod/gpu-debug-target condition met
+Targeting container "app". If you don't see processes from this container it may be because the container runtime doesn't support this feature.
+(lldb) target create /proc/1/exe
+Current executable set to '/proc/1/exe' (x86_64).
+(lldb) target modules search-paths add / /proc/1/root/
+(lldb) process attach -p 1
+warning: Executable binary changed from "/proc/1/exe" to "/opt/gpu-debug/bin/gpu-heartbeat".
+Process 1 stopped
+* thread #1, name = 'gpu-heartbeat', stop reason = signal SIGSTOP
+...
 (lldb) thread backtrace all
 * thread #1, name = 'gpu-heartbeat', stop reason = signal SIGSTOP
-  * frame #0: 0x00007f6a5601dc1c [vdso]`___lldb_unnamed_symbol_bb0 + 108
-    frame #1: 0x00007f6a55c4076d libc.so.6`clock_gettime + 29
-    frame #2: 0x00007f6a50502684 libcuda.so.1`___lldb_unnamed_symbol_302660 + 36
-    ...
-    frame #7: 0x00007f6a5051341a libcuda.so.1`cuCtxSynchronize_v2 + 26
-    frame #8: 0x000056045280c6bd gpu-heartbeat`libcudart_static_... + 141
-    frame #9: 0x000056045284ad05 gpu-heartbeat`cudaDeviceSynchronize + 405
-    frame #10: 0x000056045280ad73 gpu-heartbeat`main + 239
+  * frame #0: 0x00007f088e964c1c [vdso]`___lldb_unnamed_symbol_bb0 + 108
+    frame #1: 0x00007f088e58776d libc.so.6`clock_gettime + 29
+    frame #2: 0x00007f0888d02684 libcuda.so.1`___lldb_unnamed_symbol_302660 + 36
+...
+    frame #7: 0x00007f0888d1341a libcuda.so.1`cuCtxSynchronize_v2 + 26
+    frame #8: 0x000055b787db96bd gpu-heartbeat`libcudart_static_ff466e58390a44a174cd1b2084ede65f6033356c + 141
+    frame #9: 0x000055b787df7d05 gpu-heartbeat`cudaDeviceSynchronize + 405
+    frame #10: 0x000055b787db7d73 gpu-heartbeat`main + 239
+...
   thread #2, name = 'cuda00001400006', stop reason = signal SIGSTOP
-    frame #0: 0x00007f6a55c6f3dd libc.so.6`__poll + 77
-    frame #1: 0x00007f6a505038d7 libcuda.so.1`___lldb_unnamed_symbol_303790 + 327
-  ...
+    frame #0: 0x00007f088e5b63dd libc.so.6`__poll + 77
+    frame #1: 0x00007f0888d038d7 libcuda.so.1`___lldb_unnamed_symbol_303790 + 327
+...
 (lldb) detach
 Process 1 detached
-t=8 launches_per_s=911.3
-t=20 launches_per_s=953.6
-t=21 launches_per_s=953.4
+t=8 launches_per_s=912.2
+t=4 launches_per_s=953.0
+t=21 launches_per_s=953.3
 t=22 launches_per_s=953.3
 ```
 
@@ -248,23 +289,35 @@ kubectl -n "$NAMESPACE" exec -it gpu-debug-core -- lldb -o "settings set target.
 ```
 
 ```text
+(lldb) target create "illegal-address-debug"
+Current executable set to '/opt/gpu-debug/bin/illegal-address-debug' (x86_64).
+(lldb) settings set target.disable-aslr false
 (lldb) run
+Process 74 launched: '/opt/gpu-debug/bin/illegal-address-debug' (x86_64)
 gpu-debug-core: CUDA coredump is not supported with other CUDA debugging tools. Disabling coredump.
-* thread #65, name = 'blockIdx(x=0 y=0 z=0) threadIdx(x=64 y=0 z=0)', stop reason = CUDA Exception(30): Warp MMU Fault at 0x7ffddf6f4710
-(lldb) target list
-  target #0: /opt/gpu-debug/bin/illegal-address-debug ( arch=x86_64-unknown-linux-gnu, platform=host, pid=103, state=stopped )
+Target 0: (illegal-address-debug) stopped.
+(lldb) Process 1 stopped
+* thread #65, name = 'blockIdx(x=0 y=0 z=0) threadIdx(x=64 y=0 z=0)', stop reason = CUDA Exception(30): Warp MMU Fault at 0x7f02a76f4710
+    frame #0: 0x00007f02a76f4740 illegal-address.cubin`badStore(p=generic#0x00007f02a0a00000, n=1024) at illegal-address.cu:13
+target list
+Current targets:
+  target #0: /opt/gpu-debug/bin/illegal-address-debug ( arch=x86_64-unknown-linux-gnu, platform=host, pid=74, state=stopped )
 * target #1: NVIDIA GPU Session ( arch=nvptx64-nvidia-cuda, platform=nvgpu, pid=1, state=stopped )
 (lldb) thread select 78
-(lldb) frame variable i q
+(lldb) * thread #78, name = 'blockIdx(x=0 y=0 z=0) threadIdx(x=77 y=0 z=0)', stop reason = CUDA Exception(30): Warp MMU Fault at 0x7f02a76f4710
+    frame #0: 0x00007f02a76f4740 illegal-address.cubin`badStore(p=generic#0x0000000000000010, n=1024) at illegal-address.cu:13
+frame variable i q
 (int) i = 77
 (int *) q = generic#0x0000000000000010
 (lldb) kill
+Process 1 detached
 (lldb) quit
+Quitting LLDB will kill one or more processes. Do you really want to proceed: [Y/n]
 ```
 
-Delete the namespace afterwards with `kubectl delete namespace "$NAMESPACE"`.
+The commands after `run` were typed at the prompt. LLDB prints its prompt before the GPU target reports the stop, so the stop and some of the typed commands appear after `(lldb)` on the same line. `kill` with the GPU target selected ends the GPU session (`Process 1 detached`); `quit` then asks before it kills the CPU process, and `Y` ends LLDB. Delete the namespace afterwards with `kubectl delete namespace "$NAMESPACE"`.
 
-With the core dump variables of the Pod set, the driver turns core dumps off for a program under a debugger (the first line after `run`). A breakpoint by kernel name, set before `run`, stops all threads of the kernel at its first line (`breakpoint set -n badStore`, then `run`: `1024 thread(s) ... stop reason = breakpoint 1.1 ... at illegal-address.cu:8`). `target select 0` and `target select 1` switch between the CPU and the GPU target; `thread info -j` shows the SM, warp and lane of the selected GPU thread; `memory read -p shared ADDRESS` reads shared memory, with `global`, `local` and `generic` as the other spaces.
+With the core dump variables of the Pod set, the driver turns core dumps off for a program under a debugger (`CUDA coredump is not supported with other CUDA debugging tools`). A breakpoint by kernel name, set before `run`, stops all threads of the kernel at its first line (in the same run, a second session with `breakpoint set -n badStore` before `run`, then `thread list`: `1024 thread(s): blockIdx(x=[0...3] y=0 z=0) threadIdx(x=[0...255] y=0 z=0), stop reason = breakpoint 1.1`, at `illegal-address.cu:8`). `target select 0` and `target select 1` switch between the CPU and the GPU target; `thread info -j` shows the SM, warp and lane of the selected GPU thread; `memory read -p shared ADDRESS` reads shared memory, with `global`, `local` and `generic` as the other spaces.
 
 A Triton kernel is debugged the same way, from an image that has both Triton and this LLDB (next section): `lldb -- python3 kernel.py`, then `breakpoint set -n KERNEL_NAME` (pending until Triton loads the compiled kernel) or `breakpoint set -f kernel.py -l LINE`. The experiments behind the design note did this with Triton 3.6: kernel name, `.py` line, registers and SASS are shown, variables are not, and `TRITON_DISABLE_LINE_INFO=1` removes the `.py` lines. This example's own steps do not run Triton.
 
@@ -291,7 +344,7 @@ Measured with the pinned commit on sm_120 and driver 595.91.07; the numbers and 
 | Issue | What happens | What to do |
 | --- | --- | --- |
 | An `EAGER` process may not resume after a detach (#49) | See the paragraph at the top of this README. The two RL processes that blocked did so in `cudaGetDevice`, waiting inside `libcudadebugger.so.1`, which the driver had loaded into them at the detach. The SGLang scheduler never timed out (7 minutes); the trainer rank was caught by the NCCL watchdog after 600 s, got `SIGABRT` 60 s later, while Ray still showed the job `RUNNING` 3 minutes after that. On the small programs that did not resume, the GPU target was not created within 181 s; `cuda-gdb` attached to the same 0.02 ms program without stopping it | Do not attach LLDB to an `EAGER` process you need to keep. Use core files for the GPU side |
-| The GPU side of a process started the default way is not visible | The driver refuses it: `Late attaching of a debugger that does not support CUDA lazy loading is not supported.` The CPU side attaches and the process continues after the detach. It is stopped from the attach to the detach: 0.045 s for `gpu-heartbeat` (step 5), 2.9 s for a SGLang scheduler and 3.0 s for a Megatron trainer rank 0 | Expected: this is how step 5 stays safe. Size the stop against the job's own timeouts |
+| The GPU side of a process started the default way is not visible | The driver refuses it: `Late attaching of a debugger that does not support CUDA lazy loading is not supported.` The CPU side attaches and the process continues after the detach. It is stopped from the attach to the detach: 0.047 s for `gpu-heartbeat` (step 5), 2.9 s for a SGLang scheduler and 3.0 s for a Megatron trainer rank 0 | Expected: this is how step 5 stays safe. Size the stop against the job's own timeouts |
 | `CUDA_ENABLE_CPU_COREDUMP_ON_EXCEPTION=0` hides the failure | With GPU core dumps on and this variable at 0, the driver writes the GPU core file and the program then continues: `cudaDeviceSynchronize` returns `no error` and `illegal-address-debug` exits 0 (without any core dump variable it returns `an illegal memory access was encountered` and exits 1) | Leave it unset, as `manifests/core-gpu-pod.yaml` does: the process aborts after the GPU core file is written |
 | The CPU core file leaves the Pod | With the CPU core dump left on, the kernel hands the CPU core of the aborting process to the node's `kernel.core_pattern`, which on the EKS Amazon Linux 2023 GPU node is `\|/usr/lib/systemd/systemd-coredump ...`, a program on the node. `ulimit -c 0` in the container did not stop the kernel from reporting `core dumped` | Treat the node's crash handling as part of the node; this example does not change it |
 | Every GPU of the process stops | Stopping one GPU of a process stops its other GPUs. Another process on another GPU of the node is not stopped | - |
