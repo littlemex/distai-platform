@@ -1,0 +1,39 @@
+echo "$IMAGE_DIGEST"
+sha256:9b7d3b6dde831d40120169c5f690b1b6e95832bb6821638bbda89610948f6e85
+sed -e "s|__NAMESPACE__|${NAMESPACE}|g" manifests/00-namespace.yaml | kubectl apply -f -
+namespace/gpu-debug-cpreset created
+sed -e "s|__IMAGE__|${IMAGE_REF}|g" -e "s|__GPU_NODEPOOL__|${GPU_NODEPOOL}|g" manifests/core-gpu-pod.yaml | kubectl -n "$NAMESPACE" apply -f -
+pod/gpu-debug-core created
+kubectl -n "$NAMESPACE" wait --for=condition=Ready pod/gpu-debug-core --timeout=15m
+pod/gpu-debug-core condition met
+kubectl -n "$NAMESPACE" exec gpu-debug-core -- illegal-address-debug
+Starting GPU coredump generation, set the CUDA_COREDUMP_SHOW_PROGRESS environment variable to 1 to enable more detailed output
+command terminated with exit code 134
+kubectl -n "$NAMESPACE" exec gpu-debug-core -- stat -c %s /cores/illegal-address.nvcudmp
+11813868
+T=$(mktemp -d)
+for i in {1..10}; do kubectl -n "$NAMESPACE" cp gpu-debug-core:/cores/illegal-address.nvcudmp "$T/copy-$i" >/dev/null 2>"$T/err-$i"; echo "copy $i: exit=$? bytes=$(wc -c < "$T/copy-$i" | tr -d ' ') $(grep -o 'connection reset by peer' "$T/err-$i" | head -n 1)"; done
+copy 1: exit=0 bytes=11813868 
+copy 2: exit=1 bytes=10499579 connection reset by peer
+copy 3: exit=0 bytes=11813868 
+copy 4: exit=0 bytes=11813868 
+copy 5: exit=0 bytes=11813868 
+copy 6: exit=0 bytes=11813868 
+copy 7: exit=0 bytes=11813868 
+copy 8: exit=0 bytes=11813868 
+copy 9: exit=0 bytes=11813868 
+copy 10: exit=1 bytes=11451899 connection reset by peer
+short=$(for i in {1..10}; do [ "$(wc -c < "$T/copy-$i" | tr -d ' ')" -lt 11813868 ] && echo "$T/copy-$i"; done | head -n 1)
+echo "shorter copy: ${short:+yes}"
+shorter copy: yes
+[ -n "$short" ] && kubectl -n "$NAMESPACE" cp "$short" gpu-debug-core:/cores/short.nvcudmp && kubectl -n "$NAMESPACE" exec gpu-debug-core -- bash -c 'stat -c %s /cores/short.nvcudmp; lldb -b -o "target create --core /cores/short.nvcudmp" -o "thread list" 2>&1 | head -n 6'
+10499579
+(lldb) target create --core /cores/short.nvcudmp
+warning: GPU corefile appears truncated: 1 section(s) extend beyond file size and were skipped or read in part (.cudbg.global.4). Some GPU state -- memory regions, cubin images, or per-thread data -- will be unavailable.
+Core file '/cores/short.nvcudmp' (nvptx64) was loaded.
+(lldb) thread list
+Process 1 stopped
+  224 thread(s): blockIdx(x=0 y=0 z=0) threadIdx(x=* y=0 z=0)
+rm -rf "$T"
+kubectl delete namespace "$NAMESPACE"
+namespace "gpu-debug-cpreset" deleted
