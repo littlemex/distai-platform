@@ -19,8 +19,8 @@ ARG LLVM_FORK_REPO=https://github.com/clayborg/llvm-project.git
 ARG LLVM_FORK_COMMIT
 ARG BUILD_JOBS=8
 ARG LINK_JOBS=2
-# Real SASS for these architectures plus PTX for the newest one. Only sm_120
-# has been exercised with this example.
+# Real SASS for these architectures plus PTX for the newest one; no code for
+# GPUs below sm_80. Only sm_120 has been exercised with this example.
 ARG CUDA_GENCODE="-gencode arch=compute_80,code=sm_80 -gencode arch=compute_89,code=sm_89 -gencode arch=compute_90,code=sm_90 -gencode arch=compute_100,code=sm_100 -gencode arch=compute_120,code=sm_120 -gencode arch=compute_120,code=compute_120"
 
 RUN apt-get update \
@@ -37,6 +37,8 @@ RUN git init -q /src/llvm-project \
 
 # Every optional dependency is forced ON so that a missing development package
 # fails the configure step instead of silently producing a smaller LLDB.
+# X86 and NVPTX only: the image debugs x86_64 processes and NVIDIA GPUs, and
+# was built and run on x86_64 nodes only.
 RUN cmake -G Ninja -S /src/llvm-project/llvm -B /build \
       -DCMAKE_BUILD_TYPE=Release \
       -DCMAKE_INSTALL_PREFIX=/opt/lldb \
@@ -92,6 +94,7 @@ RUN missing="$(ldd /opt/lldb/bin/lldb /opt/lldb/bin/lldb-server /opt/lldb/lib/li
  && lldb --version | tee /dev/stderr | grep -q "${LLVM_FORK_COMMIT}" \
  && PYTHONPATH="$(lldb -P)" python3 -c 'import lldb; print(lldb.SBDebugger.GetVersionString())'
 
+RUN install -d -o 1000 -g 1000 /work
 WORKDIR /work
 # UID 1000 is the "ubuntu" user of the base image; the Pods of README.md run
 # as the same UID.

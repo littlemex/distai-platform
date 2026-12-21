@@ -2,13 +2,13 @@
 
 This note records the measurements behind issue [#81](https://github.com/littlemex/distai-platform/issues/81) and the example [`examples/tools/gpu-debug/`](../../examples/tools/gpu-debug/README.md). It answers one question: can a team use LLDB's new accelerator plugin interface, with the NVIDIA backend, on its own GPU job on this platform, and for what?
 
-Facts in this note were captured on 2026-12-20, between about 16:00 and 19:30 UTC, except the section [Measurements with the example's image](#measurements-with-the-examples-image), which was captured on 2026-12-21. The backend is on a fork that changes daily, so treat every behavior below as a property of the pinned commit, not of LLDB in general.
+Facts in this note were captured on 2026-12-20, between about 16:00 and 19:30 UTC, except the section [Measurements with the example's image](#measurements-with-the-examples-image) and the rows of other sections that cite files of `example-image/` (the Pod Security `restricted` row of [Permissions](#permissions)), which were captured on 2026-12-21. The backend is on a fork that changes daily, so treat every behavior below as a property of the pinned commit, not of LLDB in general.
 
 The programs, scripts, manifests, changes to the miles example, the commands, and the small result files behind the tables are on the branch `exp/81-lldb-measurements`, which is not merged, at commit [`69a9808fdd2339e20a8600ddfc4c5787e73c23be`](https://github.com/littlemex/distai-platform/tree/69a9808fdd2339e20a8600ddfc4c5787e73c23be/measurements/81-lldb); its [`README.md`](https://github.com/littlemex/distai-platform/blob/69a9808fdd2339e20a8600ddfc4c5787e73c23be/measurements/81-lldb/README.md) maps every table of this note to its files and commands. Each table below names its sources there. The tag `measurements/81-lldb` points at the same commit, so the sources stay reachable when the branch moves or is deleted.
 
 ## Answer
 
-Use it for post-mortem analysis of GPU core files and for debugging small, isolated kernels. Do not use it on a live training or rollout process. The GPU side of a running process is only visible when the process was started with `CUDA_MODULE_LOADING=EAGER`. With the backend at this commit, such a process did not reliably resume after LLDB detached from it: in the RL runs of issue #81, a SGLang rollout scheduler and a Megatron trainer rank 0, each attached on the CPU side only and detached without resuming, blocked forever in their next CUDA call; another SGLang scheduler kept generating after a GPU attach whose GPU target never stopped, until the blocked trainer sent it no more work; another trainer rank 0, which kept training after a GPU attach and a CPU-only attach, blocked after 20 further stop-and-continue cycles; of small programs attached on the GPU side, the 5 with kernels of 0.53 ms or longer resumed and the 3 that launched 0.02 ms kernels or ran a PyTorch training loop did not. Why some processes resumed is not known. A process started the default way (lazy module loading) can be attached on the CPU side and keeps running afterwards, but its GPU side is not visible; it is stopped from the attach to the detach, for 0.047 to 0.170 s (`gpu-heartbeat` of the example, 5 attaches), 2.9 s (a SGLang scheduler) and 3.0 s (a Megatron trainer rank 0).
+Use it for post-mortem analysis of GPU core files and for debugging small, isolated kernels. Do not use it on a live training or rollout process. The GPU side of a running process is only visible when the process was started with `CUDA_MODULE_LOADING=EAGER`. With the backend at this commit, processes started with both `CUDA_MODULE_LOADING=EAGER` and `CUDA_DISABLE_FUNCTION_LAZY_FINALIZATION=1` (not separated) did not reliably resume after LLDB detached from it: in the RL runs of issue #81, a SGLang rollout scheduler and a Megatron trainer rank 0, each attached on the CPU side only and detached without resuming, blocked forever in their next CUDA call; another SGLang scheduler kept generating after a GPU attach whose GPU target never stopped, until the blocked trainer sent it no more work; another trainer rank 0, which kept training after a GPU attach and a CPU-only attach, blocked after 20 further stop-and-continue cycles; of small programs attached on the GPU side, the 5 with kernels of 0.53 ms or longer resumed and the 3 that launched 0.02 ms kernels or ran a PyTorch training loop did not. Why some processes resumed is not known. A process started the default way (lazy module loading) can be attached on the CPU side and keeps running afterwards, but its GPU side is not visible; it is stopped from the attach to the detach, for 0.047 to 0.170 s (`gpu-heartbeat` of the example, 5 attaches), 2.9 s (a SGLang scheduler) and 3.0 s (a Megatron trainer rank 0).
 
 ## What was tested
 
@@ -118,10 +118,10 @@ EFA completed the broadcast x6.5 to x8.4 faster than socket, depending on the ru
 
 ```mermaid
 flowchart LR
-  subgraph S["NCCL_NET=Socket (1.73 s)"]
+  subgraph S["NCCL_NET=Socket (1.44 to 1.73 s)"]
     s1[GPU trainer] --> s2["sender's proxy thread: ncclSocketProgress -> __send"] --> s3[TCP] --> s4[GPU rollout]
   end
-  subgraph E["EFA (0.205 s)"]
+  subgraph E["EFA (0.205 to 0.219 s)"]
     e1[GPU trainer] --> e2["host memory (no GPUDirect RDMA)"] --> e3[EFA x 2] --> e4["receiver's proxy thread: fi_cq_read -> efa_rdm_pke_copy_payload_to_ope"]
   end
 ```

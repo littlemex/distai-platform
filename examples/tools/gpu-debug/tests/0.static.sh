@@ -199,6 +199,22 @@ for needle in (': "${IMAGE_DIGEST:?}"', "export IMAGE_REF=${REGISTRY:?}/${ECR_RE
     else:
         fail(f"README.md does not contain {needle}")
 
+# The namespace is created only when missing and deleted only when it is the
+# example's own; the build has a deadline of its own.
+create_ns = 'kubectl get namespace "${NAMESPACE:?}" >/dev/null 2>&1 || render manifests/00-namespace.yaml | kubectl create -f -'
+delete_ns = ('owner=$(kubectl get namespace "${NAMESPACE:?}" -o jsonpath=\'{.metadata.labels.app\\.kubernetes\\.io/name}\') '
+             '&& [ "$owner" = gpu-debug ] && kubectl delete namespace "$NAMESPACE"')
+if readme.count(create_ns) == 2 and readme.count(delete_ns) == 2 and "kubectl delete namespace \"$NAMESPACE\" --ignore-not-found" not in readme \
+        and "| kubectl apply -f -\n" not in readme.replace('-n "$NAMESPACE" apply -f -', ""):
+    ok("README.md creates the namespace only when missing and deletes only its own")
+else:
+    fail("README.md namespace create/delete is not guarded in step 2, step 6 and the interactive section")
+job = docs.get("build-job.yaml", {})
+if job.get("spec", {}).get("activeDeadlineSeconds"):
+    ok(f"build-job.yaml has activeDeadlineSeconds {job['spec']['activeDeadlineSeconds']}")
+else:
+    fail("build-job.yaml has no activeDeadlineSeconds")
+
 reader = pod_spec(docs.get("core-reader-pod.yaml", {}))
 reader_limits = [c.get("resources", {}) for c in reader.get("containers", [])]
 if reader and not reader.get("tolerations") and "nvidia.com/gpu" not in str(reader_limits):

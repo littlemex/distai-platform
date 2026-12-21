@@ -16,9 +16,9 @@ The measurements behind every statement about what works and what does not are i
 | --- | --- |
 | Post-mortem analysis of a GPU crash | Set `CUDA_ENABLE_COREDUMP_ON_EXCEPTION=1` and `CUDA_COREDUMP_FILE` on the workload; the driver writes a GPU core file when a kernel raises an exception (illegal address, device `assert`). LLDB shows the faulting warp, the source line of the error PC, registers, global memory, SASS, and variables of a `-G` build. The core file can be read on a node with no GPU |
 | Debugging a small kernel that reproduces a problem | Run the program under LLDB in a GPU Pod: breakpoints by kernel name or `.cu` source line, warps and lanes, registers, memory, instruction step |
-| The CPU side of a process that seems stuck | `kubectl debug` attaches an ephemeral container with LLDB to the Pod, takes the native stacks of every thread and detaches; the process continues |
+| The CPU side of a process that seems stuck | `kubectl debug` attaches an ephemeral container with LLDB to the Pod, takes the native stacks of every thread and detaches; the process continues. Only a process that runs as the same non-root UID as the ephemeral container (the Pod's `runAsUser`, or UID 1000, the image's `USER`) can be reached; a target that runs as root or as another UID cannot |
 
-**Do not attach it to a live training or inference process that was started with `CUDA_MODULE_LOADING=EAGER`, which is the only way LLDB sees the GPU side of a running process.** With the backend at this commit, such a process did not reliably resume after LLDB detached from it; the [design note's answer](../../../docs/design-notes/lldb-gpu-debugging.md#answer) says which processes blocked and which resumed, and the measurements are in [EAGER processes after an attach](../../../docs/design-notes/lldb-gpu-debugging.md#eager-processes-after-an-attach), tracked in [#49](https://github.com/littlemex/distai-platform/issues/49). Step 5 refuses to attach to a process whose environment sets `CUDA_MODULE_LOADING=EAGER`. For the Python stacks of a running job use `py-spy dump --nonblocking`; for a collective that hangs, PyTorch's Flight Recorder; for live GPU debugging on NVIDIA, `cuda-gdb`.
+**Do not attach it to a live training or inference process that was started with `CUDA_MODULE_LOADING=EAGER`, which is the only way LLDB sees the GPU side of a running process.** With the backend at this commit, processes started with both `CUDA_MODULE_LOADING=EAGER` and `CUDA_DISABLE_FUNCTION_LAZY_FINALIZATION=1` (the two variables were not separated) did not reliably resume after LLDB detached from it; the [design note's answer](../../../docs/design-notes/lldb-gpu-debugging.md#answer) says which processes blocked and which resumed, and the measurements are in [EAGER processes after an attach](../../../docs/design-notes/lldb-gpu-debugging.md#eager-processes-after-an-attach), tracked in [#49](https://github.com/littlemex/distai-platform/issues/49). Step 5 refuses to attach to a process whose environment sets either variable. For the Python stacks of a running job use `py-spy dump --nonblocking`; for a collective that hangs, PyTorch's Flight Recorder; for live GPU debugging on NVIDIA, `cuda-gdb`.
 
 ## What is in this directory
 
@@ -28,7 +28,7 @@ The measurements behind every statement about what works and what does not are i
 | `src/illegal-address.cu` | One thread of a kernel (global index 77) stores through the pointer `0x10` at index 77, that is to address `0x10 + 77 * 4` = `0x144` (`Warp MMU Fault`). Built as `illegal-address-debug` (`-G`, with variables) and `illegal-address` (`-lineinfo`) |
 | `src/gpu-heartbeat.cu` | Launches a kernel in a loop and prints its launch rate once per second; stands in for a running GPU workload |
 | `manifests/00-namespace.yaml` | The namespace; Pod Security `warn` and `audit` at `baseline` |
-| `manifests/build-job.yaml` | Rootless BuildKit Job that builds the `Dockerfile` in the cluster and pushes it to Amazon ECR, in the way of the miles example's [`buildkit-job.yaml`](https://github.com/awslabs/awsome-distributed-ai/blob/f29a252a946b35f0f51343d22a18b753ad58e25d/examples/training/miles/kubernetes/buildkit-job.yaml) in `awslabs/awsome-distributed-ai` |
+| `manifests/build-job.yaml` | Rootless BuildKit Job that builds the `Dockerfile` in the cluster and pushes it to Amazon ECR. The miles example's [`buildkit-job.yaml`](https://github.com/awslabs/awsome-distributed-ai/blob/f29a252a946b35f0f51343d22a18b753ad58e25d/examples/training/miles/kubernetes/buildkit-job.yaml) in `awslabs/awsome-distributed-ai` also builds in the cluster, but with a privileged, non-rootless BuildKit |
 | `manifests/core-gpu-pod.yaml` | GPU Pod with GPU core dumps turned on |
 | `manifests/core-reader-pod.yaml` | Pod with no GPU that reads a core file |
 | `manifests/target-pod.yaml` | GPU Pod running `gpu-heartbeat`, the target of `kubectl debug` |
@@ -37,10 +37,10 @@ The measurements behind every statement about what works and what does not are i
 ## Prerequisites
 
 - A cell built with [`infra/foundation/`](../../../infra/foundation/README.md) and [`gitops/`](../../../gitops/README.md), and `kubectl` pointing at it.
-- A Karpenter NodePool with NVIDIA GPUs and the NVIDIA device plugin, CUDA driver of major version 13 (the image's build reads core files and attaches to drivers of CUDA 13.x only), whose nodes carry the taint `nvidia.com/gpu:NoSchedule`. The GPU Pods tolerate that taint; the reader Pod does not, and the taint is what keeps it off GPU nodes. Verified with `g7.2xlarge` (RTX PRO 4500 Blackwell, sm_120) and driver 595.91.07. The sample programs also carry SASS for sm_80, sm_89, sm_90 and sm_100, which were not run.
+- A Karpenter NodePool with NVIDIA GPUs and the NVIDIA device plugin, CUDA driver of major version 13 (the image's build reads core files and attaches to drivers of CUDA 13.x only), whose nodes carry the taint `nvidia.com/gpu:NoSchedule`. The GPU Pods tolerate that taint; the reader Pod does not, and the taint is what keeps it off GPU nodes. Verified with `g7.2xlarge` (RTX PRO 4500 Blackwell, sm_120) and driver 595.91.07. The sample programs also carry SASS for sm_80, sm_89, sm_90 and sm_100, which were not run, and no code for GPUs below sm_80. The image is built for x86_64 only (LLDB with the `X86` and `NVPTX` targets); arm64 nodes were not tried.
 - A NodePool for the build whose nodes have at least 8 vCPUs, 32 GiB of memory and 20 GiB of allocatable ephemeral storage. The build requests no GPU, so a CPU NodePool is the better choice when it has such nodes. On the cell used for the verification, Karpenter found no instance type for the Job's requests (6 vCPUs, 24 GiB of memory, 20 GiB of ephemeral storage) in the CPU NodePool (instance categories `c`, `m`, `r`, a NodePool limit of 8 vCPUs, the default 20 GiB root volume), so `BUILD_NODEPOOL` below is the GPU NodePool, and the build holds a GPU node for its duration.
 - Permission to create an ECR repository and push to it, from the machine that runs the commands (`aws ecr get-login-password`).
-- `aws`, `kubectl` (verified with kubectl 1.37.4 against Amazon EKS 1.37), `sed`, `base64`, `tr`, and `bash` or `zsh` (the steps were run in `zsh`).
+- `aws`, `kubectl` (verified with kubectl 1.37.4 against Amazon EKS 1.37), `sed`, `base64`, `tr`, and `bash` (the steps were run in GNU `bash` 5.2).
 
 ## Permissions
 
@@ -52,12 +52,12 @@ The measurements behind every statement about what works and what does not are i
 | Reading a core file | Nothing beyond such a Pod | The core file is a file; no process is traced |
 | LLDB attaching to a process in the same container, or from a `kubectl debug` container | No capability, when the target runs as the same UID and holds no capability the debugger lacks, and the node's `kernel.yama.ptrace_scope` is 0 | `kernel.yama.ptrace_scope` was 0 on the EKS Amazon Linux 2023 GPU nodes of the cell used for the verification; other nodes were not checked. `kubectl -n "$NAMESPACE" exec gpu-debug-core -- cat /proc/sys/kernel/yama/ptrace_scope` shows it for a node of yours |
 | `kubectl debug --profile=restricted` (step 5) | A target that runs as a non-root UID that the ephemeral container runs as too: a pod-level `runAsUser` (`manifests/target-pod.yaml` sets 1000), or a target running as UID 1000, the image's `USER` | The profile sets `runAsNonRoot: true` on the ephemeral container. The pod-level `runAsUser` applies to the ephemeral container too and makes it run as the target's UID; without one, it runs as the image's `USER` 1000 and can attach only to a process of UID 1000. Only the target with a pod-level `runAsUser` was measured; a target that runs as root was not |
-| LLDB attaching to a process of another UID, or of more capabilities | `SYS_PTRACE` (`kubectl debug --profile=general`), which Pod Security `baseline` rejects | Linux ptrace access rules |
+| LLDB attaching to a process of another UID (for example root), or of more capabilities | Not possible with this image and these steps | Linux ptrace access rules allow the attach only to a process of the same UID with no capability the debugger lacks. The ephemeral container runs as the Pod's `runAsUser` or as the image's `USER` 1000, and a capability added to a non-root container is not effective, because the runtime sets no ambient capabilities. Not measured |
 | `kubectl debug --target=CONTAINER` | RBAC to `patch` `pods/ephemeralcontainers` in the namespace | The ephemeral container shares the target container's process namespace |
 | Launching a program under LLDB with seccomp `RuntimeDefault` | `settings set target.disable-aslr false` before `run` | LLDB turns address randomization off with `personality()`, which the profile rejects: `personality set failed: Operation not permitted` |
 | The GPU side of a process | LLDB runs in a container that has the GPU: the GPU Pod itself (`kubectl exec`), with LLDB in its image | The NVIDIA container toolkit mounts `/dev/nvidia*` and the driver's `libcudadebugger.so.1` only into the container that was allocated the GPU. An ephemeral container of this image gets neither (measured), so `kubectl debug` gives the CPU side only |
 | The build Job | Seccomp and AppArmor `Unconfined` and `allowPrivilegeEscalation: true`, UID 1000, no privileged container, no service account token | Rootless BuildKit creates its own user namespace, with the setuid `newuidmap` and `newgidmap`. Pod Security `baseline` rejects the `Unconfined` profiles, so run the build in a namespace that does not enforce `baseline` |
-| The build Job's `--oci-worker-no-process-sandbox` | Accepting that the build's `RUN` steps are not isolated from the BuildKit daemon's processes | The flag lets rootless BuildKit run without a privileged container: it does not mount a new `/proc` for each build step, so the steps do not get a process namespace of their own. BuildKit's [rootless documentation](https://github.com/moby/buildkit/blob/e4da654b1251f91e914fab18eba33743aefd7080/docs/rootless.md#about---oci-worker-no-process-sandbox) states that it "allows build executor containers to `kill` (and potentially `ptrace` depending on the seccomp configuration) an arbitrary process in the BuildKit daemon container". Here the `RUN` steps compile the fork's source, and the daemon holds the registry login. The documented alternative, `procMount: Unmasked`, unmasks `/proc` and is also rejected by Pod Security `baseline`; it was not tried. The miles example's Job uses the same flag |
+| The build Job's `--oci-worker-no-process-sandbox` | Accepting that the build's `RUN` steps are not isolated from the BuildKit daemon's processes | The flag lets rootless BuildKit run without a privileged container: it does not mount a new `/proc` for each build step, so the steps do not get a process namespace of their own. BuildKit's [rootless documentation](https://github.com/moby/buildkit/blob/e4da654b1251f91e914fab18eba33743aefd7080/docs/rootless.md#about---oci-worker-no-process-sandbox) states that it "allows build executor containers to `kill` (and potentially `ptrace` depending on the seccomp configuration) an arbitrary process in the BuildKit daemon container". Here the `RUN` steps compile the fork's source, and the daemon holds the registry login. The documented alternative, `procMount: Unmasked`, unmasks `/proc` and is also rejected by Pod Security `baseline`; it was not tried. The miles example's Job does not use the flag: it runs BuildKit in a privileged container |
 | The AWS CLI calls of step 2 | IAM: `ecr:DescribeRepositories`, `ecr:CreateRepository` (when the repository does not exist yet), `ecr:GetAuthorizationToken` and `ecr:DescribeImages` | `ecr:DescribeImages` looks up the digest that the build pushed, which steps 3 to 5 run |
 | The registry login of the build | The ECR authorization token of the identity that runs `aws ecr get-login-password` | The token carries that identity's ECR permissions, for every repository it can reach in the account and Region, pull and push, for 12 hours; it is not limited to `ECR_REPOSITORY`. Step 2 uses it because it needs no IAM change in the cell, and deletes the Secret after the build. To narrow it, run the command as an identity that may only call `ecr:GetAuthorizationToken` and push to this one repository (`ecr:BatchCheckLayerAvailability`, `ecr:InitiateLayerUpload`, `ecr:UploadLayerPart`, `ecr:CompleteLayerUpload`, `ecr:PutImage` on its ARN); this example does not create such an identity |
 
@@ -65,7 +65,7 @@ The image sets no `NVIDIA_VISIBLE_DEVICES`, so a container of it that was not al
 
 ## Steps
 
-The commands run from the root of a clone of this repository, in one shell. Set the values in the first block for your cell. `BUILD_NODEPOOL` and `GPU_NODEPOOL` are names of Karpenter NodePools in it. `NAMESPACE` must be a namespace for this example only: step 2 labels it and step 6 deletes it with everything in it. A value that is empty stops the commands that use it (`${VAR:?}`). Step 5 can be run again as it is (the verification run did so); it adds another ephemeral container each time, since ephemeral containers cannot be removed from a Pod. The other steps use `apply`, `--dry-run=client` and `--ignore-not-found` so that they can be repeated after the steps before them, but each was run once.
+The commands run from the root of a clone of this repository, in one shell. Set the values in the first block for your cell. `BUILD_NODEPOOL` and `GPU_NODEPOOL` are names of Karpenter NodePools in it. `NAMESPACE` must be a namespace for this example only: step 2 creates it unless it exists, and step 6 deletes it with everything in it, but only when it carries the label `app.kubernetes.io/name=gpu-debug` that step 2 gives it. An empty value stops `render` and every command that writes `${VAR:?}`, which includes the namespace checks of steps 2 and 6; the other `kubectl -n "$NAMESPACE"` lines do not check it and would use the default namespace of the `kubectl` context. Step 5 can be run again as it is (the verification run did so); it adds another ephemeral container each time, since ephemeral containers cannot be removed from a Pod. The other steps use `apply`, `--dry-run=client` and `--ignore-not-found` so that they can be repeated after the steps before them, but each was run once.
 
 The outputs below are from one run of these steps from a fresh clone of this repository on 2026-12-21 (06:46 to 07:16 UTC), in GNU `bash` 5.2 with kubectl 1.37.4, with `NAMESPACE=gpu-debug-verify` and an `ECR_REPOSITORY` of the cell, and nothing else changed in the first block. Lines that are left out are marked `...`.
 
@@ -92,11 +92,11 @@ cd examples/tools/gpu-debug
 
 ### 2. Build the image in the cluster
 
-The build took 23 to 25 minutes on a `g7.2xlarge` (8 vCPUs), most of it compiling LLVM, clang and LLDB, and used at most 14.1 GiB of ephemeral storage; the Job requests 20 GiB. The registry login reaches `kubectl` on standard input, never on a command line, as a Docker config in the Secret `gpu-debug-push`; it is valid for 12 hours, carries the ECR permissions of the identity that ran the command (see [Permissions](#permissions)), and is deleted after the build. The `for` loop checks the Job every 30 s and ends when it is `Complete` or `Failed`, or after 60 minutes. The `kubectl wait --timeout=0s` lines succeed only for a `Complete` Job; for a failed or unfinished one they print `error: condition not met for jobs/gpu-debug-build`, return a non-zero status and do not print the build log, and `kubectl -n "$NAMESPACE" logs job/gpu-debug-build --tail=30` shows the reason. Only after a `Complete` Job does the step look up the digest that the build pushed under `IMAGE_TAG` and set `IMAGE_DIGEST` and `IMAGE_REF` (`REGISTRY/ECR_REPOSITORY@IMAGE_DIGEST`); steps 3 to 5 run the image by that digest, so they never run an older image that a node still holds under the same tag. Do not continue to step 3 unless the step printed `condition met` and the image reference: without them `IMAGE_REF` is empty, and the Pods of steps 3 to 5 are rejected (`spec.containers[0].image: Required value`).
+The build took 23 to 25 minutes on a `g7.2xlarge` (8 vCPUs), most of it compiling LLVM, clang and LLDB, and used at most 14.1 GiB of ephemeral storage; the Job requests 20 GiB. The registry login reaches `kubectl` on standard input, never on a command line, as a Docker config in the Secret `gpu-debug-push`; it is valid for 12 hours, carries the ECR permissions of the identity that ran the command (see [Permissions](#permissions)), and is deleted after the build. The `for` loop checks the Job every 30 s, also after a failed `kubectl get`, and ends when it is `Complete` or `Failed`, or after 60 minutes; the Job's `activeDeadlineSeconds` fails the build itself after 60 minutes. The `kubectl wait --timeout=0s` lines succeed only for a `Complete` Job; for a failed or unfinished one they print `error: condition not met for jobs/gpu-debug-build`, return a non-zero status and do not print the build log, and `kubectl -n "$NAMESPACE" logs job/gpu-debug-build --tail=30` shows the reason. Only after a `Complete` Job does the step look up the digest that the build pushed under `IMAGE_TAG` and set `IMAGE_DIGEST` and `IMAGE_REF` (`REGISTRY/ECR_REPOSITORY@IMAGE_DIGEST`); steps 3 to 5 run the image by that digest, so they never run an older image that a node still holds under the same tag. Do not continue to step 3 unless the step printed `condition met` and the image reference: without them `IMAGE_REF` is empty, and the Pods of steps 3 to 5 are rejected (`spec.containers[0].image: Required value`).
 
 ```bash
 aws ecr describe-repositories --region "$AWS_REGION" --repository-names "$ECR_REPOSITORY" >/dev/null 2>&1 || aws ecr create-repository --region "$AWS_REGION" --repository-name "$ECR_REPOSITORY" --image-scanning-configuration scanOnPush=true
-render manifests/00-namespace.yaml | kubectl apply -f -
+kubectl get namespace "${NAMESPACE:?}" >/dev/null 2>&1 || render manifests/00-namespace.yaml | kubectl create -f -
 kubectl -n "$NAMESPACE" create configmap gpu-debug-build-context --from-file=Dockerfile --from-file=src/ --dry-run=client -o yaml | kubectl -n "$NAMESPACE" apply -f -
 ECR_TOKEN=$(aws ecr get-login-password --region "$AWS_REGION")
 : "${ECR_TOKEN:?}" && printf '{"auths":{"%s":{"auth":"%s"}}}' "$REGISTRY" "$(printf 'AWS:%s' "$ECR_TOKEN" | base64 | tr -d '\n')" | kubectl -n "$NAMESPACE" create secret generic gpu-debug-push --type=kubernetes.io/dockerconfigjson --from-file=.dockerconfigjson=/dev/stdin --dry-run=client -o yaml | kubectl -n "$NAMESPACE" apply -f -
@@ -104,7 +104,7 @@ unset ECR_TOKEN
 unset IMAGE_DIGEST IMAGE_REF
 kubectl -n "$NAMESPACE" delete job gpu-debug-build --ignore-not-found
 render manifests/build-job.yaml | kubectl -n "$NAMESPACE" apply -f -
-for i in {1..120}; do st=$(kubectl -n "$NAMESPACE" get job gpu-debug-build -o jsonpath='{.status.conditions[?(@.status=="True")].type}') || break; case " $st " in *" Complete "*|*" Failed "*) break ;; esac; sleep 30; done
+for i in {1..120}; do st=$(kubectl -n "$NAMESPACE" get job gpu-debug-build -o jsonpath='{.status.conditions[?(@.status=="True")].type}') || { sleep 30; continue; }; case " $st " in *" Complete "*|*" Failed "*) break ;; esac; sleep 30; done
 kubectl -n "$NAMESPACE" delete secret gpu-debug-push
 kubectl -n "$NAMESPACE" get job gpu-debug-build
 kubectl -n "$NAMESPACE" wait --for=condition=Complete job/gpu-debug-build --timeout=0s && kubectl -n "$NAMESPACE" logs job/gpu-debug-build | grep -E "lldb version|pushing manifest"
@@ -129,6 +129,18 @@ job.batch/gpu-debug-build condition met
 #19 pushing manifest for .../gpu-debug:lldb-ebc66f26-cuda13.2@sha256:aeddc5f25573b689bd08c9a989a8aaed58414036f44c3e2dabe13b4f826e79fc 0.2s done
 .../gpu-debug@sha256:aeddc5f25573b689bd08c9a989a8aaed58414036f44c3e2dabe13b4f826e79fc
 ```
+
+To use the image again later, in a new shell or after step 6 (the image stays in the repository while the Job does not), set the environment of step 1 and look up the digest without the Job:
+
+```bash
+IMAGE_DIGEST=$(aws ecr describe-images --region "$AWS_REGION" --repository-name "$ECR_REPOSITORY" --image-ids imageTag="$IMAGE_TAG" --query 'imageDetails[0].imageDigest' --output text)
+: "${IMAGE_DIGEST:?}"
+export IMAGE_DIGEST
+export IMAGE_REF=${REGISTRY:?}/${ECR_REPOSITORY:?}@${IMAGE_DIGEST:?}
+echo "$IMAGE_REF"
+```
+
+The tag can have been pushed again since; the digest it names now is the image that the Pods then run.
 
 ### 3. Produce a GPU core file and read it on the GPU node
 
@@ -240,17 +252,19 @@ Process 1 stopped
 
 ### 5. Look at the CPU side of a running GPU process
 
-`gpu-heartbeat` stands in for a stuck workload. `kubectl debug --profile=restricted` adds an ephemeral container with this image to its Pod, named `DEBUG_CONTAINER` (a new name each time the step runs), sharing the process namespace of the container `app` and running as the same UID with no capabilities; the first `for` loop waits up to 5 minutes for it to run, and the second prints the image of the target container and of the ephemeral container and compares it with `IMAGE_REF`. LLDB takes the executable through `/proc/PID/exe` and maps every file path to `/proc/PID/root/`, so that the target's own libraries (`libcuda.so.1` is mounted only into the target container) are found. Before that, the command refuses to attach when the target's environment sets `CUDA_MODULE_LOADING=EAGER`; it reads `/proc/PID/environ`, which holds the variables the process was started with, so a variable set by the program itself after its start is not seen. LLDB then attaches, prints the stacks of all threads and detaches without resuming in between. The process keeps running. LLDB stops it from the attach to the detach, for 0.047 to 0.170 s (5 attaches); in the second of the attach the launch rate dropped from 953 to 912 launches per second, and it came back. The stop time was measured separately, with the same commands and timestamps around the attach, in the design note's [measurements with the example's image](../../../docs/design-notes/lldb-gpu-debugging.md#measurements-with-the-examples-image).
+`gpu-heartbeat` stands in for a stuck workload. `kubectl debug --profile=restricted` adds an ephemeral container with this image to its Pod, named `DEBUG_CONTAINER` (a new name each time the step runs), sharing the process namespace of the container `app` and running as the same UID with no capabilities; the first `for` loop waits up to 5 minutes for it to run, and the second prints the image of the target container and of the ephemeral container and compares it with `IMAGE_REF`. LLDB takes the executable through `/proc/PID/exe` and maps every file path to `/proc/PID/root/`, so that the target's own libraries (`libcuda.so.1` is mounted only into the target container) are found. Before that, the command refuses to attach when the target's environment sets `CUDA_MODULE_LOADING=EAGER` or `CUDA_DISABLE_FUNCTION_LAZY_FINALIZATION=1`, the two variables of the processes that did not resume; it reads `/proc/PID/environ`, which holds the variables the process was started with, so a variable set by the program itself after its start is not seen. LLDB then attaches, prints the stacks of all threads and detaches without resuming in between. The process keeps running. LLDB stops it from the attach to the detach, for 0.047 to 0.170 s (5 attaches); in the second of the attach the launch rate dropped from 953 to 912 launches per second, and it came back. The stop time was measured separately, with the same commands and timestamps around the attach, in the design note's [measurements with the example's image](../../../docs/design-notes/lldb-gpu-debugging.md#measurements-with-the-examples-image).
 
 ```bash
 kubectl -n "$NAMESPACE" delete pod gpu-debug-core gpu-debug-core-reader --ignore-not-found
 render manifests/target-pod.yaml | kubectl -n "$NAMESPACE" apply -f -
 kubectl -n "$NAMESPACE" wait --for=condition=Ready pod/gpu-debug-target --timeout=15m
-export DEBUG_CONTAINER=lldb-$(date +%s)
+DEBUG_CONTAINER=lldb-$(date +%s)
+: "${DEBUG_CONTAINER:?}"
+export DEBUG_CONTAINER
 kubectl -n "$NAMESPACE" debug gpu-debug-target --target=app --profile=restricted --image="${IMAGE_REF:?}" --container="$DEBUG_CONTAINER" --attach=false -- sleep 3600
 for i in {1..60}; do kubectl -n "$NAMESPACE" get pod gpu-debug-target -o jsonpath="{.status.ephemeralContainerStatuses[?(@.name==\"$DEBUG_CONTAINER\")].state.running.startedAt}" | grep -q . && break; sleep 5; done
 for c in app "$DEBUG_CONTAINER"; do id=$(kubectl -n "$NAMESPACE" get pod gpu-debug-target -o jsonpath="{.status.containerStatuses[?(@.name==\"$c\")].imageID}{.status.ephemeralContainerStatuses[?(@.name==\"$c\")].imageID}") && echo "$c $id" && [ "$id" = "$IMAGE_REF" ] && echo "$c runs the image of step 2" || echo "$c does not run the image of step 2"; done
-kubectl -n "$NAMESPACE" exec gpu-debug-target -c "$DEBUG_CONTAINER" -- bash -c 'pid=$(pgrep -x gpu-heartbeat); if tr "\0" "\n" < /proc/$pid/environ | grep -q "^CUDA_MODULE_LOADING=EAGER$"; then echo "CUDA_MODULE_LOADING=EAGER: not attaching"; exit 1; fi; lldb -b -o "target create /proc/$pid/exe" -o "target modules search-paths add / /proc/$pid/root/" -o "process attach -p $pid" -o "thread backtrace all" -o "detach"'
+kubectl -n "$NAMESPACE" exec gpu-debug-target -c "$DEBUG_CONTAINER" -- bash -c 'pid=$(pgrep -x gpu-heartbeat); if tr "\0" "\n" < /proc/$pid/environ | grep -q -E "^(CUDA_MODULE_LOADING=EAGER|CUDA_DISABLE_FUNCTION_LAZY_FINALIZATION=1)$"; then echo "started with CUDA_MODULE_LOADING=EAGER or CUDA_DISABLE_FUNCTION_LAZY_FINALIZATION=1: not attaching"; exit 1; fi; lldb -b -o "target create /proc/$pid/exe" -o "target modules search-paths add / /proc/$pid/root/" -o "process attach -p $pid" -o "thread backtrace all" -o "detach"'
 sleep 10
 kubectl -n "$NAMESPACE" logs gpu-debug-target -c app | grep launches_per_s | sort -t= -k3 -n | head -n 2
 kubectl -n "$NAMESPACE" logs gpu-debug-target -c app --tail=2
@@ -297,14 +311,14 @@ t=25 launches_per_s=953.3
 t=26 launches_per_s=953.4
 ```
 
-Without the `search-paths` line, LLDB looks for `libcuda.so.1` in its own container, does not find it, and the frames inside the driver have no module. Do the same against a process of your own only when it was started without `CUDA_MODULE_LOADING=EAGER` (see [Known issues](#known-issues)), and when its Pod sets a pod-level, non-root `runAsUser` (see [Permissions](#permissions); other targets were not measured); Python processes show C frames only, so `py-spy dump --native` is the better first look for them.
+Without the `search-paths` line, LLDB looks for `libcuda.so.1` in its own container, does not find it, and the frames inside the driver have no module. Do the same against a process of your own only when it was started without those two variables (see [Known issues](#known-issues)), and when it runs as the non-root UID that the ephemeral container gets (see [Permissions](#permissions)); Python processes show C frames only, so `py-spy dump --native` is the better first look for them.
 
 ### 6. Clean up
 
-This deletes the namespace and everything in it, which is why `NAMESPACE` has to be a namespace for this example only.
+This deletes the namespace and everything in it, which is why `NAMESPACE` has to be a namespace for this example only. The first line deletes it only when it carries the label that step 2 gives it, and prints `not deleted: missing, or not created by this example` otherwise.
 
 ```bash
-kubectl delete namespace "$NAMESPACE" --ignore-not-found
+owner=$(kubectl get namespace "${NAMESPACE:?}" -o jsonpath='{.metadata.labels.app\.kubernetes\.io/name}') && [ "$owner" = gpu-debug ] && kubectl delete namespace "$NAMESPACE" || echo "not deleted: missing, or not created by this example"
 rm -rf "$CORE_DIR"
 ```
 
@@ -312,12 +326,17 @@ The ECR repository and the image stay. Delete them with `aws ecr delete-reposito
 
 ## Debugging a small kernel interactively
 
-Run a program that reproduces the problem under LLDB in a GPU Pod. Interactively, LLDB waits for a running GPU to stop before it reads the next command; in batch mode (`lldb -b`) it does not. The steps above use batch mode only where nothing has to wait for the GPU: core files, and the CPU side of a live process in step 5. `settings set target.disable-aslr false` is needed because the Pod's seccomp profile rejects the call with which LLDB turns address randomization off (see [Permissions](#permissions)). With the environment of step 1 set:
+Run a program that reproduces the problem under LLDB in a GPU Pod. Interactively, LLDB waits for a running GPU to stop before it reads the next command; in batch mode (`lldb -b`) it does not. The steps above use batch mode only where nothing has to wait for the GPU: core files, and the CPU side of a live process in step 5. `settings set target.disable-aslr false` is needed because the Pod's seccomp profile rejects the call with which LLDB turns address randomization off (see [Permissions](#permissions)). With the environment of step 1 set and `IMAGE_REF` from step 2 or from the block after it:
 
 ```bash
-render manifests/00-namespace.yaml | kubectl apply -f -
+kubectl get namespace "${NAMESPACE:?}" >/dev/null 2>&1 || render manifests/00-namespace.yaml | kubectl create -f -
 render manifests/core-gpu-pod.yaml | kubectl -n "$NAMESPACE" apply -f -
 kubectl -n "$NAMESPACE" wait --for=condition=Ready pod/gpu-debug-core --timeout=15m
+```
+
+Then start LLDB:
+
+```bash
 kubectl -n "$NAMESPACE" exec -it gpu-debug-core -- lldb -o "settings set target.disable-aslr false" illegal-address-debug
 ```
 
@@ -349,15 +368,15 @@ Process 1 detached
 Quitting LLDB will kill one or more processes. Do you really want to proceed: [Y/n]
 ```
 
-The commands after `run` were typed at the prompt. LLDB prints its prompt before the GPU target reports the stop, so the stop and some of the typed commands appear after `(lldb)` on the same line. `kill` with the GPU target selected ends the GPU session (`Process 1 detached`); `quit` then asks before it kills the CPU process, and `Y` ends LLDB. Delete the namespace afterwards with `kubectl delete namespace "$NAMESPACE"`.
+The commands after `run` were typed at the prompt. LLDB prints its prompt before the GPU target reports the stop, so the stop and some of the typed commands appear after `(lldb)` on the same line. `kill` with the GPU target selected ends the GPU session (`Process 1 detached`); `quit` then asks before it kills the CPU process, and `Y` ends LLDB. Delete the namespace afterwards, with the same check as step 6:
+
+```bash
+owner=$(kubectl get namespace "${NAMESPACE:?}" -o jsonpath='{.metadata.labels.app\.kubernetes\.io/name}') && [ "$owner" = gpu-debug ] && kubectl delete namespace "$NAMESPACE" || echo "not deleted: missing, or not created by this example"
+```
 
 With the core dump variables of the Pod set, the driver turns core dumps off for a program under a debugger (`CUDA coredump is not supported with other CUDA debugging tools`). A breakpoint by kernel name, set before `run`, stops all threads of the kernel at its first line (in the same run, a second session with `breakpoint set -n badStore` before `run`, then `thread list`: `1024 thread(s): blockIdx(x=[0...3] y=0 z=0) threadIdx(x=[0...255] y=0 z=0), stop reason = breakpoint 1.1`, at `illegal-address.cu:8`). `target select 0` and `target select 1` switch between the CPU and the GPU target; `thread info -j` shows the SM, warp and lane of the selected GPU thread; `memory read -p shared ADDRESS` reads shared memory, with `global`, `local` and `generic` as the other spaces.
 
 This image has no Triton, and its steps do not debug a Triton kernel. What the fork's LLDB showed for Triton 3.6 kernels in another image is in the design note's [Triton row](../../../docs/design-notes/lldb-gpu-debugging.md#what-the-debugger-sees-on-sm_120).
-
-## Using LLDB from this image in another image
-
-Not verified. LLDB lives under `/opt/lldb` with relative library paths, and `nvdisasm` is a single file, so copying `/opt/lldb` and `/usr/local/cuda/bin/nvdisasm` into the image of a workload is the expected way to get both into one image; it was not built or run. Such an image needs glibc 2.39 or later and the shared libraries the runtime stage of the `Dockerfile` installs (`libpython3.12t64`, `libedit2`, `libncurses6`, `libncursesw6`, `libxml2`, `liblzma5`, `zlib1g`), and Python scripting works only with Python 3.12; the runtime stage's `ldd` check in the `Dockerfile` is the way to confirm it.
 
 ## Known issues
 
@@ -365,10 +384,11 @@ Measured with the pinned commit on sm_120 and driver 595.91.07; the numbers and 
 
 | Issue | What happens | What to do |
 | --- | --- | --- |
-| An `EAGER` process may not resume after a detach (#49) | See the paragraph at the top of this README. The three RL processes that blocked waited inside `libcudadebugger.so.1`: the two of the two-node runs in `cudaGetDevice`, after the driver had loaded the library into them at the detach, and the trainer of the 20 stop-and-continue cycles in `cudaStreamSynchronize`. The SGLang scheduler never timed out (7 minutes); the trainer rank was caught by the NCCL watchdog after 600 s, got `SIGABRT` 60 s later, while Ray still showed the job `RUNNING` 3 minutes after that. On the small programs that did not resume, the GPU target was not created within 181 s; `cuda-gdb` attached to the same 0.02 ms program and detached without hanging it ([command](https://github.com/littlemex/distai-platform/blob/69a9808fdd2339e20a8600ddfc4c5787e73c23be/measurements/81-lldb/README.md?plain=1#L42), [output](https://github.com/littlemex/distai-platform/blob/69a9808fdd2339e20a8600ddfc4c5787e73c23be/measurements/81-lldb/small-programs/raw/03e_cudagdb_100.prog.log)) | Do not attach LLDB to an `EAGER` process you need to keep. Use core files for the GPU side |
+| An `EAGER` process may not resume after a detach (#49) | See the paragraph at the top of this README; the processes were started with both `CUDA_MODULE_LOADING=EAGER` and `CUDA_DISABLE_FUNCTION_LAZY_FINALIZATION=1`, not separated. The three RL processes that blocked waited inside `libcudadebugger.so.1`: the two of the two-node runs in `cudaGetDevice`, after the driver had loaded the library into them at the detach, and the trainer of the 20 stop-and-continue cycles in `cudaStreamSynchronize`. The SGLang scheduler never timed out (7 minutes); the trainer rank was caught by the NCCL watchdog after 600 s, got `SIGABRT` 60 s later, while Ray still showed the job `RUNNING` 3 minutes after that. On the small programs that did not resume, the GPU target was not created within 181 s; `cuda-gdb` attached to the same 0.02 ms program and detached without hanging it ([command](https://github.com/littlemex/distai-platform/blob/69a9808fdd2339e20a8600ddfc4c5787e73c23be/measurements/81-lldb/README.md?plain=1#L42), [output](https://github.com/littlemex/distai-platform/blob/69a9808fdd2339e20a8600ddfc4c5787e73c23be/measurements/81-lldb/small-programs/raw/03e_cudagdb_100.prog.log)) | Do not attach LLDB to an `EAGER` process you need to keep. Use core files for the GPU side |
 | The GPU side of a process started the default way is not visible | The driver refuses it: `Late attaching of a debugger that does not support CUDA lazy loading is not supported.` The CPU side attaches and the process continues after the detach. It is stopped from the attach to the detach: 0.047 to 0.170 s for `gpu-heartbeat` (5 attaches, step 5), 2.9 s for a SGLang scheduler and 3.0 s for a Megatron trainer rank 0 | Expected: this is how step 5 stays safe. Size the stop against the job's own timeouts |
 | `CUDA_ENABLE_CPU_COREDUMP_ON_EXCEPTION=0` hides the failure | With GPU core dumps on and this variable at 0, the driver writes the GPU core file and the program then continues: `cudaDeviceSynchronize` returns `no error` and `illegal-address-debug` exits 0 (without any core dump variable it returns `an illegal memory access was encountered` and exits 1) | Leave it unset, as `manifests/core-gpu-pod.yaml` does: the process aborts after the GPU core file is written |
 | The CPU core file leaves the Pod | With the CPU core dump left on, the kernel hands the CPU core of the aborting process to the node's `kernel.core_pattern`, which on the EKS Amazon Linux 2023 GPU node is `\|/usr/lib/systemd/systemd-coredump ...`, a program on the node. `ulimit -c 0` in the container did not stop the kernel from reporting `core dumped` | Treat the node's crash handling as part of the node; this example does not change it |
+| Using LLDB from this image in another image | Not verified: copying `/opt/lldb` and `nvdisasm` into the image of a workload was not built or run | - |
 | Every GPU of the process stops | Stopping one GPU of a process stops its other GPUs. Another process on another GPU of the node is not stopped | - |
 | Stopping a GPU takes time | 1.7 s for 16,384 GPU threads, 25-49 s for 125,952 | Keep reproducing kernels small |
 | `lldb -b` does not wait for the GPU in a live session | In batch mode the next command runs before a running GPU has stopped (`Process is running`) | Use batch mode for core files and for the CPU side of a process (step 5); debug live GPU kernels interactively |

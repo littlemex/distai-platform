@@ -24,6 +24,9 @@ metadata:
     app.kubernetes.io/component: build
 spec:
   backoffLimit: 0
+  # Fails the build after 60 minutes (it took 23 to 25), so that a hung build
+  # does not keep the node and the registry login.
+  activeDeadlineSeconds: 3600
   ttlSecondsAfterFinished: 86400
   template:
     metadata:
