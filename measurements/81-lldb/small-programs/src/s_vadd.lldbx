@@ -1,0 +1,30 @@
+breakpoint set -n vectorAdd
+run
+@wait_gpu_stop 120
+target list
+@sel gpu
+thread list
+thread info
+bt
+register read
+frame variable
+image list
+memory read -p global -s 4 -f f -c 8 a
+@mark step
+thread step-over
+bt 1
+frame variable
+thread step-inst
+register read PC
+disassemble -c 8 -p
+@mark detach-or-continue
+breakpoint delete -f
+@sel cpu
+breakpoint list
+@sel gpu
+continue
+@sleep 3
+@sel cpu
+process status
+continue
+@wait_exit 60

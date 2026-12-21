@@ -1,0 +1,59 @@
+# [dp81 diff] plain Pod in place of a KubeRay worker group. One Pod per g7 node; GPU count and
+# placement are per Pod (__NODE__ pins it) so a run can put the trainer on node A and the rollout
+# on node B. /fsx is a node hostPath (no FSx). SYS_PTRACE and the lldb hostPath are added for
+# attaching LLDB / py-spy to the trainer and SGLang processes.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: a2-ray-w-a
+  namespace: lldb-exp
+  labels: { app: a2-ray, ray-node-type: worker }
+spec:
+  restartPolicy: Never
+  terminationGracePeriodSeconds: 60
+  nodeSelector:
+    karpenter.sh/nodepool: g7
+    kubernetes.io/hostname: node-a.eu-south-2.compute.internal
+  tolerations:
+    - { key: nvidia.com/gpu, operator: Exists, effect: NoSchedule }
+  containers:
+    - name: ray-worker
+      image: ${REGISTRY}/miles:dp81-cuda13-efa-0.1
+      imagePullPolicy: IfNotPresent
+      securityContext:
+        capabilities: { add: ["SYS_PTRACE"] }
+      command: ["bash", "-lc"]
+      args:
+        - >-
+          ray start --address=a2-ray-head-svc:6379 --num-gpus=6
+          --resources='{"gpu_node": 1, "node_a": 1}' --block
+      env:
+        - { name: RAY_memory_monitor_refresh_ms, value: "0" }
+        # [dp81 diff] head image (rayproject/ray) has Python 3.12.12, miles image 3.12.3; Ray refuses a
+        # patch mismatch by default, so match on minor only.
+        - { name: RAY_DEFAULT_PYTHON_VERSION_MATCH_LEVEL, value: minor }
+        - { name: PYTHONPATH, value: /root/Megatron-LM:/root/miles }
+        - name: HF_TOKEN
+          valueFrom: { secretKeyRef: { key: HF_TOKEN, name: hf-token } }
+        - { name: FI_PROVIDER, value: efa }
+        - { name: FI_EFA_USE_DEVICE_RDMA, value: "1" }
+        - { name: FI_EFA_FORK_SAFE, value: "1" }
+        - { name: NCCL_PROTO, value: Simple }
+        - { name: NCCL_DEBUG, value: WARN }
+        - { name: RDMAV_FORK_SAFE, value: "1" }
+        - { name: NCCL_SOCKET_IFNAME, value: ^lo }
+        - { name: TOKENIZERS_PARALLELISM, value: "false" }
+      resources:
+        requests: { cpu: "80", memory: 400Gi, nvidia.com/gpu: "6", vpc.amazonaws.com/efa: "2" }
+        limits: { cpu: "80", memory: 400Gi, nvidia.com/gpu: "6", vpc.amazonaws.com/efa: "2" }
+      volumeMounts:
+        - { mountPath: /fsx, name: fsx }
+        - { mountPath: /dev/shm, name: dshm }
+        - { mountPath: /opt/lldb-nvgpu, name: lldb, readOnly: true }
+  volumes:
+    - name: fsx
+      hostPath: { path: /var/lib/dp81/fsx, type: DirectoryOrCreate }
+    - name: lldb
+      hostPath: { path: /var/lib/dp81/lldb-nvgpu, type: DirectoryOrCreate }
+    - name: dshm
+      emptyDir: { medium: Memory, sizeLimit: 128Gi }

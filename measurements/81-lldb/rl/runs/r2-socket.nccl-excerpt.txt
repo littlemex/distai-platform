@@ -1,0 +1,23 @@
+(MegatronTrainRayActor pid=1562, ip=POD_B_IP) a2-ray-w-b:1562:1562 [0] NCCL INFO Channel 01/0 : 1[0] -> 0[0] [receive] via NET/Socket/0 [repeated 4x across cluster]
+(MegatronTrainRayActor pid=1562, ip=POD_B_IP) a2-ray-w-b:1562:1562 [0] NCCL INFO Init timings - ncclCommInitRankConfig: rank 0 nranks 7 total 0.32 (kernels 0.00, alloc 0.00, bootstrap 0.24, allgathers 0.01, topo 0.00, graphs 0.00, connections 0.06, rest 0.00) [repeated 2x across cluster]
+(MegatronTrainRayActor pid=1562, ip=POD_B_IP) a2-ray-w-b:1562:1562 [0] NCCL INFO NET/Socket : GPU Direct RDMA Disabled for HCA 0 'eth0'
+(MegatronTrainRayActor pid=1562, ip=POD_B_IP) a2-ray-w-b:1562:1562 [0] NCCL INFO NET/Socket : GPU Direct RDMA Disabled for HCA 0 'eth0' [repeated 4x across cluster]
+(MegatronTrainRayActor pid=1562, ip=POD_B_IP) a2-ray-w-b:1562:1562 [0] NCCL INFO NET/Socket : GPU Direct RDMA Disabled for HCA 0 'eth0' [repeated 5x across cluster]
+(MegatronTrainRayActor pid=1562, ip=POD_B_IP) a2-ray-w-b:1562:1562 [0] NCCL INFO NET/Socket : GPU Direct RDMA Disabled for HCA 0 'eth0' [repeated 8x across cluster]
+(MegatronTrainRayActor pid=1562, ip=POD_B_IP) a2-ray-w-b:1562:1562 [0] NCCL INFO NET/Socket : Using [0]eth0:POD_B_IP<0>
+(MegatronTrainRayActor pid=1562, ip=POD_B_IP) a2-ray-w-b:1562:1562 [0] NCCL INFO Using network Socket
+(MegatronTrainRayActor pid=1562, ip=POD_B_IP) a2-ray-w-b:1562:1562 [0] NCCL INFO Using network Socket [repeated 4x across cluster]
+(MegatronTrainRayActor pid=1562, ip=POD_B_IP) a2-ray-w-b:1562:1562 [0] NCCL INFO Using network Socket [repeated 8x across cluster]
+(MegatronTrainRayActor pid=1562, ip=POD_B_IP) a2-ray-w-b:1562:1562 [0] NCCL INFO ncclCommInitRankConfig comm 0x6d17e4b0 rank 0 nranks 7 cudaDev 0 nvmlDev 0 busId b4000 commId 0x77ce89a17505b44 - Init COMPLETE [repeated 2x across cluster]
+(MegatronTrainRayActor pid=1645, ip=POD_B_IP) a2-ray-w-b:1645:1645 [2] NCCL INFO NET/Socket : GPU Direct RDMA Disabled for HCA 0 'eth0' [repeated 2x across cluster]
+(MegatronTrainRayActor pid=1648, ip=POD_B_IP) a2-ray-w-b:1648:1648 [3] NCCL INFO NET/Socket : GPU Direct RDMA Disabled for HCA 0 'eth0' [repeated 7x across cluster]
+(MegatronTrainRayActor pid=1648, ip=POD_B_IP) a2-ray-w-b:1648:1648 [3] NCCL INFO NET/Socket : Using [0]eth0:POD_B_IP<0> [repeated 3x across cluster]
+(MegatronTrainRayActor pid=1648, ip=POD_B_IP) a2-ray-w-b:1648:1648 [3] NCCL INFO Using network Socket [repeated 3x across cluster]
+(MegatronTrainRayActor pid=1648, ip=POD_B_IP) a2-ray-w-b:1648:1648 [3] NCCL INFO Using network Socket [repeated 7x across cluster]
+(SGLangEngine pid=62860) a2-ray-w-a:63605:63605 [0] NCCL INFO Channel 00/0 : 0[0] -> 1[0] [receive] via NET/Socket/0
+(SGLangEngine pid=62860) a2-ray-w-a:63605:63605 [0] NCCL INFO Channel 00/0 : 1[0] -> 0[0] [send] via NET/Socket/0
+(SGLangEngine pid=62860) a2-ray-w-a:63605:63605 [0] NCCL INFO Channel 01/0 : 0[0] -> 1[0] [receive] via NET/Socket/0
+(SGLangEngine pid=62862) a2-ray-w-a:63608:63608 [3] NCCL INFO NET/Socket : Using [0]eth0:POD_A_IP<0>
+(SGLangEngine pid=62862) a2-ray-w-a:63608:63608 [3] NCCL INFO ncclCommInitRankConfig comm 0x77b36b90 rank 4 nranks 7 cudaDev 3 nvmlDev 3 busId b6000 commId 0x77ce89a17505b44 - Init START
+(SGLangEngine pid=62864) a2-ray-w-a:63602:63602 [5] NCCL INFO Channel 01/0 : 6[5] -> 0[0] [send] via NET/Socket/0 [repeated 4x across cluster]
+(SGLangEngine pid=62864) a2-ray-w-a:63602:63602 [5] NCCL INFO NET/Socket : Using [0]eth0:POD_A_IP<0> [repeated 5x across cluster]

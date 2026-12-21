@@ -1,0 +1,9 @@
+target list
+thread list
+thread info
+bt
+frame variable
+register read PC errorPC R0 R1 R2 R3
+@py memvar("global", "p", 8, "d")
+disassemble -p -c 4
+image list

@@ -1,0 +1,83 @@
+/root/tlxvenv/lib/python3.12/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.
+  warn_once(FP_FUSION_DEFAULT_WARNING)
+capability (12, 0) triton 3.9.0
+Traceback (most recent call last):
+  File "/root/tlxvenv/lib/python3.12/site-packages/triton/language/core.py", line 44, in wrapper
+    return fn(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^
+  File "/root/tlxvenv/lib/python3.12/site-packages/utlx_plugin/mma_ops.py", line 202, in async_dot
+    acc_handle = require_tmem_layout_col_stride(acc, 1, _semantic.builder)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/root/tlxvenv/lib/python3.12/site-packages/utlx_plugin/mma_ops.py", line 60, in require_tmem_layout_col_stride
+    assert (isinstance(src, tlx.buffered_tensor)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/tmp/force_bw.py", line 6, in <module>
+    c = m.matmul(a, b)
+        ^^^^^^^^^^^^^^
+  File "/root/tlxvenv/lib/python3.12/site-packages/tlx/tutorials/hopper_gemm_ws.py", line 394, in matmul
+    matmul_kernel_tlx_ws[grid](
+  File "/root/tlxvenv/lib/python3.12/site-packages/triton/runtime/jit.py", line 375, in <lambda>
+    return lambda *args, **kwargs: self.run(grid=grid, warmup=False, *args, **kwargs)
+                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/root/tlxvenv/lib/python3.12/site-packages/triton/runtime/autotuner.py", line 266, in run
+    benchmark()
+  File "/root/tlxvenv/lib/python3.12/site-packages/triton/runtime/autotuner.py", line 255, in benchmark
+    timings = {config: self._bench(*args, config=config, **kwargs) for config in pruned_configs}
+                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/root/tlxvenv/lib/python3.12/site-packages/triton/runtime/autotuner.py", line 184, in _bench
+    return self.do_bench(kernel_call, quantiles=(0.5, 0.2, 0.8))
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/root/tlxvenv/lib/python3.12/site-packages/triton/runtime/autotuner.py", line 126, in <lambda>
+    self._do_bench = lambda kernel_call, quantiles: do_bench_cudagraph(
+                                                    ^^^^^^^^^^^^^^^^^^^
+  File "/root/tlxvenv/lib/python3.12/site-packages/triton/testing.py", line 161, in do_bench_cudagraph
+    fn()
+  File "/root/tlxvenv/lib/python3.12/site-packages/triton/runtime/autotuner.py", line 170, in kernel_call
+    self.fn.run(
+  File "/root/tlxvenv/lib/python3.12/site-packages/utlx_plugin/_ctas_per_cga.py", line 120, in _run
+    return _orig_run(self, *args, grid=grid, warmup=warmup, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/root/tlxvenv/lib/python3.12/site-packages/triton/runtime/jit.py", line 765, in run
+    kernel = self._do_compile(key, signature, device, constexprs, options, attrs, warmup)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/root/tlxvenv/lib/python3.12/site-packages/triton/runtime/jit.py", line 917, in _do_compile
+    kernel = self.compile(src, target=target, options=options.__dict__)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/root/tlxvenv/lib/python3.12/site-packages/triton/compiler/compiler.py", line 307, in compile
+    module = src.make_ir(target, options, codegen_fns, module_map, context)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/root/tlxvenv/lib/python3.12/site-packages/triton/compiler/compiler.py", line 80, in make_ir
+    return ast_to_ttir(self.fn, self, context=context, options=options, codegen_fns=codegen_fns,
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/root/tlxvenv/lib/python3.12/site-packages/utlx_plugin/__init__.py", line 483, in _visit_With
+    return handler(self, node)
+           ^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.12/contextlib.py", line 81, in inner
+    return func(*args, **kwds)
+           ^^^^^^^^^^^^^^^^^^^
+  File "/root/tlxvenv/lib/python3.12/site-packages/utlx_plugin/compiler/code_generator.py", line 356, in visit_withAsyncTasks
+    self.visit(stmt)
+  File "/root/tlxvenv/lib/python3.12/site-packages/utlx_plugin/__init__.py", line 483, in _visit_With
+    return handler(self, node)
+           ^^^^^^^^^^^^^^^^^^^
+  File "/root/tlxvenv/lib/python3.12/site-packages/utlx_plugin/compiler/code_generator.py", line 110, in visit_withAsyncTask
+    self.visit_compound_statement(node.body)
+triton.compiler.errors.CompilationError: at 190:26:
+                        bars_full_a,
+                        buf + NUM_STAGES * tlx.async_task_replica_id())  # noqa
+                    full_b = tlx.local_view(bars_full_b, buf)
+                    tlx.barrier_wait(bar=full_a, phase=p)
+                    tlx.barrier_wait(bar=full_b, phase=p)
+
+                    # async_dot
+                    data_a = tlx.local_view(
+                        a,
+                        buf + NUM_STAGES * tlx.async_task_replica_id())  # noqa
+                    data_b = tlx.local_view(b, buf)
+                    acc = tlx.async_dot(
+                          ^

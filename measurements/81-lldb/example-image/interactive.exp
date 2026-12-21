@@ -1,0 +1,38 @@
+# usage: expect interactive.exp NAMESPACE MODE   (MODE = exception | breakpoint)
+set ns [lindex $argv 0]
+set mode [lindex $argv 1]
+set timeout 300
+log_user 1
+spawn kubectl -n $ns exec -it gpu-debug-core -- lldb -o "settings set target.disable-aslr false" illegal-address-debug
+expect "(lldb) "
+if {$mode eq "breakpoint"} {
+  send "breakpoint set -n badStore\r"
+  expect "(lldb) "
+}
+send "run\r"
+if {$mode eq "breakpoint"} {
+  expect "stop reason = breakpoint"
+} else {
+  expect "stop reason = CUDA Exception"
+}
+expect -re "at illegal-address.cu:\[0-9\]+"
+sleep 2
+send "target list\r"
+expect "(lldb) "
+if {$mode eq "breakpoint"} {
+  send "thread list\r"
+  expect "(lldb) "
+} else {
+  send "thread select 78\r"
+  expect "(lldb) "
+  send "frame variable i q\r"
+  expect "(lldb) "
+}
+send "kill\r"
+expect "(lldb) "
+send "quit\r"
+expect {
+  "\[Y/n\]" { send "Y\r" }
+  eof { exit 0 }
+}
+expect eof

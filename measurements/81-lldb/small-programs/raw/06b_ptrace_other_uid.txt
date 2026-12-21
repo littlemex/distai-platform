@@ -1,0 +1,9 @@
+=== default (target runs as uid 65534, attacher is root)
+   1028 65534 sleep
+error: attach failed: Operation not permitted
+=== ptrace (target runs as uid 65534, attacher is root)
+    911 65534 sleep
+Process 911 stopped
+Process 911 detached
+uid=0(root) gid=0(root) groups=0(root)
+lrwxrwxrwx. 1 root root 0 Dec 20 17:11 /proc/1/exe -> /usr/bin/sleep

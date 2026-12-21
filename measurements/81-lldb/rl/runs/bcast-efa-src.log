@@ -1,0 +1,120 @@
+a2-ray-w-b:3705:3705 [0] NCCL INFO ENV/Plugin: Could not find: libnccl-env.so
+a2-ray-w-b:3705:3705 [0] NCCL INFO NCCL_SOCKET_IFNAME set to ^lo
+a2-ray-w-b:3705:3705 [0] NCCL INFO cudaDriverVersion 13020
+a2-ray-w-b:3705:3705 [0] NCCL INFO NCCL version 2.28.9+cuda13.0
+a2-ray-w-b:3705:3705 [0] NCCL INFO NET/Plugin: Loaded net plugin Libfabric (v11)
+a2-ray-w-b:3705:3705 [0] NCCL INFO NET/Plugin: Loaded gin plugin Libfabric (v11)
+a2-ray-w-b:3705:3705 [0] NCCL INFO Successfully loaded external network plugin /opt/amazon/ofi-nccl/lib/libnccl-net.so
+a2-ray-w-b:3705:3705 [0] NCCL INFO NET/OFI Initializing aws-ofi-nccl 1.19.0
+a2-ray-w-b:3705:3705 [0] NCCL INFO NET/OFI Using Libfabric version 2.4
+a2-ray-w-b:3705:3705 [0] NCCL INFO NET/OFI Using CUDA driver version 13020 with runtime 13000
+a2-ray-w-b:3705:3705 [0] NCCL INFO NET/OFI Plugin selected platform: AWS
+a2-ray-w-b:3705:3705 [0] NCCL INFO NET/OFI Configuring AWS-specific options
+a2-ray-w-b:3705:3705 [0] NCCL INFO NET/OFI Internode latency set at 75.0 us
+a2-ray-w-b:3705:3705 [0] NCCL INFO NET/OFI Selected provider is efa, fabric is efa-direct (found 2 nics)
+a2-ray-w-b:3705:3705 [0] NCCL INFO NET/OFI NIC group 0 device #0 0000:53:00.0
+a2-ray-w-b:3705:3705 [0] NCCL INFO NET/OFI NIC group 1 device #0 0000:b0:00.0
+a2-ray-w-b:3705:3705 [0] NCCL INFO NET/OFI Selected provider is efa, fabric is efa (found 2 nics)
+a2-ray-w-b:3705:3705 [0] NCCL INFO NET/OFI Using transport protocol SENDRECV
+a2-ray-w-b:3705:3705 [0] NCCL INFO NET/OFI GUID of rdmap83s0: 252168cf00008e00
+a2-ray-w-b:3705:3705 [0] NCCL INFO NET/OFI GUID for dev[0]: 00000000000000000a0032a30000008e
+a2-ray-w-b:3705:3705 [0] NCCL INFO NET/OFI GUID of rdmap176s0: b5cdbfe800018e00
+a2-ray-w-b:3705:3705 [0] NCCL INFO NET/OFI GUID for dev[1]: 00000000000000000a0032a30000018e
+a2-ray-w-b:3705:3705 [0] NCCL INFO NET/OFI Setting FI_OPT_EFA_SENDRECV_IN_ORDER_ALIGNED_128_BYTES not supported.
+a2-ray-w-b:3705:3705 [0] NCCL INFO NET/OFI Need to force simple protocol: byte delivery ordering not supported
+a2-ray-w-b:3705:3705 [0] NCCL INFO NET/OFI Support for global registrations: false
+a2-ray-w-b:3705:3705 [0] NCCL INFO NET/OFI Support for DMA-BUF registrations: true
+a2-ray-w-b:3705:3705 [0] NCCL INFO NET/OFI MR cache 0 hits 0 misses
+a2-ray-w-b:3705:3705 [0] NCCL INFO NET/OFI Skipping adding NCCL_PROTO=Simple to environment, already set
+a2-ray-w-b:3705:3705 [0] NCCL INFO NET/OFI Skipping adding FI_EFA_FORK_SAFE=1 to environment, already set
+a2-ray-w-b:3705:3705 [0] NCCL INFO NET/OFI Adding NCCL_TUNER_PLUGIN=libnccl-net.so to environment
+a2-ray-w-b:3705:3705 [0] NCCL INFO Initialized NET plugin Libfabric
+a2-ray-w-b:3705:3705 [0] NCCL INFO NET/OFI gin: Initializing
+
+[2026-12-20 17:46:32] a2-ray-w-b:3705:3705 [0] ncclResult_t nccl_ofi_gin_init(void**, uint64_t, ncclDebugLogger_t):37 NCCL WARN NET/OFI GIN only supports RDMA transport protocol.
+a2-ray-w-b:3705:3705 [0] NCCL INFO Assigned NET plugin Libfabric to comm
+a2-ray-w-b:3705:3705 [0] NCCL INFO Using network Libfabric
+a2-ray-w-b:3705:3705 [0] NCCL INFO DMA-BUF is available on GPU device 0
+a2-ray-w-b:3705:3705 [0] NCCL INFO ncclCommInitRankConfig comm 0x2e216d10 rank 0 nranks 7 cudaDev 0 nvmlDev 0 busId b4000 commId 0x7862bbf7f499731e - Init START
+a2-ray-w-b:3705:3705 [0] NCCL INFO RAS client listening socket at ::1<28028>
+a2-ray-w-b:3705:3705 [0] NCCL INFO NET/Libfabric : GPU Direct RDMA Enabled for HCA 0 'rdmap83s0'
+a2-ray-w-b:3705:3705 [0] NCCL INFO NET/Libfabric : GPU Direct RDMA Enabled for HCA 1 'rdmap176s0'
+a2-ray-w-b:3705:3705 [0] NCCL INFO ncclTopoGetCpuAffinity: Affinity for GPU 0 is 96-191. (GPU affinity = 96-191 ; CPU affinity = 0-191).
+a2-ray-w-b:3705:3705 [0] NCCL INFO comm 0x2e216d10 rank 0 nRanks 7 nNodes 2 localRanks 1 localRank 0 MNNVL 0
+a2-ray-w-b:3705:3705 [0] NCCL INFO Channel 00/04 : 0 3 4 5 6 2 1
+a2-ray-w-b:3705:3705 [0] NCCL INFO Channel 01/04 : 0 1 2 3 4 5 6
+a2-ray-w-b:3705:3705 [0] NCCL INFO Channel 02/04 : 0 3 4 5 6 2 1
+a2-ray-w-b:3705:3705 [0] NCCL INFO Channel 03/04 : 0 1 2 3 4 5 6
+a2-ray-w-b:3705:3705 [0] NCCL INFO Trees [0] 1/-1/-1->0->-1 [1] 6/-1/-1->0->-1 [2] -1/-1/-1->0->1 [3] -1/-1/-1->0->6
+a2-ray-w-b:3705:3705 [0] NCCL INFO P2P Chunksize set to 131072
+a2-ray-w-b:3705:3705 [0] NCCL INFO PROFILER/Plugin: Could not find: libnccl-profiler.so
+a2-ray-w-b:3705:3705 [0] NCCL INFO Check P2P Type isAllDirectP2p 1 directMode 0 isAllCudaP2p 1
+a2-ray-w-b:3705:3777 [0] NCCL INFO [Proxy Service] Device 0 CPU core 97
+a2-ray-w-b:3705:3778 [0] NCCL INFO [Proxy Service UDS] Device 0 CPU core 98
+a2-ray-w-b:3705:3705 [0] NCCL INFO TUNER/Plugin: Using nccl_ofi_tuner (v3)
+a2-ray-w-b:3705:3705 [0] NCCL INFO Successfully loaded external tuner plugin /opt/amazon/ofi-nccl/lib/libnccl-net.so
+a2-ray-w-b:3705:3705 [0] NCCL INFO NET/OFI Tuner selected platform: AWS
+a2-ray-w-b:3705:3705 [0] NCCL INFO NET/OFI NCCL_OFI_TUNER is not available for platform : g7.48xlarge, Fall back to NCCL's tuner
+a2-ray-w-b:3705:3705 [0] NCCL INFO threadThresholds 8/8/64 | 56/8/64 | 512 | 512
+a2-ray-w-b:3705:3705 [0] NCCL INFO 4 coll channels, 4 collnet channels, 0 nvls channels, 4 p2p channels, 2 p2p channels per peer
+a2-ray-w-b:3705:3705 [0] NCCL INFO CC Off, workFifoBytes 1048576
+a2-ray-w-b:3705:3705 [0] NCCL INFO ncclCommInitRankConfig comm 0x2e216d10 rank 0 nranks 7 cudaDev 0 nvmlDev 0 busId b4000 commId 0x7862bbf7f499731e - Init COMPLETE
+a2-ray-w-b:3705:3705 [0] NCCL INFO Init timings - ncclCommInitRankConfig: rank 0 nranks 7 total 0.71 (kernels 0.21, alloc 0.11, bootstrap 0.28, allgathers 0.04, topo 0.00, graphs 0.00, connections 0.07, rest 0.00)
+a2-ray-w-b:3705:3705 [0] NCCL INFO GPU Direct RDMA Disabled for GPU 0 / HCA 0 (distance 9 > 5)
+a2-ray-w-b:3705:3777 [0] NCCL INFO New proxy recv connection 0 from local rank 0, transport 2
+a2-ray-w-b:3705:3705 [0] NCCL INFO Connected to proxy localRank 0 -> connection 0x7f48a0004f70
+a2-ray-w-b:3705:3779 [0] NCCL INFO [Proxy Progress] Device 0 CPU core 99
+a2-ray-w-b:3705:3705 [0] NCCL INFO Channel 01/0 : 6[5] -> 0[0] [receive] via NET/Libfabric/0
+a2-ray-w-b:3705:3705 [0] NCCL INFO GPU Direct RDMA Disabled for GPU 0 / HCA 0 (distance 9 > 5)
+a2-ray-w-b:3705:3777 [0] NCCL INFO New proxy recv connection 1 from local rank 0, transport 2
+a2-ray-w-b:3705:3705 [0] NCCL INFO Connected to proxy localRank 0 -> connection 0x7f48a0004fe8
+a2-ray-w-b:3705:3705 [0] NCCL INFO Channel 03/0 : 6[5] -> 0[0] [receive] via NET/Libfabric/0
+a2-ray-w-b:3705:3705 [0] NCCL INFO GPU Direct RDMA Disabled for GPU 0 / HCA 1 (distance 8 > 5)
+a2-ray-w-b:3705:3777 [0] NCCL INFO New proxy send connection 2 from local rank 0, transport 2
+a2-ray-w-b:3705:3705 [0] NCCL INFO Connected to proxy localRank 0 -> connection 0x7f48a0005060
+a2-ray-w-b:3705:3705 [0] NCCL INFO Channel 00/0 : 0[0] -> 1[0] [send] via NET/Libfabric/1
+a2-ray-w-b:3705:3705 [0] NCCL INFO GPU Direct RDMA Disabled for GPU 0 / HCA 1 (distance 8 > 5)
+a2-ray-w-b:3705:3777 [0] NCCL INFO New proxy send connection 3 from local rank 0, transport 2
+a2-ray-w-b:3705:3705 [0] NCCL INFO Connected to proxy localRank 0 -> connection 0x7f48a00050d8
+a2-ray-w-b:3705:3705 [0] NCCL INFO Channel 02/0 : 0[0] -> 1[0] [send] via NET/Libfabric/1
+a2-ray-w-b:3705:3705 [0] NCCL INFO GPU Direct RDMA Disabled for GPU 0 / HCA 1 (distance 8 > 5)
+a2-ray-w-b:3705:3777 [0] NCCL INFO New proxy recv connection 4 from local rank 0, transport 2
+a2-ray-w-b:3705:3705 [0] NCCL INFO Connected to proxy localRank 0 -> connection 0x7f48a0005150
+a2-ray-w-b:3705:3705 [0] NCCL INFO Channel 00/0 : 1[0] -> 0[0] [receive] via NET/Libfabric/1
+a2-ray-w-b:3705:3705 [0] NCCL INFO GPU Direct RDMA Disabled for GPU 0 / HCA 1 (distance 8 > 5)
+a2-ray-w-b:3705:3777 [0] NCCL INFO New proxy recv connection 5 from local rank 0, transport 2
+a2-ray-w-b:3705:3705 [0] NCCL INFO Connected to proxy localRank 0 -> connection 0x7f48a00051c8
+a2-ray-w-b:3705:3705 [0] NCCL INFO Channel 02/0 : 1[0] -> 0[0] [receive] via NET/Libfabric/1
+a2-ray-w-b:3705:3705 [0] NCCL INFO GPU Direct RDMA Disabled for GPU 0 / HCA 0 (distance 9 > 5)
+a2-ray-w-b:3705:3777 [0] NCCL INFO New proxy send connection 6 from local rank 0, transport 2
+a2-ray-w-b:3705:3705 [0] NCCL INFO Connected to proxy localRank 0 -> connection 0x7f48a0005240
+a2-ray-w-rank 0 net=default total=3.2GiB buckets=7 host_enqueue_s=[0.0003, 0.0002, 0.0003, 0.0002, 0.0002] synced_s=[0.2, 0.203, 0.205, 0.207, 0.207] median_synced_s=0.205 GB/s=16.79
+b:3705:3705 [0] NCCL INFO Channel 01/0 : 0[0] -> 6[5] [send] via NET/Libfabric/0
+a2-ray-w-b:3705:3705 [0] NCCL INFO GPU Direct RDMA Disabled for GPU 0 / HCA 0 (distance 9 > 5)
+a2-ray-w-b:3705:3777 [0] NCCL INFO New proxy send connection 7 from local rank 0, transport 2
+a2-ray-w-b:3705:3705 [0] NCCL INFO Connected to proxy localRank 0 -> connection 0x7f48a00052b8
+a2-ray-w-b:3705:3705 [0] NCCL INFO Channel 03/0 : 0[0] -> 6[5] [send] via NET/Libfabric/0
+a2-ray-w-b:3705:3705 [0] NCCL INFO Connected all trees
+a2-ray-w-b:3705:3705 [0] NCCL INFO GPU Direct RDMA Disabled for GPU 0 / HCA 0 (distance 9 > 5)
+a2-ray-w-b:3705:3777 [0] NCCL INFO New proxy send connection 8 from local rank 0, transport 2
+a2-ray-w-b:3705:3705 [0] NCCL INFO Connected to proxy localRank 0 -> connection 0x7f48a0005330
+a2-ray-w-b:3705:3705 [0] NCCL INFO Channel 01/0 : 0[0] -> 1[0] [send] via NET/Libfabric/0
+a2-ray-w-b:3705:3705 [0] NCCL INFO GPU Direct RDMA Disabled for GPU 0 / HCA 0 (distance 9 > 5)
+a2-ray-w-b:3705:3777 [0] NCCL INFO New proxy send connection 9 from local rank 0, transport 2
+a2-ray-w-b:3705:3705 [0] NCCL INFO Connected to proxy localRank 0 -> connection 0x7f48a00053a8
+a2-ray-w-b:3705:3705 [0] NCCL INFO Channel 03/0 : 0[0] -> 1[0] [send] via NET/Libfabric/0
+a2-ray-w-b:3705:3705 [0] NCCL INFO GPU Direct RDMA Disabled for GPU 0 / HCA 1 (distance 8 > 5)
+a2-ray-w-b:3705:3777 [0] NCCL INFO New proxy send connection 10 from local rank 0, transport 2
+a2-ray-w-b:3705:3705 [0] NCCL INFO Connected to proxy localRank 0 -> connection 0x7f48a0005420
+a2-ray-w-b:3705:3705 [0] NCCL INFO Channel 00/0 : 0[0] -> 3[2] [send] via NET/Libfabric/1
+a2-ray-w-b:3705:3705 [0] NCCL INFO GPU Direct RDMA Disabled for GPU 0 / HCA 1 (distance 8 > 5)
+a2-ray-w-b:3705:3777 [0] NCCL INFO New proxy send connection 11 from local rank 0, transport 2
+a2-ray-w-b:3705:3705 [0] NCCL INFO Connected to proxy localRank 0 -> connection 0x7f48a0005498
+a2-ray-w-b:3705:3705 [0] NCCL INFO Channel 02/0 : 0[0] -> 3[2] [send] via NET/Libfabric/1
+a2-ray-w-b:3705:3705 [0] NCCL INFO Connected all rings, use ring PXN 0 GDR 0
+a2-ray-w-b:3705:3705 [0] NCCL INFO TUNER/Plugin: Closing tuner: 'nccl_ofi_tuner'
+a2-ray-w-b:3705:3777 [0] NCCL INFO NET/OFI MR cache 0 hits 18 misses
+a2-ray-w-b:3705:3777 [0] NCCL INFO NET/OFI MR cache 0 hits 18 misses
+a2-ray-w-b:3705:3705 [0] NCCL INFO comm 0x2e216d10 rank 0 nranks 7 cudaDev 0 busId b4000 - Destroy COMPLETE
+a2-ray-w-b:3705:3705 [0] NCCL INFO Unloading plugin libnccl-net.so
+a2-ray-w-b:3705:3705 [0] NCCL INFO ENV/Plugin: Closing env plugin ncclEnvDefault

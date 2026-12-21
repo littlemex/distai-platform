@@ -1,0 +1,7 @@
+110303 cudadebugger_maps=5 threads=35 main_wchan=0
+110307 cudadebugger_maps=0 threads=34 main_wchan=0
+110311 cudadebugger_maps=0 threads=34 main_wchan=0
+110313 cudadebugger_maps=0 threads=34 main_wchan=0
+110316 cudadebugger_maps=5 threads=35 main_wchan=0
+110319 cudadebugger_maps=0 threads=34 main_wchan=0
+0, 0 %;1, 0 %;2, 0 %;3, 0 %;4, 0 %;5, 0 %;

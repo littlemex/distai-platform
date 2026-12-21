@@ -1,0 +1,202 @@
+llvm-lit: /var/lib/dp81/a1work/llvm-project/lldb/packages/Python/lldbsuite/test/tools/gpu/nvgpu_host.py:370: note: nvgpu: GPUs: sm_120, sm_120; driver debugger API: 13.2.172; this lldb targets CUDA 13
+-- Testing: 24 tests, 24 workers --
+Testing:  0.. 10.. 20.. 30.. 40.. 50.. 60.. 70..
+FAIL: lldb-api :: gpu/nvidia/stepping/TestNVGPUSourceStepping.py (20 of 24)
+******************** TEST 'lldb-api :: gpu/nvidia/stepping/TestNVGPUSourceStepping.py' FAILED ********************
+Script:
+--
+/usr/bin/python3 /var/lib/dp81/a1work/llvm-project/lldb/test/API/dotest.py -u CXXFLAGS -u CFLAGS --env LLVM_LIBS_DIR=/var/lib/dp81/a1work/build/./lib --env LLVM_INCLUDE_DIR=/var/lib/dp81/a1work/build/include --env LLVM_TOOLS_DIR=/var/lib/dp81/a1work/build/./bin --arch x86_64 --build-dir /var/lib/dp81/a1work/build/lldb-test-build.noindex --lldb-module-cache-dir /var/lib/dp81/a1work/build/lldb-test-build.noindex/module-cache-lldb/lldb-api --clang-module-cache-dir /var/lib/dp81/a1work/build/lldb-test-build.noindex/module-cache-clang/lldb-api --executable /var/lib/dp81/a1work/build/./bin/lldb --compiler /var/lib/dp81/a1work/build/./bin/clang --dsymutil /var/lib/dp81/a1work/build/./bin/dsymutil --nvcc-path /usr/local/cuda/bin/nvcc --make /usr/bin/gmake --llvm-tools-dir /var/lib/dp81/a1work/build/./bin --lldb-obj-root /var/lib/dp81/a1work/build/tools/lldb --lldb-libs-dir /var/lib/dp81/a1work/build/./lib --cmake-build-type Release --enable-plugin nvgpu /var/lib/dp81/a1work/llvm-project/lldb/test/API/gpu/nvidia/stepping -p TestNVGPUSourceStepping.py
+--
+Exit Code: 1
+
+Command Output (stdout):
+--
+lldb version 22.0.0git (https://github.com/clayborg/llvm-project.git revision ebc66f262920ab78385b12fb42be1c9e37a57dfb)
+  clang revision ebc66f262920ab78385b12fb42be1c9e37a57dfb
+  llvm revision ebc66f262920ab78385b12fb42be1c9e37a57dfb
+Skipping the following test categories: libc++, msvcstl, dsym, pdb, gmodules, debugserver, objc
+
+--
+Command Output (stderr):
+--
+PASS: LLDB (/var/lib/dp81/a1work/build/bin/clang-x86_64) :: test_breakpoint_in_other_warp_stops_next (TestNVGPUSourceStepping.TestNVGPUSourceStepping.test_breakpoint_in_other_warp_stops_next)
+FAIL: LLDB (/var/lib/dp81/a1work/build/bin/clang-x86_64) :: test_exception_interrupts_next (TestNVGPUSourceStepping.TestNVGPUSourceStepping.test_exception_interrupts_next)
+XFAIL: LLDB (/var/lib/dp81/a1work/build/bin/clang-x86_64) :: test_host_resumes_after_other_warp_hits_step_breakpoint (TestNVGPUSourceStepping.TestNVGPUSourceStepping.test_host_resumes_after_other_warp_hits_step_breakpoint)
+FAIL: LLDB (/var/lib/dp81/a1work/build/bin/clang-x86_64) :: test_memory_fault_in_other_warp_stops_next (TestNVGPUSourceStepping.TestNVGPUSourceStepping.test_memory_fault_in_other_warp_stops_next)
+PASS: LLDB (/var/lib/dp81/a1work/build/bin/clang-x86_64) :: test_next_off_breakpoint_leaves_user_breakpoint_in_place (TestNVGPUSourceStepping.TestNVGPUSourceStepping.test_next_off_breakpoint_leaves_user_breakpoint_in_place)
+PASS: LLDB (/var/lib/dp81/a1work/build/bin/clang-x86_64) :: test_next_off_end_of_kernel (TestNVGPUSourceStepping.TestNVGPUSourceStepping.test_next_off_end_of_kernel)
+PASS: LLDB (/var/lib/dp81/a1work/build/bin/clang-x86_64) :: test_next_on_divergent_active_lane_to_reconvergence (TestNVGPUSourceStepping.TestNVGPUSourceStepping.test_next_on_divergent_active_lane_to_reconvergence)
+PASS: LLDB (/var/lib/dp81/a1work/build/bin/clang-x86_64) :: test_next_on_divergent_active_lane_within_branch (TestNVGPUSourceStepping.TestNVGPUSourceStepping.test_next_on_divergent_active_lane_within_branch)
+FAIL: LLDB (/var/lib/dp81/a1work/build/bin/clang-x86_64) :: test_next_on_divergent_inactive_lane (TestNVGPUSourceStepping.TestNVGPUSourceStepping.test_next_on_divergent_inactive_lane)
+PASS: LLDB (/var/lib/dp81/a1work/build/bin/clang-x86_64) :: test_next_over_device_call (TestNVGPUSourceStepping.TestNVGPUSourceStepping.test_next_over_device_call)
+PASS: LLDB (/var/lib/dp81/a1work/build/bin/clang-x86_64) :: test_next_over_syncthreads_reconverges_warp (TestNVGPUSourceStepping.TestNVGPUSourceStepping.test_next_over_syncthreads_reconverges_warp)
+XFAIL: LLDB (/var/lib/dp81/a1work/build/bin/clang-x86_64) :: test_next_selects_the_stepped_thread (TestNVGPUSourceStepping.TestNVGPUSourceStepping.test_next_selects_the_stepped_thread)
+PASS: LLDB (/var/lib/dp81/a1work/build/bin/clang-x86_64) :: test_other_warp_hits_same_breakpoint_during_next (TestNVGPUSourceStepping.TestNVGPUSourceStepping.test_other_warp_hits_same_breakpoint_during_next)
+XFAIL: LLDB (/var/lib/dp81/a1work/build/bin/clang-x86_64) :: test_step_into_callee_with_caller_cfa (TestNVGPUSourceStepping.TestNVGPUSourceStepping.test_step_into_callee_with_caller_cfa)
+PASS: LLDB (/var/lib/dp81/a1work/build/bin/clang-x86_64) :: test_step_into_noinline_function (TestNVGPUSourceStepping.TestNVGPUSourceStepping.test_step_into_noinline_function)
+PASS: LLDB (/var/lib/dp81/a1work/build/bin/clang-x86_64) :: test_step_into_on_divergent_inactive_lane (TestNVGPUSourceStepping.TestNVGPUSourceStepping.test_step_into_on_divergent_inactive_lane)
+PASS: LLDB (/var/lib/dp81/a1work/build/bin/clang-x86_64) :: test_step_on_line_without_call (TestNVGPUSourceStepping.TestNVGPUSourceStepping.test_step_on_line_without_call)
+PASS: LLDB (/var/lib/dp81/a1work/build/bin/clang-x86_64) :: test_step_out_of_device_function (TestNVGPUSourceStepping.TestNVGPUSourceStepping.test_step_out_of_device_function)
+PASS: LLDB (/var/lib/dp81/a1work/build/bin/clang-x86_64) :: test_step_over_function_without_debug_info (TestNVGPUSourceStepping.TestNVGPUSourceStepping.test_step_over_function_without_debug_info)
+PASS: LLDB (/var/lib/dp81/a1work/build/bin/clang-x86_64) :: test_step_past_function_end (TestNVGPUSourceStepping.TestNVGPUSourceStepping.test_step_past_function_end)
+PASS: LLDB (/var/lib/dp81/a1work/build/bin/clang-x86_64) :: test_temporary_breakpoint_ignored_for_other_warps (TestNVGPUSourceStepping.TestNVGPUSourceStepping.test_temporary_breakpoint_ignored_for_other_warps)
+PASS: LLDB (/var/lib/dp81/a1work/build/bin/clang-x86_64) :: test_trap_in_other_warp_stops_next (TestNVGPUSourceStepping.TestNVGPUSourceStepping.test_trap_in_other_warp_stops_next)
+======================================================================
+FAIL: test_exception_interrupts_next (TestNVGPUSourceStepping.TestNVGPUSourceStepping.test_exception_interrupts_next)
+    An exception raised while `next` steps a line stops the faulting
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/var/lib/dp81/a1work/llvm-project/lldb/test/API/gpu/nvidia/stepping/TestNVGPUSourceStepping.py", line 149, in test_exception_interrupts_next
+    self.wait_for_gpu_to_stop()
+  File "/var/lib/dp81/a1work/llvm-project/lldb/packages/Python/lldbsuite/test/tools/gpu/nvgpu_testcase.py", line 865, in wait_for_gpu_to_stop
+    self._wait_for_state(
+  File "/var/lib/dp81/a1work/llvm-project/lldb/packages/Python/lldbsuite/test/tools/gpu/nvgpu_testcase.py", line 669, in _wait_for_state
+    self.fail(
+AssertionError: GPU process did not stop within 60 s (state changes=1, restarted stops=0); the CPU process is stopped (target sync with target #1 in ___lldb_unnamed_symbol_416420)
+Config=x86_64-/var/lib/dp81/a1work/build/bin/clang
+======================================================================
+FAIL: test_memory_fault_in_other_warp_stops_next (TestNVGPUSourceStepping.TestNVGPUSourceStepping.test_memory_fault_in_other_warp_stops_next)
+    A memory fault in the second warp interrupts the first warp's
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/var/lib/dp81/a1work/llvm-project/lldb/test/API/gpu/nvidia/stepping/TestNVGPUSourceStepping.py", line 435, in test_memory_fault_in_other_warp_stops_next
+    self.wait_for_gpu_step(step)
+  File "/var/lib/dp81/a1work/llvm-project/lldb/packages/Python/lldbsuite/test/tools/gpu/nvgpu_testcase.py", line 1328, in wait_for_gpu_step
+    raise self.failureException(f"{step}: {failure}") from None
+AssertionError: blockIdx(x=0 y=0 z=0) threadIdx(x=0 y=0 z=0) stepping over line 163: GPU process did not stop within 30 s (state changes=1, restarted stops=0); the CPU process is stopped (target sync with target #1 in ___lldb_unnamed_symbol_416420)
+Config=x86_64-/var/lib/dp81/a1work/build/bin/clang
+======================================================================
+FAIL: test_next_on_divergent_inactive_lane (TestNVGPUSourceStepping.TestNVGPUSourceStepping.test_next_on_divergent_inactive_lane)
+    `next` on a lane parked on the other path of a divergent branch
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/var/lib/dp81/a1work/llvm-project/lldb/test/API/gpu/nvidia/stepping/TestNVGPUSourceStepping.py", line 67, in test_next_on_divergent_inactive_lane
+    self.step_over_gpu_thread(waiting, line_number(SOURCE, "// even branch second"))
+  File "/var/lib/dp81/a1work/llvm-project/lldb/packages/Python/lldbsuite/test/tools/gpu/nvgpu_testcase.py", line 1265, in step_over_gpu_thread
+    self.assert_gpu_step_complete(thread, step, expected_line)
+  File "/var/lib/dp81/a1work/llvm-project/lldb/packages/Python/lldbsuite/test/tools/gpu/nvgpu_testcase.py", line 1340, in assert_gpu_step_complete
+    self.assertEqual(
+AssertionError: 66 != 85 : line of blockIdx(x=0 y=0 z=0) threadIdx(x=0 y=0 z=0) stepping over line 84
+Config=x86_64-/var/lib/dp81/a1work/build/bin/clang
+----------------------------------------------------------------------
+Ran 22 tests in 152.452s
+
+FAILED (failures=3, expected failures=3)
+
+--
+
+********************
+Testing:  0.. 10.. 20.. 30.. 40.. 50.. 60.. 70.. 80.. 90
+FAIL: lldb-api :: gpu/nvidia/stepping/TestNVGPUStepping.py (24 of 24)
+******************** TEST 'lldb-api :: gpu/nvidia/stepping/TestNVGPUStepping.py' FAILED ********************
+Script:
+--
+/usr/bin/python3 /var/lib/dp81/a1work/llvm-project/lldb/test/API/dotest.py -u CXXFLAGS -u CFLAGS --env LLVM_LIBS_DIR=/var/lib/dp81/a1work/build/./lib --env LLVM_INCLUDE_DIR=/var/lib/dp81/a1work/build/include --env LLVM_TOOLS_DIR=/var/lib/dp81/a1work/build/./bin --arch x86_64 --build-dir /var/lib/dp81/a1work/build/lldb-test-build.noindex --lldb-module-cache-dir /var/lib/dp81/a1work/build/lldb-test-build.noindex/module-cache-lldb/lldb-api --clang-module-cache-dir /var/lib/dp81/a1work/build/lldb-test-build.noindex/module-cache-clang/lldb-api --executable /var/lib/dp81/a1work/build/./bin/lldb --compiler /var/lib/dp81/a1work/build/./bin/clang --dsymutil /var/lib/dp81/a1work/build/./bin/dsymutil --nvcc-path /usr/local/cuda/bin/nvcc --make /usr/bin/gmake --llvm-tools-dir /var/lib/dp81/a1work/build/./bin --lldb-obj-root /var/lib/dp81/a1work/build/tools/lldb --lldb-libs-dir /var/lib/dp81/a1work/build/./lib --cmake-build-type Release --enable-plugin nvgpu /var/lib/dp81/a1work/llvm-project/lldb/test/API/gpu/nvidia/stepping -p TestNVGPUStepping.py
+--
+Exit Code: 1
+
+Command Output (stdout):
+--
+lldb version 22.0.0git (https://github.com/clayborg/llvm-project.git revision ebc66f262920ab78385b12fb42be1c9e37a57dfb)
+  clang revision ebc66f262920ab78385b12fb42be1c9e37a57dfb
+  llvm revision ebc66f262920ab78385b12fb42be1c9e37a57dfb
+Skipping the following test categories: libc++, msvcstl, dsym, pdb, gmodules, debugserver, objc
+
+--
+Command Output (stderr):
+--
+PASS: LLDB (/var/lib/dp81/a1work/build/bin/clang-x86_64) :: test_breakpoint_while_reactivating_a_lane (TestNVGPUStepping.TestNVGPUStepping.test_breakpoint_while_reactivating_a_lane)
+FAIL: LLDB (/var/lib/dp81/a1work/build/bin/clang-x86_64) :: test_exception_interrupts_stepi (TestNVGPUStepping.TestNVGPUStepping.test_exception_interrupts_stepi)
+PASS: LLDB (/var/lib/dp81/a1work/build/bin/clang-x86_64) :: test_interrupt_ends_a_step_that_waits_at_a_barrier (TestNVGPUStepping.TestNVGPUStepping.test_interrupt_ends_a_step_that_waits_at_a_barrier)
+PASS: LLDB (/var/lib/dp81/a1work/build/bin/clang-x86_64) :: test_nexti_bsync (TestNVGPUStepping.TestNVGPUStepping.test_nexti_bsync)
+PASS: LLDB (/var/lib/dp81/a1work/build/bin/clang-x86_64) :: test_nexti_steps_over_a_device_call (TestNVGPUStepping.TestNVGPUStepping.test_nexti_steps_over_a_device_call)
+FAIL: LLDB (/var/lib/dp81/a1work/build/bin/clang-x86_64) :: test_nexti_warpsync (TestNVGPUStepping.TestNVGPUStepping.test_nexti_warpsync)
+PASS: LLDB (/var/lib/dp81/a1work/build/bin/clang-x86_64) :: test_step_runs_another_warp_to_a_breakpoint_after_a_trap (TestNVGPUStepping.TestNVGPUStepping.test_step_runs_another_warp_to_a_breakpoint_after_a_trap)
+PASS: LLDB (/var/lib/dp81/a1work/build/bin/clang-x86_64) :: test_stepi_bsync (TestNVGPUStepping.TestNVGPUStepping.test_stepi_bsync)
+PASS: LLDB (/var/lib/dp81/a1work/build/bin/clang-x86_64) :: test_stepi_enters_a_device_call (TestNVGPUStepping.TestNVGPUStepping.test_stepi_enters_a_device_call)
+PASS: LLDB (/var/lib/dp81/a1work/build/bin/clang-x86_64) :: test_stepi_keeps_selected_thread (TestNVGPUStepping.TestNVGPUStepping.test_stepi_keeps_selected_thread)
+PASS: LLDB (/var/lib/dp81/a1work/build/bin/clang-x86_64) :: test_stepi_of_the_last_instruction_of_a_kernel (TestNVGPUStepping.TestNVGPUStepping.test_stepi_of_the_last_instruction_of_a_kernel)
+PASS: LLDB (/var/lib/dp81/a1work/build/bin/clang-x86_64) :: test_stepi_off_breakpoint_sends_no_breakpoint_packets (TestNVGPUStepping.TestNVGPUStepping.test_stepi_off_breakpoint_sends_no_breakpoint_packets)
+FAIL: LLDB (/var/lib/dp81/a1work/build/bin/clang-x86_64) :: test_stepi_onto_a_breakpoint (TestNVGPUStepping.TestNVGPUStepping.test_stepi_onto_a_breakpoint)
+PASS: LLDB (/var/lib/dp81/a1work/build/bin/clang-x86_64) :: test_stepi_reactivates_taken_lane (TestNVGPUStepping.TestNVGPUStepping.test_stepi_reactivates_taken_lane)
+PASS: LLDB (/var/lib/dp81/a1work/build/bin/clang-x86_64) :: test_stepi_refreshes_every_lane_in_a_divergent_warp (TestNVGPUStepping.TestNVGPUStepping.test_stepi_refreshes_every_lane_in_a_divergent_warp)
+PASS: LLDB (/var/lib/dp81/a1work/build/bin/clang-x86_64) :: test_stepi_runs_one_instruction (TestNVGPUStepping.TestNVGPUStepping.test_stepi_runs_one_instruction)
+FAIL: LLDB (/var/lib/dp81/a1work/build/bin/clang-x86_64) :: test_stepi_warpsync (TestNVGPUStepping.TestNVGPUStepping.test_stepi_warpsync)
+======================================================================
+FAIL: test_exception_interrupts_stepi (TestNVGPUStepping.TestNVGPUStepping.test_exception_interrupts_stepi)
+    An exception raised on a stepped instruction ends `stepi` with the
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/var/lib/dp81/a1work/llvm-project/lldb/test/API/gpu/nvidia/stepping/TestNVGPUStepping.py", line 399, in test_exception_interrupts_stepi
+    self.wait_for_gpu_to_stop()
+  File "/var/lib/dp81/a1work/llvm-project/lldb/packages/Python/lldbsuite/test/tools/gpu/nvgpu_testcase.py", line 865, in wait_for_gpu_to_stop
+    self._wait_for_state(
+  File "/var/lib/dp81/a1work/llvm-project/lldb/packages/Python/lldbsuite/test/tools/gpu/nvgpu_testcase.py", line 669, in _wait_for_state
+    self.fail(
+AssertionError: GPU process did not stop within 60 s (state changes=1, restarted stops=0); the CPU process is stopped (target sync with target #1 in ___lldb_unnamed_symbol_416420)
+Config=x86_64-/var/lib/dp81/a1work/build/bin/clang
+======================================================================
+FAIL: test_nexti_warpsync (TestNVGPUStepping.TestNVGPUStepping.test_nexti_warpsync)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/var/lib/dp81/a1work/llvm-project/lldb/test/API/gpu/nvidia/stepping/TestNVGPUStepping.py", line 100, in test_nexti_warpsync
+    self.check_divergent_barrier("WARPSYNC", True)
+  File "/var/lib/dp81/a1work/llvm-project/lldb/test/API/gpu/nvidia/stepping/TestNVGPUStepping.py", line 77, in check_divergent_barrier
+    self.step_gpu_instruction(thread, step_over=step_over)
+  File "/var/lib/dp81/a1work/llvm-project/lldb/packages/Python/lldbsuite/test/tools/gpu/nvgpu_testcase.py", line 1372, in step_gpu_instruction
+    self.assertStopReason(
+  File "/var/lib/dp81/a1work/llvm-project/lldb/packages/Python/lldbsuite/test/lldbtest.py", line 2662, in assertStopReason
+    self.fail(self._formatMessage(msg, error))
+AssertionError: invalid (0) != plancomplete (8) : stop reason of blockIdx(x=0 y=0 z=0) threadIdx(x=1 y=0 z=0) stepping from 0x7f9c1b6f8b00
+Config=x86_64-/var/lib/dp81/a1work/build/bin/clang
+======================================================================
+FAIL: test_stepi_onto_a_breakpoint (TestNVGPUStepping.TestNVGPUStepping.test_stepi_onto_a_breakpoint)
+    A `stepi` that takes a thread to an instruction with a breakpoint
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/var/lib/dp81/a1work/llvm-project/lldb/test/API/gpu/nvidia/stepping/TestNVGPUStepping.py", line 218, in test_stepi_onto_a_breakpoint
+    self.step_gpu_instruction(thread, stop_reason=lldb.eStopReasonBreakpoint)
+  File "/var/lib/dp81/a1work/llvm-project/lldb/packages/Python/lldbsuite/test/tools/gpu/nvgpu_testcase.py", line 1372, in step_gpu_instruction
+    self.assertStopReason(
+  File "/var/lib/dp81/a1work/llvm-project/lldb/packages/Python/lldbsuite/test/lldbtest.py", line 2662, in assertStopReason
+    self.fail(self._formatMessage(msg, error))
+AssertionError: plancomplete (8) != breakpoint (3) : stop reason of blockIdx(x=0 y=0 z=0) threadIdx(x=1 y=0 z=0) stepping from 0x7fbeff6f7d20
+Config=x86_64-/var/lib/dp81/a1work/build/bin/clang
+======================================================================
+FAIL: test_stepi_warpsync (TestNVGPUStepping.TestNVGPUStepping.test_stepi_warpsync)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/var/lib/dp81/a1work/llvm-project/lldb/test/API/gpu/nvidia/stepping/TestNVGPUStepping.py", line 96, in test_stepi_warpsync
+    self.check_divergent_barrier("WARPSYNC", False)
+  File "/var/lib/dp81/a1work/llvm-project/lldb/test/API/gpu/nvidia/stepping/TestNVGPUStepping.py", line 77, in check_divergent_barrier
+    self.step_gpu_instruction(thread, step_over=step_over)
+  File "/var/lib/dp81/a1work/llvm-project/lldb/packages/Python/lldbsuite/test/tools/gpu/nvgpu_testcase.py", line 1372, in step_gpu_instruction
+    self.assertStopReason(
+  File "/var/lib/dp81/a1work/llvm-project/lldb/packages/Python/lldbsuite/test/lldbtest.py", line 2662, in assertStopReason
+    self.fail(self._formatMessage(msg, error))
+AssertionError: invalid (0) != plancomplete (8) : stop reason of blockIdx(x=0 y=0 z=0) threadIdx(x=1 y=0 z=0) stepping from 0x7f5a636f8b00
+Config=x86_64-/var/lib/dp81/a1work/build/bin/clang
+----------------------------------------------------------------------
+Ran 17 tests in 84.823s
+
+FAILED (failures=4)
+
+--
+
+********************
+Testing:  0.. 10.. 20.. 30.. 40.. 50.. 60.. 70.. 80.. 90.. 
+********************
+Failed Tests (2):
+  lldb-api :: gpu/nvidia/stepping/TestNVGPUSourceStepping.py
+  lldb-api :: gpu/nvidia/stepping/TestNVGPUStepping.py
+
+
+Testing Time: 270.93s
+
+Total Discovered Tests: 24
+  Passed: 22 (91.67%)
+  Failed:  2 (8.33%)
+
+real	4m31.570s
+user	0m54.402s
+sys	0m54.300s

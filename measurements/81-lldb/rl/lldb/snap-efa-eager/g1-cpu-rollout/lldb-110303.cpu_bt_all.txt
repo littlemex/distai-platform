@@ -1,0 +1,267 @@
+* thread #1, name = 'sglang::schedul', stop reason = signal SIGSTOP
+  * frame #0: 0x000000000061c210 python3.12`PyObject_GC_Del + 80
+    frame #1: 0x0000000000558b2a python3.12`___lldb_unnamed_symbol_5589f0 + 314
+    frame #2: 0x00000000006105f5 python3.12`___lldb_unnamed_symbol_610560 + 149
+    frame #3: 0x0000000000610605 python3.12`___lldb_unnamed_symbol_610560 + 165
+    frame #4: 0x0000000000610605 python3.12`___lldb_unnamed_symbol_610560 + 165
+    frame #5: 0x00000000005532bb python3.12`___lldb_unnamed_symbol_553200 + 187
+    frame #6: 0x000000000059edb3 python3.12`___lldb_unnamed_symbol_59eaf0 + 707
+    frame #7: 0x00000000005db530 python3.12`_PyEval_EvalFrameDefault + 20656
+    frame #8: 0x00000000005d544b python3.12`PyEval_EvalCode + 347
+    frame #9: 0x0000000000608483 python3.12`PyRun_StringFlags + 211
+    frame #10: 0x00000000006b403e python3.12`PyRun_SimpleStringFlags + 62
+    frame #11: 0x00000000006bcd01 python3.12`Py_RunMain + 1153
+    frame #12: 0x00000000006bc71d python3.12`Py_BytesMain + 45
+    frame #13: 0x00007f6ba0b431ca libc.so.6`___lldb_unnamed_symbol_2a150 + 122
+    frame #14: 0x00007f6ba0b4328b libc.so.6`__libc_start_main + 139
+    frame #15: 0x0000000000657bc5 python3.12`_start + 37
+  thread #2, name = 'cuda00001800007', stop reason = signal SIGSTOP
+    frame #0: 0x00007f6ba0c344fd libc.so.6`__poll + 77
+    frame #1: 0x00007f6b6b7038d7 libcuda.so.1`___lldb_unnamed_symbol_303790 + 327
+    frame #2: 0x00007f6b6b7df215 libcuda.so.1`___lldb_unnamed_symbol_3df140 + 213
+    frame #3: 0x00007f6b6b6ee373 libcuda.so.1`___lldb_unnamed_symbol_2ee320 + 83
+    frame #4: 0x00007f6ba0bb5aa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #5: 0x00007f6ba0c42c6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #3, name = 'ZMQbg/Reaper', stop reason = signal SIGSTOP
+    frame #0: 0x00007f6ba0c43072 libc.so.6`epoll_wait + 82
+    frame #1: 0x00007f683164e365 libzmq-7b073b3d.so.5.2.5`___lldb_unnamed_symbol_362ea + 123
+    frame #2: 0x00007f683166f439 libzmq-7b073b3d.so.5.2.5`___lldb_unnamed_symbol_57416 + 35
+    frame #3: 0x00007f6831698b88 libzmq-7b073b3d.so.5.2.5`___lldb_unnamed_symbol_80a3e + 330
+    frame #4: 0x00007f6ba0bb5aa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #5: 0x00007f6ba0c42c6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #4, name = 'ZMQbg/IO/0', stop reason = signal SIGSTOP
+    frame #0: 0x00007f6ba0c43072 libc.so.6`epoll_wait + 82
+    frame #1: 0x00007f683164e365 libzmq-7b073b3d.so.5.2.5`___lldb_unnamed_symbol_362ea + 123
+    frame #2: 0x00007f683166f439 libzmq-7b073b3d.so.5.2.5`___lldb_unnamed_symbol_57416 + 35
+    frame #3: 0x00007f6831698b88 libzmq-7b073b3d.so.5.2.5`___lldb_unnamed_symbol_80a3e + 330
+    frame #4: 0x00007f6ba0bb5aa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #5: 0x00007f6ba0c42c6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #5, name = 'ZMQbg/IO/1', stop reason = signal SIGSTOP
+    frame #0: 0x00007f6ba0c43072 libc.so.6`epoll_wait + 82
+    frame #1: 0x00007f683164e365 libzmq-7b073b3d.so.5.2.5`___lldb_unnamed_symbol_362ea + 123
+    frame #2: 0x00007f683166f439 libzmq-7b073b3d.so.5.2.5`___lldb_unnamed_symbol_57416 + 35
+    frame #3: 0x00007f6831698b88 libzmq-7b073b3d.so.5.2.5`___lldb_unnamed_symbol_80a3e + 330
+    frame #4: 0x00007f6ba0bb5aa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #5: 0x00007f6ba0c42c6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #6, name = 'cuda-EvtHandlr', stop reason = signal SIGSTOP
+    frame #0: 0x00007f6ba0c344fd libc.so.6`__poll + 77
+    frame #1: 0x00007f6b6b7038d7 libcuda.so.1`___lldb_unnamed_symbol_303790 + 327
+    frame #2: 0x00007f6b6b7df215 libcuda.so.1`___lldb_unnamed_symbol_3df140 + 213
+    frame #3: 0x00007f6b6b6ee373 libcuda.so.1`___lldb_unnamed_symbol_2ee320 + 83
+    frame #4: 0x00007f6ba0bb5aa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #5: 0x00007f6ba0c42c6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #7, name = 'sglang::schedul', stop reason = signal SIGSTOP
+    frame #0: 0x00007f6ba0c344fd libc.so.6`__poll + 77
+    frame #1: 0x00007f6b6b7038d7 libcuda.so.1`___lldb_unnamed_symbol_303790 + 327
+    frame #2: 0x00007f6b6b7df215 libcuda.so.1`___lldb_unnamed_symbol_3df140 + 213
+    frame #3: 0x00007f6b6b6ee373 libcuda.so.1`___lldb_unnamed_symbol_2ee320 + 83
+    frame #4: 0x00007f6ba0bb5aa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #5: 0x00007f6ba0c42c6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #8, name = 'pt_tcpstore_uv', stop reason = signal SIGSTOP
+    frame #0: 0x00007f6ba0c42f10 libc.so.6`epoll_pwait + 112
+    frame #1: 0x00007f6b0c41b78a libtorch_cpu.so`uv__io_poll + 634
+    frame #2: 0x00007f6b0c40d43f libtorch_cpu.so`uv_run + 367
+    frame #3: 0x00007f6b010c5102 libtorch_cpu.so`c10d::detail::LibUVStoreDaemon::run() + 418
+    frame #4: 0x00007f6b9e255db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #5: 0x00007f6ba0bb5aa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #6: 0x00007f6ba0c42c6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #9, name = 'pt_nccl_watchdg', stop reason = signal SIGSTOP
+    frame #0: 0x00007f6ba0bb1d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f6ba0bb4c8e libc.so.6`pthread_cond_timedwait + 574
+    frame #2: 0x00007f6ae38a3972 libtorch_cuda.so`c10d::ProcessGroupNCCL::Watchdog::runLoop() + 354
+    frame #3: 0x00007f6ae38a63b7 libtorch_cuda.so`c10d::ProcessGroupNCCL::Watchdog::run() + 343
+    frame #4: 0x00007f6b9e255db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #5: 0x00007f6ba0bb5aa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #6: 0x00007f6ba0c42c6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #10, name = 'pt_nccl_heartbt', stop reason = signal SIGSTOP
+    frame #0: 0x00007f6ba0bb1d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f6ba0bb4c8e libc.so.6`pthread_cond_timedwait + 574
+    frame #2: 0x00007f6ae389c6ae libtorch_cuda.so`c10d::ProcessGroupNCCL::HeartbeatMonitor::runLoop() + 654
+    frame #3: 0x00007f6b9e255db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #4: 0x00007f6ba0bb5aa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #5: 0x00007f6ba0c42c6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #11, name = 'pt_nccl_watchdg', stop reason = signal SIGSTOP
+    frame #0: 0x00007f6ba0bb1d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f6ba0bb4c8e libc.so.6`pthread_cond_timedwait + 574
+    frame #2: 0x00007f6ae38a3972 libtorch_cuda.so`c10d::ProcessGroupNCCL::Watchdog::runLoop() + 354
+    frame #3: 0x00007f6ae38a63b7 libtorch_cuda.so`c10d::ProcessGroupNCCL::Watchdog::run() + 343
+    frame #4: 0x00007f6b9e255db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #5: 0x00007f6ba0bb5aa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #6: 0x00007f6ba0c42c6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #12, name = 'pt_nccl_heartbt', stop reason = signal SIGSTOP
+    frame #0: 0x00007f6ba0bb1d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f6ba0bb4c8e libc.so.6`pthread_cond_timedwait + 574
+    frame #2: 0x00007f6ae389c6ae libtorch_cuda.so`c10d::ProcessGroupNCCL::HeartbeatMonitor::runLoop() + 654
+    frame #3: 0x00007f6b9e255db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #4: 0x00007f6ba0bb5aa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #5: 0x00007f6ba0c42c6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #13, name = 'sglang::schedul', stop reason = signal SIGSTOP
+    frame #0: 0x00007f6ba0c43072 libc.so.6`epoll_wait + 82
+    frame #1: 0x00007f6b03648b6d libtorch_cpu.so`gloo::transport::tcp::Loop::run() + 141
+    frame #2: 0x00007f6b9e255db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #3: 0x00007f6ba0bb5aa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007f6ba0c42c6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #14, name = 'pt_gloo_runloop', stop reason = signal SIGSTOP
+    frame #0: 0x00007f6ba0bb1d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f6ba0bb47ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f6b9e222047 libstdc++.so.6`std::condition_variable::wait(std::unique_lock<std::mutex>&) + 23
+    frame #3: 0x00007f6b01078871 libtorch_cpu.so`c10d::ProcessGroupGloo::runLoop(int) + 1697
+    frame #4: 0x00007f6b9e255db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #5: 0x00007f6ba0bb5aa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #6: 0x00007f6ba0c42c6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #15, name = 'pt_gloo_runloop', stop reason = signal SIGSTOP
+    frame #0: 0x00007f6ba0bb1d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f6ba0bb47ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f6b9e222047 libstdc++.so.6`std::condition_variable::wait(std::unique_lock<std::mutex>&) + 23
+    frame #3: 0x00007f6b01078871 libtorch_cpu.so`c10d::ProcessGroupGloo::runLoop(int) + 1697
+    frame #4: 0x00007f6b9e255db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #5: 0x00007f6ba0bb5aa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #6: 0x00007f6ba0c42c6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #16, name = 'pt_nccl_watchdg', stop reason = signal SIGSTOP
+    frame #0: 0x00007f6ba0bb1d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f6ba0bb4c8e libc.so.6`pthread_cond_timedwait + 574
+    frame #2: 0x00007f6ae38a3972 libtorch_cuda.so`c10d::ProcessGroupNCCL::Watchdog::runLoop() + 354
+    frame #3: 0x00007f6ae38a63b7 libtorch_cuda.so`c10d::ProcessGroupNCCL::Watchdog::run() + 343
+    frame #4: 0x00007f6b9e255db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #5: 0x00007f6ba0bb5aa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #6: 0x00007f6ba0c42c6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #17, name = 'pt_nccl_heartbt', stop reason = signal SIGSTOP
+    frame #0: 0x00007f6ba0bb1d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f6ba0bb4c8e libc.so.6`pthread_cond_timedwait + 574
+    frame #2: 0x00007f6ae389c6ae libtorch_cuda.so`c10d::ProcessGroupNCCL::HeartbeatMonitor::runLoop() + 654
+    frame #3: 0x00007f6b9e255db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #4: 0x00007f6ba0bb5aa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #5: 0x00007f6ba0c42c6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #18, name = 'sglang::schedul', stop reason = signal SIGSTOP
+    frame #0: 0x00007f6ba0c43072 libc.so.6`epoll_wait + 82
+    frame #1: 0x00007f6b03648b6d libtorch_cpu.so`gloo::transport::tcp::Loop::run() + 141
+    frame #2: 0x00007f6b9e255db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #3: 0x00007f6ba0bb5aa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007f6ba0c42c6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #19, name = 'pt_gloo_runloop', stop reason = signal SIGSTOP
+    frame #0: 0x00007f6ba0bb1d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f6ba0bb47ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f6b9e222047 libstdc++.so.6`std::condition_variable::wait(std::unique_lock<std::mutex>&) + 23
+    frame #3: 0x00007f6b01078871 libtorch_cpu.so`c10d::ProcessGroupGloo::runLoop(int) + 1697
+    frame #4: 0x00007f6b9e255db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #5: 0x00007f6ba0bb5aa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #6: 0x00007f6ba0c42c6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #20, name = 'pt_gloo_runloop', stop reason = signal SIGSTOP
+    frame #0: 0x00007f6ba0bb1d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f6ba0bb47ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f6b9e222047 libstdc++.so.6`std::condition_variable::wait(std::unique_lock<std::mutex>&) + 23
+    frame #3: 0x00007f6b01078871 libtorch_cpu.so`c10d::ProcessGroupGloo::runLoop(int) + 1697
+    frame #4: 0x00007f6b9e255db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #5: 0x00007f6ba0bb5aa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #6: 0x00007f6ba0c42c6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #21, name = 'pt_nccl_watchdg', stop reason = signal SIGSTOP
+    frame #0: 0x00007f6ba0bb1d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f6ba0bb4c8e libc.so.6`pthread_cond_timedwait + 574
+    frame #2: 0x00007f6ae38a3972 libtorch_cuda.so`c10d::ProcessGroupNCCL::Watchdog::runLoop() + 354
+    frame #3: 0x00007f6ae38a63b7 libtorch_cuda.so`c10d::ProcessGroupNCCL::Watchdog::run() + 343
+    frame #4: 0x00007f6b9e255db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #5: 0x00007f6ba0bb5aa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #6: 0x00007f6ba0c42c6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #22, name = 'pt_nccl_heartbt', stop reason = signal SIGSTOP
+    frame #0: 0x00007f6ba0bb1d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f6ba0bb4c8e libc.so.6`pthread_cond_timedwait + 574
+    frame #2: 0x00007f6ae389c6ae libtorch_cuda.so`c10d::ProcessGroupNCCL::HeartbeatMonitor::runLoop() + 654
+    frame #3: 0x00007f6b9e255db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #4: 0x00007f6ba0bb5aa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #5: 0x00007f6ba0c42c6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #23, name = 'sglang::schedul', stop reason = signal SIGSTOP
+    frame #0: 0x00007f6ba0c43072 libc.so.6`epoll_wait + 82
+    frame #1: 0x00007f6b03648b6d libtorch_cpu.so`gloo::transport::tcp::Loop::run() + 141
+    frame #2: 0x00007f6b9e255db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #3: 0x00007f6ba0bb5aa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007f6ba0c42c6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #24, name = 'pt_gloo_runloop', stop reason = signal SIGSTOP
+    frame #0: 0x00007f6ba0bb1d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f6ba0bb47ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f6b9e222047 libstdc++.so.6`std::condition_variable::wait(std::unique_lock<std::mutex>&) + 23
+    frame #3: 0x00007f6b01078871 libtorch_cpu.so`c10d::ProcessGroupGloo::runLoop(int) + 1697
+    frame #4: 0x00007f6b9e255db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #5: 0x00007f6ba0bb5aa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #6: 0x00007f6ba0c42c6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #25, name = 'pt_gloo_runloop', stop reason = signal SIGSTOP
+    frame #0: 0x00007f6ba0bb1d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f6ba0bb47ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f6b9e222047 libstdc++.so.6`std::condition_variable::wait(std::unique_lock<std::mutex>&) + 23
+    frame #3: 0x00007f6b01078871 libtorch_cpu.so`c10d::ProcessGroupGloo::runLoop(int) + 1697
+    frame #4: 0x00007f6b9e255db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #5: 0x00007f6ba0bb5aa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #6: 0x00007f6ba0c42c6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #26, name = 'sglang::schedul', stop reason = signal SIGSTOP
+    frame #0: 0x00007f6ba0bb1d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f6ba0bbd2be libc.so.6`___lldb_unnamed_symbol_a4210 + 174
+    frame #2: 0x0000000000610143 python3.12`PyThread_acquire_lock_timed + 371
+    frame #3: 0x000000000064dcba python3.12`___lldb_unnamed_symbol_64db80 + 314
+    frame #4: 0x0000000000551348 python3.12`___lldb_unnamed_symbol_5512a0 + 168
+    frame #5: 0x0000000000549935 python3.12`PyObject_Vectorcall + 53
+    frame #6: 0x00000000005d6f09 python3.12`_PyEval_EvalFrameDefault + 2697
+    frame #7: 0x000000000054cad2 python3.12`___lldb_unnamed_symbol_54c9b0 + 290
+    frame #8: 0x00000000006f89dc python3.12`___lldb_unnamed_symbol_6f8990 + 76
+    frame #9: 0x00000000006b931c python3.12`___lldb_unnamed_symbol_6b9300 + 28
+    frame #10: 0x00007f6ba0bb5aa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #11: 0x00007f6ba0c42c6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #27, name = 'sglang::schedul', stop reason = signal SIGSTOP
+    frame #0: 0x00007f6ba0bb1d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f6ba0bbd2be libc.so.6`___lldb_unnamed_symbol_a4210 + 174
+    frame #2: 0x0000000000610143 python3.12`PyThread_acquire_lock_timed + 371
+    frame #3: 0x000000000064dcba python3.12`___lldb_unnamed_symbol_64db80 + 314
+    frame #4: 0x0000000000551348 python3.12`___lldb_unnamed_symbol_5512a0 + 168
+    frame #5: 0x0000000000549935 python3.12`PyObject_Vectorcall + 53
+    frame #6: 0x00000000005d6f09 python3.12`_PyEval_EvalFrameDefault + 2697
+    frame #7: 0x000000000054cad2 python3.12`___lldb_unnamed_symbol_54c9b0 + 290
+    frame #8: 0x00000000006f89dc python3.12`___lldb_unnamed_symbol_6f8990 + 76
+    frame #9: 0x00000000006b931c python3.12`___lldb_unnamed_symbol_6b9300 + 28
+    frame #10: 0x00007f6ba0bb5aa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #11: 0x00007f6ba0c42c6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #28, name = 'sglang::schedul', stop reason = signal SIGSTOP
+    frame #0: 0x00007f6ba0c05adf libc.so.6`clock_nanosleep + 191
+    frame #1: 0x000000000064de6a python3.12`___lldb_unnamed_symbol_64ddf0 + 122
+    frame #2: 0x00000000005d797d python3.12`_PyEval_EvalFrameDefault + 5373
+    frame #3: 0x000000000054cad2 python3.12`___lldb_unnamed_symbol_54c9b0 + 290
+    frame #4: 0x00000000005db13e python3.12`_PyEval_EvalFrameDefault + 19646
+    frame #5: 0x000000000054cad2 python3.12`___lldb_unnamed_symbol_54c9b0 + 290
+    frame #6: 0x00000000006f89dc python3.12`___lldb_unnamed_symbol_6f8990 + 76
+    frame #7: 0x00000000006b931c python3.12`___lldb_unnamed_symbol_6b9300 + 28
+    frame #8: 0x00007f6ba0bb5aa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #9: 0x00007f6ba0c42c6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #29, name = 'pt_nccl_watchdg', stop reason = signal SIGSTOP
+    frame #0: 0x00007f6ba0bb1d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f6ba0bb4c8e libc.so.6`pthread_cond_timedwait + 574
+    frame #2: 0x00007f6ae38a3972 libtorch_cuda.so`c10d::ProcessGroupNCCL::Watchdog::runLoop() + 354
+    frame #3: 0x00007f6ae38a63b7 libtorch_cuda.so`c10d::ProcessGroupNCCL::Watchdog::run() + 343
+    frame #4: 0x00007f6b9e255db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #5: 0x00007f6ba0bb5aa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #6: 0x00007f6ba0c42c6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #30, name = 'pt_nccl_heartbt', stop reason = signal SIGSTOP
+    frame #0: 0x00007f6ba0bb1d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f6ba0bb4c8e libc.so.6`pthread_cond_timedwait + 574
+    frame #2: 0x00007f6ae389c6ae libtorch_cuda.so`c10d::ProcessGroupNCCL::HeartbeatMonitor::runLoop() + 654
+    frame #3: 0x00007f6b9e255db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #4: 0x00007f6ba0bb5aa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #5: 0x00007f6ba0c42c6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #31, name = 'sglang::schedul', stop reason = signal SIGSTOP
+    frame #0: 0x00007f6ba0c344fd libc.so.6`__poll + 77
+    frame #1: 0x00007f6b141526d6 libnccl.so.2`rasThreadMain((null)=<unavailable>) at ras.cc:621:19
+    frame #2: 0x00007f6ba0bb5aa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #3: 0x00007f6ba0c42c6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #32, name = 'sglang::schedul', stop reason = signal SIGSTOP
+    frame #0: 0x00007f6ba0c344fd libc.so.6`__poll + 77
+    frame #1: 0x00007f6b1409bc92 libnccl.so.2`ncclProxyService(_args=0x0000000013959300) at proxy.cc:1645:17
+    frame #2: 0x00007f6ba0bb5aa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #3: 0x00007f6ba0c42c6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #33, name = 'sglang::schedul', stop reason = signal SIGSTOP
+    frame #0: 0x00007f6ba0c344fd libc.so.6`__poll + 77
+    frame #1: 0x00007f6b1409587a libnccl.so.2`ncclProxyServiceUDS(_args=0x0000000013959300) at proxy.cc:1817:17
+    frame #2: 0x00007f6ba0bb5aa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #3: 0x00007f6ba0c42c6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #34, name = 'sglang::schedul', stop reason = signal SIGSTOP
+    frame #0: 0x00007f6ba0bb1d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f6ba0bb47ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f6b1409555a libnccl.so.2`ncclProxyGetPostedOps(proxyState=0x0000000013959300, added=0x00007f60155fde78) at proxy.cc:797:24
+    frame #3: 0x00007f6b140965e7 libnccl.so.2`ncclProxyProgress(proxyState_=0x0000000013959300) at proxy.cc:979:34
+    frame #4: 0x00007f6ba0bb5aa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #5: 0x00007f6ba0c42c6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7

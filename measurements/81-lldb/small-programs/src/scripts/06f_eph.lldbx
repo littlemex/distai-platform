@@ -1,0 +1,10 @@
+process attach -p $PID
+@wait_cpu_stop 60
+@cont_all
+@wait_gpu_target 60
+@wait_gpu_stop 60
+target list
+@sel gpu
+thread list
+register read PC R0
+@detach_all

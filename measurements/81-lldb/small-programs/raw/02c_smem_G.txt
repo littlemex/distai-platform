@@ -1,0 +1,130 @@
+[   0.001] (lldb) target create ./smem_G
+Current executable set to '/root/t/smem_G' (x86_64).
+[   0.007] (lldb) breakpoint set -f smem.cu -l 10
+Breakpoint 1: where = smem_G`blockReduce(int const*, int*) + 39 at smem.cu:14:1, address = 0x0000000000009023
+[   1.008] (lldb) run
+Process 23051 launched: '/root/t/smem_G' (x86_64)
+[   1.035] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[   1.943] EVENT target=nvptx64-nvidia-cuda state=running restarted=False
+[   2.229] EVENT target=x86_64-unknown-linux-gnu state=stopped restarted=False
+[   3.905] EVENT target=nvptx64-nvidia-cuda state=stopped restarted=False
+[   3.905] OK gpu stopped
+[   3.905] selected gpu
+[   3.905] (lldb) thread list
+Process 1 stopped
+* 16384 thread(s): blockIdx(x=[0...63] y=0 z=0) threadIdx(x=[0...255] y=0 z=0), stop reason = breakpoint 1.1
+    smem.cubin`blockReduce(int const*, int*) at smem.cu:10
+[   4.919] (lldb) thread info -j
+thread #1: tid = 0x0001, 0x00007ffdd76f4810 smem.cubin`blockReduce(in=generic#0x00007ffdbe000000, out=generic#0x00007ffdbe010000) at smem.cu:10, name = 'blockIdx(x=0 y=0 z=0) threadIdx(x=0 y=0 z=0)', stop reason = breakpoint 1.1
+
+{
+  "cuda": {
+    "block_idx": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+    },
+    "cluster_dim": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+    },
+    "cluster_idx": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+    },
+    "context_id": 93824993462336,
+    "device": 0,
+    "grid_id": 1,
+    "is_active": true,
+    "lane": 0,
+    "sm": 0,
+    "thread_idx": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+    },
+    "warp": 0
+  }
+}
+[   5.943] (lldb) frame variable
+(const int *) in = generic#0x00007ffdbe000000
+(int *) out = generic#0x00007ffdbe010000
+(int) t = 0
+(int) s = 128
+[   6.945] memvar buf: addr_of=True addr=0x400 (var value text=None loc=shared#0x0000000000000400)
+[   6.945] (lldb) memory read -p shared -s 4 -f d -c 16 0x400
+0x00000400: 1
+0x00000404: 1
+0x00000408: 1
+0x0000040c: 1
+0x00000410: 1
+0x00000414: 1
+0x00000418: 1
+0x0000041c: 1
+0x00000420: 1
+0x00000424: 1
+0x00000428: 1
+0x0000042c: 1
+0x00000430: 1
+0x00000434: 1
+0x00000438: 1
+0x0000043c: 1
+[   6.946] (lldb) memory read -p shared -s 4 -f d -c 16 0x0
+0x00000000: 0
+0x00000004: 0
+0x00000008: 0
+0x0000000c: 0
+0x00000010: 0
+0x00000014: 0
+0x00000018: 0
+0x0000001c: 0
+0x00000020: 0
+0x00000024: 0
+0x00000028: 0
+0x0000002c: 0
+0x00000030: 0
+0x00000034: 0
+0x00000038: 0
+0x0000003c: 0
+[   7.946] MARK switch-block
+[   7.946] (lldb) thread select --blockidx 5 --threadidx 1
+[   8.949] (lldb) frame variable t s
+(int) t = 1
+(int) s = 128
+[   9.950] (lldb) register read R0 R1 R2 R3 P0
+      R0 = 0x00000001
+      R1 = 0x00fffdc0
+      R2 = 0xbe010000
+      R3 = 0x00007ffd
+      P0 = false
+[  10.951] memvar buf: addr_of=True addr=0x400 (var value text=None loc=shared#0x0000000000000400)
+[  10.951] (lldb) memory read -p shared -s 4 -f d -c 8 0x400
+0x00000400: 1
+0x00000404: 1
+0x00000408: 1
+0x0000040c: 1
+0x00000410: 1
+0x00000414: 1
+0x00000418: 1
+0x0000041c: 1
+[  10.951] MARK write-shared
+[  10.951] memvar buf: addr_of=True addr=0x400 (var value text=None loc=shared#0x0000000000000400)
+[  10.951] (lldb) memory read -p shared -s 4 -f d -c 2 0x400
+0x00000400: 1
+0x00000404: 1
+[  10.951] (lldb) breakpoint delete -f
+All breakpoints removed. (1 breakpoint)
+[  11.952] (lldb) continue
+Process 1 resuming
+[  12.034] EVENT target=nvptx64-nvidia-cuda state=running restarted=False
+[  13.035] CPU-STOP reason=18 desc='target sync with target #1'
+[  13.035] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[  13.035] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[  13.035] INFERIOR-STDOUT: out[0]=256 err=no error
+[  13.060] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[  13.100] EVENT target=x86_64-unknown-linux-gnu state=exited restarted=False
+[  13.100] OK cpu exited status=0
+[  13.101] EVENT target=nvptx64-nvidia-cuda state=exited restarted=False
+[  13.101] END

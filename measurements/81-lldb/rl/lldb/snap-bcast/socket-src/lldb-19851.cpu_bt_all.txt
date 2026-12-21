@@ -1,0 +1,474 @@
+* thread #1, name = 'python3', stop reason = signal SIGSTOP
+  * frame #0: 0x00007f7922816489 libcuda.so.1`___lldb_unnamed_symbol_416420 + 105
+    frame #1: 0x00007f792261e9af libcuda.so.1`___lldb_unnamed_symbol_21e920 + 143
+    frame #2: 0x00007f792263e2ff libcuda.so.1`___lldb_unnamed_symbol_23e280 + 127
+    frame #3: 0x00007f7923579281 libcuda.so.1`___lldb_unnamed_symbol_1179270 + 17
+    frame #4: 0x00007f7923579503 libcuda.so.1`___lldb_unnamed_symbol_1179330 + 467
+    frame #5: 0x00007f792262c15d libcuda.so.1`___lldb_unnamed_symbol_22bd80 + 989
+    frame #6: 0x00007f7922641599 libcuda.so.1`___lldb_unnamed_symbol_241490 + 265
+    frame #7: 0x00007f792264220e libcuda.so.1`___lldb_unnamed_symbol_2420e0 + 302
+    frame #8: 0x00007f7922720703 libcuda.so.1`___lldb_unnamed_symbol_3205f0 + 275
+    frame #9: 0x00007f792271341a libcuda.so.1`cuCtxSynchronize_v2 + 26
+    frame #10: 0x00007f794e00f57b libcudart.so.13`___lldb_unnamed_symbol_f4f0 + 139
+    frame #11: 0x00007f794e044675 libcudart.so.13`cudaDeviceSynchronize + 405
+    frame #12: 0x00007f794df2e567 libc10_cuda.so`c10::cuda::device_synchronize() + 71
+    frame #13: 0x00007f78c7704dd5 libtorch_python.so`THCPModule_cudaSynchronize(_object*, _object*) + 53
+    frame #14: 0x000000000058184a python3.12`___lldb_unnamed_symbol_5817f0 + 90
+    frame #15: 0x0000000000549935 python3.12`PyObject_Vectorcall + 53
+    frame #16: 0x00000000005d6f09 python3.12`_PyEval_EvalFrameDefault + 2697
+    frame #17: 0x00000000005d544b python3.12`PyEval_EvalCode + 347
+    frame #18: 0x0000000000608483 python3.12`PyRun_StringFlags + 211
+    frame #19: 0x00000000006b403e python3.12`PyRun_SimpleStringFlags + 62
+    frame #20: 0x00000000006bcd01 python3.12`Py_RunMain + 1153
+    frame #21: 0x00000000006bc71d python3.12`Py_BytesMain + 45
+    frame #22: 0x00007f794ee2c1ca libc.so.6`___lldb_unnamed_symbol_2a150 + 122
+    frame #23: 0x00007f794ee2c28b libc.so.6`__libc_start_main + 139
+    frame #24: 0x0000000000657bc5 python3.12`_start + 37
+  thread #2, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ee9ad71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f794ee9d7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f789750d81b libscipy_openblas64_-fdde5778.so`blas_thread_server + 139
+    frame #3: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #3, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ee9ad71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f794ee9d7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f789750d81b libscipy_openblas64_-fdde5778.so`blas_thread_server + 139
+    frame #3: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #4, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ee9ad71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f794ee9d7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f789750d81b libscipy_openblas64_-fdde5778.so`blas_thread_server + 139
+    frame #3: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #5, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ee9ad71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f794ee9d7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f789750d81b libscipy_openblas64_-fdde5778.so`blas_thread_server + 139
+    frame #3: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #6, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ee9ad71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f794ee9d7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f789750d81b libscipy_openblas64_-fdde5778.so`blas_thread_server + 139
+    frame #3: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #7, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ee9ad71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f794ee9d7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f789750d81b libscipy_openblas64_-fdde5778.so`blas_thread_server + 139
+    frame #3: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #8, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ee9ad71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f794ee9d7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f789750d81b libscipy_openblas64_-fdde5778.so`blas_thread_server + 139
+    frame #3: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #9, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ee9ad71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f794ee9d7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f789750d81b libscipy_openblas64_-fdde5778.so`blas_thread_server + 139
+    frame #3: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #10, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ee9ad71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f794ee9d7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f789750d81b libscipy_openblas64_-fdde5778.so`blas_thread_server + 139
+    frame #3: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #11, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ee9ad71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f794ee9d7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f789750d81b libscipy_openblas64_-fdde5778.so`blas_thread_server + 139
+    frame #3: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #12, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ee9ad71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f794ee9d7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f789750d81b libscipy_openblas64_-fdde5778.so`blas_thread_server + 139
+    frame #3: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #13, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ee9ad71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f794ee9d7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f789750d81b libscipy_openblas64_-fdde5778.so`blas_thread_server + 139
+    frame #3: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #14, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ee9ad71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f794ee9d7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f789750d81b libscipy_openblas64_-fdde5778.so`blas_thread_server + 139
+    frame #3: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #15, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ee9ad71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f794ee9d7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f789750d81b libscipy_openblas64_-fdde5778.so`blas_thread_server + 139
+    frame #3: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #16, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ee9ad71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f794ee9d7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f789750d81b libscipy_openblas64_-fdde5778.so`blas_thread_server + 139
+    frame #3: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #17, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ee9ad71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f794ee9d7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f789750d81b libscipy_openblas64_-fdde5778.so`blas_thread_server + 139
+    frame #3: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #18, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ee9ad71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f794ee9d7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f789750d81b libscipy_openblas64_-fdde5778.so`blas_thread_server + 139
+    frame #3: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #19, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ee9ad71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f794ee9d7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f789750d81b libscipy_openblas64_-fdde5778.so`blas_thread_server + 139
+    frame #3: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #20, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ee9ad71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f794ee9d7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f789750d81b libscipy_openblas64_-fdde5778.so`blas_thread_server + 139
+    frame #3: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #21, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ee9ad71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f794ee9d7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f789750d81b libscipy_openblas64_-fdde5778.so`blas_thread_server + 139
+    frame #3: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #22, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ee9ad71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f794ee9d7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f789750d81b libscipy_openblas64_-fdde5778.so`blas_thread_server + 139
+    frame #3: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #23, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ee9ad71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f794ee9d7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f789750d81b libscipy_openblas64_-fdde5778.so`blas_thread_server + 139
+    frame #3: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #24, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ee9ad71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f794ee9d7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f789750d81b libscipy_openblas64_-fdde5778.so`blas_thread_server + 139
+    frame #3: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #25, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ee9ad71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f794ee9d7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f789750d81b libscipy_openblas64_-fdde5778.so`blas_thread_server + 139
+    frame #3: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #26, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ee9ad71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f794ee9d7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f789750d81b libscipy_openblas64_-fdde5778.so`blas_thread_server + 139
+    frame #3: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #27, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ee9ad71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f794ee9d7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f789750d81b libscipy_openblas64_-fdde5778.so`blas_thread_server + 139
+    frame #3: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #28, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ee9ad71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f794ee9d7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f789750d81b libscipy_openblas64_-fdde5778.so`blas_thread_server + 139
+    frame #3: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #29, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ee9ad71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f794ee9d7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f789750d81b libscipy_openblas64_-fdde5778.so`blas_thread_server + 139
+    frame #3: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #30, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ee9ad71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f794ee9d7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f789750d81b libscipy_openblas64_-fdde5778.so`blas_thread_server + 139
+    frame #3: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #31, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ee9ad71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f794ee9d7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f789750d81b libscipy_openblas64_-fdde5778.so`blas_thread_server + 139
+    frame #3: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #32, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ee9ad71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f794ee9d7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f789750d81b libscipy_openblas64_-fdde5778.so`blas_thread_server + 139
+    frame #3: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #33, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ee9ad71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f794ee9d7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f789750d81b libscipy_openblas64_-fdde5778.so`blas_thread_server + 139
+    frame #3: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #34, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ee9ad71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f794ee9d7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f789750d81b libscipy_openblas64_-fdde5778.so`blas_thread_server + 139
+    frame #3: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #35, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ee9ad71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f794ee9d7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f789750d81b libscipy_openblas64_-fdde5778.so`blas_thread_server + 139
+    frame #3: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #36, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ee9ad71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f794ee9d7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f789750d81b libscipy_openblas64_-fdde5778.so`blas_thread_server + 139
+    frame #3: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #37, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ee9ad71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f794ee9d7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f789750d81b libscipy_openblas64_-fdde5778.so`blas_thread_server + 139
+    frame #3: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #38, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ee9ad71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f794ee9d7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f789750d81b libscipy_openblas64_-fdde5778.so`blas_thread_server + 139
+    frame #3: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #39, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ee9ad71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f794ee9d7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f789750d81b libscipy_openblas64_-fdde5778.so`blas_thread_server + 139
+    frame #3: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #40, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ee9ad71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f794ee9d7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f789750d81b libscipy_openblas64_-fdde5778.so`blas_thread_server + 139
+    frame #3: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #41, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ee9ad71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f794ee9d7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f789750d81b libscipy_openblas64_-fdde5778.so`blas_thread_server + 139
+    frame #3: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #42, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ee9ad71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f794ee9d7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f789750d81b libscipy_openblas64_-fdde5778.so`blas_thread_server + 139
+    frame #3: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #43, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ee9ad71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f794ee9d7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f789750d81b libscipy_openblas64_-fdde5778.so`blas_thread_server + 139
+    frame #3: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #44, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ee9ad71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f794ee9d7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f789750d81b libscipy_openblas64_-fdde5778.so`blas_thread_server + 139
+    frame #3: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #45, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ee9ad71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f794ee9d7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f789750d81b libscipy_openblas64_-fdde5778.so`blas_thread_server + 139
+    frame #3: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #46, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ee9ad71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f794ee9d7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f789750d81b libscipy_openblas64_-fdde5778.so`blas_thread_server + 139
+    frame #3: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #47, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ee9ad71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f794ee9d7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f789750d81b libscipy_openblas64_-fdde5778.so`blas_thread_server + 139
+    frame #3: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #48, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ee9ad71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f794ee9d7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f789750d81b libscipy_openblas64_-fdde5778.so`blas_thread_server + 139
+    frame #3: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #49, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ee9ad71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f794ee9d7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f789750d81b libscipy_openblas64_-fdde5778.so`blas_thread_server + 139
+    frame #3: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #50, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ee9ad71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f794ee9d7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f789750d81b libscipy_openblas64_-fdde5778.so`blas_thread_server + 139
+    frame #3: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #51, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ee9ad71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f794ee9d7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f789750d81b libscipy_openblas64_-fdde5778.so`blas_thread_server + 139
+    frame #3: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #52, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ee9ad71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f794ee9d7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f789750d81b libscipy_openblas64_-fdde5778.so`blas_thread_server + 139
+    frame #3: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #53, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ee9ad71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f794ee9d7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f789750d81b libscipy_openblas64_-fdde5778.so`blas_thread_server + 139
+    frame #3: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #54, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ee9ad71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f794ee9d7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f789750d81b libscipy_openblas64_-fdde5778.so`blas_thread_server + 139
+    frame #3: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #55, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ee9ad71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f794ee9d7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f789750d81b libscipy_openblas64_-fdde5778.so`blas_thread_server + 139
+    frame #3: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #56, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ee9ad71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f794ee9d7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f789750d81b libscipy_openblas64_-fdde5778.so`blas_thread_server + 139
+    frame #3: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #57, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ee9ad71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f794ee9d7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f789750d81b libscipy_openblas64_-fdde5778.so`blas_thread_server + 139
+    frame #3: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #58, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ee9ad71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f794ee9d7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f789750d81b libscipy_openblas64_-fdde5778.so`blas_thread_server + 139
+    frame #3: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #59, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ee9ad71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f794ee9d7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f789750d81b libscipy_openblas64_-fdde5778.so`blas_thread_server + 139
+    frame #3: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #60, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ee9ad71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f794ee9d7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f789750d81b libscipy_openblas64_-fdde5778.so`blas_thread_server + 139
+    frame #3: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #61, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ee9ad71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f794ee9d7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f789750d81b libscipy_openblas64_-fdde5778.so`blas_thread_server + 139
+    frame #3: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #62, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ee9ad71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f794ee9d7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f789750d81b libscipy_openblas64_-fdde5778.so`blas_thread_server + 139
+    frame #3: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #63, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ee9ad71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f794ee9d7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f789750d81b libscipy_openblas64_-fdde5778.so`blas_thread_server + 139
+    frame #3: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #64, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ee9ad71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f794ee9d7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007f789750d81b libscipy_openblas64_-fdde5778.so`blas_thread_server + 139
+    frame #3: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #65, name = 'cuda0000240000a', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ef1d4fd libc.so.6`__poll + 77
+    frame #1: 0x00007f79227038d7 libcuda.so.1`___lldb_unnamed_symbol_303790 + 327
+    frame #2: 0x00007f79227df215 libcuda.so.1`___lldb_unnamed_symbol_3df140 + 213
+    frame #3: 0x00007f79226ee373 libcuda.so.1`___lldb_unnamed_symbol_2ee320 + 83
+    frame #4: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #5: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #66, name = 'cuda-EvtHandlr', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ef1d4fd libc.so.6`__poll + 77
+    frame #1: 0x00007f79227038d7 libcuda.so.1`___lldb_unnamed_symbol_303790 + 327
+    frame #2: 0x00007f79227df215 libcuda.so.1`___lldb_unnamed_symbol_3df140 + 213
+    frame #3: 0x00007f79226ee373 libcuda.so.1`___lldb_unnamed_symbol_2ee320 + 83
+    frame #4: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #5: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #67, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ef1d4fd libc.so.6`__poll + 77
+    frame #1: 0x00007f79227038d7 libcuda.so.1`___lldb_unnamed_symbol_303790 + 327
+    frame #2: 0x00007f79227df215 libcuda.so.1`___lldb_unnamed_symbol_3df140 + 213
+    frame #3: 0x00007f79226ee373 libcuda.so.1`___lldb_unnamed_symbol_2ee320 + 83
+    frame #4: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #5: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #68, name = 'pt_tcpstore_uv', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ef2bf10 libc.so.6`epoll_pwait + 112
+    frame #1: 0x00007f78c301b78a libtorch_cpu.so`uv__io_poll + 634
+    frame #2: 0x00007f78c300d43f libtorch_cpu.so`uv_run + 367
+    frame #3: 0x00007f78b7cc5102 libtorch_cpu.so`c10d::detail::LibUVStoreDaemon::run() + 418
+    frame #4: 0x00007f791e86edb4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #5: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #6: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #69, name = 'pt_nccl_watchdg', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ee9ad71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f794ee9dc8e libc.so.6`pthread_cond_timedwait + 574
+    frame #2: 0x00007f789a4a3972 libtorch_cuda.so`c10d::ProcessGroupNCCL::Watchdog::runLoop() + 354
+    frame #3: 0x00007f789a4a63b7 libtorch_cuda.so`c10d::ProcessGroupNCCL::Watchdog::run() + 343
+    frame #4: 0x00007f791e86edb4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #5: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #6: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #70, name = 'pt_nccl_heartbt', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ee9ad71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007f794ee9dc8e libc.so.6`pthread_cond_timedwait + 574
+    frame #2: 0x00007f789a49c6ae libtorch_cuda.so`c10d::ProcessGroupNCCL::HeartbeatMonitor::runLoop() + 654
+    frame #3: 0x00007f791e86edb4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #4: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #5: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #71, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ef1d4fd libc.so.6`__poll + 77
+    frame #1: 0x00007f78cad526d6 libnccl.so.2`rasThreadMain((null)=<unavailable>) at ras.cc:621:19
+    frame #2: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #3: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #72, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ef1d4fd libc.so.6`__poll + 77
+    frame #1: 0x00007f78cac9bc92 libnccl.so.2`ncclProxyService(_args=0x0000000045674ca0) at proxy.cc:1645:17
+    frame #2: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #3: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #73, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ef1d4fd libc.so.6`__poll + 77
+    frame #1: 0x00007f78cac9587a libnccl.so.2`ncclProxyServiceUDS(_args=0x0000000045674ca0) at proxy.cc:1817:17
+    frame #2: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #3: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #74, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f794ef2df2a libc.so.6`__send + 106
+    frame #1: 0x00007f78caceac00 libnccl.so.2`socketProgressOpt(op=0, sock=0x00007f75800140f0, ptr=0x00007f75c6e30000, size=524288, offset=0x00007f75800169c8, closed=0x00007f759de6647c, block=0) at socket.cc:35:45
+    frame #2: 0x00007f78caceb0cb libnccl.so.2`socketProgress(op=<unavailable>, sock=0x00007f75800140f0, ptr=<unavailable>, size=<unavailable>, offset=<unavailable>, pclosed=0x0000000000000000) at socket.cc:64:3
+    frame #3: 0x00007f78caceddef libnccl.so.2`ncclSocketProgress(op=<unavailable>, sock=<unavailable>, ptr=<unavailable>, size=<unavailable>, offset=<unavailable>, closed=<unavailable>) at socket.cc:845:3
+    frame #4: 0x00007f78cad2abd6 libnccl.so.2`ncclNetSocketTest(request=0x00007f75800169a0, done=<unavailable>, size=<unavailable>) at net_socket.cc:627:9
+    frame #5: 0x00007f78cacf57de libnccl.so.2`sendProxyProgress(proxyState=0x0000000045674ca0, args=0x00007f7489fb35e8) at net.cc:1339:9
+    frame #6: 0x00007f78cac96400 libnccl.so.2`progressOps(idle=<unavailable>, opStart=<unavailable>, state=0x0000000045674df0, proxyState=0x0000000045674ca0) at proxy.cc:761:36
+    frame #7: 0x00007f78cac9636e libnccl.so.2`ncclProxyProgress(proxyState_=0x0000000045674ca0) at proxy.cc:962:35
+    frame #8: 0x00007f794ee9eaa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #9: 0x00007f794ef2bc6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7

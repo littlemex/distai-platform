@@ -1,0 +1,34 @@
+[   0.001] (lldb) target create ./multigpu_L
+Current executable set to '/root/t/multigpu_L' (x86_64).
+[   0.006] (lldb) breakpoint set -n gpu0Kernel
+Breakpoint 1: 2 locations.
+[   1.007] (lldb) run
+Process 25122 launched: '/root/t/multigpu_L' (x86_64)
+[   1.036] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[   1.736] EVENT target=nvptx64-nvidia-cuda state=running restarted=False
+[   2.191] EVENT target=x86_64-unknown-linux-gnu state=stopped restarted=False
+[   2.193] EVENT target=nvptx64-nvidia-cuda state=stopped restarted=False
+[   2.193] OK gpu stopped
+[   2.193] MARK hold-begin wall=1797786230.710
+[   2.193] selected gpu
+[   2.194] (lldb) thread list
+Process 1 stopped
+* 32 thread(s): blockIdx(x=0 y=0 z=0) threadIdx(x=[0...31] y=0 z=0), stop reason = breakpoint 1.2
+    gpu0Kernel-2.cubin`gpu0Kernel(int*) at multigpu.cu:14
+
+  1 thread(s): blockIdx(x=0 y=0 z=0) threadIdx(x=0 y=0 z=0)
+    gpu0Kernel.cubin`gtime() at multigpu.cu:6
+[  11.195] MARK hold-end wall=1797786239.712
+[  11.195] (lldb) breakpoint delete -f
+All breakpoints removed. (1 breakpoint)
+[  13.195] GPU-STOP threads=33 sel='blockIdx(x=0 y=0 z=0) threadIdx(x=0 y=0 z=0)' reason=3 desc='breakpoint 1.2'
+[  13.196] EVENT target=nvptx64-nvidia-cuda state=running restarted=False
+[  13.196] CPU-STOP reason=18 desc='target sync with target #1'
+[  13.196] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[  32.953] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[  32.953] INFERIOR-STDOUT: gpu1 ticker: span=31.030 s maxgap=11031.470 ms at tick 261 (expected ~1 ms)
+[  33.005] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[  33.060] EVENT target=x86_64-unknown-linux-gnu state=exited restarted=False
+[  33.060] EVENT target=nvptx64-nvidia-cuda state=exited restarted=False
+[  33.060] OK cpu exited status=0
+[  34.060] END

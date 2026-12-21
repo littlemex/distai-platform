@@ -1,0 +1,21 @@
+matched 'Timer update_weights end' in worker-7cc0bda26d8b67ca51eaab969a3b4109a03c0211a9edc999ab4564c2-0f000000-10803.err at 18:25:14.900734513
+[    1.098] pysample 0 pid 10803: 0.014s
+[    2.110] pysample 1 pid 10803: 0.012s
+[    3.122] pysample 2 pid 10803: 0.011s
+[    4.133] pysample 3 pid 10803: 0.011s
+[    5.144] pysample 4 pid 10803: 0.011s
+[    6.154] pysample 5 pid 10803: 0.01s
+[    7.165] pysample 6 pid 10803: 0.011s
+[    8.180] pysample 7 pid 10803: 0.015s
+[    9.193] pysample 8 pid 10803: 0.013s
+[   10.206] pysample 9 pid 10803: 0.013s
+[   11.217] pysample 10 pid 10803: 0.011s
+[   12.229] pysample 11 pid 10803: 0.012s
+[   13.240] pysample 12 pid 10803: 0.011s
+[   14.251] pysample 13 pid 10803: 0.011s
+[   15.263] pysample 14 pid 10803: 0.012s
+[   16.275] pysample 15 pid 10803: 0.011s
+[   17.286] pysample 16 pid 10803: 0.011s
+[   18.298] pysample 17 pid 10803: 0.011s
+[   19.309] pysample 18 pid 10803: 0.011s
+[   20.321] pysample 19 pid 10803: 0.012s

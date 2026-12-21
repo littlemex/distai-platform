@@ -1,0 +1,11 @@
+# -G: are R registers readable past the prologue?
+breakpoint set -f vadd.cu -l 10
+run
+@wait_gpu_stop 180
+@sel gpu
+thread list
+register read R0 R1 R2 R3 R4 R5 R10 R11 R12 P0 UR4
+frame variable
+breakpoint delete -f
+continue
+@run_to_exit 240

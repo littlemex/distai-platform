@@ -1,0 +1,1520 @@
+* thread #1, name = 'ray::MegatronTr', stop reason = signal SIGSTOP
+  * frame #0: 0x00007fd51ff39d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007fd51ff3c7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007fd51d5b6047 libstdc++.so.6`std::condition_variable::wait(std::unique_lock<std::mutex>&) + 23
+    frame #3: 0x00007fb6d555cadb libtorch_cpu.so`torch::autograd::ReadyQueue::pop() + 75
+    frame #4: 0x00007fb6d556112f libtorch_cpu.so`torch::autograd::Engine::thread_main(std::shared_ptr<torch::autograd::GraphTask> const&) + 111
+    frame #5: 0x00007fb6d555c2d3 libtorch_cpu.so`torch::autograd::Engine::execute_with_graph_task(std::shared_ptr<torch::autograd::GraphTask> const&, std::shared_ptr<torch::autograd::Node>, torch::autograd::InputBuffer&&) + 1059
+    frame #6: 0x00007fb6e55cf235 libtorch_python.so`torch::autograd::python::PythonEngine::execute_with_graph_task(std::shared_ptr<torch::autograd::GraphTask> const&, std::shared_ptr<torch::autograd::Node>, torch::autograd::InputBuffer&&) + 37
+    frame #7: 0x00007fb6d555f0d5 libtorch_cpu.so`torch::autograd::Engine::execute(std::vector<torch::autograd::Edge, std::allocator<torch::autograd::Edge>> const&, std::vector<at::Tensor, std::allocator<at::Tensor>> const&, bool, bool, bool, std::vector<torch::autograd::Edge, std::allocator<torch::autograd::Edge>> const&) + 1877
+    frame #8: 0x00007fb6e55cf1c6 libtorch_python.so`torch::autograd::python::PythonEngine::execute(std::vector<torch::autograd::Edge, std::allocator<torch::autograd::Edge>> const&, std::vector<at::Tensor, std::allocator<at::Tensor>> const&, bool, bool, bool, std::vector<torch::autograd::Edge, std::allocator<torch::autograd::Edge>> const&) + 86
+    frame #9: 0x00007fb6e55cf5d2 libtorch_python.so`THPEngine_run_backward(_object*, _object*, _object*) + 754
+    frame #10: 0x0000000000551348 python3.12`___lldb_unnamed_symbol_5512a0 + 168
+    frame #11: 0x0000000000549935 python3.12`PyObject_Vectorcall + 53
+    frame #12: 0x00000000005d6f09 python3.12`_PyEval_EvalFrameDefault + 2697
+    frame #13: 0x0000000000445ca4 python3.12`PyVectorcall_Call + 186
+    frame #14: 0x00007fd51e07ec3f _raylet.so`__Pyx_PyObject_Call(_object*, _object*, _object*) + 63
+    frame #15: 0x00007fd51e09c25e _raylet.so`__pyx_pw_3ray_7_raylet_12execute_task_3function_executor(_object*, _object*, _object*) + 1486
+    frame #16: 0x00007fd51e07ec3f _raylet.so`__Pyx_PyObject_Call(_object*, _object*, _object*) + 63
+    frame #17: 0x00007fd51e1b2f83 _raylet.so`__pyx_f_3ray_7_raylet_task_execution_handler(ray::rpc::Address const&, ray::rpc::TaskType, std::string, ray::core::RayFunction const&, std::unordered_map<std::string, double, std::hash<std::string>, std::equal_to<std::string>, std::allocator<std::pair<std::string const, double>>> const&, std::vector<std::shared_ptr<ray::RayObject>, std::allocator<std::shared_ptr<ray::RayObject>>> const&, std::vector<ray::rpc::ObjectReference, std::allocator<ray::rpc::ObjectReference>> const&, std::string, std::string, std::vector<std::pair<ray::ObjectID, std::shared_ptr<ray::RayObject>>, std::allocator<std::pair<ray::ObjectID, std::shared_ptr<ray::RayObject>>>>*, std::vector<std::pair<ray::ObjectID, std::shared_ptr<ray::RayObject>>, std::allocator<std::pair<ray::ObjectID, std::shared_ptr<ray::RayObject>>>>*, std::vector<std::pair<ray::ObjectID, bool>, std::allocator<std::pair<ray::ObjectID, bool>>>*, std::shared_ptr<ray::LocalMemoryBuffer>&, bool*, std::string*, std::string*, std::vector<ray::ConcurrencyGroup, std::allocator<ray::ConcurrencyGroup>> const&, std::string, bool, bool, bool, long, std::optional<std::string>) + 64499
+    frame #18: 0x00007fd51e08ef5b _raylet.so`std::_Function_handler<ray::Status (ray::rpc::Address const&, ray::rpc::TaskType, std::string, ray::core::RayFunction const&, std::unordered_map<std::string, double, std::hash<std::string>, std::equal_to<std::string>, std::allocator<std::pair<std::string const, double>>> const&, std::vector<std::shared_ptr<ray::RayObject>, std::allocator<std::shared_ptr<ray::RayObject>>> const&, std::vector<ray::rpc::ObjectReference, std::allocator<ray::rpc::ObjectReference>> const&, std::string const&, std::string const&, std::vector<std::pair<ray::ObjectID, std::shared_ptr<ray::RayObject>>, std::allocator<std::pair<ray::ObjectID, std::shared_ptr<ray::RayObject>>>>*, std::vector<std::pair<ray::ObjectID, std::shared_ptr<ray::RayObject>>, std::allocator<std::pair<ray::ObjectID, std::shared_ptr<ray::RayObject>>>>*, std::vector<std::pair<ray::ObjectID, bool>, std::allocator<std::pair<ray::ObjectID, bool>>>*, std::shared_ptr<ray::LocalMemoryBuffer>&, bool*, std::string*, std::string*, std::vector<ray::ConcurrencyGroup, std::allocator<ray::ConcurrencyGroup>> const&, std::string, bool, bool, bool, long, std::optional<std::string> const&), ray::Status (*)(ray::rpc::Address const&, ray::rpc::TaskType, std::string, ray::core::RayFunction const&, std::unordered_map<std::string, double, std::hash<std::string>, std::equal_to<std::string>, std::allocator<std::pair<std::string const, double>>> const&, std::vector<std::shared_ptr<ray::RayObject>, std::allocator<std::shared_ptr<ray::RayObject>>> const&, std::vector<ray::rpc::ObjectReference, std::allocator<ray::rpc::ObjectReference>> const&, std::string, std::string, std::vector<std::pair<ray::ObjectID, std::shared_ptr<ray::RayObject>>, std::allocator<std::pair<ray::ObjectID, std::shared_ptr<ray::RayObject>>>>*, std::vector<std::pair<ray::ObjectID, std::shared_ptr<ray::RayObject>>, std::allocator<std::pair<ray::ObjectID, std::shared_ptr<ray::RayObject>>>>*, std::vector<std::pair<ray::ObjectID, bool>, std::allocator<std::pair<ray::ObjectID, bool>>>*, std::shared_ptr<ray::LocalMemoryBuffer>&, bool*, std::string*, std::string*, std::vector<ray::ConcurrencyGroup, std::allocator<ray::ConcurrencyGroup>> const&, std::string, bool, bool, bool, long, std::optional<std::string>)>::_M_invoke(std::_Any_data const&, ray::rpc::Address const&, ray::rpc::TaskType&&, std::string&&, ray::core::RayFunction const&, std::unordered_map<std::string, double, std::hash<std::string>, std::equal_to<std::string>, std::allocator<std::pair<std::string const, double>>> const&, std::vector<std::shared_ptr<ray::RayObject>, std::allocator<std::shared_ptr<ray::RayObject>>> const&, std::vector<ray::rpc::ObjectReference, std::allocator<ray::rpc::ObjectReference>> const&, std::string const&, std::string const&, std::vector<std::pair<ray::ObjectID, std::shared_ptr<ray::RayObject>>, std::allocator<std::pair<ray::ObjectID, std::shared_ptr<ray::RayObject>>>>*&&, std::vector<std::pair<ray::ObjectID, std::shared_ptr<ray::RayObject>>, std::allocator<std::pair<ray::ObjectID, std::shared_ptr<ray::RayObject>>>>*&&, std::vector<std::pair<ray::ObjectID, bool>, std::allocator<std::pair<ray::ObjectID, bool>>>*&&, std::shared_ptr<ray::LocalMemoryBuffer>&, bool*&&, std::string*&&, std::string*&&, std::vector<ray::ConcurrencyGroup, std::allocator<ray::ConcurrencyGroup>> const&, std::string&&, bool&&, bool&&, bool&&, long&&, std::optional<std::string> const&) + 427
+    frame #19: 0x00007fd51e262515 _raylet.so`ray::core::CoreWorker::ExecuteTask(ray::TaskSpecification const&, std::optional<std::unordered_map<std::string, std::vector<std::pair<long, double>, std::allocator<std::pair<long, double>>>, std::hash<std::string>, std::equal_to<std::string>, std::allocator<std::pair<std::string const, std::vector<std::pair<long, double>, std::allocator<std::pair<long, double>>>>>>>, std::vector<std::pair<ray::ObjectID, std::shared_ptr<ray::RayObject>>, std::allocator<std::pair<ray::ObjectID, std::shared_ptr<ray::RayObject>>>>*, std::vector<std::pair<ray::ObjectID, std::shared_ptr<ray::RayObject>>, std::allocator<std::pair<ray::ObjectID, std::shared_ptr<ray::RayObject>>>>*, std::vector<std::pair<ray::ObjectID, bool>, std::allocator<std::pair<ray::ObjectID, bool>>>*, google::protobuf::RepeatedPtrField<ray::rpc::ObjectReferenceCount>*, bool*, std::string*, std::string*) + 4597
+    frame #20: 0x00007fd51e228007 _raylet.so`std::_Function_handler<ray::Status (ray::TaskSpecification const&, std::optional<std::unordered_map<std::string, std::vector<std::pair<long, double>, std::allocator<std::pair<long, double>>>, std::hash<std::string>, std::equal_to<std::string>, std::allocator<std::pair<std::string const, std::vector<std::pair<long, double>, std::allocator<std::pair<long, double>>>>>>>, std::vector<std::pair<ray::ObjectID, std::shared_ptr<ray::RayObject>>, std::allocator<std::pair<ray::ObjectID, std::shared_ptr<ray::RayObject>>>>*, std::vector<std::pair<ray::ObjectID, std::shared_ptr<ray::RayObject>>, std::allocator<std::pair<ray::ObjectID, std::shared_ptr<ray::RayObject>>>>*, std::vector<std::pair<ray::ObjectID, bool>, std::allocator<std::pair<ray::ObjectID, bool>>>*, google::protobuf::RepeatedPtrField<ray::rpc::ObjectReferenceCount>*, bool*, std::string*, std::string*), std::_Bind<ray::Status (ray::core::CoreWorker::* (ray::core::CoreWorker*, std::_Placeholder<1>, std::_Placeholder<2>, std::_Placeholder<3>, std::_Placeholder<4>, std::_Placeholder<5>, std::_Placeholder<6>, std::_Placeholder<7>, std::_Placeholder<8>, std::_Placeholder<9>))(ray::TaskSpecification const&, std::optional<std::unordered_map<std::string, std::vector<std::pair<long, double>, std::allocator<std::pair<long, double>>>, std::hash<std::string>, std::equal_to<std::string>, std::allocator<std::pair<std::string const, std::vector<std::pair<long, double>, std::allocator<std::pair<long, double>>>>>>>, std::vector<std::pair<ray::ObjectID, std::shared_ptr<ray::RayObject>>, std::allocator<std::pair<ray::ObjectID, std::shared_ptr<ray::RayObject>>>>*, std::vector<std::pair<ray::ObjectID, std::shared_ptr<ray::RayObject>>, std::allocator<std::pair<ray::ObjectID, std::shared_ptr<ray::RayObject>>>>*, std::vector<std::pair<ray::ObjectID, bool>, std::allocator<std::pair<ray::ObjectID, bool>>>*, google::protobuf::RepeatedPtrField<ray::rpc::ObjectReferenceCount>*, bool*, std::string*, std::string*)>>::_M_invoke(std::_Any_data const&, ray::TaskSpecification const&, std::optional<std::unordered_map<std::string, std::vector<std::pair<long, double>, std::allocator<std::pair<long, double>>>, std::hash<std::string>, std::equal_to<std::string>, std::allocator<std::pair<std::string const, std::vector<std::pair<long, double>, std::allocator<std::pair<long, double>>>>>>>&&, std::vector<std::pair<ray::ObjectID, std::shared_ptr<ray::RayObject>>, std::allocator<std::pair<ray::ObjectID, std::shared_ptr<ray::RayObject>>>>*&&, std::vector<std::pair<ray::ObjectID, std::shared_ptr<ray::RayObject>>, std::allocator<std::pair<ray::ObjectID, std::shared_ptr<ray::RayObject>>>>*&&, std::vector<std::pair<ray::ObjectID, bool>, std::allocator<std::pair<ray::ObjectID, bool>>>*&&, google::protobuf::RepeatedPtrField<ray::rpc::ObjectReferenceCount>*&&, bool*&&, std::string*&&, std::string*&&) + 135
+    frame #21: 0x00007fd51e35b8ed _raylet.so`std::_Function_handler<void (ray::TaskSpecification const&), ray::core::TaskReceiver::QueueTaskForExecution(ray::rpc::PushTaskRequest, ray::rpc::PushTaskReply*, std::function<void (ray::Status, std::function<void ()>, std::function<void ()>)>)::'lambda'(ray::TaskSpecification const&)>::_M_invoke(std::_Any_data const&, ray::TaskSpecification const&) + 333
+    frame #22: 0x00007fd51e361ad4 _raylet.so`ray::core::OrderedActorTaskExecutionQueue::AcceptRequestOrRejectIfCanceled(ray::TaskID, ray::core::TaskToExecute&) + 260
+    frame #23: 0x00007fd51e365443 _raylet.so`ray::core::OrderedActorTaskExecutionQueue::ExecuteRequest(ray::core::TaskToExecute&&) + 563
+    frame #24: 0x00007fd51e368205 _raylet.so`ray::core::OrderedActorTaskExecutionQueue::ExecuteQueuedTasks() + 1605
+    frame #25: 0x00007fd51e369357 _raylet.so`ray::core::OrderedActorTaskExecutionQueue::EnqueueTask(long, long, ray::core::TaskToExecute) + 2599
+    frame #26: 0x00007fd51e35db38 _raylet.so`ray::core::TaskReceiver::QueueTaskForExecution(ray::rpc::PushTaskRequest, ray::rpc::PushTaskReply*, std::function<void (ray::Status, std::function<void ()>, std::function<void ()>)>) + 5576
+    frame #27: 0x00007fd51e26764f _raylet.so`ray::core::CoreWorker::HandlePushTask(ray::rpc::PushTaskRequest, ray::rpc::PushTaskReply*, std::function<void (ray::Status, std::function<void ()>, std::function<void ()>)>)::'lambda'()::operator()() + 255
+    frame #28: 0x00007fd51e888b5b _raylet.so`EventTracker::RecordExecution(std::function<void ()> const&, std::shared_ptr<StatsHandle>) + 123
+    frame #29: 0x00007fd51e87dd0b _raylet.so`std::_Function_handler<void (), instrumented_io_context::post(std::function<void ()>, std::string, long)::'lambda'()>::_M_invoke(std::_Any_data const&) + 59
+    frame #30: 0x00007fd51e37af4b _raylet.so`boost::asio::detail::executor_op<boost::asio::detail::binder0<std::function<void ()>>, std::allocator<void>, boost::asio::detail::scheduler_operation>::do_complete(void*, boost::asio::detail::scheduler_operation*, boost::system::error_code const&, unsigned long) + 155
+    frame #31: 0x00007fd51ede55db _raylet.so`boost::asio::detail::scheduler::do_run_one(boost::asio::detail::conditionally_enabled_mutex::scoped_lock&, boost::asio::detail::scheduler_thread_info&, boost::system::error_code const&) + 939
+    frame #32: 0x00007fd51ede6f79 _raylet.so`boost::asio::detail::scheduler::run(boost::system::error_code&) + 281
+    frame #33: 0x00007fd51ede7682 _raylet.so`boost::asio::io_context::run() + 66
+    frame #34: 0x00007fd51e227332 _raylet.so`ray::core::CoreWorker::RunTaskExecutionLoop() + 306
+    frame #35: 0x00007fd51e279281 _raylet.so`ray::core::CoreWorkerProcessImpl::RunWorkerTaskExecutionLoop() + 65
+    frame #36: 0x00007fd51e081ef1 _raylet.so`__pyx_pw_3ray_7_raylet_10CoreWorker_5run_task_loop(_object*, _object* const*, long, _object*) + 33
+    frame #37: 0x0000000000549935 python3.12`PyObject_Vectorcall + 53
+    frame #38: 0x00000000005d6f09 python3.12`_PyEval_EvalFrameDefault + 2697
+    frame #39: 0x00000000005d544b python3.12`PyEval_EvalCode + 347
+    frame #40: 0x00000000006085a2 python3.12`___lldb_unnamed_symbol_608520 + 130
+    frame #41: 0x00000000006b5033 python3.12`___lldb_unnamed_symbol_6b4fb0 + 131
+    frame #42: 0x00000000006b4d9a python3.12`_PyRun_SimpleFileObject + 426
+    frame #43: 0x00000000006b4bcf python3.12`_PyRun_AnyFileObject + 79
+    frame #44: 0x00000000006bcc35 python3.12`Py_RunMain + 949
+    frame #45: 0x00000000006bc71d python3.12`Py_BytesMain + 45
+    frame #46: 0x00007fd51fecb1ca libc.so.6`___lldb_unnamed_symbol_2a150 + 122
+    frame #47: 0x00007fd51fecb28b libc.so.6`__libc_start_main + 139
+    frame #48: 0x0000000000657bc5 python3.12`_start + 37
+  thread #2, name = 'gcs_client_io_s', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffcb072 libc.so.6`epoll_wait + 82
+    frame #1: 0x00007fd51ede5059 _raylet.so`boost::asio::detail::epoll_reactor::run(long, boost::asio::detail::op_queue<boost::asio::detail::scheduler_operation>&) + 105
+    frame #2: 0x00007fd51ede530d _raylet.so`boost::asio::detail::scheduler::do_run_one(boost::asio::detail::conditionally_enabled_mutex::scoped_lock&, boost::asio::detail::scheduler_thread_info&, boost::system::error_code const&) + 221
+    frame #3: 0x00007fd51ede6f79 _raylet.so`boost::asio::detail::scheduler::run(boost::system::error_code&) + 281
+    frame #4: 0x00007fd51ede7682 _raylet.so`boost::asio::io_context::run() + 66
+    frame #5: 0x00007fd51ef81fe0 _raylet.so`execute_native_thread_routine + 16
+    frame #6: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #7: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #3, name = 'default-executo', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffc828d libc.so.6`syscall + 29
+    frame #1: 0x00007fd51ef613bc _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::WaitUntil(std::atomic<int>*, int, absl::lts_20230802::synchronization_internal::KernelTimeout) + 92
+    frame #2: 0x00007fd51ef61482 _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::Wait(absl::lts_20230802::synchronization_internal::KernelTimeout) + 66
+    frame #3: 0x00007fd51ef61323 _raylet.so`AbslInternalPerThreadSemWait_lts_20230802 + 99
+    frame #4: 0x00007fd51e058ca5 _raylet.so`absl::lts_20230802::CondVar::WaitCommon(absl::lts_20230802::Mutex*, absl::lts_20230802::synchronization_internal::KernelTimeout) (.cold) + 15
+    frame #5: 0x00007fd51edc5d06 _raylet.so`gpr_cv_wait + 230
+    frame #6: 0x00007fd51edaa3c6 _raylet.so`grpc_core::Executor::ThreadMain(void*) + 406
+    frame #7: 0x00007fd51edc4506 _raylet.so`grpc_core::(anonymous namespace)::ThreadInternalsPosix::ThreadInternalsPosix(char const*, void (*)(void*), void*, bool*, grpc_core::Thread::Options const&)::'lambda'(void*)::_FUN(void*) + 198
+    frame #8: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #9: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #4, name = 'resolver-execut', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffc828d libc.so.6`syscall + 29
+    frame #1: 0x00007fd51ef613bc _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::WaitUntil(std::atomic<int>*, int, absl::lts_20230802::synchronization_internal::KernelTimeout) + 92
+    frame #2: 0x00007fd51ef61482 _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::Wait(absl::lts_20230802::synchronization_internal::KernelTimeout) + 66
+    frame #3: 0x00007fd51ef61323 _raylet.so`AbslInternalPerThreadSemWait_lts_20230802 + 99
+    frame #4: 0x00007fd51e058ca5 _raylet.so`absl::lts_20230802::CondVar::WaitCommon(absl::lts_20230802::Mutex*, absl::lts_20230802::synchronization_internal::KernelTimeout) (.cold) + 15
+    frame #5: 0x00007fd51edc5d06 _raylet.so`gpr_cv_wait + 230
+    frame #6: 0x00007fd51edaa3c6 _raylet.so`grpc_core::Executor::ThreadMain(void*) + 406
+    frame #7: 0x00007fd51edc4506 _raylet.so`grpc_core::(anonymous namespace)::ThreadInternalsPosix::ThreadInternalsPosix(char const*, void (*)(void*), void*, bool*, grpc_core::Thread::Options const&)::'lambda'(void*)::_FUN(void*) + 198
+    frame #8: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #9: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #5, name = 'grpc_global_tim', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffc828d libc.so.6`syscall + 29
+    frame #1: 0x00007fd51ef61400 _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::WaitUntil(std::atomic<int>*, int, absl::lts_20230802::synchronization_internal::KernelTimeout) + 160
+    frame #2: 0x00007fd51ef61482 _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::Wait(absl::lts_20230802::synchronization_internal::KernelTimeout) + 66
+    frame #3: 0x00007fd51ef61323 _raylet.so`AbslInternalPerThreadSemWait_lts_20230802 + 99
+    frame #4: 0x00007fd51e058ca5 _raylet.so`absl::lts_20230802::CondVar::WaitCommon(absl::lts_20230802::Mutex*, absl::lts_20230802::synchronization_internal::KernelTimeout) (.cold) + 15
+    frame #5: 0x00007fd51ef61010 _raylet.so`absl::lts_20230802::CondVar::WaitWithTimeout(absl::lts_20230802::Mutex*, absl::lts_20230802::Duration) + 48
+    frame #6: 0x00007fd51edc5cae _raylet.so`gpr_cv_wait + 142
+    frame #7: 0x00007fd51ed58255 _raylet.so`timer_thread(void*) + 901
+    frame #8: 0x00007fd51edc4506 _raylet.so`grpc_core::(anonymous namespace)::ThreadInternalsPosix::ThreadInternalsPosix(char const*, void (*)(void*), void*, bool*, grpc_core::Thread::Options const&)::'lambda'(void*)::_FUN(void*) + 198
+    frame #9: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #10: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #6, name = 'client.poll0', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffc828d libc.so.6`syscall + 29
+    frame #1: 0x00007fd51ef61400 _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::WaitUntil(std::atomic<int>*, int, absl::lts_20230802::synchronization_internal::KernelTimeout) + 160
+    frame #2: 0x00007fd51ef61482 _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::Wait(absl::lts_20230802::synchronization_internal::KernelTimeout) + 66
+    frame #3: 0x00007fd51ef61323 _raylet.so`AbslInternalPerThreadSemWait_lts_20230802 + 99
+    frame #4: 0x00007fd51e058ca5 _raylet.so`absl::lts_20230802::CondVar::WaitCommon(absl::lts_20230802::Mutex*, absl::lts_20230802::synchronization_internal::KernelTimeout) (.cold) + 15
+    frame #5: 0x00007fd51ef61010 _raylet.so`absl::lts_20230802::CondVar::WaitWithTimeout(absl::lts_20230802::Mutex*, absl::lts_20230802::Duration) + 48
+    frame #6: 0x00007fd51edc5cae _raylet.so`gpr_cv_wait + 142
+    frame #7: 0x00007fd51ed33cca _raylet.so`pollset_work(grpc_pollset*, grpc_pollset_worker**, grpc_core::Timestamp) + 634
+    frame #8: 0x00007fd51ed2d28a _raylet.so`pollset_work(grpc_pollset*, grpc_pollset_worker**, grpc_core::Timestamp) + 26
+    frame #9: 0x00007fd51ed2cf8a _raylet.so`grpc_pollset_work(grpc_pollset*, grpc_pollset_worker**, grpc_core::Timestamp) + 26
+    frame #10: 0x00007fd51ecef010 _raylet.so`cq_next(grpc_completion_queue*, gpr_timespec, void*) + 1024
+    frame #11: 0x00007fd51e91a751 _raylet.so`grpc::CompletionQueue::AsyncNextInternal(void**, bool*, gpr_timespec) + 49
+    frame #12: 0x00007fd51e27aaaf _raylet.so`ray::rpc::ClientCallManager::PollEventsFromCompletionQueue(int) + 623
+    frame #13: 0x00007fd51ef81fe0 _raylet.so`execute_native_thread_routine + 16
+    frame #14: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #15: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #7, name = 'event_engine', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffcb072 libc.so.6`epoll_wait + 82
+    frame #1: 0x00007fd51ed84aa7 _raylet.so`grpc_event_engine::experimental::Epoll1Poller::DoEpollWait(std::chrono::duration<long, std::ratio<1l, 1000000000l>>) + 71
+    frame #2: 0x00007fd51ed84d05 _raylet.so`grpc_event_engine::experimental::Epoll1Poller::Work(std::chrono::duration<long, std::ratio<1l, 1000000000l>>, absl::lts_20230802::FunctionRef<void ()>) + 421
+    frame #3: 0x00007fd51ed5fc9f _raylet.so`grpc_event_engine::experimental::PosixEventEngine::PollerWorkInternal(std::shared_ptr<grpc_event_engine::experimental::PosixEnginePollerManager>) + 79
+    frame #4: 0x00007fd51ed60a5a _raylet.so`void absl::lts_20230802::internal_any_invocable::LocalInvoker<false, void, grpc_event_engine::experimental::PosixEventEngine::PosixEventEngine()::'lambda'()&>(absl::lts_20230802::internal_any_invocable::TypeErasedState*) + 58
+    frame #5: 0x00007fd51ed94649 _raylet.so`grpc_event_engine::experimental::OriginalThreadPool::Queue::Step() + 313
+    frame #6: 0x00007fd51ed94ff8 _raylet.so`grpc_event_engine::experimental::OriginalThreadPool::ThreadFunc(std::shared_ptr<grpc_event_engine::experimental::OriginalThreadPool::State>) + 24
+    frame #7: 0x00007fd51ed9583d _raylet.so`grpc_event_engine::experimental::OriginalThreadPool::StartThread(std::shared_ptr<grpc_event_engine::experimental::OriginalThreadPool::State>, grpc_event_engine::experimental::OriginalThreadPool::StartThreadReason)::'lambda'(void*)::_FUN(void*) + 141
+    frame #8: 0x00007fd51edc4563 _raylet.so`grpc_core::(anonymous namespace)::ThreadInternalsPosix::ThreadInternalsPosix(char const*, void (*)(void*), void*, bool*, grpc_core::Thread::Options const&)::'lambda'(void*)::_FUN(void*) + 291
+    frame #9: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #10: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #8, name = 'event_engine', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffc828d libc.so.6`syscall + 29
+    frame #1: 0x00007fd51ef613bc _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::WaitUntil(std::atomic<int>*, int, absl::lts_20230802::synchronization_internal::KernelTimeout) + 92
+    frame #2: 0x00007fd51ef61482 _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::Wait(absl::lts_20230802::synchronization_internal::KernelTimeout) + 66
+    frame #3: 0x00007fd51ef61323 _raylet.so`AbslInternalPerThreadSemWait_lts_20230802 + 99
+    frame #4: 0x00007fd51e058ca5 _raylet.so`absl::lts_20230802::CondVar::WaitCommon(absl::lts_20230802::Mutex*, absl::lts_20230802::synchronization_internal::KernelTimeout) (.cold) + 15
+    frame #5: 0x00007fd51ed945bc _raylet.so`grpc_event_engine::experimental::OriginalThreadPool::Queue::Step() + 172
+    frame #6: 0x00007fd51ed94ff8 _raylet.so`grpc_event_engine::experimental::OriginalThreadPool::ThreadFunc(std::shared_ptr<grpc_event_engine::experimental::OriginalThreadPool::State>) + 24
+    frame #7: 0x00007fd51ed9583d _raylet.so`grpc_event_engine::experimental::OriginalThreadPool::StartThread(std::shared_ptr<grpc_event_engine::experimental::OriginalThreadPool::State>, grpc_event_engine::experimental::OriginalThreadPool::StartThreadReason)::'lambda'(void*)::_FUN(void*) + 141
+    frame #8: 0x00007fd51edc4563 _raylet.so`grpc_core::(anonymous namespace)::ThreadInternalsPosix::ThreadInternalsPosix(char const*, void (*)(void*), void*, bool*, grpc_core::Thread::Options const&)::'lambda'(void*)::_FUN(void*) + 291
+    frame #9: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #10: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #9, name = 'event_engine', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffc828d libc.so.6`syscall + 29
+    frame #1: 0x00007fd51ef613bc _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::WaitUntil(std::atomic<int>*, int, absl::lts_20230802::synchronization_internal::KernelTimeout) + 92
+    frame #2: 0x00007fd51ef61482 _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::Wait(absl::lts_20230802::synchronization_internal::KernelTimeout) + 66
+    frame #3: 0x00007fd51ef61323 _raylet.so`AbslInternalPerThreadSemWait_lts_20230802 + 99
+    frame #4: 0x00007fd51e058ca5 _raylet.so`absl::lts_20230802::CondVar::WaitCommon(absl::lts_20230802::Mutex*, absl::lts_20230802::synchronization_internal::KernelTimeout) (.cold) + 15
+    frame #5: 0x00007fd51ed945bc _raylet.so`grpc_event_engine::experimental::OriginalThreadPool::Queue::Step() + 172
+    frame #6: 0x00007fd51ed94ff8 _raylet.so`grpc_event_engine::experimental::OriginalThreadPool::ThreadFunc(std::shared_ptr<grpc_event_engine::experimental::OriginalThreadPool::State>) + 24
+    frame #7: 0x00007fd51ed9583d _raylet.so`grpc_event_engine::experimental::OriginalThreadPool::StartThread(std::shared_ptr<grpc_event_engine::experimental::OriginalThreadPool::State>, grpc_event_engine::experimental::OriginalThreadPool::StartThreadReason)::'lambda'(void*)::_FUN(void*) + 141
+    frame #8: 0x00007fd51edc4563 _raylet.so`grpc_core::(anonymous namespace)::ThreadInternalsPosix::ThreadInternalsPosix(char const*, void (*)(void*), void*, bool*, grpc_core::Thread::Options const&)::'lambda'(void*)::_FUN(void*) + 291
+    frame #9: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #10: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #10, name = 'event_engine', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffc828d libc.so.6`syscall + 29
+    frame #1: 0x00007fd51ef613bc _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::WaitUntil(std::atomic<int>*, int, absl::lts_20230802::synchronization_internal::KernelTimeout) + 92
+    frame #2: 0x00007fd51ef61482 _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::Wait(absl::lts_20230802::synchronization_internal::KernelTimeout) + 66
+    frame #3: 0x00007fd51ef61323 _raylet.so`AbslInternalPerThreadSemWait_lts_20230802 + 99
+    frame #4: 0x00007fd51e058ca5 _raylet.so`absl::lts_20230802::CondVar::WaitCommon(absl::lts_20230802::Mutex*, absl::lts_20230802::synchronization_internal::KernelTimeout) (.cold) + 15
+    frame #5: 0x00007fd51ed945bc _raylet.so`grpc_event_engine::experimental::OriginalThreadPool::Queue::Step() + 172
+    frame #6: 0x00007fd51ed94ff8 _raylet.so`grpc_event_engine::experimental::OriginalThreadPool::ThreadFunc(std::shared_ptr<grpc_event_engine::experimental::OriginalThreadPool::State>) + 24
+    frame #7: 0x00007fd51ed9583d _raylet.so`grpc_event_engine::experimental::OriginalThreadPool::StartThread(std::shared_ptr<grpc_event_engine::experimental::OriginalThreadPool::State>, grpc_event_engine::experimental::OriginalThreadPool::StartThreadReason)::'lambda'(void*)::_FUN(void*) + 141
+    frame #8: 0x00007fd51edc4563 _raylet.so`grpc_core::(anonymous namespace)::ThreadInternalsPosix::ThreadInternalsPosix(char const*, void (*)(void*), void*, bool*, grpc_core::Thread::Options const&)::'lambda'(void*)::_FUN(void*) + 291
+    frame #9: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #10: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #11, name = 'event_engine', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffc828d libc.so.6`syscall + 29
+    frame #1: 0x00007fd51ef613bc _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::WaitUntil(std::atomic<int>*, int, absl::lts_20230802::synchronization_internal::KernelTimeout) + 92
+    frame #2: 0x00007fd51ef61482 _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::Wait(absl::lts_20230802::synchronization_internal::KernelTimeout) + 66
+    frame #3: 0x00007fd51ef61323 _raylet.so`AbslInternalPerThreadSemWait_lts_20230802 + 99
+    frame #4: 0x00007fd51e058ca5 _raylet.so`absl::lts_20230802::CondVar::WaitCommon(absl::lts_20230802::Mutex*, absl::lts_20230802::synchronization_internal::KernelTimeout) (.cold) + 15
+    frame #5: 0x00007fd51ed945bc _raylet.so`grpc_event_engine::experimental::OriginalThreadPool::Queue::Step() + 172
+    frame #6: 0x00007fd51ed94ff8 _raylet.so`grpc_event_engine::experimental::OriginalThreadPool::ThreadFunc(std::shared_ptr<grpc_event_engine::experimental::OriginalThreadPool::State>) + 24
+    frame #7: 0x00007fd51ed9583d _raylet.so`grpc_event_engine::experimental::OriginalThreadPool::StartThread(std::shared_ptr<grpc_event_engine::experimental::OriginalThreadPool::State>, grpc_event_engine::experimental::OriginalThreadPool::StartThreadReason)::'lambda'(void*)::_FUN(void*) + 141
+    frame #8: 0x00007fd51edc4563 _raylet.so`grpc_core::(anonymous namespace)::ThreadInternalsPosix::ThreadInternalsPosix(char const*, void (*)(void*), void*, bool*, grpc_core::Thread::Options const&)::'lambda'(void*)::_FUN(void*) + 291
+    frame #9: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #10: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #12, name = 'event_engine', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffc828d libc.so.6`syscall + 29
+    frame #1: 0x00007fd51ef613bc _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::WaitUntil(std::atomic<int>*, int, absl::lts_20230802::synchronization_internal::KernelTimeout) + 92
+    frame #2: 0x00007fd51ef61482 _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::Wait(absl::lts_20230802::synchronization_internal::KernelTimeout) + 66
+    frame #3: 0x00007fd51ef61323 _raylet.so`AbslInternalPerThreadSemWait_lts_20230802 + 99
+    frame #4: 0x00007fd51e058ca5 _raylet.so`absl::lts_20230802::CondVar::WaitCommon(absl::lts_20230802::Mutex*, absl::lts_20230802::synchronization_internal::KernelTimeout) (.cold) + 15
+    frame #5: 0x00007fd51ed945bc _raylet.so`grpc_event_engine::experimental::OriginalThreadPool::Queue::Step() + 172
+    frame #6: 0x00007fd51ed94ff8 _raylet.so`grpc_event_engine::experimental::OriginalThreadPool::ThreadFunc(std::shared_ptr<grpc_event_engine::experimental::OriginalThreadPool::State>) + 24
+    frame #7: 0x00007fd51ed9583d _raylet.so`grpc_event_engine::experimental::OriginalThreadPool::StartThread(std::shared_ptr<grpc_event_engine::experimental::OriginalThreadPool::State>, grpc_event_engine::experimental::OriginalThreadPool::StartThreadReason)::'lambda'(void*)::_FUN(void*) + 141
+    frame #8: 0x00007fd51edc4563 _raylet.so`grpc_core::(anonymous namespace)::ThreadInternalsPosix::ThreadInternalsPosix(char const*, void (*)(void*), void*, bool*, grpc_core::Thread::Options const&)::'lambda'(void*)::_FUN(void*) + 291
+    frame #9: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #10: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #13, name = 'event_engine', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffc828d libc.so.6`syscall + 29
+    frame #1: 0x00007fd51ef613bc _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::WaitUntil(std::atomic<int>*, int, absl::lts_20230802::synchronization_internal::KernelTimeout) + 92
+    frame #2: 0x00007fd51ef61482 _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::Wait(absl::lts_20230802::synchronization_internal::KernelTimeout) + 66
+    frame #3: 0x00007fd51ef61323 _raylet.so`AbslInternalPerThreadSemWait_lts_20230802 + 99
+    frame #4: 0x00007fd51e058ca5 _raylet.so`absl::lts_20230802::CondVar::WaitCommon(absl::lts_20230802::Mutex*, absl::lts_20230802::synchronization_internal::KernelTimeout) (.cold) + 15
+    frame #5: 0x00007fd51ed945bc _raylet.so`grpc_event_engine::experimental::OriginalThreadPool::Queue::Step() + 172
+    frame #6: 0x00007fd51ed94ff8 _raylet.so`grpc_event_engine::experimental::OriginalThreadPool::ThreadFunc(std::shared_ptr<grpc_event_engine::experimental::OriginalThreadPool::State>) + 24
+    frame #7: 0x00007fd51ed9583d _raylet.so`grpc_event_engine::experimental::OriginalThreadPool::StartThread(std::shared_ptr<grpc_event_engine::experimental::OriginalThreadPool::State>, grpc_event_engine::experimental::OriginalThreadPool::StartThreadReason)::'lambda'(void*)::_FUN(void*) + 141
+    frame #8: 0x00007fd51edc4563 _raylet.so`grpc_core::(anonymous namespace)::ThreadInternalsPosix::ThreadInternalsPosix(char const*, void (*)(void*), void*, bool*, grpc_core::Thread::Options const&)::'lambda'(void*)::_FUN(void*) + 291
+    frame #9: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #10: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #14, name = 'event_engine', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffc828d libc.so.6`syscall + 29
+    frame #1: 0x00007fd51ef613bc _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::WaitUntil(std::atomic<int>*, int, absl::lts_20230802::synchronization_internal::KernelTimeout) + 92
+    frame #2: 0x00007fd51ef61482 _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::Wait(absl::lts_20230802::synchronization_internal::KernelTimeout) + 66
+    frame #3: 0x00007fd51ef61323 _raylet.so`AbslInternalPerThreadSemWait_lts_20230802 + 99
+    frame #4: 0x00007fd51e058ca5 _raylet.so`absl::lts_20230802::CondVar::WaitCommon(absl::lts_20230802::Mutex*, absl::lts_20230802::synchronization_internal::KernelTimeout) (.cold) + 15
+    frame #5: 0x00007fd51ed945bc _raylet.so`grpc_event_engine::experimental::OriginalThreadPool::Queue::Step() + 172
+    frame #6: 0x00007fd51ed94ff8 _raylet.so`grpc_event_engine::experimental::OriginalThreadPool::ThreadFunc(std::shared_ptr<grpc_event_engine::experimental::OriginalThreadPool::State>) + 24
+    frame #7: 0x00007fd51ed9583d _raylet.so`grpc_event_engine::experimental::OriginalThreadPool::StartThread(std::shared_ptr<grpc_event_engine::experimental::OriginalThreadPool::State>, grpc_event_engine::experimental::OriginalThreadPool::StartThreadReason)::'lambda'(void*)::_FUN(void*) + 141
+    frame #8: 0x00007fd51edc4563 _raylet.so`grpc_core::(anonymous namespace)::ThreadInternalsPosix::ThreadInternalsPosix(char const*, void (*)(void*), void*, bool*, grpc_core::Thread::Options const&)::'lambda'(void*)::_FUN(void*) + 291
+    frame #9: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #10: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #15, name = 'event_engine', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffc828d libc.so.6`syscall + 29
+    frame #1: 0x00007fd51ef613bc _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::WaitUntil(std::atomic<int>*, int, absl::lts_20230802::synchronization_internal::KernelTimeout) + 92
+    frame #2: 0x00007fd51ef61482 _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::Wait(absl::lts_20230802::synchronization_internal::KernelTimeout) + 66
+    frame #3: 0x00007fd51ef61323 _raylet.so`AbslInternalPerThreadSemWait_lts_20230802 + 99
+    frame #4: 0x00007fd51e058ca5 _raylet.so`absl::lts_20230802::CondVar::WaitCommon(absl::lts_20230802::Mutex*, absl::lts_20230802::synchronization_internal::KernelTimeout) (.cold) + 15
+    frame #5: 0x00007fd51ed945bc _raylet.so`grpc_event_engine::experimental::OriginalThreadPool::Queue::Step() + 172
+    frame #6: 0x00007fd51ed94ff8 _raylet.so`grpc_event_engine::experimental::OriginalThreadPool::ThreadFunc(std::shared_ptr<grpc_event_engine::experimental::OriginalThreadPool::State>) + 24
+    frame #7: 0x00007fd51ed9583d _raylet.so`grpc_event_engine::experimental::OriginalThreadPool::StartThread(std::shared_ptr<grpc_event_engine::experimental::OriginalThreadPool::State>, grpc_event_engine::experimental::OriginalThreadPool::StartThreadReason)::'lambda'(void*)::_FUN(void*) + 141
+    frame #8: 0x00007fd51edc4563 _raylet.so`grpc_core::(anonymous namespace)::ThreadInternalsPosix::ThreadInternalsPosix(char const*, void (*)(void*), void*, bool*, grpc_core::Thread::Options const&)::'lambda'(void*)::_FUN(void*) + 291
+    frame #9: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #10: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #16, name = 'event_engine', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffc828d libc.so.6`syscall + 29
+    frame #1: 0x00007fd51ef613bc _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::WaitUntil(std::atomic<int>*, int, absl::lts_20230802::synchronization_internal::KernelTimeout) + 92
+    frame #2: 0x00007fd51ef61482 _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::Wait(absl::lts_20230802::synchronization_internal::KernelTimeout) + 66
+    frame #3: 0x00007fd51ef61323 _raylet.so`AbslInternalPerThreadSemWait_lts_20230802 + 99
+    frame #4: 0x00007fd51e058ca5 _raylet.so`absl::lts_20230802::CondVar::WaitCommon(absl::lts_20230802::Mutex*, absl::lts_20230802::synchronization_internal::KernelTimeout) (.cold) + 15
+    frame #5: 0x00007fd51ed945bc _raylet.so`grpc_event_engine::experimental::OriginalThreadPool::Queue::Step() + 172
+    frame #6: 0x00007fd51ed94ff8 _raylet.so`grpc_event_engine::experimental::OriginalThreadPool::ThreadFunc(std::shared_ptr<grpc_event_engine::experimental::OriginalThreadPool::State>) + 24
+    frame #7: 0x00007fd51ed9583d _raylet.so`grpc_event_engine::experimental::OriginalThreadPool::StartThread(std::shared_ptr<grpc_event_engine::experimental::OriginalThreadPool::State>, grpc_event_engine::experimental::OriginalThreadPool::StartThreadReason)::'lambda'(void*)::_FUN(void*) + 141
+    frame #8: 0x00007fd51edc4563 _raylet.so`grpc_core::(anonymous namespace)::ThreadInternalsPosix::ThreadInternalsPosix(char const*, void (*)(void*), void*, bool*, grpc_core::Thread::Options const&)::'lambda'(void*)::_FUN(void*) + 291
+    frame #9: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #10: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #17, name = 'event_engine', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffc828d libc.so.6`syscall + 29
+    frame #1: 0x00007fd51ef613bc _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::WaitUntil(std::atomic<int>*, int, absl::lts_20230802::synchronization_internal::KernelTimeout) + 92
+    frame #2: 0x00007fd51ef61482 _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::Wait(absl::lts_20230802::synchronization_internal::KernelTimeout) + 66
+    frame #3: 0x00007fd51ef61323 _raylet.so`AbslInternalPerThreadSemWait_lts_20230802 + 99
+    frame #4: 0x00007fd51e058ca5 _raylet.so`absl::lts_20230802::CondVar::WaitCommon(absl::lts_20230802::Mutex*, absl::lts_20230802::synchronization_internal::KernelTimeout) (.cold) + 15
+    frame #5: 0x00007fd51ed945bc _raylet.so`grpc_event_engine::experimental::OriginalThreadPool::Queue::Step() + 172
+    frame #6: 0x00007fd51ed94ff8 _raylet.so`grpc_event_engine::experimental::OriginalThreadPool::ThreadFunc(std::shared_ptr<grpc_event_engine::experimental::OriginalThreadPool::State>) + 24
+    frame #7: 0x00007fd51ed9583d _raylet.so`grpc_event_engine::experimental::OriginalThreadPool::StartThread(std::shared_ptr<grpc_event_engine::experimental::OriginalThreadPool::State>, grpc_event_engine::experimental::OriginalThreadPool::StartThreadReason)::'lambda'(void*)::_FUN(void*) + 141
+    frame #8: 0x00007fd51edc4563 _raylet.so`grpc_core::(anonymous namespace)::ThreadInternalsPosix::ThreadInternalsPosix(char const*, void (*)(void*), void*, bool*, grpc_core::Thread::Options const&)::'lambda'(void*)::_FUN(void*) + 291
+    frame #9: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #10: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #18, name = 'event_engine', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffc828d libc.so.6`syscall + 29
+    frame #1: 0x00007fd51ef613bc _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::WaitUntil(std::atomic<int>*, int, absl::lts_20230802::synchronization_internal::KernelTimeout) + 92
+    frame #2: 0x00007fd51ef61482 _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::Wait(absl::lts_20230802::synchronization_internal::KernelTimeout) + 66
+    frame #3: 0x00007fd51ef61323 _raylet.so`AbslInternalPerThreadSemWait_lts_20230802 + 99
+    frame #4: 0x00007fd51e058ca5 _raylet.so`absl::lts_20230802::CondVar::WaitCommon(absl::lts_20230802::Mutex*, absl::lts_20230802::synchronization_internal::KernelTimeout) (.cold) + 15
+    frame #5: 0x00007fd51ed945bc _raylet.so`grpc_event_engine::experimental::OriginalThreadPool::Queue::Step() + 172
+    frame #6: 0x00007fd51ed94ff8 _raylet.so`grpc_event_engine::experimental::OriginalThreadPool::ThreadFunc(std::shared_ptr<grpc_event_engine::experimental::OriginalThreadPool::State>) + 24
+    frame #7: 0x00007fd51ed9583d _raylet.so`grpc_event_engine::experimental::OriginalThreadPool::StartThread(std::shared_ptr<grpc_event_engine::experimental::OriginalThreadPool::State>, grpc_event_engine::experimental::OriginalThreadPool::StartThreadReason)::'lambda'(void*)::_FUN(void*) + 141
+    frame #8: 0x00007fd51edc4563 _raylet.so`grpc_core::(anonymous namespace)::ThreadInternalsPosix::ThreadInternalsPosix(char const*, void (*)(void*), void*, bool*, grpc_core::Thread::Options const&)::'lambda'(void*)::_FUN(void*) + 291
+    frame #9: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #10: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #19, name = 'event_engine', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffc828d libc.so.6`syscall + 29
+    frame #1: 0x00007fd51ef613bc _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::WaitUntil(std::atomic<int>*, int, absl::lts_20230802::synchronization_internal::KernelTimeout) + 92
+    frame #2: 0x00007fd51ef61482 _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::Wait(absl::lts_20230802::synchronization_internal::KernelTimeout) + 66
+    frame #3: 0x00007fd51ef61323 _raylet.so`AbslInternalPerThreadSemWait_lts_20230802 + 99
+    frame #4: 0x00007fd51e058ca5 _raylet.so`absl::lts_20230802::CondVar::WaitCommon(absl::lts_20230802::Mutex*, absl::lts_20230802::synchronization_internal::KernelTimeout) (.cold) + 15
+    frame #5: 0x00007fd51ed945bc _raylet.so`grpc_event_engine::experimental::OriginalThreadPool::Queue::Step() + 172
+    frame #6: 0x00007fd51ed94ff8 _raylet.so`grpc_event_engine::experimental::OriginalThreadPool::ThreadFunc(std::shared_ptr<grpc_event_engine::experimental::OriginalThreadPool::State>) + 24
+    frame #7: 0x00007fd51ed9583d _raylet.so`grpc_event_engine::experimental::OriginalThreadPool::StartThread(std::shared_ptr<grpc_event_engine::experimental::OriginalThreadPool::State>, grpc_event_engine::experimental::OriginalThreadPool::StartThreadReason)::'lambda'(void*)::_FUN(void*) + 141
+    frame #8: 0x00007fd51edc4563 _raylet.so`grpc_core::(anonymous namespace)::ThreadInternalsPosix::ThreadInternalsPosix(char const*, void (*)(void*), void*, bool*, grpc_core::Thread::Options const&)::'lambda'(void*)::_FUN(void*) + 291
+    frame #9: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #10: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #20, name = 'event_engine', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffc828d libc.so.6`syscall + 29
+    frame #1: 0x00007fd51ef613bc _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::WaitUntil(std::atomic<int>*, int, absl::lts_20230802::synchronization_internal::KernelTimeout) + 92
+    frame #2: 0x00007fd51ef61482 _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::Wait(absl::lts_20230802::synchronization_internal::KernelTimeout) + 66
+    frame #3: 0x00007fd51ef61323 _raylet.so`AbslInternalPerThreadSemWait_lts_20230802 + 99
+    frame #4: 0x00007fd51e058ca5 _raylet.so`absl::lts_20230802::CondVar::WaitCommon(absl::lts_20230802::Mutex*, absl::lts_20230802::synchronization_internal::KernelTimeout) (.cold) + 15
+    frame #5: 0x00007fd51ed945bc _raylet.so`grpc_event_engine::experimental::OriginalThreadPool::Queue::Step() + 172
+    frame #6: 0x00007fd51ed94ff8 _raylet.so`grpc_event_engine::experimental::OriginalThreadPool::ThreadFunc(std::shared_ptr<grpc_event_engine::experimental::OriginalThreadPool::State>) + 24
+    frame #7: 0x00007fd51ed9583d _raylet.so`grpc_event_engine::experimental::OriginalThreadPool::StartThread(std::shared_ptr<grpc_event_engine::experimental::OriginalThreadPool::State>, grpc_event_engine::experimental::OriginalThreadPool::StartThreadReason)::'lambda'(void*)::_FUN(void*) + 141
+    frame #8: 0x00007fd51edc4563 _raylet.so`grpc_core::(anonymous namespace)::ThreadInternalsPosix::ThreadInternalsPosix(char const*, void (*)(void*), void*, bool*, grpc_core::Thread::Options const&)::'lambda'(void*)::_FUN(void*) + 291
+    frame #9: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #10: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #21, name = 'event_engine', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffc828d libc.so.6`syscall + 29
+    frame #1: 0x00007fd51ef613bc _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::WaitUntil(std::atomic<int>*, int, absl::lts_20230802::synchronization_internal::KernelTimeout) + 92
+    frame #2: 0x00007fd51ef61482 _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::Wait(absl::lts_20230802::synchronization_internal::KernelTimeout) + 66
+    frame #3: 0x00007fd51ef61323 _raylet.so`AbslInternalPerThreadSemWait_lts_20230802 + 99
+    frame #4: 0x00007fd51e058ca5 _raylet.so`absl::lts_20230802::CondVar::WaitCommon(absl::lts_20230802::Mutex*, absl::lts_20230802::synchronization_internal::KernelTimeout) (.cold) + 15
+    frame #5: 0x00007fd51ed945bc _raylet.so`grpc_event_engine::experimental::OriginalThreadPool::Queue::Step() + 172
+    frame #6: 0x00007fd51ed94ff8 _raylet.so`grpc_event_engine::experimental::OriginalThreadPool::ThreadFunc(std::shared_ptr<grpc_event_engine::experimental::OriginalThreadPool::State>) + 24
+    frame #7: 0x00007fd51ed9583d _raylet.so`grpc_event_engine::experimental::OriginalThreadPool::StartThread(std::shared_ptr<grpc_event_engine::experimental::OriginalThreadPool::State>, grpc_event_engine::experimental::OriginalThreadPool::StartThreadReason)::'lambda'(void*)::_FUN(void*) + 141
+    frame #8: 0x00007fd51edc4563 _raylet.so`grpc_core::(anonymous namespace)::ThreadInternalsPosix::ThreadInternalsPosix(char const*, void (*)(void*), void*, bool*, grpc_core::Thread::Options const&)::'lambda'(void*)::_FUN(void*) + 291
+    frame #9: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #10: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #22, name = 'event_engine', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffc828d libc.so.6`syscall + 29
+    frame #1: 0x00007fd51ef613bc _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::WaitUntil(std::atomic<int>*, int, absl::lts_20230802::synchronization_internal::KernelTimeout) + 92
+    frame #2: 0x00007fd51ef61482 _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::Wait(absl::lts_20230802::synchronization_internal::KernelTimeout) + 66
+    frame #3: 0x00007fd51ef61323 _raylet.so`AbslInternalPerThreadSemWait_lts_20230802 + 99
+    frame #4: 0x00007fd51e058ca5 _raylet.so`absl::lts_20230802::CondVar::WaitCommon(absl::lts_20230802::Mutex*, absl::lts_20230802::synchronization_internal::KernelTimeout) (.cold) + 15
+    frame #5: 0x00007fd51ed945bc _raylet.so`grpc_event_engine::experimental::OriginalThreadPool::Queue::Step() + 172
+    frame #6: 0x00007fd51ed94ff8 _raylet.so`grpc_event_engine::experimental::OriginalThreadPool::ThreadFunc(std::shared_ptr<grpc_event_engine::experimental::OriginalThreadPool::State>) + 24
+    frame #7: 0x00007fd51ed9583d _raylet.so`grpc_event_engine::experimental::OriginalThreadPool::StartThread(std::shared_ptr<grpc_event_engine::experimental::OriginalThreadPool::State>, grpc_event_engine::experimental::OriginalThreadPool::StartThreadReason)::'lambda'(void*)::_FUN(void*) + 141
+    frame #8: 0x00007fd51edc4563 _raylet.so`grpc_core::(anonymous namespace)::ThreadInternalsPosix::ThreadInternalsPosix(char const*, void (*)(void*), void*, bool*, grpc_core::Thread::Options const&)::'lambda'(void*)::_FUN(void*) + 291
+    frame #9: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #10: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #23, name = 'timer_manager', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffc828d libc.so.6`syscall + 29
+    frame #1: 0x00007fd51ef61400 _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::WaitUntil(std::atomic<int>*, int, absl::lts_20230802::synchronization_internal::KernelTimeout) + 160
+    frame #2: 0x00007fd51ef61482 _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::Wait(absl::lts_20230802::synchronization_internal::KernelTimeout) + 66
+    frame #3: 0x00007fd51ef61323 _raylet.so`AbslInternalPerThreadSemWait_lts_20230802 + 99
+    frame #4: 0x00007fd51e058ca5 _raylet.so`absl::lts_20230802::CondVar::WaitCommon(absl::lts_20230802::Mutex*, absl::lts_20230802::synchronization_internal::KernelTimeout) (.cold) + 15
+    frame #5: 0x00007fd51ef61010 _raylet.so`absl::lts_20230802::CondVar::WaitWithTimeout(absl::lts_20230802::Mutex*, absl::lts_20230802::Duration) + 48
+    frame #6: 0x00007fd51ed90e66 _raylet.so`grpc_event_engine::experimental::TimerManager::WaitUntil(grpc_core::Timestamp) + 278
+    frame #7: 0x00007fd51ed9152c _raylet.so`grpc_event_engine::experimental::TimerManager::MainLoop() + 220
+    frame #8: 0x00007fd51edc4563 _raylet.so`grpc_core::(anonymous namespace)::ThreadInternalsPosix::ThreadInternalsPosix(char const*, void (*)(void*), void*, bool*, grpc_core::Thread::Options const&)::'lambda'(void*)::_FUN(void*) + 291
+    frame #9: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #10: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #24, name = 'client.poll0', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffc828d libc.so.6`syscall + 29
+    frame #1: 0x00007fd51ef61400 _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::WaitUntil(std::atomic<int>*, int, absl::lts_20230802::synchronization_internal::KernelTimeout) + 160
+    frame #2: 0x00007fd51ef61482 _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::Wait(absl::lts_20230802::synchronization_internal::KernelTimeout) + 66
+    frame #3: 0x00007fd51ef61323 _raylet.so`AbslInternalPerThreadSemWait_lts_20230802 + 99
+    frame #4: 0x00007fd51e058ca5 _raylet.so`absl::lts_20230802::CondVar::WaitCommon(absl::lts_20230802::Mutex*, absl::lts_20230802::synchronization_internal::KernelTimeout) (.cold) + 15
+    frame #5: 0x00007fd51ef61010 _raylet.so`absl::lts_20230802::CondVar::WaitWithTimeout(absl::lts_20230802::Mutex*, absl::lts_20230802::Duration) + 48
+    frame #6: 0x00007fd51edc5cae _raylet.so`gpr_cv_wait + 142
+    frame #7: 0x00007fd51ed33cca _raylet.so`pollset_work(grpc_pollset*, grpc_pollset_worker**, grpc_core::Timestamp) + 634
+    frame #8: 0x00007fd51ed2d28a _raylet.so`pollset_work(grpc_pollset*, grpc_pollset_worker**, grpc_core::Timestamp) + 26
+    frame #9: 0x00007fd51ed2cf8a _raylet.so`grpc_pollset_work(grpc_pollset*, grpc_pollset_worker**, grpc_core::Timestamp) + 26
+    frame #10: 0x00007fd51ecef010 _raylet.so`cq_next(grpc_completion_queue*, gpr_timespec, void*) + 1024
+    frame #11: 0x00007fd51e91a751 _raylet.so`grpc::CompletionQueue::AsyncNextInternal(void**, bool*, gpr_timespec) + 49
+    frame #12: 0x00007fd51e27aaaf _raylet.so`ray::rpc::ClientCallManager::PollEventsFromCompletionQueue(int) + 623
+    frame #13: 0x00007fd51ef81fe0 _raylet.so`execute_native_thread_routine + 16
+    frame #14: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #15: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #25, name = 'worker.io', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffcb072 libc.so.6`epoll_wait + 82
+    frame #1: 0x00007fd51ede5059 _raylet.so`boost::asio::detail::epoll_reactor::run(long, boost::asio::detail::op_queue<boost::asio::detail::scheduler_operation>&) + 105
+    frame #2: 0x00007fd51ede530d _raylet.so`boost::asio::detail::scheduler::do_run_one(boost::asio::detail::conditionally_enabled_mutex::scoped_lock&, boost::asio::detail::scheduler_thread_info&, boost::system::error_code const&) + 221
+    frame #3: 0x00007fd51ede6f79 _raylet.so`boost::asio::detail::scheduler::run(boost::system::error_code&) + 281
+    frame #4: 0x00007fd51ede7682 _raylet.so`boost::asio::io_context::run() + 66
+    frame #5: 0x00007fd51e274d04 _raylet.so`ray::core::CoreWorkerProcessImpl::CreateCoreWorker(ray::core::CoreWorkerOptions, ray::WorkerID const&)::'lambda'()::operator()() const + 148
+    frame #6: 0x00007fd51e3ad610 _raylet.so`thread_proxy + 112
+    frame #7: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #8: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #26, name = 'nexting_thread', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffc828d libc.so.6`syscall + 29
+    frame #1: 0x00007fd51ef61400 _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::WaitUntil(std::atomic<int>*, int, absl::lts_20230802::synchronization_internal::KernelTimeout) + 160
+    frame #2: 0x00007fd51ef61482 _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::Wait(absl::lts_20230802::synchronization_internal::KernelTimeout) + 66
+    frame #3: 0x00007fd51ef61323 _raylet.so`AbslInternalPerThreadSemWait_lts_20230802 + 99
+    frame #4: 0x00007fd51e058ca5 _raylet.so`absl::lts_20230802::CondVar::WaitCommon(absl::lts_20230802::Mutex*, absl::lts_20230802::synchronization_internal::KernelTimeout) (.cold) + 15
+    frame #5: 0x00007fd51ef61010 _raylet.so`absl::lts_20230802::CondVar::WaitWithTimeout(absl::lts_20230802::Mutex*, absl::lts_20230802::Duration) + 48
+    frame #6: 0x00007fd51edc5cae _raylet.so`gpr_cv_wait + 142
+    frame #7: 0x00007fd51ed33cca _raylet.so`pollset_work(grpc_pollset*, grpc_pollset_worker**, grpc_core::Timestamp) + 634
+    frame #8: 0x00007fd51ed2d28a _raylet.so`pollset_work(grpc_pollset*, grpc_pollset_worker**, grpc_core::Timestamp) + 26
+    frame #9: 0x00007fd51ed2cf8a _raylet.so`grpc_pollset_work(grpc_pollset*, grpc_pollset_worker**, grpc_core::Timestamp) + 26
+    frame #10: 0x00007fd51ecef010 _raylet.so`cq_next(grpc_completion_queue*, gpr_timespec, void*) + 1024
+    frame #11: 0x00007fd51e91a615 _raylet.so`grpc::(anonymous namespace)::CallbackAlternativeCQ::Ref()::'lambda'(void*)::_FUN(void*) + 85
+    frame #12: 0x00007fd51edc4506 _raylet.so`grpc_core::(anonymous namespace)::ThreadInternalsPosix::ThreadInternalsPosix(char const*, void (*)(void*), void*, bool*, grpc_core::Thread::Options const&)::'lambda'(void*)::_FUN(void*) + 198
+    frame #13: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #14: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #27, name = 'nexting_thread', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffc828d libc.so.6`syscall + 29
+    frame #1: 0x00007fd51ef61400 _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::WaitUntil(std::atomic<int>*, int, absl::lts_20230802::synchronization_internal::KernelTimeout) + 160
+    frame #2: 0x00007fd51ef61482 _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::Wait(absl::lts_20230802::synchronization_internal::KernelTimeout) + 66
+    frame #3: 0x00007fd51ef61323 _raylet.so`AbslInternalPerThreadSemWait_lts_20230802 + 99
+    frame #4: 0x00007fd51e058ca5 _raylet.so`absl::lts_20230802::CondVar::WaitCommon(absl::lts_20230802::Mutex*, absl::lts_20230802::synchronization_internal::KernelTimeout) (.cold) + 15
+    frame #5: 0x00007fd51ef61010 _raylet.so`absl::lts_20230802::CondVar::WaitWithTimeout(absl::lts_20230802::Mutex*, absl::lts_20230802::Duration) + 48
+    frame #6: 0x00007fd51edc5cae _raylet.so`gpr_cv_wait + 142
+    frame #7: 0x00007fd51ed33cca _raylet.so`pollset_work(grpc_pollset*, grpc_pollset_worker**, grpc_core::Timestamp) + 634
+    frame #8: 0x00007fd51ed2d28a _raylet.so`pollset_work(grpc_pollset*, grpc_pollset_worker**, grpc_core::Timestamp) + 26
+    frame #9: 0x00007fd51ed2cf8a _raylet.so`grpc_pollset_work(grpc_pollset*, grpc_pollset_worker**, grpc_core::Timestamp) + 26
+    frame #10: 0x00007fd51ecef010 _raylet.so`cq_next(grpc_completion_queue*, gpr_timespec, void*) + 1024
+    frame #11: 0x00007fd51e91a615 _raylet.so`grpc::(anonymous namespace)::CallbackAlternativeCQ::Ref()::'lambda'(void*)::_FUN(void*) + 85
+    frame #12: 0x00007fd51edc4506 _raylet.so`grpc_core::(anonymous namespace)::ThreadInternalsPosix::ThreadInternalsPosix(char const*, void (*)(void*), void*, bool*, grpc_core::Thread::Options const&)::'lambda'(void*)::_FUN(void*) + 198
+    frame #13: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #14: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #28, name = 'nexting_thread', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffc828d libc.so.6`syscall + 29
+    frame #1: 0x00007fd51ef61400 _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::WaitUntil(std::atomic<int>*, int, absl::lts_20230802::synchronization_internal::KernelTimeout) + 160
+    frame #2: 0x00007fd51ef61482 _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::Wait(absl::lts_20230802::synchronization_internal::KernelTimeout) + 66
+    frame #3: 0x00007fd51ef61323 _raylet.so`AbslInternalPerThreadSemWait_lts_20230802 + 99
+    frame #4: 0x00007fd51e058ca5 _raylet.so`absl::lts_20230802::CondVar::WaitCommon(absl::lts_20230802::Mutex*, absl::lts_20230802::synchronization_internal::KernelTimeout) (.cold) + 15
+    frame #5: 0x00007fd51ef61010 _raylet.so`absl::lts_20230802::CondVar::WaitWithTimeout(absl::lts_20230802::Mutex*, absl::lts_20230802::Duration) + 48
+    frame #6: 0x00007fd51edc5cae _raylet.so`gpr_cv_wait + 142
+    frame #7: 0x00007fd51ed33cca _raylet.so`pollset_work(grpc_pollset*, grpc_pollset_worker**, grpc_core::Timestamp) + 634
+    frame #8: 0x00007fd51ed2d28a _raylet.so`pollset_work(grpc_pollset*, grpc_pollset_worker**, grpc_core::Timestamp) + 26
+    frame #9: 0x00007fd51ed2cf8a _raylet.so`grpc_pollset_work(grpc_pollset*, grpc_pollset_worker**, grpc_core::Timestamp) + 26
+    frame #10: 0x00007fd51ecef010 _raylet.so`cq_next(grpc_completion_queue*, gpr_timespec, void*) + 1024
+    frame #11: 0x00007fd51e91a615 _raylet.so`grpc::(anonymous namespace)::CallbackAlternativeCQ::Ref()::'lambda'(void*)::_FUN(void*) + 85
+    frame #12: 0x00007fd51edc4506 _raylet.so`grpc_core::(anonymous namespace)::ThreadInternalsPosix::ThreadInternalsPosix(char const*, void (*)(void*), void*, bool*, grpc_core::Thread::Options const&)::'lambda'(void*)::_FUN(void*) + 198
+    frame #13: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #14: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #29, name = 'nexting_thread', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffc828d libc.so.6`syscall + 29
+    frame #1: 0x00007fd51ef61400 _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::WaitUntil(std::atomic<int>*, int, absl::lts_20230802::synchronization_internal::KernelTimeout) + 160
+    frame #2: 0x00007fd51ef61482 _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::Wait(absl::lts_20230802::synchronization_internal::KernelTimeout) + 66
+    frame #3: 0x00007fd51ef61323 _raylet.so`AbslInternalPerThreadSemWait_lts_20230802 + 99
+    frame #4: 0x00007fd51e058ca5 _raylet.so`absl::lts_20230802::CondVar::WaitCommon(absl::lts_20230802::Mutex*, absl::lts_20230802::synchronization_internal::KernelTimeout) (.cold) + 15
+    frame #5: 0x00007fd51ef61010 _raylet.so`absl::lts_20230802::CondVar::WaitWithTimeout(absl::lts_20230802::Mutex*, absl::lts_20230802::Duration) + 48
+    frame #6: 0x00007fd51edc5cae _raylet.so`gpr_cv_wait + 142
+    frame #7: 0x00007fd51ed33cca _raylet.so`pollset_work(grpc_pollset*, grpc_pollset_worker**, grpc_core::Timestamp) + 634
+    frame #8: 0x00007fd51ed2d28a _raylet.so`pollset_work(grpc_pollset*, grpc_pollset_worker**, grpc_core::Timestamp) + 26
+    frame #9: 0x00007fd51ed2cf8a _raylet.so`grpc_pollset_work(grpc_pollset*, grpc_pollset_worker**, grpc_core::Timestamp) + 26
+    frame #10: 0x00007fd51ecef010 _raylet.so`cq_next(grpc_completion_queue*, gpr_timespec, void*) + 1024
+    frame #11: 0x00007fd51e91a615 _raylet.so`grpc::(anonymous namespace)::CallbackAlternativeCQ::Ref()::'lambda'(void*)::_FUN(void*) + 85
+    frame #12: 0x00007fd51edc4506 _raylet.so`grpc_core::(anonymous namespace)::ThreadInternalsPosix::ThreadInternalsPosix(char const*, void (*)(void*), void*, bool*, grpc_core::Thread::Options const&)::'lambda'(void*)::_FUN(void*) + 198
+    frame #13: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #14: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #30, name = 'nexting_thread', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffc828d libc.so.6`syscall + 29
+    frame #1: 0x00007fd51ef61400 _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::WaitUntil(std::atomic<int>*, int, absl::lts_20230802::synchronization_internal::KernelTimeout) + 160
+    frame #2: 0x00007fd51ef61482 _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::Wait(absl::lts_20230802::synchronization_internal::KernelTimeout) + 66
+    frame #3: 0x00007fd51ef61323 _raylet.so`AbslInternalPerThreadSemWait_lts_20230802 + 99
+    frame #4: 0x00007fd51e058ca5 _raylet.so`absl::lts_20230802::CondVar::WaitCommon(absl::lts_20230802::Mutex*, absl::lts_20230802::synchronization_internal::KernelTimeout) (.cold) + 15
+    frame #5: 0x00007fd51ef61010 _raylet.so`absl::lts_20230802::CondVar::WaitWithTimeout(absl::lts_20230802::Mutex*, absl::lts_20230802::Duration) + 48
+    frame #6: 0x00007fd51edc5cae _raylet.so`gpr_cv_wait + 142
+    frame #7: 0x00007fd51ed33cca _raylet.so`pollset_work(grpc_pollset*, grpc_pollset_worker**, grpc_core::Timestamp) + 634
+    frame #8: 0x00007fd51ed2d28a _raylet.so`pollset_work(grpc_pollset*, grpc_pollset_worker**, grpc_core::Timestamp) + 26
+    frame #9: 0x00007fd51ed2cf8a _raylet.so`grpc_pollset_work(grpc_pollset*, grpc_pollset_worker**, grpc_core::Timestamp) + 26
+    frame #10: 0x00007fd51ecef010 _raylet.so`cq_next(grpc_completion_queue*, gpr_timespec, void*) + 1024
+    frame #11: 0x00007fd51e91a615 _raylet.so`grpc::(anonymous namespace)::CallbackAlternativeCQ::Ref()::'lambda'(void*)::_FUN(void*) + 85
+    frame #12: 0x00007fd51edc4506 _raylet.so`grpc_core::(anonymous namespace)::ThreadInternalsPosix::ThreadInternalsPosix(char const*, void (*)(void*), void*, bool*, grpc_core::Thread::Options const&)::'lambda'(void*)::_FUN(void*) + 198
+    frame #13: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #14: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #31, name = 'nexting_thread', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffc828d libc.so.6`syscall + 29
+    frame #1: 0x00007fd51ef61400 _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::WaitUntil(std::atomic<int>*, int, absl::lts_20230802::synchronization_internal::KernelTimeout) + 160
+    frame #2: 0x00007fd51ef61482 _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::Wait(absl::lts_20230802::synchronization_internal::KernelTimeout) + 66
+    frame #3: 0x00007fd51ef61323 _raylet.so`AbslInternalPerThreadSemWait_lts_20230802 + 99
+    frame #4: 0x00007fd51e058ca5 _raylet.so`absl::lts_20230802::CondVar::WaitCommon(absl::lts_20230802::Mutex*, absl::lts_20230802::synchronization_internal::KernelTimeout) (.cold) + 15
+    frame #5: 0x00007fd51ef61010 _raylet.so`absl::lts_20230802::CondVar::WaitWithTimeout(absl::lts_20230802::Mutex*, absl::lts_20230802::Duration) + 48
+    frame #6: 0x00007fd51edc5cae _raylet.so`gpr_cv_wait + 142
+    frame #7: 0x00007fd51ed33cca _raylet.so`pollset_work(grpc_pollset*, grpc_pollset_worker**, grpc_core::Timestamp) + 634
+    frame #8: 0x00007fd51ed2d28a _raylet.so`pollset_work(grpc_pollset*, grpc_pollset_worker**, grpc_core::Timestamp) + 26
+    frame #9: 0x00007fd51ed2cf8a _raylet.so`grpc_pollset_work(grpc_pollset*, grpc_pollset_worker**, grpc_core::Timestamp) + 26
+    frame #10: 0x00007fd51ecef010 _raylet.so`cq_next(grpc_completion_queue*, gpr_timespec, void*) + 1024
+    frame #11: 0x00007fd51e91a615 _raylet.so`grpc::(anonymous namespace)::CallbackAlternativeCQ::Ref()::'lambda'(void*)::_FUN(void*) + 85
+    frame #12: 0x00007fd51edc4506 _raylet.so`grpc_core::(anonymous namespace)::ThreadInternalsPosix::ThreadInternalsPosix(char const*, void (*)(void*), void*, bool*, grpc_core::Thread::Options const&)::'lambda'(void*)::_FUN(void*) + 198
+    frame #13: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #14: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #32, name = 'nexting_thread', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffc828d libc.so.6`syscall + 29
+    frame #1: 0x00007fd51ef61400 _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::WaitUntil(std::atomic<int>*, int, absl::lts_20230802::synchronization_internal::KernelTimeout) + 160
+    frame #2: 0x00007fd51ef61482 _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::Wait(absl::lts_20230802::synchronization_internal::KernelTimeout) + 66
+    frame #3: 0x00007fd51ef61323 _raylet.so`AbslInternalPerThreadSemWait_lts_20230802 + 99
+    frame #4: 0x00007fd51e058ca5 _raylet.so`absl::lts_20230802::CondVar::WaitCommon(absl::lts_20230802::Mutex*, absl::lts_20230802::synchronization_internal::KernelTimeout) (.cold) + 15
+    frame #5: 0x00007fd51ef61010 _raylet.so`absl::lts_20230802::CondVar::WaitWithTimeout(absl::lts_20230802::Mutex*, absl::lts_20230802::Duration) + 48
+    frame #6: 0x00007fd51edc5cae _raylet.so`gpr_cv_wait + 142
+    frame #7: 0x00007fd51ed33cca _raylet.so`pollset_work(grpc_pollset*, grpc_pollset_worker**, grpc_core::Timestamp) + 634
+    frame #8: 0x00007fd51ed2d28a _raylet.so`pollset_work(grpc_pollset*, grpc_pollset_worker**, grpc_core::Timestamp) + 26
+    frame #9: 0x00007fd51ed2cf8a _raylet.so`grpc_pollset_work(grpc_pollset*, grpc_pollset_worker**, grpc_core::Timestamp) + 26
+    frame #10: 0x00007fd51ecef010 _raylet.so`cq_next(grpc_completion_queue*, gpr_timespec, void*) + 1024
+    frame #11: 0x00007fd51e91a615 _raylet.so`grpc::(anonymous namespace)::CallbackAlternativeCQ::Ref()::'lambda'(void*)::_FUN(void*) + 85
+    frame #12: 0x00007fd51edc4506 _raylet.so`grpc_core::(anonymous namespace)::ThreadInternalsPosix::ThreadInternalsPosix(char const*, void (*)(void*), void*, bool*, grpc_core::Thread::Options const&)::'lambda'(void*)::_FUN(void*) + 198
+    frame #13: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #14: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #33, name = 'nexting_thread', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffc828d libc.so.6`syscall + 29
+    frame #1: 0x00007fd51ef61400 _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::WaitUntil(std::atomic<int>*, int, absl::lts_20230802::synchronization_internal::KernelTimeout) + 160
+    frame #2: 0x00007fd51ef61482 _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::Wait(absl::lts_20230802::synchronization_internal::KernelTimeout) + 66
+    frame #3: 0x00007fd51ef61323 _raylet.so`AbslInternalPerThreadSemWait_lts_20230802 + 99
+    frame #4: 0x00007fd51e058ca5 _raylet.so`absl::lts_20230802::CondVar::WaitCommon(absl::lts_20230802::Mutex*, absl::lts_20230802::synchronization_internal::KernelTimeout) (.cold) + 15
+    frame #5: 0x00007fd51ef61010 _raylet.so`absl::lts_20230802::CondVar::WaitWithTimeout(absl::lts_20230802::Mutex*, absl::lts_20230802::Duration) + 48
+    frame #6: 0x00007fd51edc5cae _raylet.so`gpr_cv_wait + 142
+    frame #7: 0x00007fd51ed33cca _raylet.so`pollset_work(grpc_pollset*, grpc_pollset_worker**, grpc_core::Timestamp) + 634
+    frame #8: 0x00007fd51ed2d28a _raylet.so`pollset_work(grpc_pollset*, grpc_pollset_worker**, grpc_core::Timestamp) + 26
+    frame #9: 0x00007fd51ed2cf8a _raylet.so`grpc_pollset_work(grpc_pollset*, grpc_pollset_worker**, grpc_core::Timestamp) + 26
+    frame #10: 0x00007fd51ecef010 _raylet.so`cq_next(grpc_completion_queue*, gpr_timespec, void*) + 1024
+    frame #11: 0x00007fd51e91a615 _raylet.so`grpc::(anonymous namespace)::CallbackAlternativeCQ::Ref()::'lambda'(void*)::_FUN(void*) + 85
+    frame #12: 0x00007fd51edc4506 _raylet.so`grpc_core::(anonymous namespace)::ThreadInternalsPosix::ThreadInternalsPosix(char const*, void (*)(void*), void*, bool*, grpc_core::Thread::Options const&)::'lambda'(void*)::_FUN(void*) + 198
+    frame #13: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #14: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #34, name = 'nexting_thread', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffc828d libc.so.6`syscall + 29
+    frame #1: 0x00007fd51ef61400 _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::WaitUntil(std::atomic<int>*, int, absl::lts_20230802::synchronization_internal::KernelTimeout) + 160
+    frame #2: 0x00007fd51ef61482 _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::Wait(absl::lts_20230802::synchronization_internal::KernelTimeout) + 66
+    frame #3: 0x00007fd51ef61323 _raylet.so`AbslInternalPerThreadSemWait_lts_20230802 + 99
+    frame #4: 0x00007fd51e058ca5 _raylet.so`absl::lts_20230802::CondVar::WaitCommon(absl::lts_20230802::Mutex*, absl::lts_20230802::synchronization_internal::KernelTimeout) (.cold) + 15
+    frame #5: 0x00007fd51ef61010 _raylet.so`absl::lts_20230802::CondVar::WaitWithTimeout(absl::lts_20230802::Mutex*, absl::lts_20230802::Duration) + 48
+    frame #6: 0x00007fd51edc5cae _raylet.so`gpr_cv_wait + 142
+    frame #7: 0x00007fd51ed33cca _raylet.so`pollset_work(grpc_pollset*, grpc_pollset_worker**, grpc_core::Timestamp) + 634
+    frame #8: 0x00007fd51ed2d28a _raylet.so`pollset_work(grpc_pollset*, grpc_pollset_worker**, grpc_core::Timestamp) + 26
+    frame #9: 0x00007fd51ed2cf8a _raylet.so`grpc_pollset_work(grpc_pollset*, grpc_pollset_worker**, grpc_core::Timestamp) + 26
+    frame #10: 0x00007fd51ecef010 _raylet.so`cq_next(grpc_completion_queue*, gpr_timespec, void*) + 1024
+    frame #11: 0x00007fd51e91a615 _raylet.so`grpc::(anonymous namespace)::CallbackAlternativeCQ::Ref()::'lambda'(void*)::_FUN(void*) + 85
+    frame #12: 0x00007fd51edc4506 _raylet.so`grpc_core::(anonymous namespace)::ThreadInternalsPosix::ThreadInternalsPosix(char const*, void (*)(void*), void*, bool*, grpc_core::Thread::Options const&)::'lambda'(void*)::_FUN(void*) + 198
+    frame #13: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #14: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #35, name = 'nexting_thread', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffc828d libc.so.6`syscall + 29
+    frame #1: 0x00007fd51ef61400 _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::WaitUntil(std::atomic<int>*, int, absl::lts_20230802::synchronization_internal::KernelTimeout) + 160
+    frame #2: 0x00007fd51ef61482 _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::Wait(absl::lts_20230802::synchronization_internal::KernelTimeout) + 66
+    frame #3: 0x00007fd51ef61323 _raylet.so`AbslInternalPerThreadSemWait_lts_20230802 + 99
+    frame #4: 0x00007fd51e058ca5 _raylet.so`absl::lts_20230802::CondVar::WaitCommon(absl::lts_20230802::Mutex*, absl::lts_20230802::synchronization_internal::KernelTimeout) (.cold) + 15
+    frame #5: 0x00007fd51ef61010 _raylet.so`absl::lts_20230802::CondVar::WaitWithTimeout(absl::lts_20230802::Mutex*, absl::lts_20230802::Duration) + 48
+    frame #6: 0x00007fd51edc5cae _raylet.so`gpr_cv_wait + 142
+    frame #7: 0x00007fd51ed33cca _raylet.so`pollset_work(grpc_pollset*, grpc_pollset_worker**, grpc_core::Timestamp) + 634
+    frame #8: 0x00007fd51ed2d28a _raylet.so`pollset_work(grpc_pollset*, grpc_pollset_worker**, grpc_core::Timestamp) + 26
+    frame #9: 0x00007fd51ed2cf8a _raylet.so`grpc_pollset_work(grpc_pollset*, grpc_pollset_worker**, grpc_core::Timestamp) + 26
+    frame #10: 0x00007fd51ecef010 _raylet.so`cq_next(grpc_completion_queue*, gpr_timespec, void*) + 1024
+    frame #11: 0x00007fd51e91a615 _raylet.so`grpc::(anonymous namespace)::CallbackAlternativeCQ::Ref()::'lambda'(void*)::_FUN(void*) + 85
+    frame #12: 0x00007fd51edc4506 _raylet.so`grpc_core::(anonymous namespace)::ThreadInternalsPosix::ThreadInternalsPosix(char const*, void (*)(void*), void*, bool*, grpc_core::Thread::Options const&)::'lambda'(void*)::_FUN(void*) + 198
+    frame #13: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #14: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #36, name = 'nexting_thread', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffc828d libc.so.6`syscall + 29
+    frame #1: 0x00007fd51ef61400 _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::WaitUntil(std::atomic<int>*, int, absl::lts_20230802::synchronization_internal::KernelTimeout) + 160
+    frame #2: 0x00007fd51ef61482 _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::Wait(absl::lts_20230802::synchronization_internal::KernelTimeout) + 66
+    frame #3: 0x00007fd51ef61323 _raylet.so`AbslInternalPerThreadSemWait_lts_20230802 + 99
+    frame #4: 0x00007fd51e058ca5 _raylet.so`absl::lts_20230802::CondVar::WaitCommon(absl::lts_20230802::Mutex*, absl::lts_20230802::synchronization_internal::KernelTimeout) (.cold) + 15
+    frame #5: 0x00007fd51ef61010 _raylet.so`absl::lts_20230802::CondVar::WaitWithTimeout(absl::lts_20230802::Mutex*, absl::lts_20230802::Duration) + 48
+    frame #6: 0x00007fd51edc5cae _raylet.so`gpr_cv_wait + 142
+    frame #7: 0x00007fd51ed33cca _raylet.so`pollset_work(grpc_pollset*, grpc_pollset_worker**, grpc_core::Timestamp) + 634
+    frame #8: 0x00007fd51ed2d28a _raylet.so`pollset_work(grpc_pollset*, grpc_pollset_worker**, grpc_core::Timestamp) + 26
+    frame #9: 0x00007fd51ed2cf8a _raylet.so`grpc_pollset_work(grpc_pollset*, grpc_pollset_worker**, grpc_core::Timestamp) + 26
+    frame #10: 0x00007fd51ecef010 _raylet.so`cq_next(grpc_completion_queue*, gpr_timespec, void*) + 1024
+    frame #11: 0x00007fd51e91a615 _raylet.so`grpc::(anonymous namespace)::CallbackAlternativeCQ::Ref()::'lambda'(void*)::_FUN(void*) + 85
+    frame #12: 0x00007fd51edc4506 _raylet.so`grpc_core::(anonymous namespace)::ThreadInternalsPosix::ThreadInternalsPosix(char const*, void (*)(void*), void*, bool*, grpc_core::Thread::Options const&)::'lambda'(void*)::_FUN(void*) + 198
+    frame #13: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #14: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #37, name = 'nexting_thread', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffc828d libc.so.6`syscall + 29
+    frame #1: 0x00007fd51ef61400 _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::WaitUntil(std::atomic<int>*, int, absl::lts_20230802::synchronization_internal::KernelTimeout) + 160
+    frame #2: 0x00007fd51ef61482 _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::Wait(absl::lts_20230802::synchronization_internal::KernelTimeout) + 66
+    frame #3: 0x00007fd51ef61323 _raylet.so`AbslInternalPerThreadSemWait_lts_20230802 + 99
+    frame #4: 0x00007fd51e058ca5 _raylet.so`absl::lts_20230802::CondVar::WaitCommon(absl::lts_20230802::Mutex*, absl::lts_20230802::synchronization_internal::KernelTimeout) (.cold) + 15
+    frame #5: 0x00007fd51ef61010 _raylet.so`absl::lts_20230802::CondVar::WaitWithTimeout(absl::lts_20230802::Mutex*, absl::lts_20230802::Duration) + 48
+    frame #6: 0x00007fd51edc5cae _raylet.so`gpr_cv_wait + 142
+    frame #7: 0x00007fd51ed33cca _raylet.so`pollset_work(grpc_pollset*, grpc_pollset_worker**, grpc_core::Timestamp) + 634
+    frame #8: 0x00007fd51ed2d28a _raylet.so`pollset_work(grpc_pollset*, grpc_pollset_worker**, grpc_core::Timestamp) + 26
+    frame #9: 0x00007fd51ed2cf8a _raylet.so`grpc_pollset_work(grpc_pollset*, grpc_pollset_worker**, grpc_core::Timestamp) + 26
+    frame #10: 0x00007fd51ecef010 _raylet.so`cq_next(grpc_completion_queue*, gpr_timespec, void*) + 1024
+    frame #11: 0x00007fd51e91a615 _raylet.so`grpc::(anonymous namespace)::CallbackAlternativeCQ::Ref()::'lambda'(void*)::_FUN(void*) + 85
+    frame #12: 0x00007fd51edc4506 _raylet.so`grpc_core::(anonymous namespace)::ThreadInternalsPosix::ThreadInternalsPosix(char const*, void (*)(void*), void*, bool*, grpc_core::Thread::Options const&)::'lambda'(void*)::_FUN(void*) + 198
+    frame #13: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #14: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #38, name = 'nexting_thread', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffcb072 libc.so.6`epoll_wait + 82
+    frame #1: 0x00007fd51ed340e2 _raylet.so`pollset_work(grpc_pollset*, grpc_pollset_worker**, grpc_core::Timestamp) + 1682
+    frame #2: 0x00007fd51ed2d28a _raylet.so`pollset_work(grpc_pollset*, grpc_pollset_worker**, grpc_core::Timestamp) + 26
+    frame #3: 0x00007fd51ed2cf8a _raylet.so`grpc_pollset_work(grpc_pollset*, grpc_pollset_worker**, grpc_core::Timestamp) + 26
+    frame #4: 0x00007fd51ecef010 _raylet.so`cq_next(grpc_completion_queue*, gpr_timespec, void*) + 1024
+    frame #5: 0x00007fd51e91a615 _raylet.so`grpc::(anonymous namespace)::CallbackAlternativeCQ::Ref()::'lambda'(void*)::_FUN(void*) + 85
+    frame #6: 0x00007fd51edc4506 _raylet.so`grpc_core::(anonymous namespace)::ThreadInternalsPosix::ThreadInternalsPosix(char const*, void (*)(void*), void*, bool*, grpc_core::Thread::Options const&)::'lambda'(void*)::_FUN(void*) + 198
+    frame #7: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #8: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #39, name = 'nexting_thread', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffc828d libc.so.6`syscall + 29
+    frame #1: 0x00007fd51ef61400 _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::WaitUntil(std::atomic<int>*, int, absl::lts_20230802::synchronization_internal::KernelTimeout) + 160
+    frame #2: 0x00007fd51ef61482 _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::Wait(absl::lts_20230802::synchronization_internal::KernelTimeout) + 66
+    frame #3: 0x00007fd51ef61323 _raylet.so`AbslInternalPerThreadSemWait_lts_20230802 + 99
+    frame #4: 0x00007fd51e058ca5 _raylet.so`absl::lts_20230802::CondVar::WaitCommon(absl::lts_20230802::Mutex*, absl::lts_20230802::synchronization_internal::KernelTimeout) (.cold) + 15
+    frame #5: 0x00007fd51ef61010 _raylet.so`absl::lts_20230802::CondVar::WaitWithTimeout(absl::lts_20230802::Mutex*, absl::lts_20230802::Duration) + 48
+    frame #6: 0x00007fd51edc5cae _raylet.so`gpr_cv_wait + 142
+    frame #7: 0x00007fd51ed33cca _raylet.so`pollset_work(grpc_pollset*, grpc_pollset_worker**, grpc_core::Timestamp) + 634
+    frame #8: 0x00007fd51ed2d28a _raylet.so`pollset_work(grpc_pollset*, grpc_pollset_worker**, grpc_core::Timestamp) + 26
+    frame #9: 0x00007fd51ed2cf8a _raylet.so`grpc_pollset_work(grpc_pollset*, grpc_pollset_worker**, grpc_core::Timestamp) + 26
+    frame #10: 0x00007fd51ecef010 _raylet.so`cq_next(grpc_completion_queue*, gpr_timespec, void*) + 1024
+    frame #11: 0x00007fd51e91a615 _raylet.so`grpc::(anonymous namespace)::CallbackAlternativeCQ::Ref()::'lambda'(void*)::_FUN(void*) + 85
+    frame #12: 0x00007fd51edc4506 _raylet.so`grpc_core::(anonymous namespace)::ThreadInternalsPosix::ThreadInternalsPosix(char const*, void (*)(void*), void*, bool*, grpc_core::Thread::Options const&)::'lambda'(void*)::_FUN(void*) + 198
+    frame #13: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #14: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #40, name = 'nexting_thread', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffc828d libc.so.6`syscall + 29
+    frame #1: 0x00007fd51ef61400 _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::WaitUntil(std::atomic<int>*, int, absl::lts_20230802::synchronization_internal::KernelTimeout) + 160
+    frame #2: 0x00007fd51ef61482 _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::Wait(absl::lts_20230802::synchronization_internal::KernelTimeout) + 66
+    frame #3: 0x00007fd51ef61323 _raylet.so`AbslInternalPerThreadSemWait_lts_20230802 + 99
+    frame #4: 0x00007fd51e058ca5 _raylet.so`absl::lts_20230802::CondVar::WaitCommon(absl::lts_20230802::Mutex*, absl::lts_20230802::synchronization_internal::KernelTimeout) (.cold) + 15
+    frame #5: 0x00007fd51ef61010 _raylet.so`absl::lts_20230802::CondVar::WaitWithTimeout(absl::lts_20230802::Mutex*, absl::lts_20230802::Duration) + 48
+    frame #6: 0x00007fd51edc5cae _raylet.so`gpr_cv_wait + 142
+    frame #7: 0x00007fd51ed33cca _raylet.so`pollset_work(grpc_pollset*, grpc_pollset_worker**, grpc_core::Timestamp) + 634
+    frame #8: 0x00007fd51ed2d28a _raylet.so`pollset_work(grpc_pollset*, grpc_pollset_worker**, grpc_core::Timestamp) + 26
+    frame #9: 0x00007fd51ed2cf8a _raylet.so`grpc_pollset_work(grpc_pollset*, grpc_pollset_worker**, grpc_core::Timestamp) + 26
+    frame #10: 0x00007fd51ecef010 _raylet.so`cq_next(grpc_completion_queue*, gpr_timespec, void*) + 1024
+    frame #11: 0x00007fd51e91a615 _raylet.so`grpc::(anonymous namespace)::CallbackAlternativeCQ::Ref()::'lambda'(void*)::_FUN(void*) + 85
+    frame #12: 0x00007fd51edc4506 _raylet.so`grpc_core::(anonymous namespace)::ThreadInternalsPosix::ThreadInternalsPosix(char const*, void (*)(void*), void*, bool*, grpc_core::Thread::Options const&)::'lambda'(void*)::_FUN(void*) + 198
+    frame #13: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #14: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #41, name = 'nexting_thread', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffc828d libc.so.6`syscall + 29
+    frame #1: 0x00007fd51ef61400 _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::WaitUntil(std::atomic<int>*, int, absl::lts_20230802::synchronization_internal::KernelTimeout) + 160
+    frame #2: 0x00007fd51ef61482 _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::Wait(absl::lts_20230802::synchronization_internal::KernelTimeout) + 66
+    frame #3: 0x00007fd51ef61323 _raylet.so`AbslInternalPerThreadSemWait_lts_20230802 + 99
+    frame #4: 0x00007fd51e058ca5 _raylet.so`absl::lts_20230802::CondVar::WaitCommon(absl::lts_20230802::Mutex*, absl::lts_20230802::synchronization_internal::KernelTimeout) (.cold) + 15
+    frame #5: 0x00007fd51ef61010 _raylet.so`absl::lts_20230802::CondVar::WaitWithTimeout(absl::lts_20230802::Mutex*, absl::lts_20230802::Duration) + 48
+    frame #6: 0x00007fd51edc5cae _raylet.so`gpr_cv_wait + 142
+    frame #7: 0x00007fd51ed33cca _raylet.so`pollset_work(grpc_pollset*, grpc_pollset_worker**, grpc_core::Timestamp) + 634
+    frame #8: 0x00007fd51ed2d28a _raylet.so`pollset_work(grpc_pollset*, grpc_pollset_worker**, grpc_core::Timestamp) + 26
+    frame #9: 0x00007fd51ed2cf8a _raylet.so`grpc_pollset_work(grpc_pollset*, grpc_pollset_worker**, grpc_core::Timestamp) + 26
+    frame #10: 0x00007fd51ecef010 _raylet.so`cq_next(grpc_completion_queue*, gpr_timespec, void*) + 1024
+    frame #11: 0x00007fd51e91a615 _raylet.so`grpc::(anonymous namespace)::CallbackAlternativeCQ::Ref()::'lambda'(void*)::_FUN(void*) + 85
+    frame #12: 0x00007fd51edc4506 _raylet.so`grpc_core::(anonymous namespace)::ThreadInternalsPosix::ThreadInternalsPosix(char const*, void (*)(void*), void*, bool*, grpc_core::Thread::Options const&)::'lambda'(void*)::_FUN(void*) + 198
+    frame #13: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #14: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #42, name = 'grpcpp_sync_ser', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffc828d libc.so.6`syscall + 29
+    frame #1: 0x00007fd51ef61400 _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::WaitUntil(std::atomic<int>*, int, absl::lts_20230802::synchronization_internal::KernelTimeout) + 160
+    frame #2: 0x00007fd51ef61482 _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::Wait(absl::lts_20230802::synchronization_internal::KernelTimeout) + 66
+    frame #3: 0x00007fd51ef61323 _raylet.so`AbslInternalPerThreadSemWait_lts_20230802 + 99
+    frame #4: 0x00007fd51e058ca5 _raylet.so`absl::lts_20230802::CondVar::WaitCommon(absl::lts_20230802::Mutex*, absl::lts_20230802::synchronization_internal::KernelTimeout) (.cold) + 15
+    frame #5: 0x00007fd51ef61010 _raylet.so`absl::lts_20230802::CondVar::WaitWithTimeout(absl::lts_20230802::Mutex*, absl::lts_20230802::Duration) + 48
+    frame #6: 0x00007fd51edc5cae _raylet.so`gpr_cv_wait + 142
+    frame #7: 0x00007fd51ecedd0f _raylet.so`(anonymous namespace)::non_polling_poller_work(grpc_pollset*, grpc_pollset_worker**, grpc_core::Timestamp) + 191
+    frame #8: 0x00007fd51ecef010 _raylet.so`cq_next(grpc_completion_queue*, gpr_timespec, void*) + 1024
+    frame #9: 0x00007fd51e91a751 _raylet.so`grpc::CompletionQueue::AsyncNextInternal(void**, bool*, gpr_timespec) + 49
+    frame #10: 0x00007fd51e91dfa2 _raylet.so`grpc::Server::SyncRequestThreadManager::PollForWork(void**, bool*) + 98
+    frame #11: 0x00007fd51e9384f0 _raylet.so`grpc::ThreadManager::MainWorkLoop() + 48
+    frame #12: 0x00007fd51e938724 _raylet.so`grpc::ThreadManager::WorkerThread::Run() + 20
+    frame #13: 0x00007fd51edc4506 _raylet.so`grpc_core::(anonymous namespace)::ThreadInternalsPosix::ThreadInternalsPosix(char const*, void (*)(void*), void*, bool*, grpc_core::Thread::Options const&)::'lambda'(void*)::_FUN(void*) + 198
+    frame #14: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #15: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #43, name = 'server.poll0', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffc828d libc.so.6`syscall + 29
+    frame #1: 0x00007fd51ef61400 _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::WaitUntil(std::atomic<int>*, int, absl::lts_20230802::synchronization_internal::KernelTimeout) + 160
+    frame #2: 0x00007fd51ef61482 _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::Wait(absl::lts_20230802::synchronization_internal::KernelTimeout) + 66
+    frame #3: 0x00007fd51ef61323 _raylet.so`AbslInternalPerThreadSemWait_lts_20230802 + 99
+    frame #4: 0x00007fd51e058ca5 _raylet.so`absl::lts_20230802::CondVar::WaitCommon(absl::lts_20230802::Mutex*, absl::lts_20230802::synchronization_internal::KernelTimeout) (.cold) + 15
+    frame #5: 0x00007fd51ef61010 _raylet.so`absl::lts_20230802::CondVar::WaitWithTimeout(absl::lts_20230802::Mutex*, absl::lts_20230802::Duration) + 48
+    frame #6: 0x00007fd51edc5cae _raylet.so`gpr_cv_wait + 142
+    frame #7: 0x00007fd51ed33cca _raylet.so`pollset_work(grpc_pollset*, grpc_pollset_worker**, grpc_core::Timestamp) + 634
+    frame #8: 0x00007fd51ed2d28a _raylet.so`pollset_work(grpc_pollset*, grpc_pollset_worker**, grpc_core::Timestamp) + 26
+    frame #9: 0x00007fd51ed2cf8a _raylet.so`grpc_pollset_work(grpc_pollset*, grpc_pollset_worker**, grpc_core::Timestamp) + 26
+    frame #10: 0x00007fd51ecef010 _raylet.so`cq_next(grpc_completion_queue*, gpr_timespec, void*) + 1024
+    frame #11: 0x00007fd51e91a751 _raylet.so`grpc::CompletionQueue::AsyncNextInternal(void**, bool*, gpr_timespec) + 49
+    frame #12: 0x00007fd51e4bf9c3 _raylet.so`ray::rpc::GrpcServer::PollEventsFromCompletionQueue(int) + 595
+    frame #13: 0x00007fd51ef81fe0 _raylet.so`execute_native_thread_routine + 16
+    frame #14: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #15: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #44, name = 'client.poll0', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffc828d libc.so.6`syscall + 29
+    frame #1: 0x00007fd51ef61400 _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::WaitUntil(std::atomic<int>*, int, absl::lts_20230802::synchronization_internal::KernelTimeout) + 160
+    frame #2: 0x00007fd51ef61482 _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::Wait(absl::lts_20230802::synchronization_internal::KernelTimeout) + 66
+    frame #3: 0x00007fd51ef61323 _raylet.so`AbslInternalPerThreadSemWait_lts_20230802 + 99
+    frame #4: 0x00007fd51e058ca5 _raylet.so`absl::lts_20230802::CondVar::WaitCommon(absl::lts_20230802::Mutex*, absl::lts_20230802::synchronization_internal::KernelTimeout) (.cold) + 15
+    frame #5: 0x00007fd51ef61010 _raylet.so`absl::lts_20230802::CondVar::WaitWithTimeout(absl::lts_20230802::Mutex*, absl::lts_20230802::Duration) + 48
+    frame #6: 0x00007fd51edc5cae _raylet.so`gpr_cv_wait + 142
+    frame #7: 0x00007fd51ed33cca _raylet.so`pollset_work(grpc_pollset*, grpc_pollset_worker**, grpc_core::Timestamp) + 634
+    frame #8: 0x00007fd51ed2d28a _raylet.so`pollset_work(grpc_pollset*, grpc_pollset_worker**, grpc_core::Timestamp) + 26
+    frame #9: 0x00007fd51ed2cf8a _raylet.so`grpc_pollset_work(grpc_pollset*, grpc_pollset_worker**, grpc_core::Timestamp) + 26
+    frame #10: 0x00007fd51ecef010 _raylet.so`cq_next(grpc_completion_queue*, gpr_timespec, void*) + 1024
+    frame #11: 0x00007fd51e91a751 _raylet.so`grpc::CompletionQueue::AsyncNextInternal(void**, bool*, gpr_timespec) + 49
+    frame #12: 0x00007fd51e27aaaf _raylet.so`ray::rpc::ClientCallManager::PollEventsFromCompletionQueue(int) + 623
+    frame #13: 0x00007fd51ef81fe0 _raylet.so`execute_native_thread_routine + 16
+    frame #14: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #15: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #45, name = 'task_event_buff', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffcb072 libc.so.6`epoll_wait + 82
+    frame #1: 0x00007fd51ede5059 _raylet.so`boost::asio::detail::epoll_reactor::run(long, boost::asio::detail::op_queue<boost::asio::detail::scheduler_operation>&) + 105
+    frame #2: 0x00007fd51ede530d _raylet.so`boost::asio::detail::scheduler::do_run_one(boost::asio::detail::conditionally_enabled_mutex::scoped_lock&, boost::asio::detail::scheduler_thread_info&, boost::system::error_code const&) + 221
+    frame #3: 0x00007fd51ede6f79 _raylet.so`boost::asio::detail::scheduler::run(boost::system::error_code&) + 281
+    frame #4: 0x00007fd51ede7682 _raylet.so`boost::asio::io_context::run() + 66
+    frame #5: 0x00007fd51e37c948 _raylet.so`ray::core::worker::TaskEventBufferImpl::Start(bool)::'lambda'()::operator()() const + 184
+    frame #6: 0x00007fd51ef81fe0 _raylet.so`execute_native_thread_routine + 16
+    frame #7: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #8: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #46, name = 'client.poll0', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffc828d libc.so.6`syscall + 29
+    frame #1: 0x00007fd51ef61400 _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::WaitUntil(std::atomic<int>*, int, absl::lts_20230802::synchronization_internal::KernelTimeout) + 160
+    frame #2: 0x00007fd51ef61482 _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::Wait(absl::lts_20230802::synchronization_internal::KernelTimeout) + 66
+    frame #3: 0x00007fd51ef61323 _raylet.so`AbslInternalPerThreadSemWait_lts_20230802 + 99
+    frame #4: 0x00007fd51e058ca5 _raylet.so`absl::lts_20230802::CondVar::WaitCommon(absl::lts_20230802::Mutex*, absl::lts_20230802::synchronization_internal::KernelTimeout) (.cold) + 15
+    frame #5: 0x00007fd51ef61010 _raylet.so`absl::lts_20230802::CondVar::WaitWithTimeout(absl::lts_20230802::Mutex*, absl::lts_20230802::Duration) + 48
+    frame #6: 0x00007fd51edc5cae _raylet.so`gpr_cv_wait + 142
+    frame #7: 0x00007fd51ed33cca _raylet.so`pollset_work(grpc_pollset*, grpc_pollset_worker**, grpc_core::Timestamp) + 634
+    frame #8: 0x00007fd51ed2d28a _raylet.so`pollset_work(grpc_pollset*, grpc_pollset_worker**, grpc_core::Timestamp) + 26
+    frame #9: 0x00007fd51ed2cf8a _raylet.so`grpc_pollset_work(grpc_pollset*, grpc_pollset_worker**, grpc_core::Timestamp) + 26
+    frame #10: 0x00007fd51ecef010 _raylet.so`cq_next(grpc_completion_queue*, gpr_timespec, void*) + 1024
+    frame #11: 0x00007fd51e91a751 _raylet.so`grpc::CompletionQueue::AsyncNextInternal(void**, bool*, gpr_timespec) + 49
+    frame #12: 0x00007fd51e27aaaf _raylet.so`ray::rpc::ClientCallManager::PollEventsFromCompletionQueue(int) + 623
+    frame #13: 0x00007fd51ef81fe0 _raylet.so`execute_native_thread_routine + 16
+    frame #14: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #15: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #47, name = 'ray::IDLE', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ff39d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007fd51ff3cc8e libc.so.6`pthread_cond_timedwait + 574
+    frame #2: 0x00007fd51e8be861 _raylet.so`opentelemetry::v1::sdk::metrics::PeriodicExportingMetricReader::DoBackgroundWork() + 145
+    frame #3: 0x00007fd51ef81fe0 _raylet.so`execute_native_thread_routine + 16
+    frame #4: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #5: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #48, name = 'ray::IDLE', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ff39d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007fd51ff45fb8 libc.so.6`___lldb_unnamed_symbol_a4f20 + 152
+    frame #2: 0x000000000061009d python3.12`PyThread_acquire_lock_timed + 205
+    frame #3: 0x000000000064dcba python3.12`___lldb_unnamed_symbol_64db80 + 314
+    frame #4: 0x0000000000551348 python3.12`___lldb_unnamed_symbol_5512a0 + 168
+    frame #5: 0x0000000000549935 python3.12`PyObject_Vectorcall + 53
+    frame #6: 0x00000000005d6f09 python3.12`_PyEval_EvalFrameDefault + 2697
+    frame #7: 0x000000000054cad2 python3.12`___lldb_unnamed_symbol_54c9b0 + 290
+    frame #8: 0x00000000006f89dc python3.12`___lldb_unnamed_symbol_6f8990 + 76
+    frame #9: 0x00000000006b931c python3.12`___lldb_unnamed_symbol_6b9300 + 28
+    frame #10: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #11: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #49, name = 'cuda0000a40002b', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffbc4fd libc.so.6`__poll + 77
+    frame #1: 0x00007fb73cb038d7 libcuda.so.1`___lldb_unnamed_symbol_303790 + 327
+    frame #2: 0x00007fb73cbdf215 libcuda.so.1`___lldb_unnamed_symbol_3df140 + 213
+    frame #3: 0x00007fb73caee373 libcuda.so.1`___lldb_unnamed_symbol_2ee320 + 83
+    frame #4: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #5: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #50, name = 'grpc_global_tim', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffc828d libc.so.6`syscall + 29
+    frame #1: 0x00007fd51ef613bc _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::WaitUntil(std::atomic<int>*, int, absl::lts_20230802::synchronization_internal::KernelTimeout) + 92
+    frame #2: 0x00007fd51ef61482 _raylet.so`absl::lts_20230802::synchronization_internal::FutexWaiter::Wait(absl::lts_20230802::synchronization_internal::KernelTimeout) + 66
+    frame #3: 0x00007fd51ef61323 _raylet.so`AbslInternalPerThreadSemWait_lts_20230802 + 99
+    frame #4: 0x00007fd51e058ca5 _raylet.so`absl::lts_20230802::CondVar::WaitCommon(absl::lts_20230802::Mutex*, absl::lts_20230802::synchronization_internal::KernelTimeout) (.cold) + 15
+    frame #5: 0x00007fd51edc5d06 _raylet.so`gpr_cv_wait + 230
+    frame #6: 0x00007fd51ed58255 _raylet.so`timer_thread(void*) + 901
+    frame #7: 0x00007fd51edc4506 _raylet.so`grpc_core::(anonymous namespace)::ThreadInternalsPosix::ThreadInternalsPosix(char const*, void (*)(void*), void*, bool*, grpc_core::Thread::Options const&)::'lambda'(void*)::_FUN(void*) + 198
+    frame #8: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #9: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #51, name = 'worker.io', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ff39d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007fd51ff3c7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007fd51ede5413 _raylet.so`boost::asio::detail::scheduler::do_run_one(boost::asio::detail::conditionally_enabled_mutex::scoped_lock&, boost::asio::detail::scheduler_thread_info&, boost::system::error_code const&) + 483
+    frame #3: 0x00007fd51ede6f79 _raylet.so`boost::asio::detail::scheduler::run(boost::system::error_code&) + 281
+    frame #4: 0x00007fd51ede718b _raylet.so`boost::asio::detail::posix_thread::func<boost::asio::thread_pool::thread_function>::run() + 59
+    frame #5: 0x00007fd51eddf4f1 _raylet.so`boost_asio_detail_posix_thread_function + 17
+    frame #6: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #7: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #52, name = 'worker.io', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ff39d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007fd51ff3c7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007fd51ede5413 _raylet.so`boost::asio::detail::scheduler::do_run_one(boost::asio::detail::conditionally_enabled_mutex::scoped_lock&, boost::asio::detail::scheduler_thread_info&, boost::system::error_code const&) + 483
+    frame #3: 0x00007fd51ede6f79 _raylet.so`boost::asio::detail::scheduler::run(boost::system::error_code&) + 281
+    frame #4: 0x00007fd51ede718b _raylet.so`boost::asio::detail::posix_thread::func<boost::asio::thread_pool::thread_function>::run() + 59
+    frame #5: 0x00007fd51eddf4f1 _raylet.so`boost_asio_detail_posix_thread_function + 17
+    frame #6: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #7: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #53, name = 'jemalloc_bg_thd', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ff39d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007fd51ff3c7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007fb29446e142 libarrow.so.2500`background_thread_entry + 2754
+    frame #3: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #54, name = 'jemalloc_bg_thd', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ff39d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007fd51ff3c7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007fb2306513b7 _polars_runtime.abi3.so`background_thread_entry + 2711
+    frame #3: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #55, name = 'polars-ooc-clea', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffc828d libc.so.6`syscall + 29
+    frame #1: 0x00007fb22b5be5d7 _polars_runtime.abi3.so`<std::sync::mpmc::list::Channel<polars_ooc::spill_file::CleanRequest>>::recv::{closure#1} + 263
+    frame #2: 0x00007fb22b5ba978 _polars_runtime.abi3.so`std::sys::backtrace::__rust_begin_short_backtrace::<polars_ooc::spill_file::SPILL_CLEANER::{closure#0}::{closure#0}, ()> + 2952
+    frame #3: 0x00007fb22b5e0195 _polars_runtime.abi3.so`<std::thread::lifecycle::spawn_unchecked<polars_ooc::spill_file::SPILL_CLEANER::{closure#0}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} + 69
+    frame #4: 0x00007fb2305b3a1d _polars_runtime.abi3.so`<std::sys::thread::unix::Thread>::new::thread_start + 349
+    frame #5: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #6: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #56, name = 'jemalloc_bg_thd', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ff39d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007fd51ff3c7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007fb230650cef _polars_runtime.abi3.so`background_thread_entry + 975
+    frame #3: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #57, name = 'ray::IDLE', stop reason = signal SIGSTOP
+    frame #0: 0x00007fb215cee2c3 libetcd_wrapper.so`runtime.futex.abi0 at sys_linux_amd64.s:558
+    frame #1: 0x00007fb215ca9f90 libetcd_wrapper.so`runtime.futexsleep at os_linux.go:76
+    frame #2: 0x00007fb215c83447 libetcd_wrapper.so`runtime.notesleep at lock_futex.go:47
+    frame #3: 0x00007fb215cb5a6c libetcd_wrapper.so`runtime.stopm at proc.go:1974
+    frame #4: 0x00007fb215cb783c libetcd_wrapper.so`runtime.findRunnable at proc.go:3784
+    frame #5: 0x00007fb215cb88b1 libetcd_wrapper.so`runtime.schedule at proc.go:4152
+    frame #6: 0x00007fb215cb9638 libetcd_wrapper.so`runtime.goexit0 at proc.go:4449
+    frame #7: 0x00007fb215cea497 libetcd_wrapper.so`runtime.mcall at asm_amd64.s:458
+    frame #8: 0x00007fb215cb5a6c libetcd_wrapper.so`runtime.stopm at proc.go:1974
+    frame #9: 0x00007fb215cb783c libetcd_wrapper.so`runtime.findRunnable at proc.go:3784
+    frame #10: 0x00007fb215cb88b1 libetcd_wrapper.so`runtime.schedule at proc.go:4152
+    frame #11: 0x00007fb215cb9638 libetcd_wrapper.so`runtime.goexit0 at proc.go:4449
+    frame #12: 0x00007fb215cea497 libetcd_wrapper.so`runtime.mcall at asm_amd64.s:458
+    frame #13: 0x00007fb215cb783c libetcd_wrapper.so`runtime.findRunnable at proc.go:3784
+    frame #14: 0x00007fb215cb88b1 libetcd_wrapper.so`runtime.schedule at proc.go:4152
+    frame #15: 0x00007fb215cb9638 libetcd_wrapper.so`runtime.goexit0 at proc.go:4449
+    frame #16: 0x00007fb215cea497 libetcd_wrapper.so`runtime.mcall at asm_amd64.s:458
+    frame #17: 0x00007fb215cb88b1 libetcd_wrapper.so`runtime.schedule at proc.go:4152
+    frame #18: 0x00007fb215cb9638 libetcd_wrapper.so`runtime.goexit0 at proc.go:4449
+  thread #58, name = 'ray::IDLE', stop reason = signal SIGSTOP
+    frame #0: 0x00007fb215cee2c3 libetcd_wrapper.so`runtime.futex.abi0 at sys_linux_amd64.s:558
+    frame #1: 0x00007fb215caa005 libetcd_wrapper.so`runtime.futexsleep at os_linux.go:82
+    frame #2: 0x00007fb215c83575 libetcd_wrapper.so`runtime.notetsleep_internal at lock_futex.go:89
+    frame #3: 0x00007fb215c836a9 libetcd_wrapper.so`runtime.notetsleep at lock_futex.go:112
+    frame #4: 0x00007fb215cbdb38 libetcd_wrapper.so`runtime.sysmon at proc.go:6284
+    frame #5: 0x00007fb215cb4175 libetcd_wrapper.so`runtime.mstart1 at proc.go:1942
+    frame #6: 0x00007fb215cb40b5 libetcd_wrapper.so`runtime.mstart0 at proc.go:1895
+    frame #7: 0x00007fb215cbdb38 libetcd_wrapper.so`runtime.sysmon at proc.go:6284
+    frame #8: 0x00007fb215cb4175 libetcd_wrapper.so`runtime.mstart1 at proc.go:1942
+  thread #59, name = 'ray::IDLE', stop reason = signal SIGSTOP
+    frame #0: 0x00007fb215cee2c3 libetcd_wrapper.so`runtime.futex.abi0 at sys_linux_amd64.s:558
+    frame #1: 0x00007fb215ca9f90 libetcd_wrapper.so`runtime.futexsleep at os_linux.go:76
+    frame #2: 0x00007fb215c83447 libetcd_wrapper.so`runtime.notesleep at lock_futex.go:47
+    frame #3: 0x00007fb215cb5a6c libetcd_wrapper.so`runtime.stopm at proc.go:1974
+    frame #4: 0x00007fb215cb783c libetcd_wrapper.so`runtime.findRunnable at proc.go:3784
+    frame #5: 0x00007fb215cb88b1 libetcd_wrapper.so`runtime.schedule at proc.go:4152
+    frame #6: 0x00007fb215cb8d25 libetcd_wrapper.so`runtime.park_m at proc.go:4280
+    frame #7: 0x00007fb215cea497 libetcd_wrapper.so`runtime.mcall at asm_amd64.s:458
+    frame #8: 0x00007fb215cb5a6c libetcd_wrapper.so`runtime.stopm at proc.go:1974
+    frame #9: 0x00007fb215cb783c libetcd_wrapper.so`runtime.findRunnable at proc.go:3784
+    frame #10: 0x00007fb215cb88b1 libetcd_wrapper.so`runtime.schedule at proc.go:4152
+    frame #11: 0x00007fb215cb8d25 libetcd_wrapper.so`runtime.park_m at proc.go:4280
+    frame #12: 0x00007fb215cea497 libetcd_wrapper.so`runtime.mcall at asm_amd64.s:458
+    frame #13: 0x00007fb215cb783c libetcd_wrapper.so`runtime.findRunnable at proc.go:3784
+    frame #14: 0x00007fb215cb88b1 libetcd_wrapper.so`runtime.schedule at proc.go:4152
+    frame #15: 0x00007fb215cb8d25 libetcd_wrapper.so`runtime.park_m at proc.go:4280
+    frame #16: 0x00007fb215cea497 libetcd_wrapper.so`runtime.mcall at asm_amd64.s:458
+    frame #17: 0x00007fb215cb88b1 libetcd_wrapper.so`runtime.schedule at proc.go:4152
+    frame #18: 0x00007fb215cb8d25 libetcd_wrapper.so`runtime.park_m at proc.go:4280
+  thread #60, name = 'ray::IDLE', stop reason = signal SIGSTOP
+    frame #0: 0x00007fb215cee2c3 libetcd_wrapper.so`runtime.futex.abi0 at sys_linux_amd64.s:558
+    frame #1: 0x00007fb215ca9f90 libetcd_wrapper.so`runtime.futexsleep at os_linux.go:76
+    frame #2: 0x00007fb215c83447 libetcd_wrapper.so`runtime.notesleep at lock_futex.go:47
+    frame #3: 0x00007fb215cb5a6c libetcd_wrapper.so`runtime.stopm at proc.go:1974
+    frame #4: 0x00007fb215cb643e libetcd_wrapper.so`runtime.startlockedm at proc.go:3296
+    frame #5: 0x00007fb215cb886a libetcd_wrapper.so`runtime.schedule at proc.go:4202
+    frame #6: 0x00007fb215cb8d25 libetcd_wrapper.so`runtime.park_m at proc.go:4280
+    frame #7: 0x00007fb215cea497 libetcd_wrapper.so`runtime.mcall at asm_amd64.s:458
+    frame #8: 0x00007fb215cb5a6c libetcd_wrapper.so`runtime.stopm at proc.go:1974
+    frame #9: 0x00007fb215cb643e libetcd_wrapper.so`runtime.startlockedm at proc.go:3296
+    frame #10: 0x00007fb215cb886a libetcd_wrapper.so`runtime.schedule at proc.go:4202
+    frame #11: 0x00007fb215cb8d25 libetcd_wrapper.so`runtime.park_m at proc.go:4280
+    frame #12: 0x00007fb215cea497 libetcd_wrapper.so`runtime.mcall at asm_amd64.s:458
+    frame #13: 0x00007fb215cb643e libetcd_wrapper.so`runtime.startlockedm at proc.go:3296
+    frame #14: 0x00007fb215cb886a libetcd_wrapper.so`runtime.schedule at proc.go:4202
+    frame #15: 0x00007fb215cb8d25 libetcd_wrapper.so`runtime.park_m at proc.go:4280
+    frame #16: 0x00007fb215cea497 libetcd_wrapper.so`runtime.mcall at asm_amd64.s:458
+    frame #17: 0x00007fb215cb886a libetcd_wrapper.so`runtime.schedule at proc.go:4202
+    frame #18: 0x00007fb215cb8d25 libetcd_wrapper.so`runtime.park_m at proc.go:4280
+  thread #61, name = 'ray::IDLE', stop reason = signal SIGSTOP
+    frame #0: 0x00007fb215cee2c3 libetcd_wrapper.so`runtime.futex.abi0 at sys_linux_amd64.s:558
+    frame #1: 0x00007fb215ca9f90 libetcd_wrapper.so`runtime.futexsleep at os_linux.go:76
+    frame #2: 0x00007fb215c83447 libetcd_wrapper.so`runtime.notesleep at lock_futex.go:47
+    frame #3: 0x00007fb215cb5a6c libetcd_wrapper.so`runtime.stopm at proc.go:1974
+    frame #4: 0x00007fb215cb783c libetcd_wrapper.so`runtime.findRunnable at proc.go:3784
+    frame #5: 0x00007fb215cb88b1 libetcd_wrapper.so`runtime.schedule at proc.go:4152
+    frame #6: 0x00007fb215cb8d25 libetcd_wrapper.so`runtime.park_m at proc.go:4280
+    frame #7: 0x00007fb215cea497 libetcd_wrapper.so`runtime.mcall at asm_amd64.s:458
+    frame #8: 0x00007fb215cb5a6c libetcd_wrapper.so`runtime.stopm at proc.go:1974
+    frame #9: 0x00007fb215cb783c libetcd_wrapper.so`runtime.findRunnable at proc.go:3784
+    frame #10: 0x00007fb215cb88b1 libetcd_wrapper.so`runtime.schedule at proc.go:4152
+    frame #11: 0x00007fb215cb8d25 libetcd_wrapper.so`runtime.park_m at proc.go:4280
+    frame #12: 0x00007fb215cea497 libetcd_wrapper.so`runtime.mcall at asm_amd64.s:458
+    frame #13: 0x00007fb215cb783c libetcd_wrapper.so`runtime.findRunnable at proc.go:3784
+    frame #14: 0x00007fb215cb88b1 libetcd_wrapper.so`runtime.schedule at proc.go:4152
+    frame #15: 0x00007fb215cb8d25 libetcd_wrapper.so`runtime.park_m at proc.go:4280
+    frame #16: 0x00007fb215cea497 libetcd_wrapper.so`runtime.mcall at asm_amd64.s:458
+    frame #17: 0x00007fb215cb88b1 libetcd_wrapper.so`runtime.schedule at proc.go:4152
+    frame #18: 0x00007fb215cb8d25 libetcd_wrapper.so`runtime.park_m at proc.go:4280
+  thread #62, name = 'ray::IDLE', stop reason = signal SIGSTOP
+    frame #0: 0x00007fb215cee2c3 libetcd_wrapper.so`runtime.futex.abi0 at sys_linux_amd64.s:558
+    frame #1: 0x00007fb215ca9f90 libetcd_wrapper.so`runtime.futexsleep at os_linux.go:76
+    frame #2: 0x00007fb215c83447 libetcd_wrapper.so`runtime.notesleep at lock_futex.go:47
+    frame #3: 0x00007fb215cb5951 libetcd_wrapper.so`runtime.templateThread at proc.go:2991
+    frame #4: 0x00007fb215cb4175 libetcd_wrapper.so`runtime.mstart1 at proc.go:1942
+    frame #5: 0x00007fb215cb40b5 libetcd_wrapper.so`runtime.mstart0 at proc.go:1895
+    frame #6: 0x00007fb215cb5951 libetcd_wrapper.so`runtime.templateThread at proc.go:2991
+    frame #7: 0x00007fb215cb4175 libetcd_wrapper.so`runtime.mstart1 at proc.go:1942
+  thread #63, name = 'cuda-EvtHandlr', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffbc4fd libc.so.6`__poll + 77
+    frame #1: 0x00007fb73cb038d7 libcuda.so.1`___lldb_unnamed_symbol_303790 + 327
+    frame #2: 0x00007fb73cbdf215 libcuda.so.1`___lldb_unnamed_symbol_3df140 + 213
+    frame #3: 0x00007fb73caee373 libcuda.so.1`___lldb_unnamed_symbol_2ee320 + 83
+    frame #4: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #5: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #64, name = 'ray::MegatronTr', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffbc4fd libc.so.6`__poll + 77
+    frame #1: 0x00007fb73cb038d7 libcuda.so.1`___lldb_unnamed_symbol_303790 + 327
+    frame #2: 0x00007fb73cbdf215 libcuda.so.1`___lldb_unnamed_symbol_3df140 + 213
+    frame #3: 0x00007fb73caee373 libcuda.so.1`___lldb_unnamed_symbol_2ee320 + 83
+    frame #4: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #5: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #65, name = 'pt_tcpstore_uv', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffcaf10 libc.so.6`epoll_pwait + 112
+    frame #1: 0x00007fb6e150e78a libtorch_cpu.so`uv__io_poll + 634
+    frame #2: 0x00007fb6e150043f libtorch_cpu.so`uv_run + 367
+    frame #3: 0x00007fb6d61b8102 libtorch_cpu.so`c10d::detail::LibUVStoreDaemon::run() + 418
+    frame #4: 0x00007fd51d5e9db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #5: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #6: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #66, name = 'pt_nccl_watchdg', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ff39d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007fd51ff3cc8e libc.so.6`pthread_cond_timedwait + 574
+    frame #2: 0x00007fb6b8996972 libtorch_cuda.so`c10d::ProcessGroupNCCL::Watchdog::runLoop() + 354
+    frame #3: 0x00007fb6b89993b7 libtorch_cuda.so`c10d::ProcessGroupNCCL::Watchdog::run() + 343
+    frame #4: 0x00007fd51d5e9db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #5: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #6: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #67, name = 'pt_nccl_heartbt', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ff39d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007fd51ff3cc8e libc.so.6`pthread_cond_timedwait + 574
+    frame #2: 0x00007fb6b898f6ae libtorch_cuda.so`c10d::ProcessGroupNCCL::HeartbeatMonitor::runLoop() + 654
+    frame #3: 0x00007fd51d5e9db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #4: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #5: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #68, name = 'ray::MegatronTr', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffcb072 libc.so.6`epoll_wait + 82
+    frame #1: 0x00007fb6d873bb6d libtorch_cpu.so`gloo::transport::tcp::Loop::run() + 141
+    frame #2: 0x00007fd51d5e9db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #3: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #69, name = 'pt_gloo_runloop', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ff39d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007fd51ff3c7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007fd51d5b6047 libstdc++.so.6`std::condition_variable::wait(std::unique_lock<std::mutex>&) + 23
+    frame #3: 0x00007fb6d616b871 libtorch_cpu.so`c10d::ProcessGroupGloo::runLoop(int) + 1697
+    frame #4: 0x00007fd51d5e9db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #5: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #6: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #70, name = 'pt_gloo_runloop', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ff39d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007fd51ff3c7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007fd51d5b6047 libstdc++.so.6`std::condition_variable::wait(std::unique_lock<std::mutex>&) + 23
+    frame #3: 0x00007fb6d616b871 libtorch_cpu.so`c10d::ProcessGroupGloo::runLoop(int) + 1697
+    frame #4: 0x00007fd51d5e9db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #5: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #6: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #71, name = 'pt_nccl_watchdg', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ff39d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007fd51ff3cc8e libc.so.6`pthread_cond_timedwait + 574
+    frame #2: 0x00007fb6b8996972 libtorch_cuda.so`c10d::ProcessGroupNCCL::Watchdog::runLoop() + 354
+    frame #3: 0x00007fb6b89993b7 libtorch_cuda.so`c10d::ProcessGroupNCCL::Watchdog::run() + 343
+    frame #4: 0x00007fd51d5e9db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #5: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #6: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #72, name = 'pt_nccl_heartbt', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ff39d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007fd51ff3cc8e libc.so.6`pthread_cond_timedwait + 574
+    frame #2: 0x00007fb6b898f6ae libtorch_cuda.so`c10d::ProcessGroupNCCL::HeartbeatMonitor::runLoop() + 654
+    frame #3: 0x00007fd51d5e9db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #4: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #5: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #73, name = 'ray::MegatronTr', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffcb072 libc.so.6`epoll_wait + 82
+    frame #1: 0x00007fb6d873bb6d libtorch_cpu.so`gloo::transport::tcp::Loop::run() + 141
+    frame #2: 0x00007fd51d5e9db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #3: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #74, name = 'pt_gloo_runloop', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ff39d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007fd51ff3c7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007fd51d5b6047 libstdc++.so.6`std::condition_variable::wait(std::unique_lock<std::mutex>&) + 23
+    frame #3: 0x00007fb6d616b871 libtorch_cpu.so`c10d::ProcessGroupGloo::runLoop(int) + 1697
+    frame #4: 0x00007fd51d5e9db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #5: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #6: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #75, name = 'pt_gloo_runloop', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ff39d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007fd51ff3c7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007fd51d5b6047 libstdc++.so.6`std::condition_variable::wait(std::unique_lock<std::mutex>&) + 23
+    frame #3: 0x00007fb6d616b871 libtorch_cpu.so`c10d::ProcessGroupGloo::runLoop(int) + 1697
+    frame #4: 0x00007fd51d5e9db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #5: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #6: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #76, name = 'pt_nccl_watchdg', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ff39d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007fd51ff3cc8e libc.so.6`pthread_cond_timedwait + 574
+    frame #2: 0x00007fb6b8996972 libtorch_cuda.so`c10d::ProcessGroupNCCL::Watchdog::runLoop() + 354
+    frame #3: 0x00007fb6b89993b7 libtorch_cuda.so`c10d::ProcessGroupNCCL::Watchdog::run() + 343
+    frame #4: 0x00007fd51d5e9db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #5: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #6: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #77, name = 'pt_nccl_heartbt', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ff39d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007fd51ff3cc8e libc.so.6`pthread_cond_timedwait + 574
+    frame #2: 0x00007fb6b898f6ae libtorch_cuda.so`c10d::ProcessGroupNCCL::HeartbeatMonitor::runLoop() + 654
+    frame #3: 0x00007fd51d5e9db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #4: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #5: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #78, name = 'ray::MegatronTr', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffcb072 libc.so.6`epoll_wait + 82
+    frame #1: 0x00007fb6d873bb6d libtorch_cpu.so`gloo::transport::tcp::Loop::run() + 141
+    frame #2: 0x00007fd51d5e9db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #3: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #79, name = 'pt_gloo_runloop', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ff39d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007fd51ff3c7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007fd51d5b6047 libstdc++.so.6`std::condition_variable::wait(std::unique_lock<std::mutex>&) + 23
+    frame #3: 0x00007fb6d616b871 libtorch_cpu.so`c10d::ProcessGroupGloo::runLoop(int) + 1697
+    frame #4: 0x00007fd51d5e9db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #5: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #6: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #80, name = 'pt_gloo_runloop', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ff39d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007fd51ff3c7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007fd51d5b6047 libstdc++.so.6`std::condition_variable::wait(std::unique_lock<std::mutex>&) + 23
+    frame #3: 0x00007fb6d616b871 libtorch_cpu.so`c10d::ProcessGroupGloo::runLoop(int) + 1697
+    frame #4: 0x00007fd51d5e9db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #5: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #6: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #81, name = 'pt_nccl_watchdg', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ff39d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007fd51ff3cc8e libc.so.6`pthread_cond_timedwait + 574
+    frame #2: 0x00007fb6b8996972 libtorch_cuda.so`c10d::ProcessGroupNCCL::Watchdog::runLoop() + 354
+    frame #3: 0x00007fb6b89993b7 libtorch_cuda.so`c10d::ProcessGroupNCCL::Watchdog::run() + 343
+    frame #4: 0x00007fd51d5e9db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #5: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #6: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #82, name = 'pt_nccl_heartbt', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ff39d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007fd51ff3cc8e libc.so.6`pthread_cond_timedwait + 574
+    frame #2: 0x00007fb6b898f6ae libtorch_cuda.so`c10d::ProcessGroupNCCL::HeartbeatMonitor::runLoop() + 654
+    frame #3: 0x00007fd51d5e9db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #4: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #5: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #83, name = 'pt_nccl_watchdg', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ff39d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007fd51ff3cc8e libc.so.6`pthread_cond_timedwait + 574
+    frame #2: 0x00007fb6b8996972 libtorch_cuda.so`c10d::ProcessGroupNCCL::Watchdog::runLoop() + 354
+    frame #3: 0x00007fb6b89993b7 libtorch_cuda.so`c10d::ProcessGroupNCCL::Watchdog::run() + 343
+    frame #4: 0x00007fd51d5e9db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #5: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #6: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #84, name = 'pt_nccl_heartbt', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ff39d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007fd51ff3cc8e libc.so.6`pthread_cond_timedwait + 574
+    frame #2: 0x00007fb6b898f6ae libtorch_cuda.so`c10d::ProcessGroupNCCL::HeartbeatMonitor::runLoop() + 654
+    frame #3: 0x00007fd51d5e9db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #4: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #5: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #85, name = 'pt_nccl_watchdg', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ff39d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007fd51ff3cc8e libc.so.6`pthread_cond_timedwait + 574
+    frame #2: 0x00007fb6b8996972 libtorch_cuda.so`c10d::ProcessGroupNCCL::Watchdog::runLoop() + 354
+    frame #3: 0x00007fb6b89993b7 libtorch_cuda.so`c10d::ProcessGroupNCCL::Watchdog::run() + 343
+    frame #4: 0x00007fd51d5e9db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #5: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #6: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #86, name = 'pt_nccl_heartbt', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ff39d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007fd51ff3cc8e libc.so.6`pthread_cond_timedwait + 574
+    frame #2: 0x00007fb6b898f6ae libtorch_cuda.so`c10d::ProcessGroupNCCL::HeartbeatMonitor::runLoop() + 654
+    frame #3: 0x00007fd51d5e9db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #4: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #5: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #87, name = 'pt_nccl_watchdg', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ff39d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007fd51ff3cc8e libc.so.6`pthread_cond_timedwait + 574
+    frame #2: 0x00007fb6b8996972 libtorch_cuda.so`c10d::ProcessGroupNCCL::Watchdog::runLoop() + 354
+    frame #3: 0x00007fb6b89993b7 libtorch_cuda.so`c10d::ProcessGroupNCCL::Watchdog::run() + 343
+    frame #4: 0x00007fd51d5e9db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #5: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #6: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #88, name = 'pt_nccl_heartbt', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ff39d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007fd51ff3cc8e libc.so.6`pthread_cond_timedwait + 574
+    frame #2: 0x00007fb6b898f6ae libtorch_cuda.so`c10d::ProcessGroupNCCL::HeartbeatMonitor::runLoop() + 654
+    frame #3: 0x00007fd51d5e9db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #4: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #5: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #89, name = 'pt_nccl_watchdg', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ff39d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007fd51ff3cc8e libc.so.6`pthread_cond_timedwait + 574
+    frame #2: 0x00007fb6b8996972 libtorch_cuda.so`c10d::ProcessGroupNCCL::Watchdog::runLoop() + 354
+    frame #3: 0x00007fb6b89993b7 libtorch_cuda.so`c10d::ProcessGroupNCCL::Watchdog::run() + 343
+    frame #4: 0x00007fd51d5e9db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #5: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #6: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #90, name = 'pt_nccl_heartbt', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ff39d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007fd51ff3cc8e libc.so.6`pthread_cond_timedwait + 574
+    frame #2: 0x00007fb6b898f6ae libtorch_cuda.so`c10d::ProcessGroupNCCL::HeartbeatMonitor::runLoop() + 654
+    frame #3: 0x00007fd51d5e9db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #4: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #5: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #91, name = 'pt_nccl_watchdg', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ff39d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007fd51ff3cc8e libc.so.6`pthread_cond_timedwait + 574
+    frame #2: 0x00007fb6b8996972 libtorch_cuda.so`c10d::ProcessGroupNCCL::Watchdog::runLoop() + 354
+    frame #3: 0x00007fb6b89993b7 libtorch_cuda.so`c10d::ProcessGroupNCCL::Watchdog::run() + 343
+    frame #4: 0x00007fd51d5e9db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #5: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #6: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #92, name = 'pt_nccl_heartbt', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ff39d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007fd51ff3cc8e libc.so.6`pthread_cond_timedwait + 574
+    frame #2: 0x00007fb6b898f6ae libtorch_cuda.so`c10d::ProcessGroupNCCL::HeartbeatMonitor::runLoop() + 654
+    frame #3: 0x00007fd51d5e9db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #4: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #5: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #93, name = 'pt_nccl_watchdg', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ff39d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007fd51ff3cc8e libc.so.6`pthread_cond_timedwait + 574
+    frame #2: 0x00007fb6b8996972 libtorch_cuda.so`c10d::ProcessGroupNCCL::Watchdog::runLoop() + 354
+    frame #3: 0x00007fb6b89993b7 libtorch_cuda.so`c10d::ProcessGroupNCCL::Watchdog::run() + 343
+    frame #4: 0x00007fd51d5e9db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #5: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #6: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #94, name = 'pt_nccl_heartbt', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ff39d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007fd51ff3cc8e libc.so.6`pthread_cond_timedwait + 574
+    frame #2: 0x00007fb6b898f6ae libtorch_cuda.so`c10d::ProcessGroupNCCL::HeartbeatMonitor::runLoop() + 654
+    frame #3: 0x00007fd51d5e9db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #4: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #5: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #95, name = 'pt_nccl_watchdg', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ff39d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007fd51ff3cc8e libc.so.6`pthread_cond_timedwait + 574
+    frame #2: 0x00007fb6b8996972 libtorch_cuda.so`c10d::ProcessGroupNCCL::Watchdog::runLoop() + 354
+    frame #3: 0x00007fb6b89993b7 libtorch_cuda.so`c10d::ProcessGroupNCCL::Watchdog::run() + 343
+    frame #4: 0x00007fd51d5e9db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #5: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #6: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #96, name = 'pt_nccl_heartbt', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ff39d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007fd51ff3cc8e libc.so.6`pthread_cond_timedwait + 574
+    frame #2: 0x00007fb6b898f6ae libtorch_cuda.so`c10d::ProcessGroupNCCL::HeartbeatMonitor::runLoop() + 654
+    frame #3: 0x00007fd51d5e9db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #4: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #5: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #97, name = 'pt_nccl_watchdg', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ff39d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007fd51ff3cc8e libc.so.6`pthread_cond_timedwait + 574
+    frame #2: 0x00007fb6b8996972 libtorch_cuda.so`c10d::ProcessGroupNCCL::Watchdog::runLoop() + 354
+    frame #3: 0x00007fb6b89993b7 libtorch_cuda.so`c10d::ProcessGroupNCCL::Watchdog::run() + 343
+    frame #4: 0x00007fd51d5e9db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #5: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #6: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #98, name = 'pt_nccl_heartbt', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ff39d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007fd51ff3cc8e libc.so.6`pthread_cond_timedwait + 574
+    frame #2: 0x00007fb6b898f6ae libtorch_cuda.so`c10d::ProcessGroupNCCL::HeartbeatMonitor::runLoop() + 654
+    frame #3: 0x00007fd51d5e9db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #4: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #5: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #99, name = 'pt_nccl_watchdg', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ff39d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007fd51ff3cc8e libc.so.6`pthread_cond_timedwait + 574
+    frame #2: 0x00007fb6b8996972 libtorch_cuda.so`c10d::ProcessGroupNCCL::Watchdog::runLoop() + 354
+    frame #3: 0x00007fb6b89993b7 libtorch_cuda.so`c10d::ProcessGroupNCCL::Watchdog::run() + 343
+    frame #4: 0x00007fd51d5e9db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #5: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #6: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #100, name = 'pt_nccl_heartbt', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ff39d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007fd51ff3cc8e libc.so.6`pthread_cond_timedwait + 574
+    frame #2: 0x00007fb6b898f6ae libtorch_cuda.so`c10d::ProcessGroupNCCL::HeartbeatMonitor::runLoop() + 654
+    frame #3: 0x00007fd51d5e9db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #4: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #5: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #101, name = 'pt_nccl_watchdg', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ff39d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007fd51ff3cc8e libc.so.6`pthread_cond_timedwait + 574
+    frame #2: 0x00007fb6b8996972 libtorch_cuda.so`c10d::ProcessGroupNCCL::Watchdog::runLoop() + 354
+    frame #3: 0x00007fb6b89993b7 libtorch_cuda.so`c10d::ProcessGroupNCCL::Watchdog::run() + 343
+    frame #4: 0x00007fd51d5e9db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #5: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #6: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #102, name = 'pt_nccl_heartbt', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ff39d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007fd51ff3cc8e libc.so.6`pthread_cond_timedwait + 574
+    frame #2: 0x00007fb6b898f6ae libtorch_cuda.so`c10d::ProcessGroupNCCL::HeartbeatMonitor::runLoop() + 654
+    frame #3: 0x00007fd51d5e9db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #4: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #5: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #103, name = 'pt_nccl_watchdg', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ff39d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007fd51ff3cc8e libc.so.6`pthread_cond_timedwait + 574
+    frame #2: 0x00007fb6b8996972 libtorch_cuda.so`c10d::ProcessGroupNCCL::Watchdog::runLoop() + 354
+    frame #3: 0x00007fb6b89993b7 libtorch_cuda.so`c10d::ProcessGroupNCCL::Watchdog::run() + 343
+    frame #4: 0x00007fd51d5e9db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #5: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #6: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #104, name = 'pt_nccl_heartbt', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ff39d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007fd51ff3cc8e libc.so.6`pthread_cond_timedwait + 574
+    frame #2: 0x00007fb6b898f6ae libtorch_cuda.so`c10d::ProcessGroupNCCL::HeartbeatMonitor::runLoop() + 654
+    frame #3: 0x00007fd51d5e9db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #4: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #5: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #105, name = 'pt_nccl_watchdg', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ff39d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007fd51ff3cc8e libc.so.6`pthread_cond_timedwait + 574
+    frame #2: 0x00007fb6b8996972 libtorch_cuda.so`c10d::ProcessGroupNCCL::Watchdog::runLoop() + 354
+    frame #3: 0x00007fb6b89993b7 libtorch_cuda.so`c10d::ProcessGroupNCCL::Watchdog::run() + 343
+    frame #4: 0x00007fd51d5e9db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #5: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #6: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #106, name = 'pt_nccl_heartbt', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ff39d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007fd51ff3cc8e libc.so.6`pthread_cond_timedwait + 574
+    frame #2: 0x00007fb6b898f6ae libtorch_cuda.so`c10d::ProcessGroupNCCL::HeartbeatMonitor::runLoop() + 654
+    frame #3: 0x00007fd51d5e9db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #4: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #5: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #107, name = 'pt_nccl_watchdg', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ff39d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007fd51ff3cc8e libc.so.6`pthread_cond_timedwait + 574
+    frame #2: 0x00007fb6b8996972 libtorch_cuda.so`c10d::ProcessGroupNCCL::Watchdog::runLoop() + 354
+    frame #3: 0x00007fb6b89993b7 libtorch_cuda.so`c10d::ProcessGroupNCCL::Watchdog::run() + 343
+    frame #4: 0x00007fd51d5e9db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #5: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #6: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #108, name = 'pt_nccl_heartbt', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ff39d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007fd51ff3cc8e libc.so.6`pthread_cond_timedwait + 574
+    frame #2: 0x00007fb6b898f6ae libtorch_cuda.so`c10d::ProcessGroupNCCL::HeartbeatMonitor::runLoop() + 654
+    frame #3: 0x00007fd51d5e9db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #4: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #5: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #109, name = 'ray::MegatronTr', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffcb072 libc.so.6`epoll_wait + 82
+    frame #1: 0x00007fb6d873bb6d libtorch_cpu.so`gloo::transport::tcp::Loop::run() + 141
+    frame #2: 0x00007fd51d5e9db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #3: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #4: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #110, name = 'pt_gloo_runloop', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ff39d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007fd51ff3c7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007fd51d5b6047 libstdc++.so.6`std::condition_variable::wait(std::unique_lock<std::mutex>&) + 23
+    frame #3: 0x00007fb6d616b871 libtorch_cpu.so`c10d::ProcessGroupGloo::runLoop(int) + 1697
+    frame #4: 0x00007fd51d5e9db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #5: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #6: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #111, name = 'pt_gloo_runloop', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ff39d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007fd51ff3c7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007fd51d5b6047 libstdc++.so.6`std::condition_variable::wait(std::unique_lock<std::mutex>&) + 23
+    frame #3: 0x00007fb6d616b871 libtorch_cpu.so`c10d::ProcessGroupGloo::runLoop(int) + 1697
+    frame #4: 0x00007fd51d5e9db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #5: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #6: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #112, name = 'pt_nccl_watchdg', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ff39d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007fd51ff3cc8e libc.so.6`pthread_cond_timedwait + 574
+    frame #2: 0x00007fb6b8996972 libtorch_cuda.so`c10d::ProcessGroupNCCL::Watchdog::runLoop() + 354
+    frame #3: 0x00007fb6b89993b7 libtorch_cuda.so`c10d::ProcessGroupNCCL::Watchdog::run() + 343
+    frame #4: 0x00007fd51d5e9db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #5: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #6: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #113, name = 'pt_nccl_heartbt', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ff39d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007fd51ff3cc8e libc.so.6`pthread_cond_timedwait + 574
+    frame #2: 0x00007fb6b898f6ae libtorch_cuda.so`c10d::ProcessGroupNCCL::HeartbeatMonitor::runLoop() + 654
+    frame #3: 0x00007fd51d5e9db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #4: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #5: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #114, name = 'ray::MegatronTr', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffbc4fd libc.so.6`__poll + 77
+    frame #1: 0x00007fb6e65526d6 libnccl.so.2`rasThreadMain((null)=<unavailable>) at ras.cc:621:19
+    frame #2: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #3: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #115, name = 'ray::MegatronTr', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffbc4fd libc.so.6`__poll + 77
+    frame #1: 0x00007fb6e649bc92 libnccl.so.2`ncclProxyService(_args=0x000000000c52d630) at proxy.cc:1645:17
+    frame #2: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #3: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #116, name = 'ray::MegatronTr', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffbc4fd libc.so.6`__poll + 77
+    frame #1: 0x00007fb6e649587a libnccl.so.2`ncclProxyServiceUDS(_args=0x000000000c52d630) at proxy.cc:1817:17
+    frame #2: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #3: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #117, name = 'ray::MegatronTr', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ff39d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007fd51ff3c7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007fb6e649555a libnccl.so.2`ncclProxyGetPostedOps(proxyState=0x000000000c52d630, added=0x00007faf37a95e78) at proxy.cc:797:24
+    frame #3: 0x00007fb6e64965e7 libnccl.so.2`ncclProxyProgress(proxyState_=0x000000000c52d630) at proxy.cc:979:34
+    frame #4: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #5: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #118, name = 'pt_tcpstore_uv', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffcaf10 libc.so.6`epoll_pwait + 112
+    frame #1: 0x00007fb6e150e78a libtorch_cpu.so`uv__io_poll + 634
+    frame #2: 0x00007fb6e150043f libtorch_cpu.so`uv_run + 367
+    frame #3: 0x00007fb6d61b8102 libtorch_cpu.so`c10d::detail::LibUVStoreDaemon::run() + 418
+    frame #4: 0x00007fd51d5e9db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #5: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #6: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #119, name = 'pt_nccl_watchdg', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ff39d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007fd51ff3cc8e libc.so.6`pthread_cond_timedwait + 574
+    frame #2: 0x00007fb6b8996972 libtorch_cuda.so`c10d::ProcessGroupNCCL::Watchdog::runLoop() + 354
+    frame #3: 0x00007fb6b89993b7 libtorch_cuda.so`c10d::ProcessGroupNCCL::Watchdog::run() + 343
+    frame #4: 0x00007fd51d5e9db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #5: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #6: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #120, name = 'pt_nccl_heartbt', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ff39d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007fd51ff3cc8e libc.so.6`pthread_cond_timedwait + 574
+    frame #2: 0x00007fb6b898f6ae libtorch_cuda.so`c10d::ProcessGroupNCCL::HeartbeatMonitor::runLoop() + 654
+    frame #3: 0x00007fd51d5e9db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #4: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #5: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #121, name = 'ray::MegatronTr', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ff39d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007fd51ff452be libc.so.6`___lldb_unnamed_symbol_a4210 + 174
+    frame #2: 0x0000000000610143 python3.12`PyThread_acquire_lock_timed + 371
+    frame #3: 0x000000000064dcba python3.12`___lldb_unnamed_symbol_64db80 + 314
+    frame #4: 0x0000000000551348 python3.12`___lldb_unnamed_symbol_5512a0 + 168
+    frame #5: 0x0000000000549935 python3.12`PyObject_Vectorcall + 53
+    frame #6: 0x00000000005d6f09 python3.12`_PyEval_EvalFrameDefault + 2697
+    frame #7: 0x000000000054cad2 python3.12`___lldb_unnamed_symbol_54c9b0 + 290
+    frame #8: 0x00000000006f89dc python3.12`___lldb_unnamed_symbol_6f8990 + 76
+    frame #9: 0x00000000006b931c python3.12`___lldb_unnamed_symbol_6b9300 + 28
+    frame #10: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #11: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #122, name = 'ray::MegatronTr', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffbc4fd libc.so.6`__poll + 77
+    frame #1: 0x00007fb6e649bc92 libnccl.so.2`ncclProxyService(_args=0x0000000166865900) at proxy.cc:1645:17
+    frame #2: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #3: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #123, name = 'ray::MegatronTr', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffbc4fd libc.so.6`__poll + 77
+    frame #1: 0x00007fb6e649587a libnccl.so.2`ncclProxyServiceUDS(_args=0x0000000166865900) at proxy.cc:1817:17
+    frame #2: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #3: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #124, name = 'ray::MegatronTr', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ff39d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007fd51ff3c7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007fb6e649555a libnccl.so.2`ncclProxyGetPostedOps(proxyState=0x0000000166865900, added=0x00007fae45268e78) at proxy.cc:797:24
+    frame #3: 0x00007fb6e64965e7 libnccl.so.2`ncclProxyProgress(proxyState_=0x0000000166865900) at proxy.cc:979:34
+    frame #4: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #5: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #125, name = 'ray::MegatronTr', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffbc4fd libc.so.6`__poll + 77
+    frame #1: 0x00007fb6e649bc92 libnccl.so.2`ncclProxyService(_args=0x00000001666c4990) at proxy.cc:1645:17
+    frame #2: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #3: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #126, name = 'ray::MegatronTr', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffbc4fd libc.so.6`__poll + 77
+    frame #1: 0x00007fb6e649587a libnccl.so.2`ncclProxyServiceUDS(_args=0x00000001666c4990) at proxy.cc:1817:17
+    frame #2: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #3: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #127, name = 'ray::MegatronTr', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ff39d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007fd51ff3c7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007fb6e649555a libnccl.so.2`ncclProxyGetPostedOps(proxyState=0x00000001666c4990, added=0x00007fadd3a95e78) at proxy.cc:797:24
+    frame #3: 0x00007fb6e64965e7 libnccl.so.2`ncclProxyProgress(proxyState_=0x00000001666c4990) at proxy.cc:979:34
+    frame #4: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #5: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #128, name = 'ray::MegatronTr', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffbc4fd libc.so.6`__poll + 77
+    frame #1: 0x00007fb6e649bc92 libnccl.so.2`ncclProxyService(_args=0x000000016657c5a0) at proxy.cc:1645:17
+    frame #2: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #3: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #129, name = 'ray::MegatronTr', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffbc4fd libc.so.6`__poll + 77
+    frame #1: 0x00007fb6e649587a libnccl.so.2`ncclProxyServiceUDS(_args=0x000000016657c5a0) at proxy.cc:1817:17
+    frame #2: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #3: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #130, name = 'ray::MegatronTr', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ff39d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007fd51ff3c7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007fb6e649555a libnccl.so.2`ncclProxyGetPostedOps(proxyState=0x000000016657c5a0, added=0x00007fadba831e78) at proxy.cc:797:24
+    frame #3: 0x00007fb6e64965e7 libnccl.so.2`ncclProxyProgress(proxyState_=0x000000016657c5a0) at proxy.cc:979:34
+    frame #4: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #5: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #131, name = 'ray::MegatronTr', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffbcaca libc.so.6`read + 74
+    frame #1: 0x000000000061bc73 python3.12`_Py_read + 83
+    frame #2: 0x0000000000639b99 python3.12`___lldb_unnamed_symbol_639af0 + 169
+    frame #3: 0x0000000000551ede python3.12`___lldb_unnamed_symbol_551e60 + 126
+    frame #4: 0x00000000005497ef python3.12`PyObject_VectorcallMethod + 127
+    frame #5: 0x000000000063d1a2 python3.12`___lldb_unnamed_symbol_63d100 + 162
+    frame #6: 0x000000000063b0f5 python3.12`___lldb_unnamed_symbol_63acb0 + 1093
+    frame #7: 0x00000000005d82c7 python3.12`_PyEval_EvalFrameDefault + 7751
+    frame #8: 0x000000000054cad2 python3.12`___lldb_unnamed_symbol_54c9b0 + 290
+    frame #9: 0x00000000005db13e python3.12`_PyEval_EvalFrameDefault + 19646
+    frame #10: 0x0000000000549935 python3.12`PyObject_Vectorcall + 53
+    frame #11: 0x00000000005d6f09 python3.12`_PyEval_EvalFrameDefault + 2697
+    frame #12: 0x0000000000549935 python3.12`PyObject_Vectorcall + 53
+    frame #13: 0x00000000005d6f09 python3.12`_PyEval_EvalFrameDefault + 2697
+    frame #14: 0x000000000054cad2 python3.12`___lldb_unnamed_symbol_54c9b0 + 290
+    frame #15: 0x00000000006f89dc python3.12`___lldb_unnamed_symbol_6f8990 + 76
+    frame #16: 0x00000000006b931c python3.12`___lldb_unnamed_symbol_6b9300 + 28
+    frame #17: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #18: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #132, name = 'pt_autograd_0', stop reason = signal SIGSTOP
+    frame #0: 0x00007fb73ca2c152 libcuda.so.1`___lldb_unnamed_symbol_22bd80 + 978
+    frame #1: 0x00007fb73cad9d59 libcuda.so.1`___lldb_unnamed_symbol_2d9bf0 + 361
+    frame #2: 0x00007fb73d926bf5 libcuda.so.1`___lldb_unnamed_symbol_1126b80 + 117
+    frame #3: 0x00007fb73c9d8efb libcuda.so.1`___lldb_unnamed_symbol_1d8e50 + 171
+    frame #4: 0x00007fb73cb82a21 libcuda.so.1`___lldb_unnamed_symbol_382750 + 721
+    frame #5: 0x00007fb73cb679aa libcuda.so.1`cuStreamSynchronize + 26
+    frame #6: 0x00007fd458612003 libcudart.so.13`___lldb_unnamed_symbol_11fe0 + 35
+    frame #7: 0x00007fd4586742fd libcudart.so.13`cudaStreamSynchronize + 365
+    frame #8: 0x00007fb6b9137715 libtorch_cuda.so`at::native::_local_scalar_dense_cuda(at::Tensor const&)::'lambda'()::operator()() const (.isra.0) + 6597
+    frame #9: 0x00007fb6b9137cd5 libtorch_cuda.so`at::native::_local_scalar_dense_cuda(at::Tensor const&) + 69
+    frame #10: 0x00007fb6bb1514dd libtorch_cuda.so`c10::impl::wrap_kernel_functor_unboxed_<c10::impl::detail::WrapFunctionIntoFunctor_<c10::CompileTimeFunctionPointer<c10::Scalar (at::Tensor const&), &at::(anonymous namespace)::(anonymous namespace)::wrapper_CUDA___local_scalar_dense(at::Tensor const&)>, c10::Scalar, c10::guts::typelist::typelist<at::Tensor const&>>, c10::Scalar (at::Tensor const&)>::call(c10::OperatorKernel*, c10::DispatchKeySet, at::Tensor const&) + 173
+    frame #11: 0x00007fb6d21e270e libtorch_cpu.so`at::_ops::_local_scalar_dense::redispatch(c10::DispatchKeySet, at::Tensor const&) + 222
+    frame #12: 0x00007fb6d4b1b4c6 libtorch_cpu.so`c10::impl::wrap_kernel_functor_unboxed_<c10::impl::detail::WrapFunctionIntoFunctor_<c10::CompileTimeFunctionPointer<c10::Scalar (c10::DispatchKeySet, at::Tensor const&), &torch::autograd::VariableType::(anonymous namespace)::_local_scalar_dense(c10::DispatchKeySet, at::Tensor const&)>, c10::Scalar, c10::guts::typelist::typelist<c10::DispatchKeySet, at::Tensor const&>>, c10::Scalar (c10::DispatchKeySet, at::Tensor const&)>::call(c10::OperatorKernel*, c10::DispatchKeySet, at::Tensor const&) + 86
+    frame #13: 0x00007fb6d2259cb5 libtorch_cpu.so`at::_ops::_local_scalar_dense::call(at::Tensor const&) + 373
+    frame #14: 0x00007fb6d181cf9a libtorch_cpu.so`at::native::item(at::Tensor const&) + 266
+    frame #15: 0x00007fb6d2a188fc libtorch_cpu.so`c10::impl::wrap_kernel_functor_unboxed_<c10::impl::detail::WrapFunctionIntoFunctor_<c10::CompileTimeFunctionPointer<c10::Scalar (at::Tensor const&), &at::(anonymous namespace)::(anonymous namespace)::wrapper_CompositeImplicitAutograd__item(at::Tensor const&)>, c10::Scalar, c10::guts::typelist::typelist<at::Tensor const&>>, c10::Scalar (at::Tensor const&)>::call(c10::OperatorKernel*, c10::DispatchKeySet, at::Tensor const&) + 12
+    frame #16: 0x00007fb6d20892a5 libtorch_cpu.so`at::_ops::item::call(at::Tensor const&) + 373
+    frame #17: 0x00007fb6e520d3fd libtorch_python.so`torch::autograd::THPVariable_item(_object*, _object*) + 333
+    frame #18: 0x00000000005514c1 python3.12`___lldb_unnamed_symbol_551440 + 129
+    frame #19: 0x0000000000549935 python3.12`PyObject_Vectorcall + 53
+    frame #20: 0x00000000005d6f09 python3.12`_PyEval_EvalFrameDefault + 2697
+    frame #21: 0x000000000054cb34 python3.12`___lldb_unnamed_symbol_54c9b0 + 388
+    frame #22: 0x000000000054b155 python3.12`PyObject_Call + 277
+    frame #23: 0x00000000005db13e python3.12`_PyEval_EvalFrameDefault + 19646
+    frame #24: 0x000000000054cb34 python3.12`___lldb_unnamed_symbol_54c9b0 + 388
+    frame #25: 0x000000000054b155 python3.12`PyObject_Call + 277
+    frame #26: 0x00000000005db13e python3.12`_PyEval_EvalFrameDefault + 19646
+    frame #27: 0x000000000054a84a python3.12`_PyObject_Call_Prepend + 394
+    frame #28: 0x00000000005a31b8 python3.12`___lldb_unnamed_symbol_5a3110 + 168
+    frame #29: 0x0000000000548ffe python3.12`_PyObject_MakeTpCall + 318
+    frame #30: 0x00000000005d6f09 python3.12`_PyEval_EvalFrameDefault + 2697
+    frame #31: 0x000000000054cb34 python3.12`___lldb_unnamed_symbol_54c9b0 + 388
+    frame #32: 0x000000000054b155 python3.12`PyObject_Call + 277
+    frame #33: 0x00000000005db13e python3.12`_PyEval_EvalFrameDefault + 19646
+    frame #34: 0x000000000054cb34 python3.12`___lldb_unnamed_symbol_54c9b0 + 388
+    frame #35: 0x000000000054b155 python3.12`PyObject_Call + 277
+    frame #36: 0x00000000005db13e python3.12`_PyEval_EvalFrameDefault + 19646
+    frame #37: 0x000000000054cb34 python3.12`___lldb_unnamed_symbol_54c9b0 + 388
+    frame #38: 0x000000000054b155 python3.12`PyObject_Call + 277
+    frame #39: 0x00000000005db13e python3.12`_PyEval_EvalFrameDefault + 19646
+    frame #40: 0x000000000054cb34 python3.12`___lldb_unnamed_symbol_54c9b0 + 388
+    frame #41: 0x000000000054b155 python3.12`PyObject_Call + 277
+    frame #42: 0x00000000005db13e python3.12`_PyEval_EvalFrameDefault + 19646
+    frame #43: 0x000000000054cb34 python3.12`___lldb_unnamed_symbol_54c9b0 + 388
+    frame #44: 0x000000000054b155 python3.12`PyObject_Call + 277
+    frame #45: 0x00000000005db13e python3.12`_PyEval_EvalFrameDefault + 19646
+    frame #46: 0x000000000054a84a python3.12`_PyObject_Call_Prepend + 394
+    frame #47: 0x00000000005a31b8 python3.12`___lldb_unnamed_symbol_5a3110 + 168
+    frame #48: 0x0000000000548ffe python3.12`_PyObject_MakeTpCall + 318
+    frame #49: 0x00000000005d6f09 python3.12`_PyEval_EvalFrameDefault + 2697
+    frame #50: 0x000000000054ca6d python3.12`___lldb_unnamed_symbol_54c9b0 + 189
+    frame #51: 0x00007fb6e55db19e libtorch_python.so`torch::autograd::PyNode::apply(std::vector<at::Tensor, std::allocator<at::Tensor>>&&) + 126
+    frame #52: 0x00007fb6d5566eeb libtorch_cpu.so`torch::autograd::Node::operator()(std::vector<at::Tensor, std::allocator<at::Tensor>>&&) + 411
+    frame #53: 0x00007fb6d55609b7 libtorch_cpu.so`torch::autograd::Engine::evaluate_function(std::shared_ptr<torch::autograd::GraphTask>&, torch::autograd::Node*, torch::autograd::InputBuffer&, std::shared_ptr<torch::autograd::ReadyQueue> const&) + 4375
+    frame #54: 0x00007fb6d5561689 libtorch_cpu.so`torch::autograd::Engine::thread_main(std::shared_ptr<torch::autograd::GraphTask> const&) + 1481
+    frame #55: 0x00007fb6d5556997 libtorch_cpu.so`torch::autograd::Engine::thread_init(int, std::shared_ptr<torch::autograd::ReadyQueue> const&, bool) + 823
+    frame #56: 0x00007fb6e55cee72 libtorch_python.so`torch::autograd::python::PythonEngine::thread_init(int, std::shared_ptr<torch::autograd::ReadyQueue> const&, bool) + 98
+    frame #57: 0x00007fd51d5e9db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #58: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #59: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #133, name = 'pt_autograd_1', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ff39d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007fd51ff3c7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007fd51d5b6047 libstdc++.so.6`std::condition_variable::wait(std::unique_lock<std::mutex>&) + 23
+    frame #3: 0x00007fb6d555cadb libtorch_cpu.so`torch::autograd::ReadyQueue::pop() + 75
+    frame #4: 0x00007fb6d556112f libtorch_cpu.so`torch::autograd::Engine::thread_main(std::shared_ptr<torch::autograd::GraphTask> const&) + 111
+    frame #5: 0x00007fb6d5556997 libtorch_cpu.so`torch::autograd::Engine::thread_init(int, std::shared_ptr<torch::autograd::ReadyQueue> const&, bool) + 823
+    frame #6: 0x00007fb6e55cee72 libtorch_python.so`torch::autograd::python::PythonEngine::thread_init(int, std::shared_ptr<torch::autograd::ReadyQueue> const&, bool) + 98
+    frame #7: 0x00007fd51d5e9db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #8: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #9: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #134, name = 'pt_autograd_2', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ff39d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007fd51ff3c7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007fd51d5b6047 libstdc++.so.6`std::condition_variable::wait(std::unique_lock<std::mutex>&) + 23
+    frame #3: 0x00007fb6d555cadb libtorch_cpu.so`torch::autograd::ReadyQueue::pop() + 75
+    frame #4: 0x00007fb6d556112f libtorch_cpu.so`torch::autograd::Engine::thread_main(std::shared_ptr<torch::autograd::GraphTask> const&) + 111
+    frame #5: 0x00007fb6d5556997 libtorch_cpu.so`torch::autograd::Engine::thread_init(int, std::shared_ptr<torch::autograd::ReadyQueue> const&, bool) + 823
+    frame #6: 0x00007fb6e55cee72 libtorch_python.so`torch::autograd::python::PythonEngine::thread_init(int, std::shared_ptr<torch::autograd::ReadyQueue> const&, bool) + 98
+    frame #7: 0x00007fd51d5e9db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #8: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #9: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #135, name = 'pt_autograd_3', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ff39d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007fd51ff3c7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007fd51d5b6047 libstdc++.so.6`std::condition_variable::wait(std::unique_lock<std::mutex>&) + 23
+    frame #3: 0x00007fb6d555cadb libtorch_cpu.so`torch::autograd::ReadyQueue::pop() + 75
+    frame #4: 0x00007fb6d556112f libtorch_cpu.so`torch::autograd::Engine::thread_main(std::shared_ptr<torch::autograd::GraphTask> const&) + 111
+    frame #5: 0x00007fb6d5556997 libtorch_cpu.so`torch::autograd::Engine::thread_init(int, std::shared_ptr<torch::autograd::ReadyQueue> const&, bool) + 823
+    frame #6: 0x00007fb6e55cee72 libtorch_python.so`torch::autograd::python::PythonEngine::thread_init(int, std::shared_ptr<torch::autograd::ReadyQueue> const&, bool) + 98
+    frame #7: 0x00007fd51d5e9db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #8: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #9: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #136, name = 'pt_autograd_4', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ff39d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007fd51ff3c7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007fd51d5b6047 libstdc++.so.6`std::condition_variable::wait(std::unique_lock<std::mutex>&) + 23
+    frame #3: 0x00007fb6d555cadb libtorch_cpu.so`torch::autograd::ReadyQueue::pop() + 75
+    frame #4: 0x00007fb6d556112f libtorch_cpu.so`torch::autograd::Engine::thread_main(std::shared_ptr<torch::autograd::GraphTask> const&) + 111
+    frame #5: 0x00007fb6d5556997 libtorch_cpu.so`torch::autograd::Engine::thread_init(int, std::shared_ptr<torch::autograd::ReadyQueue> const&, bool) + 823
+    frame #6: 0x00007fb6e55cee72 libtorch_python.so`torch::autograd::python::PythonEngine::thread_init(int, std::shared_ptr<torch::autograd::ReadyQueue> const&, bool) + 98
+    frame #7: 0x00007fd51d5e9db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #8: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #9: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #137, name = 'pt_autograd_5', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ff39d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007fd51ff3c7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007fd51d5b6047 libstdc++.so.6`std::condition_variable::wait(std::unique_lock<std::mutex>&) + 23
+    frame #3: 0x00007fb6d555cadb libtorch_cpu.so`torch::autograd::ReadyQueue::pop() + 75
+    frame #4: 0x00007fb6d556112f libtorch_cpu.so`torch::autograd::Engine::thread_main(std::shared_ptr<torch::autograd::GraphTask> const&) + 111
+    frame #5: 0x00007fb6d5556997 libtorch_cpu.so`torch::autograd::Engine::thread_init(int, std::shared_ptr<torch::autograd::ReadyQueue> const&, bool) + 823
+    frame #6: 0x00007fb6e55cee72 libtorch_python.so`torch::autograd::python::PythonEngine::thread_init(int, std::shared_ptr<torch::autograd::ReadyQueue> const&, bool) + 98
+    frame #7: 0x00007fd51d5e9db4 libstdc++.so.6`___lldb_unnamed_symbol_ecda0 + 20
+    frame #8: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #9: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #138, name = 'ray::MegatronTr', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffbc4fd libc.so.6`__poll + 77
+    frame #1: 0x00007fb6e649bc92 libnccl.so.2`ncclProxyService(_args=0x00000001d24f2590) at proxy.cc:1645:17
+    frame #2: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #3: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #139, name = 'ray::MegatronTr', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffbc4fd libc.so.6`__poll + 77
+    frame #1: 0x00007fb6e649587a libnccl.so.2`ncclProxyServiceUDS(_args=0x00000001d24f2590) at proxy.cc:1817:17
+    frame #2: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #3: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #140, name = 'ray::MegatronTr', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ff39d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007fd51ff3c7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007fb6e649555a libnccl.so.2`ncclProxyGetPostedOps(proxyState=0x00000001d24f2590, added=0x00007fa8accf9e78) at proxy.cc:797:24
+    frame #3: 0x00007fb6e64965e7 libnccl.so.2`ncclProxyProgress(proxyState_=0x00000001d24f2590) at proxy.cc:979:34
+    frame #4: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #5: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #141, name = 'ray::MegatronTr', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffbc4fd libc.so.6`__poll + 77
+    frame #1: 0x00007fb6e649bc92 libnccl.so.2`ncclProxyService(_args=0x00000001d2089110) at proxy.cc:1645:17
+    frame #2: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #3: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #142, name = 'ray::MegatronTr', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffbc4fd libc.so.6`__poll + 77
+    frame #1: 0x00007fb6e649587a libnccl.so.2`ncclProxyServiceUDS(_args=0x00000001d2089110) at proxy.cc:1817:17
+    frame #2: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #3: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #143, name = 'ray::MegatronTr', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ff39d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+    frame #1: 0x00007fd51ff3c7ed libc.so.6`pthread_cond_wait + 525
+    frame #2: 0x00007fb6e649555a libnccl.so.2`ncclProxyGetPostedOps(proxyState=0x00000001d2089110, added=0x00007fa893a95e78) at proxy.cc:797:24
+    frame #3: 0x00007fb6e64965e7 libnccl.so.2`ncclProxyProgress(proxyState_=0x00000001d2089110) at proxy.cc:979:34
+    frame #4: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #5: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7
+  thread #144, name = 'ray::MegatronTr', stop reason = signal SIGSTOP
+    frame #0: 0x00007fd51ffcb072 libc.so.6`epoll_wait + 82
+    frame #1: 0x00007fad1ae7355e libcudadebugger.so.1`___lldb_unnamed_symbol_673500 + 94
+    frame #2: 0x00007fad1ae70b52 libcudadebugger.so.1`___lldb_unnamed_symbol_670aa0 + 178
+    frame #3: 0x00007fad1ae72afe libcudadebugger.so.1`___lldb_unnamed_symbol_672a20 + 222
+    frame #4: 0x00007fad1ae7d74d libcudadebugger.so.1`___lldb_unnamed_symbol_67d710 + 61
+    frame #5: 0x00007fad1ae7de57 libcudadebugger.so.1`___lldb_unnamed_symbol_67dcd0 + 391
+    frame #6: 0x00007fad1ae59be5 libcudadebugger.so.1`___lldb_unnamed_symbol_659b60 + 133
+    frame #7: 0x00007fad1b077165 libcudadebugger.so.1`___lldb_unnamed_symbol_877150 + 21
+    frame #8: 0x00007fd51ff3daa4 libc.so.6`___lldb_unnamed_symbol_9c720 + 900
+    frame #9: 0x00007fd51ffcac6c libc.so.6`___lldb_unnamed_symbol_129c65 + 7

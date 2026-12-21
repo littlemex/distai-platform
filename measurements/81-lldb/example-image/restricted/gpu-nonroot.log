@@ -1,0 +1,23 @@
+(lldb) target create "illegal-address-debug"
+Current executable set to '/opt/gpu-debug/bin/illegal-address-debug' (x86_64).
+(lldb) settings set target.disable-aslr false
+(lldb) run
+Process 160 launched: '/opt/gpu-debug/bin/illegal-address-debug' (x86_64)
+gpu-debug-core: CUDA coredump is not supported with other CUDA debugging tools. Disabling coredump.
+Target 0: (illegal-address-debug) stopped.
+Process 1 stopped
+* thread #65, name = 'blockIdx(x=0 y=0 z=0) threadIdx(x=64 y=0 z=0)', stop reason = CUDA Exception(30): Warp MMU Fault at 0x7fb2136f4710
+    frame #0: 0x00007fb2136f4740 illegal-address.cubin`badStore(p=generic#0x00007fb20ca00000, n=1024) at illegal-address.cu:13
+(lldb) target list
+Current targets:
+  target #0: /opt/gpu-debug/bin/illegal-address-debug ( arch=x86_64-unknown-linux-gnu, platform=host, pid=160, state=stopped )
+* target #1: NVIDIA GPU Session ( arch=nvptx64-nvidia-cuda, platform=nvgpu, pid=1, state=stopped )
+(lldb) thread select 78
+(lldb) frame variable i q
+(int) i = 77
+(int *) q = generic#0x0000000000000010
+(lldb) kill
+* thread #78, name = 'blockIdx(x=0 y=0 z=0) threadIdx(x=77 y=0 z=0)', stop reason = CUDA Exception(30): Warp MMU Fault at 0x7fb2136f4710
+    frame #0: 0x00007fb2136f4740 illegal-address.cubin`badStore(p=generic#0x0000000000000010, n=1024) at illegal-address.cu:13
+Process 1 detached
+(lldb) quit

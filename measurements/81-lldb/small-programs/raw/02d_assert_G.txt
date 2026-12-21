@@ -1,0 +1,360 @@
+[   0.001] (lldb) target create ./assert_G
+Current executable set to '/root/t/assert_G' (x86_64).
+[   0.007] (lldb) run
+Process 23186 launched: '/root/t/assert_G' (x86_64)
+[   0.034] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[   0.800] EVENT target=nvptx64-nvidia-cuda state=running restarted=False
+[   0.977] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[   0.977] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[   0.977] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[   0.977] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[   0.977] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[   0.977] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[   0.977] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[   0.977] INFERIOR-STDOUT: assert.cu:6: void checkKernel(const int *): block: [2,0,0], thread: [130,0,0] Assertion `v[i] != 42` failed.
+assert.cu:6: void checkKernel(const int *): block: [2,0,0], thread: [230,0,0] Assertion `v[i] != 42` failed.
+assert.cu:6: void checkKernel(const int *): block: [3,0,0], thread: [74,0,0] Assertion `v[i] != 42` failed.
+assert.cu:6: void checkKernel(const int *): block: [0,0,0], thread: [42,0,0] Assertion `v[i] != 42` failed.
+assert.cu:6: void checkKernel(const int *): block: [3,0,0], thread: [174,0,0] Assertion `v[i] != 42` failed.
+assert.cu:6: void checkKernel(const int *): block: [0,0,0], thread: [142,0,0] Assertion `v[i] != 42` failed.
+assert.cu:6: void checkKernel(const int *): block: [0,0,0], thread: [242,0,0] Assertion `v[i] != 42` failed.
+assert.cu:6: void checkKernel(const int *)[   0.977] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[   0.977] INFERIOR-STDOUT: : block: [1,0,0], thread: [86,0,0] Assertion `v[i] != 42` failed.
+assert.cu:6: void checkKernel(const int *): block: [1,0,0], thread: [186,0,0] Assertion `v[i] != 42` failed.
+[   0.994] EVENT target=x86_64-unknown-linux-gnu state=stopped restarted=False
+[   0.996] EVENT target=nvptx64-nvidia-cuda state=stopped restarted=False
+[   0.996] OK gpu stopped
+[   0.996] (lldb) target list
+Current targets:
+  target #0: /root/t/assert_G ( arch=x86_64-unknown-linux-gnu, platform=host, pid=23186, state=stopped )
+* target #1: NVIDIA GPU Session ( arch=nvptx64-nvidia-cuda, platform=nvgpu, pid=1, state=stopped )
+[   1.997] selected gpu
+[   1.997] (lldb) thread list
+Process 1 stopped
+* 4 thread(s): blockIdx(x=[0...3] y=0 z=0) threadIdx(x=* y=0 z=0), stop reason = CUDA Exception(12): Warp Assert
+    assert.cubin`__assert_fail
+
+  1 thread(s) at pc=0x7bffc888fc51286e: blockIdx(x=0 y=0 z=0) threadIdx(x=128 y=0 z=0)
+    0x7bffc888fc51286e 0x7bffc888fc51286e
+
+  1 thread(s) at pc=0xdf5a86135a38a9fe: blockIdx(x=0 y=0 z=0) threadIdx(x=129 y=0 z=0)
+    0xdf5a86135a38a9fe 0xdf5a86135a38a9fe
+
+  1 thread(s) at pc=0xca309e15733bf77a: blockIdx(x=0 y=0 z=0) threadIdx(x=130 y=0 z=0)
+    0xca309e15733bf77a 0xca309e15733bf77a
+
+  1 thread(s) at pc=0x8fa69b7dffb4fcaa: blockIdx(x=0 y=0 z=0) threadIdx(x=131 y=0 z=0)
+    0x8fa69b7dffb4fcaa 0x8fa69b7dffb4fcaa
+
+  1 thread(s) at pc=0x99cc597c14b81b7d: blockIdx(x=0 y=0 z=0) threadIdx(x=132 y=0 z=0)
+    0x99cc597c14b81b7d 0x99cc597c14b81b7d
+
+  1 thread(s) at pc=0xdcda62902f5fdac8: blockIdx(x=0 y=0 z=0) threadIdx(x=133 y=0 z=0)
+    0xdcda62902f5fdac8 0xdcda62902f5fdac8
+
+  1 thread(s) at pc=0x2eb0b78ff991cd42: blockIdx(x=0 y=0 z=0) threadIdx(x=134 y=0 z=0)
+    0x2eb0b78ff991cd42 0x2eb0b78ff991cd42
+
+  1 thread(s) at pc=0xb81f6d6784656ebf: blockIdx(x=0 y=0 z=0) threadIdx(x=135 y=0 z=0)
+    0xb81f6d6784656ebf 0xb81f6d6784656ebf
+
+  1 thread(s) at pc=0xa145255752066755: blockIdx(x=0 y=0 z=0) threadIdx(x=136 y=0 z=0)
+    0xa145255752066755 0xa145255752066755
+
+  1 thread(s) at pc=0xafd649daf486de9b: blockIdx(x=0 y=0 z=0) threadIdx(x=137 y=0 z=0)
+    0xafd649daf486de9b 0xafd649daf486de9b
+
+  1 thread(s) at pc=0x3f5f510e3ca7551f: blockIdx(x=0 y=0 z=0) threadIdx(x=138 y=0 z=0)
+    0x3f5f510e3ca7551f 0x3f5f510e3ca7551f
+
+  1 thread(s) at pc=0x64f885543e288eaf: blockIdx(x=0 y=0 z=0) threadIdx(x=139 y=0 z=0)
+    0x64f885543e288eaf 0x64f885543e288eaf
+
+  1 thread(s) at pc=0xd64c45769f7e27d0: blockIdx(x=0 y=0 z=0) threadIdx(x=140 y=0 z=0)
+    0xd64c45769f7e27d0 0xd64c45769f7e27d0
+
+  1 thread(s) at pc=0xc4ff3f18c76e02fa: blockIdx(x=0 y=0 z=0) threadIdx(x=141 y=0 z=0)
+    0xc4ff3f18c76e02fa 0xc4ff3f18c76e02fa
+
+  5 thread(s): blockIdx(x=* y=0 z=0) threadIdx(x=* y=0 z=0)
+    assert.cubin`__assert_fail
+
+  1 thread(s) at pc=0x3507e76e670221a1: blockIdx(x=0 y=0 z=0) threadIdx(x=143 y=0 z=0)
+    0x3507e76e670221a1 0x3507e76e670221a1
+
+  1 thread(s) at pc=0x44f8d276e70b21c6: blockIdx(x=0 y=0 z=0) threadIdx(x=144 y=0 z=0)
+    0x44f8d276e70b21c6 0x44f8d276e70b21c6
+
+  1 thread(s) at pc=0x7e8eee39be81d32e: blockIdx(x=0 y=0 z=0) threadIdx(x=145 y=0 z=0)
+    0x7e8eee39be81d32e 0x7e8eee39be81d32e
+
+  1 thread(s) at pc=0xaf660fc63c9b78fc: blockIdx(x=0 y=0 z=0) threadIdx(x=146 y=0 z=0)
+    0xaf660fc63c9b78fc 0xaf660fc63c9b78fc
+
+  1 thread(s) at pc=0x3ba40dfd5b9e93b7: blockIdx(x=0 y=0 z=0) threadIdx(x=147 y=0 z=0)
+    0x3ba40dfd5b9e93b7 0x3ba40dfd5b9e93b7
+
+  1 thread(s) at pc=0xe7d823fdca013e80: blockIdx(x=0 y=0 z=0) threadIdx(x=148 y=0 z=0)
+    0xe7d823fdca013e80 0xe7d823fdca013e80
+
+  1 thread(s) at pc=0x96b327610a25745: blockIdx(x=0 y=0 z=0) threadIdx(x=149 y=0 z=0)
+    0x096b327610a25745 0x096b327610a25745
+
+  1 thread(s) at pc=0x726040ba059fcbbd: blockIdx(x=0 y=0 z=0) threadIdx(x=150 y=0 z=0)
+    0x726040ba059fcbbd 0x726040ba059fcbbd
+
+  1 thread(s) at pc=0x89459464f9211dd6: blockIdx(x=0 y=0 z=0) threadIdx(x=151 y=0 z=0)
+    0x89459464f9211dd6 0x89459464f9211dd6
+
+  1 thread(s) at pc=0x2de5eb3d747514d8: blockIdx(x=0 y=0 z=0) threadIdx(x=152 y=0 z=0)
+    0x2de5eb3d747514d8 0x2de5eb3d747514d8
+
+  1 thread(s) at pc=0x2723711e7c94ad32: blockIdx(x=0 y=0 z=0) threadIdx(x=153 y=0 z=0)
+    0x2723711e7c94ad32 0x2723711e7c94ad32
+
+  1 thread(s) at pc=0x7f3fa8c8ebe183f: blockIdx(x=0 y=0 z=0) threadIdx(x=154 y=0 z=0)
+    0x07f3fa8c8ebe183f 0x07f3fa8c8ebe183f
+
+  1 thread(s) at pc=0xb79466e747f026f: blockIdx(x=0 y=0 z=0) threadIdx(x=155 y=0 z=0)
+    0x0b79466e747f026f 0x0b79466e747f026f
+
+  1 thread(s) at pc=0xa6aea7d52ba561e9: blockIdx(x=0 y=0 z=0) threadIdx(x=156 y=0 z=0)
+    0xa6aea7d52ba561e9 0xa6aea7d52ba561e9
+
+  1 thread(s) at pc=0xdca9d65e097fe524: blockIdx(x=0 y=0 z=0) threadIdx(x=157 y=0 z=0)
+    0xdca9d65e097fe524 0xdca9d65e097fe524
+
+  1 thread(s) at pc=0x89e30e2528519527: blockIdx(x=0 y=0 z=0) threadIdx(x=158 y=0 z=0)
+    0x89e30e2528519527 0x89e30e2528519527
+
+  1 thread(s) at pc=0x16daaeb614278cc3: blockIdx(x=0 y=0 z=0) threadIdx(x=159 y=0 z=0)
+    0x16daaeb614278cc3 0x16daaeb614278cc3
+
+  1 thread(s) at pc=0x3a2e8edf38b637d5: blockIdx(x=0 y=0 z=0) threadIdx(x=224 y=0 z=0)
+    0x3a2e8edf38b637d5 0x3a2e8edf38b637d5
+
+  1 thread(s) at pc=0xbf88db5385fa90d5: blockIdx(x=0 y=0 z=0) threadIdx(x=225 y=0 z=0)
+    0xbf88db5385fa90d5 0xbf88db5385fa90d5
+
+  1 thread(s) at pc=0xef83831bea6810ce: blockIdx(x=0 y=0 z=0) threadIdx(x=226 y=0 z=0)
+    0xef83831bea6810ce 0xef83831bea6810ce
+
+  1 thread(s) at pc=0xafea1bf2ae89f9f7: blockIdx(x=0 y=0 z=0) threadIdx(x=227 y=0 z=0)
+    0xafea1bf2ae89f9f7 0xafea1bf2ae89f9f7
+
+  1 thread(s) at pc=0xbd77e3d80ad7a8da: blockIdx(x=0 y=0 z=0) threadIdx(x=228 y=0 z=0)
+    0xbd77e3d80ad7a8da 0xbd77e3d80ad7a8da
+
+  1 thread(s) at pc=0x7da55f1541af9baf: blockIdx(x=0 y=0 z=0) threadIdx(x=229 y=0 z=0)
+    0x7da55f1541af9baf 0x7da55f1541af9baf
+
+  1 thread(s) at pc=0xf4ccb6d866b0fba9: blockIdx(x=0 y=0 z=0) threadIdx(x=230 y=0 z=0)
+    0xf4ccb6d866b0fba9 0xf4ccb6d866b0fba9
+
+  1 thread(s) at pc=0xdc2cf4d3a9352d75: blockIdx(x=0 y=0 z=0) threadIdx(x=231 y=0 z=0)
+    0xdc2cf4d3a9352d75 0xdc2cf4d3a9352d75
+
+  1 thread(s) at pc=0x34535544b90afaf8: blockIdx(x=0 y=0 z=0) threadIdx(x=232 y=0 z=0)
+    0x34535544b90afaf8 0x34535544b90afaf8
+
+  1 thread(s) at pc=0x7e7919575b1d6a62: blockIdx(x=0 y=0 z=0) threadIdx(x=233 y=0 z=0)
+    0x7e7919575b1d6a62 0x7e7919575b1d6a62
+
+  1 thread(s) at pc=0x2f8c14c22f57c49c: blockIdx(x=0 y=0 z=0) threadIdx(x=234 y=0 z=0)
+    0x2f8c14c22f57c49c 0x2f8c14c22f57c49c
+
+  1 thread(s) at pc=0x3b46fd878a4243ae: blockIdx(x=0 y=0 z=0) threadIdx(x=235 y=0 z=0)
+    0x3b46fd878a4243ae 0x3b46fd878a4243ae
+
+  1 thread(s) at pc=0x3c25004aa901592e: blockIdx(x=0 y=0 z=0) threadIdx(x=236 y=0 z=0)
+    0x3c25004aa901592e 0x3c25004aa901592e
+
+  1 thread(s) at pc=0xbc54d573a13eb95f: blockIdx(x=0 y=0 z=0) threadIdx(x=237 y=0 z=0)
+    0xbc54d573a13eb95f 0xbc54d573a13eb95f
+
+  1 thread(s) at pc=0x7a1886d9b088cf40: blockIdx(x=0 y=0 z=0) threadIdx(x=238 y=0 z=0)
+    0x7a1886d9b088cf40 0x7a1886d9b088cf40
+
+  1 thread(s) at pc=0x71c85fd3e4920f22: blockIdx(x=0 y=0 z=0) threadIdx(x=239 y=0 z=0)
+    0x71c85fd3e4920f22 0x71c85fd3e4920f22
+
+  1 thread(s) at pc=0xbc6284aee4e458fd: blockIdx(x=0 y=0 z=0) threadIdx(x=240 y=0 z=0)
+    0xbc6284aee4e458fd 0xbc6284aee4e458fd
+
+  1 thread(s) at pc=0x1ea21ecf21e3ae7e: blockIdx(x=0 y=0 z=0) threadIdx(x=241 y=0 z=0)
+    0x1ea21ecf21e3ae7e 0x1ea21ecf21e3ae7e
+
+  1 thread(s) at pc=0x7b75d9a8795f1af4: blockIdx(x=0 y=0 z=0) threadIdx(x=243 y=0 z=0)
+    0x7b75d9a8795f1af4 0x7b75d9a8795f1af4
+
+  1 thread(s) at pc=0xfb3debda0d7bd68d: blockIdx(x=0 y=0 z=0) threadIdx(x=244 y=0 z=0)
+    0xfb3debda0d7bd68d 0xfb3debda0d7bd68d
+
+  1 thread(s) at pc=0xde24b8ffd43ddff1: blockIdx(x=0 y=0 z=0) threadIdx(x=245 y=0 z=0)
+    0xde24b8ffd43ddff1 0xde24b8ffd43ddff1
+
+  1 thread(s) at pc=0x48232cdf667a18d5: blockIdx(x=0 y=0 z=0) threadIdx(x=246 y=0 z=0)
+    0x48232cdf667a18d5 0x48232cdf667a18d5
+
+  1 thread(s) at pc=0x771366d3afebcab0: blockIdx(x=0 y=0 z=0) threadIdx(x=247 y=0 z=0)
+    0x771366d3afebcab0 0x771366d3afebcab0
+
+  1 thread(s) at pc=0xd01088a0ec2f3ef: blockIdx(x=0 y=0 z=0) threadIdx(x=248 y=0 z=0)
+    0x0d01088a0ec2f3ef 0x0d01088a0ec2f3ef
+
+  1 thread(s) at pc=0x8b586acdf6eacfa7: blockIdx(x=0 y=0 z=0) threadIdx(x=249 y=0 z=0)
+    0x8b586acdf6eacfa7 0x8b586acdf6eacfa7
+
+  1 thread(s) at pc=0x4e1bebac5ed6bca1: blockIdx(x=0 y=0 z=0) threadIdx(x=250 y=0 z=0)
+    0x4e1bebac5ed6bca1 0x4e1bebac5ed6bca1
+
+  1 thread(s) at pc=0x58ee301e85c1ccb9: blockIdx(x=0 y=0 z=0) threadIdx(x=251 y=0 z=0)
+    0x58ee301e85c1ccb9 0x58ee301e85c1ccb9
+
+  1 thread(s) at pc=0x5c2060560c908663: blockIdx(x=0 y=0 z=0) threadIdx(x=252 y=0 z=0)
+    0x5c2060560c908663 0x5c2060560c908663
+
+  1 thread(s) at pc=0x5d7ef5882b6c5a47: blockIdx(x=0 y=0 z=0) threadIdx(x=253 y=0 z=0)
+    0x5d7ef5882b6c5a47 0x5d7ef5882b6c5a47
+
+  1 thread(s) at pc=0x5dd01e79d95305f5: blockIdx(x=0 y=0 z=0) threadIdx(x=254 y=0 z=0)
+    0x5dd01e79d95305f5 0x5dd01e79d95305f5
+
+  1 thread(s) at pc=0xd1a08be3efabb558: blockIdx(x=0 y=0 z=0) threadIdx(x=255 y=0 z=0)
+    0xd1a08be3efabb558 0xd1a08be3efabb558
+
+  1 thread(s) at pc=0xf486847abf4726ca: blockIdx(x=1 y=0 z=0) threadIdx(x=160 y=0 z=0)
+    0xf486847abf4726ca 0xf486847abf4726ca
+
+  1 thread(s) at pc=0xf4cc5f69b9dcc3f3: blockIdx(x=1 y=0 z=0) threadIdx(x=161 y=0 z=0)
+    0xf4cc5f69b9dcc3f3 0xf4cc5f69b9dcc3f3
+
+  1 thread(s) at pc=0x5ad1f2a3707592bd: blockIdx(x=1 y=0 z=0) threadIdx(x=162 y=0 z=0)
+    0x5ad1f2a3707592bd 0x5ad1f2a3707592bd
+
+  1 thread(s) at pc=0x9ee03aefbcb7fb36: blockIdx(x=1 y=0 z=0) threadIdx(x=163 y=0 z=0)
+    0x9ee03aefbcb7fb36 0x9ee03aefbcb7fb36
+
+  1 thread(s) at pc=0x4d1a7f4aee921ef5: blockIdx(x=1 y=0 z=0) threadIdx(x=164 y=0 z=0)
+    0x4d1a7f4aee921ef5 0x4d1a7f4aee921ef5
+
+  1 thread(s) at pc=0x5df5990a8e64f275: blockIdx(x=1 y=0 z=0) threadIdx(x=165 y=0 z=0)
+    0x5df5990a8e64f275 0x5df5990a8e64f275
+
+  1 thread(s) at pc=0x91af79fe386edcbc: blockIdx(x=1 y=0 z=0) threadIdx(x=166 y=0 z=0)
+    0x91af79fe386edcbc 0x91af79fe386edcbc
+
+  1 thread(s) at pc=0xd46efe685395e5f7: blockIdx(x=1 y=0 z=0) threadIdx(x=167 y=0 z=0)
+    0xd46efe685395e5f7 0xd46efe685395e5f7
+
+  1 thread(s) at pc=0xcf11df6ff987dddf: blockIdx(x=1 y=0 z=0) threadIdx(x=168 y=0 z=0)
+    0xcf11df6ff987dddf 0xcf11df6ff987dddf
+
+  1 thread(s) at pc=0x9e5793e53773efbc: blockIdx(x=1 y=0 z=0) threadIdx(x=169 y=0 z=0)
+    0x9e5793e53773efbc 0x9e5793e53773efbc
+
+  1 thread(s) at pc=0x9bf9be35bf7aedc: blockIdx(x=1 y=0 z=0) threadIdx(x=170 y=0 z=0)
+    0x09bf9be35bf7aedc 0x09bf9be35bf7aedc
+
+  1 thread(s) at pc=0x6f6a6d4effde8e9b: blockIdx(x=1 y=0 z=0) threadIdx(x=171 y=0 z=0)
+    0x6f6a6d4effde8e9b 0x6f6a6d4effde8e9b
+
+  1 thread(s) at pc=0xf59bd2e4227af47f: blockIdx(x=1 y=0 z=0) threadIdx(x=172 y=0 z=0)
+    0xf59bd2e4227af47f 0xf59bd2e4227af47f
+
+  1 thread(s) at pc=0x7fbe7726922979df: blockIdx(x=1 y=0 z=0) threadIdx(x=173 y=0 z=0)
+    0x7fbe7726922979df 0x7fbe7726922979df
+
+  1 thread(s) at pc=0xc5fbfeead7bb99c6: blockIdx(x=1 y=0 z=0) threadIdx(x=174 y=0 z=0)
+    0xc5fbfeead7bb99c6 0xc5fbfeead7bb99c6
+
+  1 thread(s) at pc=0xfc1d929681dfdc2: blockIdx(x=1 y=0 z=0) threadIdx(x=175 y=0 z=0)
+    0x0fc1d929681dfdc2 0x0fc1d929681dfdc2
+
+  1 thread(s) at pc=0x3c46fdcaedebdef7: blockIdx(x=1 y=0 z=0) threadIdx(x=176 y=0 z=0)
+    0x3c46fdcaedebdef7 0x3c46fdcaedebdef7
+
+  1 thread(s) at pc=0xfddb3cfca7e9be5f: blockIdx(x=1 y=0 z=0) threadIdx(x=177 y=0 z=0)
+    0xfddb3cfca7e9be5f 0xfddb3cfca7e9be5f
+
+  1 thread(s) at pc=0x3e5e3f5ca2f2de6f: blockIdx(x=1 y=0 z=0) threadIdx(x=178 y=0 z=0)
+    0x3e5e3f5ca2f2de6f 0x3e5e3f5ca2f2de6f
+
+  1 thread(s) at pc=0x14bfd8ed3dff7bec: blockIdx(x=1 y=0 z=0) threadIdx(x=179 y=0 z=0)
+    0x14bfd8ed3dff7bec 0x14bfd8ed3dff7bec
+
+  1 thread(s) at pc=0xdc14fe979abf2ba2: blockIdx(x=1 y=0 z=0) threadIdx(x=180 y=0 z=0)
+    0xdc14fe979abf2ba2 0xdc14fe979abf2ba2
+
+  1 thread(s) at pc=0xf71a4025d2f13efb: blockIdx(x=1 y=0 z=0) threadIdx(x=181 y=0 z=0)
+    0xf71a4025d2f13efb 0xf71a4025d2f13efb
+
+  1 thread(s) at pc=0xfc771cde3eb434f3: blockIdx(x=1 y=0 z=0) threadIdx(x=182 y=0 z=0)
+    0xfc771cde3eb434f3 0xfc771cde3eb434f3
+
+  1 thread(s) at pc=0xbc8e55d55746aeec: blockIdx(x=1 y=0 z=0) threadIdx(x=183 y=0 z=0)
+    0xbc8e55d55746aeec 0xbc8e55d55746aeec
+
+  1 thread(s) at pc=0x498cb2d93d1725cf: blockIdx(x=1 y=0 z=0) threadIdx(x=184 y=0 z=0)
+    0x498cb2d93d1725cf 0x498cb2d93d1725cf
+
+  1 thread(s) at pc=0x6b22c4af37300eec: blockIdx(x=1 y=0 z=0) threadIdx(x=185 y=0 z=0)
+    0x6b22c4af37300eec 0x6b22c4af37300eec
+
+  1 thread(s) at pc=0x8bd749f6024dce22: blockIdx(x=1 y=0 z=0) threadIdx(x=187 y=0 z=0)
+    0x8bd749f6024dce22 0x8bd749f6024dce22
+
+  1 thread(s) at pc=0x298c04b05b2c52ac: blockIdx(x=1 y=0 z=0) threadIdx(x=188 y=0 z=0)
+    0x298c04b05b2c52ac 0x298c04b05b2c52ac
+
+  1 thread(s) at pc=0x60cde3436cfd7f7d: blockIdx(x=1 y=0 z=0) threadIdx(x=189 y=0 z=0)
+    0x60cde3436cfd7f7d 0x60cde3436cfd7f7d
+
+  1 thread(s) at pc=0x89c456dcb69d4946: blockIdx(x=1 y=0 z=0) threadIdx(x=190 y=0 z=0)
+    0x89c456dcb69d4946 0x89c456dcb69d4946
+
+  1 thread(s) at pc=0x494d0f9b77dd99aa: blockIdx(x=1 y=0 z=0) threadIdx(x=191 y=0 z=0)
+    0x494d0f9b77dd99aa 0x494d0f9b77dd99aa
+[   3.007] (lldb) thread info
+thread #2: tid = 0x002b, 0x00007ffdd76f50a0 assert.cubin`__assert_fail + 416, name = 'blockIdx(x=0 y=0 z=0) threadIdx(x=42 y=0 z=0)', stop reason = CUDA Exception(12): Warp Assert
+
+[   4.007] (lldb) bt
+* thread #2, name = 'blockIdx(x=0 y=0 z=0) threadIdx(x=42 y=0 z=0)', stop reason = CUDA Exception(12): Warp Assert
+  * frame #0: 0x00007ffdd76f50a0 assert.cubin`__assert_fail + 416
+    frame #1: 0x00007ffdd76f44e0 assert.cubin`checkKernel(v=generic#0x00007ffdbe000000) at assert.cu:6
+[   5.031] (lldb) register read PC errorPC
+      PC = 0x00007ffdd76f50a0 assert.cubin`__assert_fail + 416  assert.cubin`__assert_fail + 416
+ errorPC = 0x0000000000000000
+[   6.032] (lldb) disassemble -p -c 4
+assert.cubin`__assert_fail:
+->  0x7ffdd76f50a0 <+416>: BRA    0x7ffdd76f50b0
+    0x7ffdd76f50b0 <+432>: LDL    R20[R1]
+    0x7ffdd76f50c0 <+448>: LDL    R21[R1+0x4]
+    0x7ffdd76f50d0 <+464>: IADD3  R1,PT,PT,R1,0x8,RZ
+[   7.346] MARK continue-after-assert
+[   7.346] (lldb) continue
+Process 1 resuming
+[   7.347] EVENT target=nvptx64-nvidia-cuda state=running restarted=False
+[   8.347] CPU-STOP reason=18 desc='target sync with target #1'
+[   8.348] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[   8.348] INFERIOR-STDOUT: assert.cu:6: void checkKernel(const int *): block: [2,0,0], thread: [30,0,0] Assertion `v[i] != 42` failed.
+[   8.348] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[   8.351] EVENT target=x86_64-unknown-linux-gnu state=stopped restarted=False
+[   8.351] CPU-STOP reason=18 desc='target sync with target #1'
+[   8.351] EVENT target=nvptx64-nvidia-cuda state=stopped restarted=False
+[   8.351] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[   8.351] GPU-STOP threads=6 sel='blockIdx(x=0 y=0 z=0) threadIdx(x=142 y=0 z=0)' reason=6 desc='CUDA Exception(12): Warp Assert'
+[   8.351] EVENT target=nvptx64-nvidia-cuda state=running restarted=False
+[   8.361] EVENT target=nvptx64-nvidia-cuda state=stopped restarted=False
+[   8.361] GPU-STOP threads=1 sel='blockIdx(x=2 y=0 z=0) threadIdx(x=30 y=0 z=0)' reason=6 desc='CUDA Exception(12): Warp Assert'
+[   8.362] EVENT target=x86_64-unknown-linux-gnu state=stopped restarted=False
+[   8.362] EVENT target=nvptx64-nvidia-cuda state=running restarted=False
+[   8.362] CPU-STOP reason=18 desc='target sync with target #1'
+[   8.362] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[   8.364] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[   8.364] INFERIOR-STDOUT: sync=no error
+[   8.389] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[   8.430] EVENT target=nvptx64-nvidia-cuda state=exited restarted=False
+[   8.430] EVENT target=x86_64-unknown-linux-gnu state=exited restarted=False
+[   8.430] OK cpu exited status=0
+[   9.430] END

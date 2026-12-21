@@ -1,0 +1,6 @@
+wall=1797785519.029 attach begin
+wall=1797785520.096 attach cpu stopped dt=1.067s err=None threads=4
+wall=1797785520.096 event x86_64-unknown-linux-gnu running
+wall=1797785700.111 NO gpu target after 181.082s; cpu state=running; detaching
+wall=1797785700.213 event x86_64-unknown-linux-gnu detached
+wall=1797785702.213 detached

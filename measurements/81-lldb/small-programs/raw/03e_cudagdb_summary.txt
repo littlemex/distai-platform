@@ -1,0 +1,25 @@
+== KIT=100 before: A wall=1797787025.935 rate=51646.1 launches/s
+bash: line 1: bc: command not found
+cuda-gdb exit=0 secs=
+[Detaching after fork from child process 28693]
+[Thread 0x7fd8e478f000 (LWP 28691) exited]
+Thread 1 "bench_L" stopped.
+0x00007fd8e49e5f70 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+No CUDA kernels.
+  Dev PCI Bus/Dev ID                                         Name Description SM Type SMs Warps/SM Lanes/Warp Max Regs/Lane          Active SMs Mask 
+    0        59:00.0 NVIDIA RTX PRO 4500 Blackwell Server Edition   GB203GL-A  sm_120  82       48         32           255 0x0000000000000000000000 
+[Inferior 1 (process 28289) detached]
+after: A wall=1797787034.939 rate=51693.0 launches/s
+bash: line 1: 28289 Killed                  CUDA_MODULE_LOADING=EAGER CUDA_DISABLE_FUNCTION_LAZY_FINALIZATION=1 CUDA_VISIBLE_DEVICES=0 ./bench_L 0 120 A $KIT > out/03e_cudagdb_$KIT.prog.log 2>&1
+== KIT=100000 before: A wall=1797787044.695 rate=192.9 launches/s
+bash: line 1: bc: command not found
+cuda-gdb exit=0 secs=
+[Detaching after fork from child process 29114]
+[Thread 0x7f1c2058f000 (LWP 29112) exited]
+Thread 1 "bench_L" stopped.
+0x00007f1c20752f70 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+No CUDA kernels.
+  Dev PCI Bus/Dev ID                                         Name Description SM Type SMs Warps/SM Lanes/Warp Max Regs/Lane          Active SMs Mask 
+    0        59:00.0 NVIDIA RTX PRO 4500 Blackwell Server Edition   GB203GL-A  sm_120  82       48         32           255 0x0000000000000000000000 
+[Inferior 1 (process 28710) detached]
+after: A wall=1797787052.702 rate=192.9 launches/s

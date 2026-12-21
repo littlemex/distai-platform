@@ -1,0 +1,46 @@
+diff -ru -x e awsome-distributed-ai/examples/training/miles/recipe/run_grpo_qwen3_4b.sh work/miles/recipe/run_grpo_qwen3_4b.sh
+--- awsome-distributed-ai/examples/training/miles/recipe/run_grpo_qwen3_4b.sh	2026-11-26 02:35:15
++++ work/miles/recipe/run_grpo_qwen3_4b.sh	2026-12-21 01:44:30
+@@ -224,6 +224,8 @@
+     echo "  Extra args:     ${EXTRA_TRAIN_ARGS}"
+ fi
+ 
++RECOMPUTE_ARGS=(--recompute-granularity full --recompute-method uniform --recompute-num-layers 1)
++[[ "${RUN_NO_RECOMPUTE:-0}" == "1" ]] && RECOMPUTE_ARGS=()
+ TRAIN_ARGS=(
+     --hf-checkpoint "${MODEL_LOCAL}"
+     --ref-load "${MODEL_DIST}"
+@@ -261,9 +263,8 @@
+     --expert-model-parallel-size "${EP_SIZE}"
+     --sequence-parallel
+ 
+-    --recompute-granularity full
+-    --recompute-method uniform
+-    --recompute-num-layers 1
++    # [dp81 diff] RUN_NO_RECOMPUTE=1 drops activation recompute (bisecting the sm_120 numerics)
++    ${RECOMPUTE_ARGS[@]+"${RECOMPUTE_ARGS[@]}"}
+ 
+     --use-dynamic-batch-size
+     --max-tokens-per-gpu "${MAX_TOKENS_PER_GPU}"
+@@ -328,6 +329,7 @@
+ RUNTIME_ENV_JSON="$(
+     MODEL_SCRIPT="${MODEL_SCRIPT}" \
+     TENSORBOARD_DIR="${TENSORBOARD_DIR:-}" \
++    RUN_NCCL_DEBUG="${RUN_NCCL_DEBUG:-WARN}" RUN_EXTRA_ENV="${RUN_EXTRA_ENV:-}" \
+     python3 -c '
+ import json, os
+ print(json.dumps({"env_vars": {
+@@ -338,10 +340,12 @@
+     "CUDA_DEVICE_MAX_CONNECTIONS": "1",
+     "MODEL_SCRIPT": os.environ["MODEL_SCRIPT"],
+     "TOKENIZERS_PARALLELISM": "false",
+-    "NCCL_DEBUG": "WARN",
++    "NCCL_DEBUG": os.environ.get("RUN_NCCL_DEBUG", "WARN"),
+     "FI_PROVIDER": "efa",
+     "FI_EFA_USE_DEVICE_RDMA": "1",
+     "TENSORBOARD_DIR": os.environ["TENSORBOARD_DIR"],
++    # [dp81 diff] extra env for the socket-vs-EFA comparison, e.g. RUN_EXTRA_ENV="NCCL_NET=Socket NCCL_DEBUG_SUBSYS=INIT,NET"
++    **dict(kv.split("=", 1) for kv in os.environ.get("RUN_EXTRA_ENV", "").split()),
+ }}))
+ '
+ )"

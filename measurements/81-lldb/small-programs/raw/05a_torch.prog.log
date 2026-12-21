@@ -1,0 +1,18 @@
+pid 27296
+/root/t/torch_loop.py:23: UserWarning: Converting a tensor with requires_grad=True to a scalar may lead to unexpected behavior.
+Consider using tensor.detach() first. (Triggered internally at /pytorch/torch/csrc/autograd/generated/python_variable_methods.cpp:836.)
+  print("step", step, float(loss), flush=True)
+step 200 0.5850585699081421
+step 400 0.22756311297416687
+step 600 0.12495169043540955
+step 800 0.07983849942684174
+step 1000 0.05557236820459366
+step 1200 0.040866419672966
+step 1400 0.031219637021422386
+step 1600 0.024523882195353508
+a1-build: Late attaching of a debugger that does not support CUDA lazy loading is not supported.
+step 1800 0.01967572793364525
+step 2000 0.016048461198806763
+step 2200 0.0132630355656147
+step 2400 0.011078432202339172
+step 2600 0.009334987960755825

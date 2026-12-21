@@ -1,0 +1,23 @@
+7,8c7,8
+<   name: data-prep
+<   namespace: ${NAMESPACE}
+---
+>   name: a2-data-prep
+>   namespace: lldb-exp
+21c21
+<           #     --from-literal=HF_TOKEN=hf_xxx -n "${NAMESPACE}"
+---
+>           #     --from-literal=HF_TOKEN=hf_xxx -n "lldb-exp"
+36a37,41
+>   # [dp81 diff] no FSx: node-local hostPath, so prep runs once per g7 node
+>   nodeSelector:
+>     karpenter.sh/nodepool: g7
+>   tolerations:
+>     - { key: nvidia.com/gpu, operator: Exists, effect: NoSchedule }
+39,40c44,46
+<       persistentVolumeClaim:
+<         claimName: ${FSX_CLAIM}
+---
+>       hostPath:
+>         path: /var/lib/dp81/fsx
+>         type: DirectoryOrCreate

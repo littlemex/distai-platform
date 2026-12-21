@@ -1,0 +1,599 @@
+[   0.001] MARK attach-start wall=1797786603.866
+[   0.001] (lldb) process attach -p 27296
+Process 27296 stopped
+* thread #1, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f537744a80b libc.so.6`__sched_yield + 11
+libc.so.6`__sched_yield:
+->  0x7f537744a80b <+11>: cmpq   $-0xfff, %rax             ; imm = 0xF001 
+    0x7f537744a811 <+17>: jae    0x7f537744a814            ; <+20>
+    0x7f537744a813 <+19>: retq   
+    0x7f537744a814 <+20>: movq   0xf45dd(%rip), %rcx
+  thread #2, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+libc.so.6`___lldb_unnamed_symbol_98c90:
+->  0x7f53773d4d71 <+225>: movl   %r13d, %edi
+    0x7f53773d4d74 <+228>: movq   %rax, %rbx
+    0x7f53773d4d77 <+231>: callq  0x7f53773d45d0            ; ___lldb_unnamed_symbol_985d0
+    0x7f53773d4d7c <+236>: jmp    0x7f53773d4ce6            ; <+86>
+  thread #3, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+libc.so.6`___lldb_unnamed_symbol_98c90:
+->  0x7f53773d4d71 <+225>: movl   %r13d, %edi
+    0x7f53773d4d74 <+228>: movq   %rax, %rbx
+    0x7f53773d4d77 <+231>: callq  0x7f53773d45d0            ; ___lldb_unnamed_symbol_985d0
+    0x7f53773d4d7c <+236>: jmp    0x7f53773d4ce6            ; <+86>
+  thread #4, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+libc.so.6`___lldb_unnamed_symbol_98c90:
+->  0x7f53773d4d71 <+225>: movl   %r13d, %edi
+    0x7f53773d4d74 <+228>: movq   %rax, %rbx
+    0x7f53773d4d77 <+231>: callq  0x7f53773d45d0            ; ___lldb_unnamed_symbol_985d0
+    0x7f53773d4d7c <+236>: jmp    0x7f53773d4ce6            ; <+86>
+  thread #5, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+libc.so.6`___lldb_unnamed_symbol_98c90:
+->  0x7f53773d4d71 <+225>: movl   %r13d, %edi
+    0x7f53773d4d74 <+228>: movq   %rax, %rbx
+    0x7f53773d4d77 <+231>: callq  0x7f53773d45d0            ; ___lldb_unnamed_symbol_985d0
+    0x7f53773d4d7c <+236>: jmp    0x7f53773d4ce6            ; <+86>
+  thread #6, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+libc.so.6`___lldb_unnamed_symbol_98c90:
+->  0x7f53773d4d71 <+225>: movl   %r13d, %edi
+    0x7f53773d4d74 <+228>: movq   %rax, %rbx
+    0x7f53773d4d77 <+231>: callq  0x7f53773d45d0            ; ___lldb_unnamed_symbol_985d0
+    0x7f53773d4d7c <+236>: jmp    0x7f53773d4ce6            ; <+86>
+  thread #7, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+libc.so.6`___lldb_unnamed_symbol_98c90:
+->  0x7f53773d4d71 <+225>: movl   %r13d, %edi
+    0x7f53773d4d74 <+228>: movq   %rax, %rbx
+    0x7f53773d4d77 <+231>: callq  0x7f53773d45d0            ; ___lldb_unnamed_symbol_985d0
+    0x7f53773d4d7c <+236>: jmp    0x7f53773d4ce6            ; <+86>
+  thread #8, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+libc.so.6`___lldb_unnamed_symbol_98c90:
+->  0x7f53773d4d71 <+225>: movl   %r13d, %edi
+    0x7f53773d4d74 <+228>: movq   %rax, %rbx
+    0x7f53773d4d77 <+231>: callq  0x7f53773d45d0            ; ___lldb_unnamed_symbol_985d0
+    0x7f53773d4d7c <+236>: jmp    0x7f53773d4ce6            ; <+86>
+  thread #9, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+libc.so.6`___lldb_unnamed_symbol_98c90:
+->  0x7f53773d4d71 <+225>: movl   %r13d, %edi
+    0x7f53773d4d74 <+228>: movq   %rax, %rbx
+    0x7f53773d4d77 <+231>: callq  0x7f53773d45d0            ; ___lldb_unnamed_symbol_985d0
+    0x7f53773d4d7c <+236>: jmp    0x7f53773d4ce6            ; <+86>
+  thread #10, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+libc.so.6`___lldb_unnamed_symbol_98c90:
+->  0x7f53773d4d71 <+225>: movl   %r13d, %edi
+    0x7f53773d4d74 <+228>: movq   %rax, %rbx
+    0x7f53773d4d77 <+231>: callq  0x7f53773d45d0            ; ___lldb_unnamed_symbol_985d0
+    0x7f53773d4d7c <+236>: jmp    0x7f53773d4ce6            ; <+86>
+  thread #11, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+libc.so.6`___lldb_unnamed_symbol_98c90:
+->  0x7f53773d4d71 <+225>: movl   %r13d, %edi
+    0x7f53773d4d74 <+228>: movq   %rax, %rbx
+    0x7f53773d4d77 <+231>: callq  0x7f53773d45d0            ; ___lldb_unnamed_symbol_985d0
+    0x7f53773d4d7c <+236>: jmp    0x7f53773d4ce6            ; <+86>
+  thread #12, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+libc.so.6`___lldb_unnamed_symbol_98c90:
+->  0x7f53773d4d71 <+225>: movl   %r13d, %edi
+    0x7f53773d4d74 <+228>: movq   %rax, %rbx
+    0x7f53773d4d77 <+231>: callq  0x7f53773d45d0            ; ___lldb_unnamed_symbol_985d0
+    0x7f53773d4d7c <+236>: jmp    0x7f53773d4ce6            ; <+86>
+  thread #13, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+libc.so.6`___lldb_unnamed_symbol_98c90:
+->  0x7f53773d4d71 <+225>: movl   %r13d, %edi
+    0x7f53773d4d74 <+228>: movq   %rax, %rbx
+    0x7f53773d4d77 <+231>: callq  0x7f53773d45d0            ; ___lldb_unnamed_symbol_985d0
+    0x7f53773d4d7c <+236>: jmp    0x7f53773d4ce6            ; <+86>
+  thread #14, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+libc.so.6`___lldb_unnamed_symbol_98c90:
+->  0x7f53773d4d71 <+225>: movl   %r13d, %edi
+    0x7f53773d4d74 <+228>: movq   %rax, %rbx
+    0x7f53773d4d77 <+231>: callq  0x7f53773d45d0            ; ___lldb_unnamed_symbol_985d0
+    0x7f53773d4d7c <+236>: jmp    0x7f53773d4ce6            ; <+86>
+  thread #15, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+libc.so.6`___lldb_unnamed_symbol_98c90:
+->  0x7f53773d4d71 <+225>: movl   %r13d, %edi
+    0x7f53773d4d74 <+228>: movq   %rax, %rbx
+    0x7f53773d4d77 <+231>: callq  0x7f53773d45d0            ; ___lldb_unnamed_symbol_985d0
+    0x7f53773d4d7c <+236>: jmp    0x7f53773d4ce6            ; <+86>
+  thread #16, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+libc.so.6`___lldb_unnamed_symbol_98c90:
+->  0x7f53773d4d71 <+225>: movl   %r13d, %edi
+    0x7f53773d4d74 <+228>: movq   %rax, %rbx
+    0x7f53773d4d77 <+231>: callq  0x7f53773d45d0            ; ___lldb_unnamed_symbol_985d0
+    0x7f53773d4d7c <+236>: jmp    0x7f53773d4ce6            ; <+86>
+  thread #17, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+libc.so.6`___lldb_unnamed_symbol_98c90:
+->  0x7f53773d4d71 <+225>: movl   %r13d, %edi
+    0x7f53773d4d74 <+228>: movq   %rax, %rbx
+    0x7f53773d4d77 <+231>: callq  0x7f53773d45d0            ; ___lldb_unnamed_symbol_985d0
+    0x7f53773d4d7c <+236>: jmp    0x7f53773d4ce6            ; <+86>
+  thread #18, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+libc.so.6`___lldb_unnamed_symbol_98c90:
+->  0x7f53773d4d71 <+225>: movl   %r13d, %edi
+    0x7f53773d4d74 <+228>: movq   %rax, %rbx
+    0x7f53773d4d77 <+231>: callq  0x7f53773d45d0            ; ___lldb_unnamed_symbol_985d0
+    0x7f53773d4d7c <+236>: jmp    0x7f53773d4ce6            ; <+86>
+  thread #19, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+libc.so.6`___lldb_unnamed_symbol_98c90:
+->  0x7f53773d4d71 <+225>: movl   %r13d, %edi
+    0x7f53773d4d74 <+228>: movq   %rax, %rbx
+    0x7f53773d4d77 <+231>: callq  0x7f53773d45d0            ; ___lldb_unnamed_symbol_985d0
+    0x7f53773d4d7c <+236>: jmp    0x7f53773d4ce6            ; <+86>
+  thread #20, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+libc.so.6`___lldb_unnamed_symbol_98c90:
+->  0x7f53773d4d71 <+225>: movl   %r13d, %edi
+    0x7f53773d4d74 <+228>: movq   %rax, %rbx
+    0x7f53773d4d77 <+231>: callq  0x7f53773d45d0            ; ___lldb_unnamed_symbol_985d0
+    0x7f53773d4d7c <+236>: jmp    0x7f53773d4ce6            ; <+86>
+  thread #21, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+libc.so.6`___lldb_unnamed_symbol_98c90:
+->  0x7f53773d4d71 <+225>: movl   %r13d, %edi
+    0x7f53773d4d74 <+228>: movq   %rax, %rbx
+    0x7f53773d4d77 <+231>: callq  0x7f53773d45d0            ; ___lldb_unnamed_symbol_985d0
+    0x7f53773d4d7c <+236>: jmp    0x7f53773d4ce6            ; <+86>
+  thread #22, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+libc.so.6`___lldb_unnamed_symbol_98c90:
+->  0x7f53773d4d71 <+225>: movl   %r13d, %edi
+    0x7f53773d4d74 <+228>: movq   %rax, %rbx
+    0x7f53773d4d77 <+231>: callq  0x7f53773d45d0            ; ___lldb_unnamed_symbol_985d0
+    0x7f53773d4d7c <+236>: jmp    0x7f53773d4ce6            ; <+86>
+  thread #23, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+libc.so.6`___lldb_unnamed_symbol_98c90:
+->  0x7f53773d4d71 <+225>: movl   %r13d, %edi
+    0x7f53773d4d74 <+228>: movq   %rax, %rbx
+    0x7f53773d4d77 <+231>: callq  0x7f53773d45d0            ; ___lldb_unnamed_symbol_985d0
+    0x7f53773d4d7c <+236>: jmp    0x7f53773d4ce6            ; <+86>
+  thread #24, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+libc.so.6`___lldb_unnamed_symbol_98c90:
+->  0x7f53773d4d71 <+225>: movl   %r13d, %edi
+    0x7f53773d4d74 <+228>: movq   %rax, %rbx
+    0x7f53773d4d77 <+231>: callq  0x7f53773d45d0            ; ___lldb_unnamed_symbol_985d0
+    0x7f53773d4d7c <+236>: jmp    0x7f53773d4ce6            ; <+86>
+  thread #25, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+libc.so.6`___lldb_unnamed_symbol_98c90:
+->  0x7f53773d4d71 <+225>: movl   %r13d, %edi
+    0x7f53773d4d74 <+228>: movq   %rax, %rbx
+    0x7f53773d4d77 <+231>: callq  0x7f53773d45d0            ; ___lldb_unnamed_symbol_985d0
+    0x7f53773d4d7c <+236>: jmp    0x7f53773d4ce6            ; <+86>
+  thread #26, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+libc.so.6`___lldb_unnamed_symbol_98c90:
+->  0x7f53773d4d71 <+225>: movl   %r13d, %edi
+    0x7f53773d4d74 <+228>: movq   %rax, %rbx
+    0x7f53773d4d77 <+231>: callq  0x7f53773d45d0            ; ___lldb_unnamed_symbol_985d0
+    0x7f53773d4d7c <+236>: jmp    0x7f53773d4ce6            ; <+86>
+  thread #27, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+libc.so.6`___lldb_unnamed_symbol_98c90:
+->  0x7f53773d4d71 <+225>: movl   %r13d, %edi
+    0x7f53773d4d74 <+228>: movq   %rax, %rbx
+    0x7f53773d4d77 <+231>: callq  0x7f53773d45d0            ; ___lldb_unnamed_symbol_985d0
+    0x7f53773d4d7c <+236>: jmp    0x7f53773d4ce6            ; <+86>
+  thread #28, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+libc.so.6`___lldb_unnamed_symbol_98c90:
+->  0x7f53773d4d71 <+225>: movl   %r13d, %edi
+    0x7f53773d4d74 <+228>: movq   %rax, %rbx
+    0x7f53773d4d77 <+231>: callq  0x7f53773d45d0            ; ___lldb_unnamed_symbol_985d0
+    0x7f53773d4d7c <+236>: jmp    0x7f53773d4ce6            ; <+86>
+  thread #29, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+libc.so.6`___lldb_unnamed_symbol_98c90:
+->  0x7f53773d4d71 <+225>: movl   %r13d, %edi
+    0x7f53773d4d74 <+228>: movq   %rax, %rbx
+    0x7f53773d4d77 <+231>: callq  0x7f53773d45d0            ; ___lldb_unnamed_symbol_985d0
+    0x7f53773d4d7c <+236>: jmp    0x7f53773d4ce6            ; <+86>
+  thread #30, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+libc.so.6`___lldb_unnamed_symbol_98c90:
+->  0x7f53773d4d71 <+225>: movl   %r13d, %edi
+    0x7f53773d4d74 <+228>: movq   %rax, %rbx
+    0x7f53773d4d77 <+231>: callq  0x7f53773d45d0            ; ___lldb_unnamed_symbol_985d0
+    0x7f53773d4d7c <+236>: jmp    0x7f53773d4ce6            ; <+86>
+  thread #31, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+libc.so.6`___lldb_unnamed_symbol_98c90:
+->  0x7f53773d4d71 <+225>: movl   %r13d, %edi
+    0x7f53773d4d74 <+228>: movq   %rax, %rbx
+    0x7f53773d4d77 <+231>: callq  0x7f53773d45d0            ; ___lldb_unnamed_symbol_985d0
+    0x7f53773d4d7c <+236>: jmp    0x7f53773d4ce6            ; <+86>
+  thread #32, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+libc.so.6`___lldb_unnamed_symbol_98c90:
+->  0x7f53773d4d71 <+225>: movl   %r13d, %edi
+    0x7f53773d4d74 <+228>: movq   %rax, %rbx
+    0x7f53773d4d77 <+231>: callq  0x7f53773d45d0            ; ___lldb_unnamed_symbol_985d0
+    0x7f53773d4d7c <+236>: jmp    0x7f53773d4ce6            ; <+86>
+  thread #33, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+libc.so.6`___lldb_unnamed_symbol_98c90:
+->  0x7f53773d4d71 <+225>: movl   %r13d, %edi
+    0x7f53773d4d74 <+228>: movq   %rax, %rbx
+    0x7f53773d4d77 <+231>: callq  0x7f53773d45d0            ; ___lldb_unnamed_symbol_985d0
+    0x7f53773d4d7c <+236>: jmp    0x7f53773d4ce6            ; <+86>
+  thread #34, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+libc.so.6`___lldb_unnamed_symbol_98c90:
+->  0x7f53773d4d71 <+225>: movl   %r13d, %edi
+    0x7f53773d4d74 <+228>: movq   %rax, %rbx
+    0x7f53773d4d77 <+231>: callq  0x7f53773d45d0            ; ___lldb_unnamed_symbol_985d0
+    0x7f53773d4d7c <+236>: jmp    0x7f53773d4ce6            ; <+86>
+  thread #35, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+libc.so.6`___lldb_unnamed_symbol_98c90:
+->  0x7f53773d4d71 <+225>: movl   %r13d, %edi
+    0x7f53773d4d74 <+228>: movq   %rax, %rbx
+    0x7f53773d4d77 <+231>: callq  0x7f53773d45d0            ; ___lldb_unnamed_symbol_985d0
+    0x7f53773d4d7c <+236>: jmp    0x7f53773d4ce6            ; <+86>
+  thread #36, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+libc.so.6`___lldb_unnamed_symbol_98c90:
+->  0x7f53773d4d71 <+225>: movl   %r13d, %edi
+    0x7f53773d4d74 <+228>: movq   %rax, %rbx
+    0x7f53773d4d77 <+231>: callq  0x7f53773d45d0            ; ___lldb_unnamed_symbol_985d0
+    0x7f53773d4d7c <+236>: jmp    0x7f53773d4ce6            ; <+86>
+  thread #37, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+libc.so.6`___lldb_unnamed_symbol_98c90:
+->  0x7f53773d4d71 <+225>: movl   %r13d, %edi
+    0x7f53773d4d74 <+228>: movq   %rax, %rbx
+    0x7f53773d4d77 <+231>: callq  0x7f53773d45d0            ; ___lldb_unnamed_symbol_985d0
+    0x7f53773d4d7c <+236>: jmp    0x7f53773d4ce6            ; <+86>
+  thread #38, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+libc.so.6`___lldb_unnamed_symbol_98c90:
+->  0x7f53773d4d71 <+225>: movl   %r13d, %edi
+    0x7f53773d4d74 <+228>: movq   %rax, %rbx
+    0x7f53773d4d77 <+231>: callq  0x7f53773d45d0            ; ___lldb_unnamed_symbol_985d0
+    0x7f53773d4d7c <+236>: jmp    0x7f53773d4ce6            ; <+86>
+  thread #39, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+libc.so.6`___lldb_unnamed_symbol_98c90:
+->  0x7f53773d4d71 <+225>: movl   %r13d, %edi
+    0x7f53773d4d74 <+228>: movq   %rax, %rbx
+    0x7f53773d4d77 <+231>: callq  0x7f53773d45d0            ; ___lldb_unnamed_symbol_985d0
+    0x7f53773d4d7c <+236>: jmp    0x7f53773d4ce6            ; <+86>
+  thread #40, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+libc.so.6`___lldb_unnamed_symbol_98c90:
+->  0x7f53773d4d71 <+225>: movl   %r13d, %edi
+    0x7f53773d4d74 <+228>: movq   %rax, %rbx
+    0x7f53773d4d77 <+231>: callq  0x7f53773d45d0            ; ___lldb_unnamed_symbol_985d0
+    0x7f53773d4d7c <+236>: jmp    0x7f53773d4ce6            ; <+86>
+  thread #41, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+libc.so.6`___lldb_unnamed_symbol_98c90:
+->  0x7f53773d4d71 <+225>: movl   %r13d, %edi
+    0x7f53773d4d74 <+228>: movq   %rax, %rbx
+    0x7f53773d4d77 <+231>: callq  0x7f53773d45d0            ; ___lldb_unnamed_symbol_985d0
+    0x7f53773d4d7c <+236>: jmp    0x7f53773d4ce6            ; <+86>
+  thread #42, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+libc.so.6`___lldb_unnamed_symbol_98c90:
+->  0x7f53773d4d71 <+225>: movl   %r13d, %edi
+    0x7f53773d4d74 <+228>: movq   %rax, %rbx
+    0x7f53773d4d77 <+231>: callq  0x7f53773d45d0            ; ___lldb_unnamed_symbol_985d0
+    0x7f53773d4d7c <+236>: jmp    0x7f53773d4ce6            ; <+86>
+  thread #43, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+libc.so.6`___lldb_unnamed_symbol_98c90:
+->  0x7f53773d4d71 <+225>: movl   %r13d, %edi
+    0x7f53773d4d74 <+228>: movq   %rax, %rbx
+    0x7f53773d4d77 <+231>: callq  0x7f53773d45d0            ; ___lldb_unnamed_symbol_985d0
+    0x7f53773d4d7c <+236>: jmp    0x7f53773d4ce6            ; <+86>
+  thread #44, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+libc.so.6`___lldb_unnamed_symbol_98c90:
+->  0x7f53773d4d71 <+225>: movl   %r13d, %edi
+    0x7f53773d4d74 <+228>: movq   %rax, %rbx
+    0x7f53773d4d77 <+231>: callq  0x7f53773d45d0            ; ___lldb_unnamed_symbol_985d0
+    0x7f53773d4d7c <+236>: jmp    0x7f53773d4ce6            ; <+86>
+  thread #45, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+libc.so.6`___lldb_unnamed_symbol_98c90:
+->  0x7f53773d4d71 <+225>: movl   %r13d, %edi
+    0x7f53773d4d74 <+228>: movq   %rax, %rbx
+    0x7f53773d4d77 <+231>: callq  0x7f53773d45d0            ; ___lldb_unnamed_symbol_985d0
+    0x7f53773d4d7c <+236>: jmp    0x7f53773d4ce6            ; <+86>
+  thread #46, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+libc.so.6`___lldb_unnamed_symbol_98c90:
+->  0x7f53773d4d71 <+225>: movl   %r13d, %edi
+    0x7f53773d4d74 <+228>: movq   %rax, %rbx
+    0x7f53773d4d77 <+231>: callq  0x7f53773d45d0            ; ___lldb_unnamed_symbol_985d0
+    0x7f53773d4d7c <+236>: jmp    0x7f53773d4ce6            ; <+86>
+  thread #47, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+libc.so.6`___lldb_unnamed_symbol_98c90:
+->  0x7f53773d4d71 <+225>: movl   %r13d, %edi
+    0x7f53773d4d74 <+228>: movq   %rax, %rbx
+    0x7f53773d4d77 <+231>: callq  0x7f53773d45d0            ; ___lldb_unnamed_symbol_985d0
+    0x7f53773d4d7c <+236>: jmp    0x7f53773d4ce6            ; <+86>
+  thread #48, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+libc.so.6`___lldb_unnamed_symbol_98c90:
+->  0x7f53773d4d71 <+225>: movl   %r13d, %edi
+    0x7f53773d4d74 <+228>: movq   %rax, %rbx
+    0x7f53773d4d77 <+231>: callq  0x7f53773d45d0            ; ___lldb_unnamed_symbol_985d0
+    0x7f53773d4d7c <+236>: jmp    0x7f53773d4ce6            ; <+86>
+  thread #49, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+libc.so.6`___lldb_unnamed_symbol_98c90:
+->  0x7f53773d4d71 <+225>: movl   %r13d, %edi
+    0x7f53773d4d74 <+228>: movq   %rax, %rbx
+    0x7f53773d4d77 <+231>: callq  0x7f53773d45d0            ; ___lldb_unnamed_symbol_985d0
+    0x7f53773d4d7c <+236>: jmp    0x7f53773d4ce6            ; <+86>
+  thread #50, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+libc.so.6`___lldb_unnamed_symbol_98c90:
+->  0x7f53773d4d71 <+225>: movl   %r13d, %edi
+    0x7f53773d4d74 <+228>: movq   %rax, %rbx
+    0x7f53773d4d77 <+231>: callq  0x7f53773d45d0            ; ___lldb_unnamed_symbol_985d0
+    0x7f53773d4d7c <+236>: jmp    0x7f53773d4ce6            ; <+86>
+  thread #51, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+libc.so.6`___lldb_unnamed_symbol_98c90:
+->  0x7f53773d4d71 <+225>: movl   %r13d, %edi
+    0x7f53773d4d74 <+228>: movq   %rax, %rbx
+    0x7f53773d4d77 <+231>: callq  0x7f53773d45d0            ; ___lldb_unnamed_symbol_985d0
+    0x7f53773d4d7c <+236>: jmp    0x7f53773d4ce6            ; <+86>
+  thread #52, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+libc.so.6`___lldb_unnamed_symbol_98c90:
+->  0x7f53773d4d71 <+225>: movl   %r13d, %edi
+    0x7f53773d4d74 <+228>: movq   %rax, %rbx
+    0x7f53773d4d77 <+231>: callq  0x7f53773d45d0            ; ___lldb_unnamed_symbol_985d0
+    0x7f53773d4d7c <+236>: jmp    0x7f53773d4ce6            ; <+86>
+  thread #53, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+libc.so.6`___lldb_unnamed_symbol_98c90:
+->  0x7f53773d4d71 <+225>: movl   %r13d, %edi
+    0x7f53773d4d74 <+228>: movq   %rax, %rbx
+    0x7f53773d4d77 <+231>: callq  0x7f53773d45d0            ; ___lldb_unnamed_symbol_985d0
+    0x7f53773d4d7c <+236>: jmp    0x7f53773d4ce6            ; <+86>
+  thread #54, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+libc.so.6`___lldb_unnamed_symbol_98c90:
+->  0x7f53773d4d71 <+225>: movl   %r13d, %edi
+    0x7f53773d4d74 <+228>: movq   %rax, %rbx
+    0x7f53773d4d77 <+231>: callq  0x7f53773d45d0            ; ___lldb_unnamed_symbol_985d0
+    0x7f53773d4d7c <+236>: jmp    0x7f53773d4ce6            ; <+86>
+  thread #55, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+libc.so.6`___lldb_unnamed_symbol_98c90:
+->  0x7f53773d4d71 <+225>: movl   %r13d, %edi
+    0x7f53773d4d74 <+228>: movq   %rax, %rbx
+    0x7f53773d4d77 <+231>: callq  0x7f53773d45d0            ; ___lldb_unnamed_symbol_985d0
+    0x7f53773d4d7c <+236>: jmp    0x7f53773d4ce6            ; <+86>
+  thread #56, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+libc.so.6`___lldb_unnamed_symbol_98c90:
+->  0x7f53773d4d71 <+225>: movl   %r13d, %edi
+    0x7f53773d4d74 <+228>: movq   %rax, %rbx
+    0x7f53773d4d77 <+231>: callq  0x7f53773d45d0            ; ___lldb_unnamed_symbol_985d0
+    0x7f53773d4d7c <+236>: jmp    0x7f53773d4ce6            ; <+86>
+  thread #57, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+libc.so.6`___lldb_unnamed_symbol_98c90:
+->  0x7f53773d4d71 <+225>: movl   %r13d, %edi
+    0x7f53773d4d74 <+228>: movq   %rax, %rbx
+    0x7f53773d4d77 <+231>: callq  0x7f53773d45d0            ; ___lldb_unnamed_symbol_985d0
+    0x7f53773d4d7c <+236>: jmp    0x7f53773d4ce6            ; <+86>
+  thread #58, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+libc.so.6`___lldb_unnamed_symbol_98c90:
+->  0x7f53773d4d71 <+225>: movl   %r13d, %edi
+    0x7f53773d4d74 <+228>: movq   %rax, %rbx
+    0x7f53773d4d77 <+231>: callq  0x7f53773d45d0            ; ___lldb_unnamed_symbol_985d0
+    0x7f53773d4d7c <+236>: jmp    0x7f53773d4ce6            ; <+86>
+  thread #59, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+libc.so.6`___lldb_unnamed_symbol_98c90:
+->  0x7f53773d4d71 <+225>: movl   %r13d, %edi
+    0x7f53773d4d74 <+228>: movq   %rax, %rbx
+    0x7f53773d4d77 <+231>: callq  0x7f53773d45d0            ; ___lldb_unnamed_symbol_985d0
+    0x7f53773d4d7c <+236>: jmp    0x7f53773d4ce6            ; <+86>
+  thread #60, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+libc.so.6`___lldb_unnamed_symbol_98c90:
+->  0x7f53773d4d71 <+225>: movl   %r13d, %edi
+    0x7f53773d4d74 <+228>: movq   %rax, %rbx
+    0x7f53773d4d77 <+231>: callq  0x7f53773d45d0            ; ___lldb_unnamed_symbol_985d0
+    0x7f53773d4d7c <+236>: jmp    0x7f53773d4ce6            ; <+86>
+  thread #61, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+libc.so.6`___lldb_unnamed_symbol_98c90:
+->  0x7f53773d4d71 <+225>: movl   %r13d, %edi
+    0x7f53773d4d74 <+228>: movq   %rax, %rbx
+    0x7f53773d4d77 <+231>: callq  0x7f53773d45d0            ; ___lldb_unnamed_symbol_985d0
+    0x7f53773d4d7c <+236>: jmp    0x7f53773d4ce6            ; <+86>
+  thread #62, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+libc.so.6`___lldb_unnamed_symbol_98c90:
+->  0x7f53773d4d71 <+225>: movl   %r13d, %edi
+    0x7f53773d4d74 <+228>: movq   %rax, %rbx
+    0x7f53773d4d77 <+231>: callq  0x7f53773d45d0            ; ___lldb_unnamed_symbol_985d0
+    0x7f53773d4d7c <+236>: jmp    0x7f53773d4ce6            ; <+86>
+  thread #63, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+libc.so.6`___lldb_unnamed_symbol_98c90:
+->  0x7f53773d4d71 <+225>: movl   %r13d, %edi
+    0x7f53773d4d74 <+228>: movq   %rax, %rbx
+    0x7f53773d4d77 <+231>: callq  0x7f53773d45d0            ; ___lldb_unnamed_symbol_985d0
+    0x7f53773d4d7c <+236>: jmp    0x7f53773d4ce6            ; <+86>
+  thread #64, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+libc.so.6`___lldb_unnamed_symbol_98c90:
+->  0x7f53773d4d71 <+225>: movl   %r13d, %edi
+    0x7f53773d4d74 <+228>: movq   %rax, %rbx
+    0x7f53773d4d77 <+231>: callq  0x7f53773d45d0            ; ___lldb_unnamed_symbol_985d0
+    0x7f53773d4d7c <+236>: jmp    0x7f53773d4ce6            ; <+86>
+  thread #65, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f5377428adf libc.so.6`clock_nanosleep + 191
+libc.so.6`clock_nanosleep:
+->  0x7f5377428adf <+191>: movl   %r8d, %edi
+    0x7f5377428ae2 <+194>: movq   %rax, %rbx
+    0x7f5377428ae5 <+197>: callq  0x7f53773d45d0            ; ___lldb_unnamed_symbol_985d0
+    0x7f5377428aea <+202>: jmp    0x7f5377428a7d            ; <+93>
+  thread #66, name = 'cuda00001400006', stop reason = signal SIGSTOP
+    frame #0: 0x00007f53774574fd libc.so.6`__poll + 77
+libc.so.6`__poll:
+->  0x7f53774574fd <+77>: cmpq   $-0x1000, %rax            ; imm = 0xF000 
+    0x7f5377457503 <+83>: ja     0x7f5377457530            ; <+128>
+    0x7f5377457505 <+85>: movl   %r8d, %edi
+    0x7f5377457508 <+88>: movl   %eax, -0x8(%rbp)
+  thread #67, name = 'cuda-EvtHandlr', stop reason = signal SIGSTOP
+    frame #0: 0x00007f53774574fd libc.so.6`__poll + 77
+libc.so.6`__poll:
+->  0x7f53774574fd <+77>: cmpq   $-0x1000, %rax            ; imm = 0xF000 
+    0x7f5377457503 <+83>: ja     0x7f5377457530            ; <+128>
+    0x7f5377457505 <+85>: movl   %r8d, %edi
+    0x7f5377457508 <+88>: movl   %eax, -0x8(%rbp)
+  thread #68, name = 'python3', stop reason = signal SIGSTOP
+    frame #0: 0x00007f53774574fd libc.so.6`__poll + 77
+libc.so.6`__poll:
+->  0x7f53774574fd <+77>: cmpq   $-0x1000, %rax            ; imm = 0xF000 
+    0x7f5377457503 <+83>: ja     0x7f5377457530            ; <+128>
+    0x7f5377457505 <+85>: movl   %r8d, %edi
+    0x7f5377457508 <+88>: movl   %eax, -0x8(%rbp)
+  thread #69, name = 'pt_autograd_0', stop reason = signal SIGSTOP
+    frame #0: 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225
+libc.so.6`___lldb_unnamed_symbol_98c90:
+->  0x7f53773d4d71 <+225>: movl   %r13d, %edi
+    0x7f53773d4d74 <+228>: movq   %rax, %rbx
+    0x7f53773d4d77 <+231>: callq  0x7f53773d45d0            ; ___lldb_unnamed_symbol_985d0
+    0x7f53773d4d7c <+236>: jmp    0x7f53773d4ce6            ; <+86>
+Executable binary set to "/usr/bin/python3.12".
+Architecture set to: x86_64-unknown-linux-gnu.
+[   3.692] OK cpu stopped
+[   3.692] MARK attached wall=1797786607.557
+[   3.692] selected cpu
+[   3.692] (lldb) thread list
+Process 27296 stopped
+* thread #1: tid = 27296, 0x00007f537744a80b libc.so.6`__sched_yield + 11, name = 'python3', stop reason = signal SIGSTOP
+  thread #2: tid = 27298, 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225, name = 'python3', stop reason = signal SIGSTOP
+  thread #3: tid = 27299, 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225, name = 'python3', stop reason = signal SIGSTOP
+  thread #4: tid = 27300, 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225, name = 'python3', stop reason = signal SIGSTOP
+  thread #5: tid = 27301, 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225, name = 'python3', stop reason = signal SIGSTOP
+  thread #6: tid = 27302, 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225, name = 'python3', stop reason = signal SIGSTOP
+  thread #7: tid = 27303, 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225, name = 'python3', stop reason = signal SIGSTOP
+  thread #8: tid = 27304, 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225, name = 'python3', stop reason = signal SIGSTOP
+  thread #9: tid = 27305, 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225, name = 'python3', stop reason = signal SIGSTOP
+  thread #10: tid = 27306, 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225, name = 'python3', stop reason = signal SIGSTOP
+  thread #11: tid = 27307, 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225, name = 'python3', stop reason = signal SIGSTOP
+  thread #12: tid = 27308, 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225, name = 'python3', stop reason = signal SIGSTOP
+  thread #13: tid = 27309, 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225, name = 'python3', stop reason = signal SIGSTOP
+  thread #14: tid = 27310, 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225, name = 'python3', stop reason = signal SIGSTOP
+  thread #15: tid = 27311, 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225, name = 'python3', stop reason = signal SIGSTOP
+  thread #16: tid = 27312, 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225, name = 'python3', stop reason = signal SIGSTOP
+  thread #17: tid = 27313, 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225, name = 'python3', stop reason = signal SIGSTOP
+  thread #18: tid = 27314, 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225, name = 'python3', stop reason = signal SIGSTOP
+  thread #19: tid = 27315, 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225, name = 'python3', stop reason = signal SIGSTOP
+  thread #20: tid = 27316, 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225, name = 'python3', stop reason = signal SIGSTOP
+  thread #21: tid = 27317, 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225, name = 'python3', stop reason = signal SIGSTOP
+  thread #22: tid = 27318, 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225, name = 'python3', stop reason = signal SIGSTOP
+  thread #23: tid = 27319, 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225, name = 'python3', stop reason = signal SIGSTOP
+  thread #24: tid = 27320, 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225, name = 'python3', stop reason = signal SIGSTOP
+  thread #25: tid = 27321, 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225, name = 'python3', stop reason = signal SIGSTOP
+  thread #26: tid = 27322, 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225, name = 'python3', stop reason = signal SIGSTOP
+  thread #27: tid = 27323, 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225, name = 'python3', stop reason = signal SIGSTOP
+  thread #28: tid = 27324, 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225, name = 'python3', stop reason = signal SIGSTOP
+  thread #29: tid = 27325, 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225, name = 'python3', stop reason = signal SIGSTOP
+  thread #30: tid = 27326, 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225, name = 'python3', stop reason = signal SIGSTOP
+  thread #31: tid = 27327, 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225, name = 'python3', stop reason = signal SIGSTOP
+  thread #32: tid = 27328, 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225, name = 'python3', stop reason = signal SIGSTOP
+  thread #33: tid = 27329, 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225, name = 'python3', stop reason = signal SIGSTOP
+  thread #34: tid = 27330, 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225, name = 'python3', stop reason = signal SIGSTOP
+  thread #35: tid = 27331, 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225, name = 'python3', stop reason = signal SIGSTOP
+  thread #36: tid = 27332, 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225, name = 'python3', stop reason = signal SIGSTOP
+  thread #37: tid = 27333, 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225, name = 'python3', stop reason = signal SIGSTOP
+  thread #38: tid = 27334, 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225, name = 'python3', stop reason = signal SIGSTOP
+  thread #39: tid = 27335, 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225, name = 'python3', stop reason = signal SIGSTOP
+  thread #40: tid = 27336, 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225, name = 'python3', stop reason = signal SIGSTOP
+  thread #41: tid = 27337, 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225, name = 'python3', stop reason = signal SIGSTOP
+  thread #42: tid = 27338, 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225, name = 'python3', stop reason = signal SIGSTOP
+  thread #43: tid = 27339, 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225, name = 'python3', stop reason = signal SIGSTOP
+  thread #44: tid = 27340, 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225, name = 'python3', stop reason = signal SIGSTOP
+  thread #45: tid = 27341, 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225, name = 'python3', stop reason = signal SIGSTOP
+  thread #46: tid = 27342, 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225, name = 'python3', stop reason = signal SIGSTOP
+  thread #47: tid = 27343, 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225, name = 'python3', stop reason = signal SIGSTOP
+  thread #48: tid = 27344, 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225, name = 'python3', stop reason = signal SIGSTOP
+  thread #49: tid = 27345, 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225, name = 'python3', stop reason = signal SIGSTOP
+  thread #50: tid = 27346, 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225, name = 'python3', stop reason = signal SIGSTOP
+  thread #51: tid = 27347, 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225, name = 'python3', stop reason = signal SIGSTOP
+  thread #52: tid = 27348, 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225, name = 'python3', stop reason = signal SIGSTOP
+  thread #53: tid = 27349, 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225, name = 'python3', stop reason = signal SIGSTOP
+  thread #54: tid = 27350, 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225, name = 'python3', stop reason = signal SIGSTOP
+  thread #55: tid = 27351, 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225, name = 'python3', stop reason = signal SIGSTOP
+  thread #56: tid = 27352, 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225, name = 'python3', stop reason = signal SIGSTOP
+  thread #57: tid = 27353, 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225, name = 'python3', stop reason = signal SIGSTOP
+  thread #58: tid = 27354, 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225, name = 'python3', stop reason = signal SIGSTOP
+  thread #59: tid = 27355, 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225, name = 'python3', stop reason = signal SIGSTOP
+  thread #60: tid = 27356, 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225, name = 'python3', stop reason = signal SIGSTOP
+  thread #61: tid = 27357, 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225, name = 'python3', stop reason = signal SIGSTOP
+  thread #62: tid = 27358, 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225, name = 'python3', stop reason = signal SIGSTOP
+  thread #63: tid = 27359, 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225, name = 'python3', stop reason = signal SIGSTOP
+  thread #64: tid = 27360, 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225, name = 'python3', stop reason = signal SIGSTOP
+  thread #65: tid = 27361, 0x00007f5377428adf libc.so.6`clock_nanosleep + 191, name = 'python3', stop reason = signal SIGSTOP
+  thread #66: tid = 27362, 0x00007f53774574fd libc.so.6`__poll + 77, name = 'cuda00001400006', stop reason = signal SIGSTOP
+  thread #67: tid = 27363, 0x00007f53774574fd libc.so.6`__poll + 77, name = 'cuda-EvtHandlr', stop reason = signal SIGSTOP
+  thread #68: tid = 27364, 0x00007f53774574fd libc.so.6`__poll + 77, name = 'python3', stop reason = signal SIGSTOP
+  thread #69: tid = 27365, 0x00007f53773d4d71 libc.so.6`___lldb_unnamed_symbol_98c90 + 225, name = 'pt_autograd_0', stop reason = signal SIGSTOP
+[   4.693] (lldb) thread backtrace 1 -c 30
+* thread #1, name = 'python3', stop reason = signal SIGSTOP
+  * frame #0: 0x00007f537744a80b libc.so.6`__sched_yield + 11
+    frame #1: 0x00007f534bba2078 libcuda.so.1`___lldb_unnamed_symbol_11a1f10 + 360
+    frame #2: 0x00007f534ac239cf libcuda.so.1`___lldb_unnamed_symbol_2238d0 + 255
+    frame #3: 0x00007f534ae541fe libcuda.so.1`___lldb_unnamed_symbol_453f30 + 718
+    frame #4: 0x00007f534bb78e7f libcuda.so.1`___lldb_unnamed_symbol_1178de0 + 159
+    frame #5: 0x00007f534bb96628 libcuda.so.1`___lldb_unnamed_symbol_11944a0 + 8584
+    frame #6: 0x00007f534abb6135 libcuda.so.1`___lldb_unnamed_symbol_1b60f0 + 69
+    frame #7: 0x00007f534abb6a50 libcuda.so.1`___lldb_unnamed_symbol_1b6360 + 1776
+    frame #8: 0x00007f534abb7609 libcuda.so.1`___lldb_unnamed_symbol_1b7420 + 489
+    frame #9: 0x00007f534ad82b47 libcuda.so.1`___lldb_unnamed_symbol_382a40 + 263
+    frame #10: 0x00007f534ad67aab libcuda.so.1`cuLaunchKernel + 43
+    frame #11: 0x00007f537661376d libcudart.so.13`___lldb_unnamed_symbol_13670 + 253
+    frame #12: 0x00007f5376674643 libcudart.so.13`cudaLaunchKernel + 723
+    frame #13: 0x00007f52c38a17dd libtorch_cuda.so`__device_stub__ZN2at6native50_GLOBAL__N__b6ca21f8_17_ForeachUnaryOp_cu_77fe623d25multi_tensor_apply_kernelINS1_18TensorListMetadataILi2EEENS1_14UnaryOpFunctorIfLi2ELi1ELi1EEEJNS0_4SqrtIfEEEEEvT_T0_DpT1_(at::native::(anonymous namespace)::TensorListMetadata<2>&, at::native::(anonymous namespace)::UnaryOpFunctor<float, 2, 1, 1>&, at::native::Sqrt<float>&) + 157
+    frame #14: 0x00007f52c38d51cb libtorch_cuda.so`void at::native::multi_tensor_apply<2, at::native::(anonymous namespace)::UnaryOpFunctor<float, 2, 1, 1>, at::native::Sqrt<float>>(std::vector<std::vector<at::Tensor, std::allocator<at::Tensor>>, std::allocator<std::vector<at::Tensor, std::allocator<at::Tensor>>>>&, at::native::(anonymous namespace)::UnaryOpFunctor<float, 2, 1, 1>, at::native::Sqrt<float>) (.isra.0) + 1019
+    frame #15: 0x00007f52c392d4a5 libtorch_cuda.so`std::vector<at::Tensor, std::allocator<at::Tensor>> at::native::foreach_unary_op<float, at::native::Sqrt>(c10::ArrayRef<at::Tensor>) + 517
+    frame #16: 0x00007f52c389077d libtorch_cuda.so`at::native::foreach_tensor_sqrt_cuda(c10::ArrayRef<at::Tensor>) + 285
+    frame #17: 0x00007f52c5260238 libtorch_cuda.so`c10::impl::wrap_kernel_functor_unboxed_<c10::impl::detail::WrapFunctionIntoFunctor_<c10::CompileTimeFunctionPointer<std::vector<at::Tensor, std::allocator<at::Tensor>> (c10::ArrayRef<at::Tensor>), &at::(anonymous namespace)::(anonymous namespace)::wrapper_CUDA___foreach_sqrt(c10::ArrayRef<at::Tensor>)>, std::vector<at::Tensor, std::allocator<at::Tensor>>, c10::guts::typelist::typelist<c10::ArrayRef<at::Tensor>>>, std::vector<at::Tensor, std::allocator<at::Tensor>> (c10::ArrayRef<at::Tensor>)>::call(c10::OperatorKernel*, c10::DispatchKeySet, c10::ArrayRef<at::Tensor>) + 184
+    frame #18: 0x00007f52dc3dc118 libtorch_cpu.so`at::_ops::_foreach_sqrt::redispatch(c10::DispatchKeySet, c10::ArrayRef<at::Tensor>) + 232
+    frame #19: 0x00007f52dec76eb4 libtorch_cpu.so`torch::autograd::VariableType::(anonymous namespace)::_foreach_sqrt(c10::DispatchKeySet, c10::ArrayRef<at::Tensor>) + 500
+    frame #20: 0x00007f52dec77882 libtorch_cpu.so`c10::impl::wrap_kernel_functor_unboxed_<c10::impl::detail::WrapFunctionIntoFunctor_<c10::CompileTimeFunctionPointer<std::vector<at::Tensor, std::allocator<at::Tensor>> (c10::DispatchKeySet, c10::ArrayRef<at::Tensor>), &torch::autograd::VariableType::(anonymous namespace)::_foreach_sqrt(c10::DispatchKeySet, c10::ArrayRef<at::Tensor>)>, std::vector<at::Tensor, std::allocator<at::Tensor>>, c10::guts::typelist::typelist<c10::DispatchKeySet, c10::ArrayRef<at::Tensor>>>, std::vector<at::Tensor, std::allocator<at::Tensor>> (c10::DispatchKeySet, c10::ArrayRef<at::Tensor>)>::call(c10::OperatorKernel*, c10::DispatchKeySet, c10::ArrayRef<at::Tensor>) + 18
+    frame #21: 0x00007f52dc3db8c3 libtorch_cpu.so`at::_ops::_foreach_sqrt::call(c10::ArrayRef<at::Tensor>) + 531
+    frame #22: 0x00007f52ef45ab14 libtorch_python.so`torch::autograd::THPVariable__foreach_sqrt(_object*, _object*, _object*) + 612
+    frame #23: 0x0000000000581c5f python3.12`___lldb_unnamed_symbol_581c20 + 63
+    frame #24: 0x0000000000548f35 python3.12`_PyObject_MakeTpCall + 117
+    frame #25: 0x00000000005d6f09 python3.12`_PyEval_EvalFrameDefault + 2697
+    frame #26: 0x00000000005d544b python3.12`PyEval_EvalCode + 347
+    frame #27: 0x00000000006085a2 python3.12`___lldb_unnamed_symbol_608520 + 130
+    frame #28: 0x00000000006b5033 python3.12`___lldb_unnamed_symbol_6b4fb0 + 131
+    frame #29: 0x00000000006b4d9a python3.12`_PyRun_SimpleFileObject + 426
+frames total 387 PyEval frames 2
+[   5.699] MARK detach wall=1797786609.564
+[   5.699] detach cpu -> success
+[   5.700] EVENT target=x86_64-unknown-linux-gnu state=detached restarted=False
+[   9.701] END

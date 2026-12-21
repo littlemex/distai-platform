@@ -1,0 +1,53 @@
+# [dp81 diff] KubeRay is not installed in this cell (no ray.io CRD), and adding the CRD is a
+# cluster-wide change, so the head of awsome's raycluster.yaml is reproduced as a plain Pod +
+# Service. The head image is rayproject/ray (same Ray 2.56.1 / Python 3.12 as the miles image)
+# because the CPU pool's root volume is 20 GiB and cannot hold the ~18 GB miles image.
+apiVersion: v1
+kind: Service
+metadata:
+  name: a2-ray-head-svc
+  namespace: lldb-exp
+spec:
+  selector: { app: a2-ray, ray-node-type: head }
+  ports:
+    - { name: gcs, port: 6379 }
+    - { name: dashboard, port: 8265 }
+    - { name: client, port: 10001 }
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: a2-ray-head
+  namespace: lldb-exp
+  labels: { app: a2-ray, ray-node-type: head, ray.io/cluster: a2-miles, ray.io/node-type: head }
+  annotations:
+    karpenter.sh/do-not-disrupt: "true"
+spec:
+  restartPolicy: Never
+  nodeSelector:
+    karpenter.sh/nodepool: optional-pool
+  containers:
+    - name: ray-head
+      image: rayproject/ray:2.56.1-py312-cpu
+      command: ["bash", "-lc"]
+      args:
+        - >-
+          ray start --head --dashboard-host=0.0.0.0 --num-gpus=0 --num-cpus=0
+          --port=6379 --block
+      env:
+        - { name: RAY_memory_monitor_refresh_ms, value: "0" }
+        # [dp81 diff] head image (rayproject/ray) has Python 3.12.12, miles image 3.12.3; Ray refuses a
+        # patch mismatch by default, so match on minor only.
+        - { name: RAY_DEFAULT_PYTHON_VERSION_MATCH_LEVEL, value: minor }
+      ports:
+        - { containerPort: 6379 }
+        - { containerPort: 8265 }
+        - { containerPort: 10001 }
+      resources:
+        requests: { cpu: "2", memory: 6Gi }
+        limits: { cpu: "3", memory: 10Gi }
+      volumeMounts:
+        - { mountPath: /dev/shm, name: dshm }
+  volumes:
+    - name: dshm
+      emptyDir: { medium: Memory, sizeLimit: 4Gi }

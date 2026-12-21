@@ -1,0 +1,16 @@
+breakpoint set -n work
+run
+@wait_gpu_stop 60
+@mark hold-begin
+@sel gpu
+thread list
+@sleep 20
+@mark hold-end
+breakpoint delete -f
+@cont_all
+@sleep 3
+@cont_all
+@sleep 12
+@mark end
+@sel cpu
+process kill

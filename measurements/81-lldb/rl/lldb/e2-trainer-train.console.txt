@@ -1,0 +1,6 @@
+phase=train train_max=98 roll_max=0 at 17:22:58.859912325
+[    0.134] lldb attach trainer 49191
+warning: This version of LLDB has no plugin for the language "go". Inspection of frame variables will be limited.
+[   64.426]   attach->detach 64.219s  threads=143 names={'ray::MegatronTr': 27, 'gcs_client_io_s': 1, 'default-executo': 1, 'resolver-execut': 1, 'grpc_global_tim': 2, 'client.poll#': 4, 'event_engine': 16, 'timer_manager': 1, 'worker.io': 3, 'nexting_thread': 16, 'grpcpp_sync_ser': 1, 'server.poll#': 1, 'task_event_buff': 1, 'ray::IDLE': 8, 'cuda#a#b': 1, 'jemalloc_bg_thd': 3, 'polars-ooc-clea': 1, 'cuda-EvtHandlr': 1, 'pt_tcpstore_uv': 2, 'pt_nccl_watchdg': 19, 'pt_nccl_heartbt': 19, 'pt_gloo_runloop': 8, 'pt_autograd_#': 6}  gpu=gpu target never stopped  t={'attach_start': 0.205, 'cpu_stopped': 3.299, 'cpu_collected': 3.357, 'cpu_bt_done': 3.39, 'cpu_continued': 3.391, 'gpu_target': 3.633, 'detached': 64.424}
+rc=0
+17:24:06.727963813

@@ -1,0 +1,65 @@
+[   0.001] (lldb) target create ./bench_L
+Current executable set to '/root/t/bench_L' (x86_64).
+[   0.006] (lldb) settings set target.run-args 0 60 A
+[   0.006] (lldb) breakpoint set -n work
+Breakpoint 1: 2 locations.
+[   1.007] (lldb) run
+Process 24686 launched: '/root/t/bench_L' (x86_64)
+[   1.035] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[   1.767] EVENT target=nvptx64-nvidia-cuda state=running restarted=False
+[   1.979] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[   1.979] INFERIOR-STDOUT: pid=24686 dev=0
+[   2.590] EVENT target=x86_64-unknown-linux-gnu state=stopped restarted=False
+[  25.242] EVENT target=nvptx64-nvidia-cuda state=stopped restarted=False
+[  25.243] OK gpu stopped
+[  25.243] MARK hold-begin wall=1797785983.729
+[  25.243] selected gpu
+[  25.243] (lldb) thread list
+Process 1 stopped
+* 83968 thread(s): blockIdx(x=[0...81] y=0 z=0) threadIdx(x=[0...1023] y=0 z=0), stop reason = breakpoint 1.1
+    work.cubin`work(float*, int) at bench.cu:9
+[  46.334] MARK hold-end wall=1797786004.820
+[  46.334] (lldb) breakpoint delete -f
+All breakpoints removed. (1 breakpoint)
+[  47.335] continue gpu
+[  47.884] EVENT target=nvptx64-nvidia-cuda state=running restarted=False
+[  47.884] continue cpu
+[  47.884] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[  47.939] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[  47.939] INFERIOR-STDOUT: A wall=1797786006.425 rate=0.0 launches/s
+[  48.939] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[  48.939] INFERIOR-STDOUT: A wall=1797786007.425 rate=190.0 launches/s
+[  49.944] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[  49.944] INFERIOR-STDOUT: A wall=1797786008.430 rate=190.1 launches/s
+[  50.948] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[  50.949] INFERIOR-STDOUT: A wall=1797786009.435 rate=190.1 launches/s
+[  51.953] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[  51.953] INFERIOR-STDOUT: A wall=1797786010.440 rate=190.1 launches/s
+[  52.958] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[  52.958] INFERIOR-STDOUT: A wall=1797786011.444 rate=190.1 launches/s
+[  53.962] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[  53.962] INFERIOR-STDOUT: A wall=1797786012.448 rate=190.2 launches/s
+[  54.967] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[  54.967] INFERIOR-STDOUT: A wall=1797786013.453 rate=190.2 launches/s
+[  55.971] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[  55.971] INFERIOR-STDOUT: A wall=1797786014.457 rate=190.2 launches/s
+[  56.976] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[  56.976] INFERIOR-STDOUT: A wall=1797786015.462 rate=190.1 launches/s
+[  57.980] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[  57.980] INFERIOR-STDOUT: A wall=1797786016.466 rate=190.2 launches/s
+[  58.984] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[  58.984] INFERIOR-STDOUT: A wall=1797786017.470 rate=190.2 launches/s
+[  59.988] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[  59.988] INFERIOR-STDOUT: A wall=1797786018.475 rate=190.2 launches/s
+[  60.993] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[  60.993] INFERIOR-STDOUT: A wall=1797786019.479 rate=190.2 launches/s
+[  61.981] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[  61.981] INFERIOR-STDOUT: A total=2671 err=no error
+[  62.007] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[  62.042] EVENT target=x86_64-unknown-linux-gnu state=exited restarted=False
+[  62.048] EVENT target=nvptx64-nvidia-cuda state=exited restarted=False
+[  63.048] MARK end wall=1797786021.534
+[  63.048] selected cpu
+[  63.048] (lldb) process kill
+error: process must be launched
+[  65.048] END

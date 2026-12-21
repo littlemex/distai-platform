@@ -1,0 +1,21 @@
+matched 'Timer update_weights end' in worker-7cc0bda26d8b67ca51eaab969a3b4109a03c0211a9edc999ab4564c2-0f000000-10803.err at 18:23:24.227523999
+[    4.298] resample 0 pid 10803: attach->detach 3.137s stop 3.08s
+[    6.029] resample 1 pid 10803: attach->detach 0.729s stop 0.705s
+[    7.728] resample 2 pid 10803: attach->detach 0.697s stop 0.67s
+[    9.473] resample 3 pid 10803: attach->detach 0.744s stop 0.713s
+[   11.130] resample 4 pid 10803: attach->detach 0.656s stop 0.627s
+[   12.793] resample 5 pid 10803: attach->detach 0.661s stop 0.626s
+[   14.436] resample 6 pid 10803: attach->detach 0.642s stop 0.615s
+[   16.099] resample 7 pid 10803: attach->detach 0.662s stop 0.634s
+[   17.760] resample 8 pid 10803: attach->detach 0.66s stop 0.631s
+[   19.392] resample 9 pid 10803: attach->detach 0.631s stop 0.604s
+[   21.026] resample 10 pid 10803: attach->detach 0.633s stop 0.606s
+[   22.647] resample 11 pid 10803: attach->detach 0.62s stop 0.592s
+[   24.283] resample 12 pid 10803: attach->detach 0.635s stop 0.607s
+[   25.899] resample 13 pid 10803: attach->detach 0.615s stop 0.588s
+[   27.513] resample 14 pid 10803: attach->detach 0.613s stop 0.587s
+[   29.152] resample 15 pid 10803: attach->detach 0.638s stop 0.61s
+[   30.799] resample 16 pid 10803: attach->detach 0.645s stop 0.619s
+[   32.425] resample 17 pid 10803: attach->detach 0.625s stop 0.6s
+[   34.056] resample 18 pid 10803: attach->detach 0.63s stop 0.604s
+[   35.681] resample 19 pid 10803: attach->detach 0.624s stop 0.599s

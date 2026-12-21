@@ -1,0 +1,15 @@
+===== blackwell_gemm_ws.py
+
+no tests ran in 2.26s
+===== hopper_gemm_ws.py
+
+=============================== warnings summary ===============================
+../../triton/runtime/autotuner.py:121
+  /root/tlxvenv/lib/python3.12/site-packages/triton/runtime/autotuner.py:121: DeprecationWarning: warmup, rep, and use_cuda_graph parameters are deprecated. See https://github.com/triton-lang/triton/pull/4496 for details.
+    warnings.warn(("warmup, rep, and use_cuda_graph parameters are deprecated. See "
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+1 warning in 1.49s
+===== blackwell_fa_ws.py
+
+no tests ran in 1.49s

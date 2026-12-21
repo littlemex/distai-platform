@@ -1,0 +1,4 @@
+/tmp/netmon.py:47: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  print(f"trigger {k} {a.dir} {v:.0f} MB/s at {datetime.datetime.utcnow().strftime('%H:%M:%S.%f')}", flush=True)
+trigger eth0 rx 2400 MB/s at 18:22:55.057705
+[    3.038]   attach->detach 2.826s  threads=34 names={'sglang::schedul': 12, 'cuda#': 1, 'ZMQbg/Reaper': 1, 'ZMQbg/IO/#': 2, 'cuda-EvtHandlr': 1, 'pt_tcpstore_uv': 1, 'pt_nccl_watchdg': 5, 'pt_nccl_heartbt': 5, 'pt_gloo_runloop': 6}  gpu=None  t={'a

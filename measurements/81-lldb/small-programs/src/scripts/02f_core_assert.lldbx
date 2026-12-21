@@ -1,0 +1,6 @@
+target list
+thread list -c 3
+thread info
+bt
+frame variable
+register read PC errorPC

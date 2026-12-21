@@ -1,0 +1,2 @@
+[    0.158] lldb attach rollout 110316
+[   64.186]   attach->detach 63.953s  threads=34 names={'sglang::schedul': 12, 'cuda#': 1, 'ZMQbg/Reaper': 1, 'ZMQbg/IO/#': 2, 'cuda-EvtHandlr': 1, 'pt_tcpstore_uv': 1, 'pt_nccl_watchdg': 5, 'pt_nccl_heartbt': 5, 'pt_gloo_runloop': 6}  gpu=gpu target never stopped  t={'attach_start': 0.231, 'cpu_stopped': 3.194, 'cpu_collected': 3.207, 'cpu_bt_done': 3.235, 'cpu_continued': 3.235, 'gpu_target': 3.497, 'detached': 64.184}

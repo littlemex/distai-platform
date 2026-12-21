@@ -1,0 +1,16 @@
+[New LWP 28712]
+[New LWP 28713]
+[New LWP 28714]
+[Thread debugging using libthread_db enabled]
+Using host libthread_db library "/lib/x86_64-linux-gnu/libthread_db.so.1".
+[New Thread 0x7f1c2058f000 (LWP 29112)]
+[New Thread 0x7f19ef1ff000 (LWP 29113)]
+[Detaching after fork from child process 29114]
+[Thread 0x7f1c2058f000 (LWP 29112) exited]
+
+Thread 1 "bench_L" stopped.
+0x00007f1c20752f70 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+No CUDA kernels.
+  Dev PCI Bus/Dev ID                                         Name Description SM Type SMs Warps/SM Lanes/Warp Max Regs/Lane          Active SMs Mask 
+    0        59:00.0 NVIDIA RTX PRO 4500 Blackwell Server Edition   GB203GL-A  sm_120  82       48         32           255 0x0000000000000000000000 
+[Inferior 1 (process 28710) detached]

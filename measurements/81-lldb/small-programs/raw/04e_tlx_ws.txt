@@ -1,0 +1,161 @@
+[   0.001] (lldb) target create /root/tlxvenv/bin/python
+Current executable set to '/root/tlxvenv/bin/python' (x86_64).
+[   0.012] (lldb) settings set target.run-args /root/t/tlx_ws.py
+[   0.012] (lldb) breakpoint set -n add2_warp_specialized_kernel
+Breakpoint 1: no locations (pending).
+WARNING:  Unable to resolve breakpoint to any actual locations.
+[   1.012] (lldb) run
+Process 26926 launched: '/root/tlxvenv/bin/python' (x86_64)
+[   1.038] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[   6.453] EVENT target=nvptx64-nvidia-cuda state=running restarted=False
+[   7.622] EVENT target=x86_64-unknown-linux-gnu state=stopped restarted=True
+[   7.622] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[   7.625] EVENT target=x86_64-unknown-linux-gnu state=stopped restarted=True
+[   7.625] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[   7.628] EVENT target=x86_64-unknown-linux-gnu state=stopped restarted=True
+[   7.628] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[   7.632] EVENT target=x86_64-unknown-linux-gnu state=stopped restarted=True
+[   7.632] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[   7.635] EVENT target=x86_64-unknown-linux-gnu state=stopped restarted=True
+[   7.635] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[   7.641] EVENT target=x86_64-unknown-linux-gnu state=stopped restarted=True
+[   7.641] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[   7.698] EVENT target=x86_64-unknown-linux-gnu state=stopped restarted=True
+[   7.698] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[   7.701] EVENT target=x86_64-unknown-linux-gnu state=stopped restarted=True
+[   7.701] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[   7.703] EVENT target=x86_64-unknown-linux-gnu state=stopped restarted=True
+[   7.703] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[   7.997] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[   7.997] INFERIOR-STDOUT: /root/tlxvenv/lib/python3.12/site-packages/triton/knobs.py:504: UserWarning: TRITON_DEFAULT_FP_FUSION is unset: defaulting to FP fusion ENABLED for backward compatibility in Triton 3.9. The default will change to DISABLED in Triton 3.10; set TRITON_DEFAULT_FP_FUSION=1 to keep fusion enabled or =0 to adopt the new default early and silence this warning.
+  warn_once(FP_FUSION_DEFAULT_WARNING)
+[   8.446] EVENT target=x86_64-unknown-linux-gnu state=stopped restarted=True
+[   8.446] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[   8.449] EVENT target=x86_64-unknown-linux-gnu state=stopped restarted=True
+[   8.449] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[   8.452] EVENT target=x86_64-unknown-linux-gnu state=stopped restarted=True
+[   8.452] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[   8.454] EVENT target=x86_64-unknown-linux-gnu state=stopped restarted=True
+[   8.454] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[   8.457] EVENT target=x86_64-unknown-linux-gnu state=stopped restarted=True
+[   8.457] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[   8.459] EVENT target=x86_64-unknown-linux-gnu state=stopped restarted=True
+[   8.459] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[   8.614] EVENT target=x86_64-unknown-linux-gnu state=stopped restarted=False
+[  10.084] EVENT target=nvptx64-nvidia-cuda state=stopped restarted=False
+[  10.084] OK gpu stopped
+[  10.085] selected gpu
+[  10.085] (lldb) thread list
+Process 1 stopped
+* 10496 thread(s): blockIdx(x=[0...81] y=0 z=0) threadIdx(x=[0...127] y=0 z=0), stop reason = breakpoint 1.1
+    add2_warp_specialized_kernel.cubin`add2_warp_specialized_kernel at vector-add2.py:83
+
+  10496 thread(s): blockIdx(x=[0...81] y=0 z=0) threadIdx(x=[128...255] y=0 z=0)
+    add2_warp_specialized_kernel.cubin`add2_warp_specialized_kernel at vector-add2.py:71
+block/pc/line ('blockIdx(x=0 y=0 z=0)', '0x7ffbfd72eaa0', '83') threads 128
+block/pc/line ('blockIdx(x=0 y=0 z=0)', '0x7ffbfd72eea0', '71') threads 128
+block/pc/line ('blockIdx(x=1 y=0 z=0)', '0x7ffbfd72eaa0', '83') threads 128
+block/pc/line ('blockIdx(x=1 y=0 z=0)', '0x7ffbfd72eea0', '71') threads 128
+block/pc/line ('blockIdx(x=10 y=0 z=0)', '0x7ffbfd72eaa0', '83') threads 128
+block/pc/line ('blockIdx(x=10 y=0 z=0)', '0x7ffbfd72eea0', '71') threads 128
+block/pc/line ('blockIdx(x=11 y=0 z=0)', '0x7ffbfd72eaa0', '83') threads 128
+block/pc/line ('blockIdx(x=11 y=0 z=0)', '0x7ffbfd72eea0', '71') threads 128
+block/pc/line ('blockIdx(x=22 y=0 z=0)', '0x7ffbfd72eaa0', '83') threads 128
+block/pc/line ('blockIdx(x=22 y=0 z=0)', '0x7ffbfd72eea0', '71') threads 128
+block/pc/line ('blockIdx(x=23 y=0 z=0)', '0x7ffbfd72eaa0', '83') threads 128
+block/pc/line ('blockIdx(x=23 y=0 z=0)', '0x7ffbfd72eea0', '71') threads 128
+block/pc/line ('blockIdx(x=34 y=0 z=0)', '0x7ffbfd72eaa0', '83') threads 128
+block/pc/line ('blockIdx(x=34 y=0 z=0)', '0x7ffbfd72eea0', '71') threads 128
+block/pc/line ('blockIdx(x=35 y=0 z=0)', '0x7ffbfd72eaa0', '83') threads 128
+block/pc/line ('blockIdx(x=35 y=0 z=0)', '0x7ffbfd72eea0', '71') threads 128
+block/pc/line ('blockIdx(x=46 y=0 z=0)', '0x7ffbfd72eaa0', '83') threads 128
+block/pc/line ('blockIdx(x=46 y=0 z=0)', '0x7ffbfd72eea0', '71') threads 128
+block/pc/line ('blockIdx(x=47 y=0 z=0)', '0x7ffbfd72eaa0', '83') threads 128
+block/pc/line ('blockIdx(x=47 y=0 z=0)', '0x7ffbfd72eea0', '71') threads 128
+[  11.950] (lldb) breakpoint delete -f
+All breakpoints removed. (1 breakpoint)
+[  12.950] MARK second-stop-with-line-bp wall=1797786528.889
+[  12.950] (lldb) breakpoint set -f vector-add2.py -l 89
+Breakpoint 2: where = add2_warp_specialized_kernel.cubin`add2_warp_specialized_kernel + 736, address = 0x00007ffbfd72ece0
+[  13.951] (lldb) breakpoint set -f vector-add2.py -l 96
+Breakpoint 3: where = add2_warp_specialized_kernel.cubin`add2_warp_specialized_kernel + 2752, address = 0x00007ffbfd72f4c0
+[  14.952] (lldb) continue
+Process 1 resuming
+[  15.024] EVENT target=nvptx64-nvidia-cuda state=running restarted=False
+[  16.748] EVENT target=nvptx64-nvidia-cuda state=stopped restarted=False
+[  16.748] OK gpu stopped
+[  16.748] (lldb) thread list
+Process 1 stopped
+* 10304 thread(s): blockIdx(x=[0...81] y=0 z=0) threadIdx(x=[0...127] y=0 z=0), stop reason = breakpoint 2.1
+    add2_warp_specialized_kernel.cubin`add2_warp_specialized_kernel at vector-add2.py:89
+
+  192 thread(s): blockIdx(x=* y=0 z=0) threadIdx(x=[64...95] y=0 z=0)
+    add2_warp_specialized_kernel.cubin`add2_warp_specialized_kernel at vector-add2.py:89
+
+  7872 thread(s): blockIdx(x=[0...81] y=0 z=0) threadIdx(x=* y=0 z=0)
+    add2_warp_specialized_kernel.cubin`add2_warp_specialized_kernel at vector-add2.py:83
+
+  1408 thread(s): blockIdx(x=* y=0 z=0) threadIdx(x=[192...223] y=0 z=0)
+    add2_warp_specialized_kernel.cubin`add2_warp_specialized_kernel at vector-add2.py:96
+
+  1216 thread(s): blockIdx(x=* y=0 z=0) threadIdx(x=[192...223] y=0 z=0), stop reason = breakpoint 3.1
+    add2_warp_specialized_kernel.cubin`add2_warp_specialized_kernel at vector-add2.py:96
+pc/line/stop ('0x7ffbfd72ece0', '89', 'breakpoint 2.1') threads 10304
+pc/line/stop ('0x7ffbfd72ece0', '89', '') threads 192
+pc/line/stop ('0x7ffbfd72ef30', '83', '') threads 7872
+pc/line/stop ('0x7ffbfd72f4c0', '96', '') threads 1408
+pc/line/stop ('0x7ffbfd72f4c0', '96', 'breakpoint 3.1') threads 1216
+[  19.651] selected gpu
+[  19.651] (lldb) thread info -j
+thread #1: tid = 0x0001, 0x00007ffbfd72ece0 add2_warp_specialized_kernel.cubin`add2_warp_specialized_kernel at vector-add2.py:89, name = 'blockIdx(x=0 y=0 z=0) threadIdx(x=0 y=0 z=0)', stop reason = breakpoint 2.1
+
+{
+  "cuda": {
+    "block_idx": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+    },
+    "cluster_dim": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+    },
+    "cluster_idx": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+    },
+    "context_id": 130517296,
+    "device": 0,
+    "grid_id": 5,
+    "is_active": true,
+    "lane": 0,
+    "sm": 0,
+    "thread_idx": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+    },
+    "warp": 0
+  }
+}
+[  20.651] (lldb) disassemble -p -c 4
+add2_warp_specialized_kernel.cubin`add2_warp_specialized_kernel:
+->  0x7ffbfd72ece0 <+736>: FADD   R12,R20,R12
+    0x7ffbfd72ecf0 <+752>: FADD   R13,R21,R13
+    0x7ffbfd72ed00 <+768>: FADD   R14,R22,R14
+    0x7ffbfd72ed10 <+784>: FADD   R15,R23,R15
+[  21.961] (lldb) breakpoint delete -f
+All breakpoints removed. (2 breakpoints)
+[  23.962] GPU-STOP threads=20992 sel='blockIdx(x=0 y=0 z=0) threadIdx(x=0 y=0 z=0)' reason=3 desc='breakpoint 2.1'
+[  24.056] EVENT target=nvptx64-nvidia-cuda state=running restarted=False
+[  24.060] CPU-STOP reason=18 desc='target sync with target #1'
+[  24.061] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[  25.437] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[  25.437] INFERIOR-STDOUT: ws ok 0.0 0.0
+[  25.914] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[  25.952] EVENT target=x86_64-unknown-linux-gnu state=exited restarted=False
+[  25.952] OK cpu exited status=0
+[  25.953] EVENT target=nvptx64-nvidia-cuda state=exited restarted=False
+[  25.954] END

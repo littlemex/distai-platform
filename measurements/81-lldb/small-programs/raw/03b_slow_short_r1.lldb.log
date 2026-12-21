@@ -1,0 +1,14 @@
+wall=1797785194.082 attach begin
+wall=1797785195.148 attach cpu stopped dt=1.066s err=None threads=4
+wall=1797785195.149 event x86_64-unknown-linux-gnu running
+wall=1797785255.154 gpu target created dt_from_attach=61.071s
+Traceback (most recent call last):
+  File "/root/t/attach_timing.py", line 34, in <module>
+    drain(lambda: gpu().GetProcess().GetState() == lldb.eStateStopped, 90)
+  File "/root/t/attach_timing.py", line 24, in drain
+    if until(): return True
+       ^^^^^^^
+  File "/root/t/attach_timing.py", line 34, in <lambda>
+    drain(lambda: gpu().GetProcess().GetState() == lldb.eStateStopped, 90)
+                  ^^^^^^^^^^^^^^^^
+AttributeError: 'NoneType' object has no attribute 'GetProcess'

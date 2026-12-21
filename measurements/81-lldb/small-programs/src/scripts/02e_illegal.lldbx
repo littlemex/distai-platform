@@ -1,0 +1,11 @@
+run
+@wait_gpu_stop 120
+@sel gpu
+thread list
+thread info
+bt
+frame variable
+register read PC errorPC
+disassemble -p -c 4
+continue
+@run_to_exit 180

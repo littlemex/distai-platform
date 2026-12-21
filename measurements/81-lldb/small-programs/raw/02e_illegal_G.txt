@@ -1,0 +1,49 @@
+[   0.001] (lldb) target create ./illegal_G
+Current executable set to '/root/t/illegal_G' (x86_64).
+[   0.007] (lldb) run
+Process 23269 launched: '/root/t/illegal_G' (x86_64)
+[   0.037] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[   0.876] EVENT target=nvptx64-nvidia-cuda state=running restarted=False
+[   1.087] EVENT target=x86_64-unknown-linux-gnu state=stopped restarted=False
+[   1.095] EVENT target=nvptx64-nvidia-cuda state=stopped restarted=False
+[   1.095] OK gpu stopped
+[   1.095] selected gpu
+[   1.095] (lldb) thread list
+Process 1 stopped
+  224 thread(s): blockIdx(x=0 y=0 z=0) threadIdx(x=* y=0 z=0)
+    illegal.cubin`badStore(int*, int) at illegal.cu:7
+
+* 32 thread(s): blockIdx(x=0 y=0 z=0) threadIdx(x=[64...95] y=0 z=0), stop reason = CUDA Exception(30): Warp MMU Fault at 0x7ffdd76f4710
+    illegal.cubin`badStore(int*, int) at illegal.cu:6
+[   2.096] (lldb) thread info
+thread #65: tid = 0x0041, 0x00007ffdd76f4740 illegal.cubin`badStore(p=generic#0x00007ffdd0a00000, n=1024) at illegal.cu:7, name = 'blockIdx(x=0 y=0 z=0) threadIdx(x=64 y=0 z=0)', stop reason = CUDA Exception(30): Warp MMU Fault at 0x7ffdd76f4710
+
+[   3.118] (lldb) bt
+* thread #65, name = 'blockIdx(x=0 y=0 z=0) threadIdx(x=64 y=0 z=0)', stop reason = CUDA Exception(30): Warp MMU Fault at 0x7ffdd76f4710
+  * frame #0: 0x00007ffdd76f4740 illegal.cubin`badStore(p=generic#0x00007ffdd0a00000, n=1024) at illegal.cu:7
+[   4.119] (lldb) frame variable
+(int *) p = generic#0x00007ffdd0a00000
+(int) n = 1024
+(int) i = 64
+(int *) q = generic#0x00007ffdd0a00000
+[   5.120] (lldb) register read PC errorPC
+      PC = 0x00007ffdd76f4740 illegal.cubin`badStore(int*, int) + 1600 at illegal.cu:7  illegal.cubin`badStore(int*, int) + 1600 at illegal.cu:7
+ errorPC = 0x00007ffdd76f4710 illegal.cubin`badStore(int*, int) + 1552 at illegal.cu:6  illegal.cubin`badStore(int*, int) + 1552 at illegal.cu:6
+[   6.120] (lldb) disassemble -p -c 4
+illegal.cubin`badStore:
+->  0x7ffdd76f4740 <+1600>: ERRBAR 
+    0x7ffdd76f4750 <+1616>: CGAERRBAR 
+    0x7ffdd76f4760 <+1632>: EXIT   
+    0x7ffdd76f4770 <+1648>: MEMBAR.SC.VC 
+[   7.432] (lldb) continue
+Process 1 resuming
+[   7.433] EVENT target=nvptx64-nvidia-cuda state=running restarted=False
+[   8.433] CPU-STOP reason=18 desc='target sync with target #1'
+[   8.434] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[   8.434] INFERIOR-STDOUT: sync=no error
+[   8.434] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[   8.459] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[   8.523] EVENT target=x86_64-unknown-linux-gnu state=exited restarted=False
+[   8.523] OK cpu exited status=0
+[   8.523] EVENT target=nvptx64-nvidia-cuda state=exited restarted=False
+[   8.523] END

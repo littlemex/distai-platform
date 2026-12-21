@@ -1,0 +1,11 @@
+Process 27296: python3 torch_loop.py
+Python v3.12.3 (/usr/bin/python3.12)
+
+Thread 27296 (active): "MainThread"
+    <module> (torch_loop.py:23)
+Thread 27361 (idle): "side-worker"
+    side_worker (torch_loop.py:12)
+    run (threading.py:1010)
+    _bootstrap_inner (threading.py:1073)
+    _bootstrap (threading.py:1030)
+Thread 27365 (idle)

@@ -1,0 +1,18 @@
+== eager before: step 1800 0.020148027688264847
+lldb exit=1
+wall=1797786693.334 attach cpu stopped dt=2.880s err=None threads=69
+wall=1797786873.349 NO gpu target after 182.894s; cpu state=running; detaching
+wall=1797786873.454 event x86_64-unknown-linux-gnu detached
+wall=1797786875.454 detached
+after: step 1800 0.020148027688264847 lines=13
+bash: line 1: 27647 Killed                  env $E CUDA_VISIBLE_DEVICES=0 python3 torch_loop.py > out/05b_torch_$mode.prog.log 2>&1
+== lazy before: step 2000 0.016876671463251114
+lldb exit=0
+wall=1797786923.258 attach cpu stopped dt=2.670s err=None threads=69
+wall=1797786923.485 gpu target created dt_from_attach=2.897s
+wall=1797786923.485 gpu stopped dt_from_attach=2.897s gpu_threads=1 reason=The CUDA driver attached without reporting the application's CUDA contexts and modules, as it does when the application
+wall=1797786948.488 detach begin
+wall=1797786948.804 event nvptx64-nvidia-cuda detached
+wall=1797786948.804 event x86_64-unknown-linux-gnu detached
+wall=1797786949.804 detached
+after: step 5000 0.0017747189849615097 lines=30

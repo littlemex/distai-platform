@@ -1,0 +1,70 @@
+[New LWP 24390]
+[New LWP 24319]
+[New LWP 24318]
+[New LWP 24317]
+
+This GDB supports auto-downloading debuginfo from the following URLs:
+  <https://debuginfod.ubuntu.com>
+Enable debuginfod for this session? (y or [n]) [answered N; input not from terminal]
+Debuginfod has been disabled.
+To make this setting permanent, add 'set debuginfod enabled off' to .gdbinit.
+[Thread debugging using libthread_db enabled]
+Using host libthread_db library "/lib/x86_64-linux-gnu/libthread_db.so.1".
+0x00007f010a75dd71 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 5 (Thread 0x7f0104dff000 (LWP 24317) "cuda00001400006"):
+#0  0x00007f010a7e04fd in poll () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00007f01051038d7 in ?? () from /usr/lib64/libcuda.so.1
+#2  0x00007f01051df215 in ?? () from /usr/lib64/libcuda.so.1
+#3  0x00007f01050ee373 in ?? () from /usr/lib64/libcuda.so.1
+#4  0x00007f010a761aa4 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#5  0x00007f010a7eec6c in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 4 (Thread 0x7efefadde000 (LWP 24318) "cuda-EvtHandlr"):
+#0  0x00007f010a7e04fd in poll () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00007f01051038d7 in ?? () from /usr/lib64/libcuda.so.1
+#2  0x00007f01051df215 in ?? () from /usr/lib64/libcuda.so.1
+#3  0x00007f01050ee373 in ?? () from /usr/lib64/libcuda.so.1
+#4  0x00007f010a761aa4 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#5  0x00007f010a7eec6c in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 3 (Thread 0x7efede7fd000 (LWP 24319) "bench_L"):
+#0  0x00007f010a75dc37 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00007f010a76833b in pthread_rwlock_wrlock () from /lib/x86_64-linux-gnu/libc.so.6
+#2  0x00007f0105f77809 in ?? () from /usr/lib64/libcuda.so.1
+#3  0x00007f010523e848 in ?? () from /usr/lib64/libcuda.so.1
+#4  0x00007efedd3fc59a in ?? () from /usr/lib64/libcudadebugger.so.1
+#5  0x00007efedd121f2c in ?? () from /usr/lib64/libcudadebugger.so.1
+#6  0x00007efedd1246d9 in InitializeInjection () from /usr/lib64/libcudadebugger.so.1
+#7  0x00007f0105280b30 in ?? () from /usr/lib64/libcuda.so.1
+#8  0x00007f0105022cde in ?? () from /usr/lib64/libcuda.so.1
+#9  0x00007f01051df264 in ?? () from /usr/lib64/libcuda.so.1
+#10 0x00007f01050ee373 in ?? () from /usr/lib64/libcuda.so.1
+#11 0x00007f010a761aa4 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 2 (Thread 0x7efedcfff000 (LWP 24390) "bench_L"):
+#0  0x00007f010a7ef072 in epoll_wait () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00007efedd67355e in ?? () from /usr/lib64/libcudadebugger.so.1
+#2  0x00007efedd670b52 in ?? () from /usr/lib64/libcudadebugger.so.1
+#3  0x00007efedd672afe in ?? () from /usr/lib64/libcudadebugger.so.1
+#4  0x00007efedd67d74d in ?? () from /usr/lib64/libcudadebugger.so.1
+#5  0x00007efedd67de57 in ?? () from /usr/lib64/libcudadebugger.so.1
+#6  0x00007efedd659be5 in ?? () from /usr/lib64/libcudadebugger.so.1
+#7  0x00007efedd877165 in ?? () from /usr/lib64/libcudadebugger.so.1
+#8  0x00007f010a761aa4 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#9  0x00007f010a7eec6c in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 1 (Thread 0x7f010a5d7000 (LWP 24315) "bench_L"):
+#0  0x00007f010a75dd71 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00007f010a7607ed in pthread_cond_wait () from /lib/x86_64-linux-gnu/libc.so.6
+#2  0x00007efedd4ea78f in ?? () from /usr/lib64/libcudadebugger.so.1
+#3  0x00007efedd140de4 in ?? () from /usr/lib64/libcudadebugger.so.1
+#4  0x00007efedd136527 in ?? () from /usr/lib64/libcudadebugger.so.1
+#5  0x00007efedd3fd296 in ?? () from /usr/lib64/libcudadebugger.so.1
+#6  0x00007f01050a52c8 in ?? () from /usr/lib64/libcuda.so.1
+#7  0x00007f0105f94957 in ?? () from /usr/lib64/libcuda.so.1
+#8  0x00007f0104fb6135 in ?? () from /usr/lib64/libcuda.so.1
+#9  0x00007f0104fb6a50 in ?? () from /usr/lib64/libcuda.so.1
+#10 0x00007f0104fb7609 in ?? () from /usr/lib64/libcuda.so.1
+#11 0x00007f0105182b47 in ?? () from /usr/lib64/libcuda.so.1
+[Inferior 1 (process 24315) detached]

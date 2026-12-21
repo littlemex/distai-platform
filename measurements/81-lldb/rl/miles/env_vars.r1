@@ -1,0 +1,32 @@
+# R1: single node A, disaggregated, Qwen3-0.6B, trainer 2 GPU (TP1, DP2) + rollout 4 engines x TP1.
+# A1 holds 2 of the 8 GPUs on this node, so the trainer gets 2 instead of the briefed 4.
+export PROMPT_DATA="/fsx/data/dapo-math-17k/dapo-math-17k.jsonl"
+export EVAL_DATA="/fsx/data/aime-2024/aime-2024.jsonl"
+export LEARNING_RATE="1e-6" ROLLOUT_TEMPERATURE=1.0 RM_TYPE="deepscaler"
+export MODEL_NAME="Qwen/Qwen3-0.6B"
+export MODEL_LOCAL="/fsx/models/Qwen3-0.6B"
+export MODEL_DIST="/fsx/models/Qwen3-0.6B_torch_dist"
+export MODEL_SCRIPT="qwen3-0.6B.sh"
+export COLOCATE="false"
+export TP_SIZE=1 PP_SIZE=1 CP_SIZE=1 EP_SIZE=1
+export ACTOR_NUM_NODES=1 ACTOR_GPUS_PER_NODE=2
+export ROLLOUT_NUM_GPUS=4 ROLLOUT_GPUS_PER_ENGINE=1
+export GPUS_PER_WORKER=6
+export MAX_TOKENS_PER_GPU=8192
+export ROLLOUT_MAX_RESPONSE_LEN=1024
+export NAMESPACE="lldb-exp" FSX_CLAIM="unused" RAY_CLUSTER_NAME="a2-miles"
+export EFA_PER_NODE=2
+export CHECKPOINT_DIR="/fsx/runs/r1/ckpt"
+export SAVE_INTERVAL=1000
+export NUM_ROLLOUT="${NUM_ROLLOUT_OVERRIDE:-8}"
+export ROLLOUT_BATCH_SIZE=8 N_SAMPLES_PER_PROMPT=8 GLOBAL_BATCH_SIZE=64 NUM_STEPS_PER_ROLLOUT=1
+export SGLANG_MEM_FRACTION=0.7
+export TENSORBOARD_DIR="/fsx/tb/r1"
+# [dp81 diff] sm_120: TE FusedAttention gives NaN log-probs inside Megatron (04), so unfused.
+# [dp81 diff] the awsome recipe leaves Megatron's default dropout 0.1 on (upstream run-qwen3-4B.sh sets 0.0).
+export SM120_ARGS="--attention-backend unfused --attention-dropout 0.0 --hidden-dropout 0.0 --attention-softmax-in-fp32 --accumulate-allreduce-grads-in-fp32"
+export EXTRA_TRAIN_ARGS="--skip-eval-before-train --eval-interval 1000 ${SM120_ARGS} ${BISECT_ARGS:-}"
+. "$(dirname "${BASH_SOURCE[0]:-$0}")/scripts/derive_topology.sh"
+# [dp81 diff] one worker Pod holds both pools here; derive_topology counts 2 workers.
+export WORKER_REPLICAS=1 CLUSTER_GPUS=6
+export RUN_NCCL_DEBUG=INFO RUN_EXTRA_ENV="NCCL_DEBUG_SUBSYS=INIT,NET"

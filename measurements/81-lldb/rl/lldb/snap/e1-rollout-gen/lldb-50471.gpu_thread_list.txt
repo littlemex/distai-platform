@@ -1,0 +1,3 @@
+Process 1 stopped
+* 1 thread(s) at pc=0x0: Invalid thread, stop reason = The CUDA driver attached without reporting the application's CUDA contexts and modules, as it does when the application loads modules lazily. To debug its GPU, start the application with CUDA_MODULE_LOADING=EAGER and CUDA_DISABLE_FUNCTION_LAZY_FINALIZATION=1 before attaching
+    0x0000000000000000 0x0000000000000000

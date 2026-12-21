@@ -1,0 +1,1 @@
+[   63.084]   attach->detach 62.865s  threads=34 names={'sglang::schedul': 12, 'cuda#': 1, 'ZMQbg/Reaper': 1, 'ZMQbg/IO/#': 2, 'cuda-EvtHandlr': 1, 'pt_tcpstore_uv': 1, 'pt_nccl_watchdg': 5, 'pt_nccl_heartbt': 5, 'pt_gloo_runloop': 6}  gpu=None  t={'attach_start': 0.218, 'cpu_stopped': 3.043, 'cpu_collected': 3.054, 'cpu_bt_done': 3.082, 'hold_end': 63.082, 'detached': 63.083}

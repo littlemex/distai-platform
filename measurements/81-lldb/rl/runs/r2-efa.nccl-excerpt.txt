@@ -1,0 +1,52 @@
+(MegatronTrainRayActor pid=5231, ip=POD_B_IP) a2-ray-w-b:5231:5231 [0] NCCL INFO NET/OFI Initializing aws-ofi-nccl 1.19.0
+(MegatronTrainRayActor pid=5231, ip=POD_B_IP) a2-ray-w-b:5231:5231 [0] NCCL INFO NET/OFI Using Libfabric version 2.4
+(MegatronTrainRayActor pid=5231, ip=POD_B_IP) a2-ray-w-b:5231:5231 [0] NCCL INFO NET/OFI Using CUDA driver version 13020 with runtime 13000
+(MegatronTrainRayActor pid=5231, ip=POD_B_IP) a2-ray-w-b:5231:5231 [0] NCCL INFO NET/OFI Plugin selected platform: AWS
+(MegatronTrainRayActor pid=5231, ip=POD_B_IP) a2-ray-w-b:5231:5231 [0] NCCL INFO NET/OFI Configuring AWS-specific options
+(MegatronTrainRayActor pid=5231, ip=POD_B_IP) a2-ray-w-b:5231:5231 [0] NCCL INFO NET/OFI Internode latency set at 75.0 us
+(MegatronTrainRayActor pid=5231, ip=POD_B_IP) a2-ray-w-b:5231:5231 [0] NCCL INFO NET/OFI Selected provider is efa, fabric is efa-direct (found 2 nics)
+(MegatronTrainRayActor pid=5231, ip=POD_B_IP) a2-ray-w-b:5231:5231 [0] NCCL INFO NET/OFI NIC group 0 device #0 0000:53:00.0
+(MegatronTrainRayActor pid=5231, ip=POD_B_IP) a2-ray-w-b:5231:5231 [0] NCCL INFO NET/OFI NIC group 1 device #0 0000:b0:00.0
+(MegatronTrainRayActor pid=5231, ip=POD_B_IP) a2-ray-w-b:5231:5231 [0] NCCL INFO NET/OFI Selected provider is efa, fabric is efa (found 2 nics)
+(MegatronTrainRayActor pid=5231, ip=POD_B_IP) a2-ray-w-b:5231:5231 [0] NCCL INFO NET/OFI Using transport protocol SENDRECV
+(MegatronTrainRayActor pid=5231, ip=POD_B_IP) a2-ray-w-b:5231:5231 [0] NCCL INFO NET/OFI GUID of rdmap83s0: 252168cf00008e00
+(MegatronTrainRayActor pid=5231, ip=POD_B_IP) a2-ray-w-b:5231:5231 [0] NCCL INFO NET/OFI GUID for dev[0]: 00000000000000000a0032a30000008e
+(MegatronTrainRayActor pid=5231, ip=POD_B_IP) a2-ray-w-b:5231:5231 [0] NCCL INFO NET/OFI GUID of rdmap176s0: b5cdbfe800018e00
+(MegatronTrainRayActor pid=5231, ip=POD_B_IP) a2-ray-w-b:5231:5231 [0] NCCL INFO NET/OFI GUID for dev[1]: 00000000000000000a0032a30000018e
+(MegatronTrainRayActor pid=5231, ip=POD_B_IP) a2-ray-w-b:5231:5231 [0] NCCL INFO NET/OFI Setting FI_OPT_EFA_SENDRECV_IN_ORDER_ALIGNED_128_BYTES not supported.
+(MegatronTrainRayActor pid=5231, ip=POD_B_IP) a2-ray-w-b:5231:5231 [0] NCCL INFO NET/OFI Need to force simple protocol: byte delivery ordering not supported
+(MegatronTrainRayActor pid=5231, ip=POD_B_IP) a2-ray-w-b:5231:5231 [0] NCCL INFO NET/OFI Support for global registrations: false
+(MegatronTrainRayActor pid=5231, ip=POD_B_IP) a2-ray-w-b:5231:5231 [0] NCCL INFO NET/OFI Support for DMA-BUF registrations: true
+(MegatronTrainRayActor pid=5231, ip=POD_B_IP) a2-ray-w-b:5231:5231 [0] NCCL INFO NET/OFI MR cache 0 hits 0 misses
+(MegatronTrainRayActor pid=5231, ip=POD_B_IP) a2-ray-w-b:5231:5231 [0] NCCL INFO NET/OFI Skipping adding NCCL_PROTO=Simple to environment, already set
+(MegatronTrainRayActor pid=5231, ip=POD_B_IP) a2-ray-w-b:5231:5231 [0] NCCL INFO NET/OFI Skipping adding FI_EFA_FORK_SAFE=1 to environment, already set
+(MegatronTrainRayActor pid=5231, ip=POD_B_IP) a2-ray-w-b:5231:5231 [0] NCCL INFO NET/OFI Adding NCCL_TUNER_PLUGIN=libnccl-net.so to environment
+(MegatronTrainRayActor pid=5231, ip=POD_B_IP) a2-ray-w-b:5231:5231 [0] NCCL INFO NET/OFI gin: Initializing
+(MegatronTrainRayActor pid=5231, ip=POD_B_IP) a2-ray-w-b:5231:5231 [0] NCCL INFO Using network Libfabric
+(MegatronTrainRayActor pid=5231, ip=POD_B_IP) a2-ray-w-b:5231:5231 [0] NCCL INFO NET/Libfabric : GPU Direct RDMA Enabled for HCA 0 'rdmap83s0'
+(MegatronTrainRayActor pid=5231, ip=POD_B_IP) a2-ray-w-b:5231:5231 [0] NCCL INFO NET/Libfabric : GPU Direct RDMA Enabled for HCA 1 'rdmap176s0'
+(MegatronTrainRayActor pid=5231, ip=POD_B_IP) a2-ray-w-b:5231:5231 [0] NCCL INFO NET/OFI Tuner selected platform: AWS
+(MegatronTrainRayActor pid=5231, ip=POD_B_IP) a2-ray-w-b:5231:5231 [0] NCCL INFO NET/OFI NCCL_OFI_TUNER is not available for platform : g7.48xlarge, Fall back to NCCL's tuner
+(MegatronTrainRayActor pid=5311, ip=POD_B_IP) a2-ray-w-b:5311:5311 [3] NCCL INFO NET/OFI Initializing aws-ofi-nccl 1.19.0 [repeated 3x across cluster]
+(MegatronTrainRayActor pid=5311, ip=POD_B_IP) a2-ray-w-b:5311:5311 [3] NCCL INFO NET/OFI Using Libfabric version 2.4 [repeated 3x across cluster]
+(MegatronTrainRayActor pid=5311, ip=POD_B_IP) a2-ray-w-b:5311:5311 [3] NCCL INFO NET/OFI Using CUDA driver version 13020 with runtime 13000 [repeated 3x across cluster]
+(MegatronTrainRayActor pid=5311, ip=POD_B_IP) a2-ray-w-b:5311:5311 [3] NCCL INFO NET/OFI Plugin selected platform: AWS [repeated 3x across cluster]
+(MegatronTrainRayActor pid=5311, ip=POD_B_IP) a2-ray-w-b:5311:5311 [3] NCCL INFO NET/OFI Configuring AWS-specific options [repeated 3x across cluster]
+(MegatronTrainRayActor pid=5311, ip=POD_B_IP) a2-ray-w-b:5311:5311 [3] NCCL INFO NET/OFI Internode latency set at 75.0 us [repeated 3x across cluster]
+(MegatronTrainRayActor pid=5311, ip=POD_B_IP) a2-ray-w-b:5311:5311 [3] NCCL INFO NET/OFI Selected provider is efa, fabric is efa-direct (found 2 nics) [repeated 3x across cluster]
+(MegatronTrainRayActor pid=5311, ip=POD_B_IP) a2-ray-w-b:5311:5311 [3] NCCL INFO NET/OFI NIC group 1 device #0 0000:b0:00.0 [repeated 6x across cluster]
+(MegatronTrainRayActor pid=5311, ip=POD_B_IP) a2-ray-w-b:5311:5311 [3] NCCL INFO NET/OFI Selected provider is efa, fabric is efa (found 2 nics) [repeated 3x across cluster]
+(MegatronTrainRayActor pid=5311, ip=POD_B_IP) a2-ray-w-b:5311:5311 [3] NCCL INFO NET/OFI Using transport protocol SENDRECV [repeated 3x across cluster]
+(MegatronTrainRayActor pid=5311, ip=POD_B_IP) a2-ray-w-b:5311:5311 [3] NCCL INFO NET/OFI GUID of rdmap176s0: b5cdbfe800018e00 [repeated 6x across cluster]
+(SGLangEngine pid=75859) a2-ray-w-a:76605:76605 [3] NCCL INFO NET/OFI Selected provider is efa, fabric is efa-direct (found 2 nics)
+(SGLangEngine pid=75859) a2-ray-w-a:76605:76605 [3] NCCL INFO NET/OFI Selected provider is efa, fabric is efa (found 2 nics)
+(MegatronTrainRayActor pid=5231, ip=POD_B_IP) mmInitRankConfig comm 0x622f9500 rank 0 nranks 7 cudaDev 0 nvmlDev 0 busId b4000 commId 0x41d736dd0c6887e3 - Init START
+(MegatronTrainRayActor pid=5231, ip=POD_B_IP) a2-ray-w-b:5231:5231 [0] NCCL INFO Channel 01/0 : 6[5] -> 0[0] [receive] via NET/Libfabric/0
+(MegatronTrainRayActor pid=5231, ip=POD_B_IP) a2-ray-w-b:5231:5231 [0] NCCL INFO Channel 03/0 : 6[5] -> 0[0] [receive] via NET/Libfabric/0
+(MegatronTrainRayActor pid=5231, ip=POD_B_IP) a2-ray-w-b:5231:5231 [0] NCCL INFO Channel 01/0 : 0[0] -> 1[0] [send] via NET/Libfabric/0
+(MegatronTrainRayActor pid=5231, ip=POD_B_IP) a2-ray-w-b:5231:5231 [0] NCCL INFO Channel 03/0 : 0[0] -> 1[0] [send] via NET/Libfabric/0
+(MegatronTrainRayActor pid=5231, ip=POD_B_IP) a2-ray-w-b:5231:5231 [0] NCCL INFO Channel 00/0 : 0[0] -> 3[2] [send] via NET/Libfabric/1
+(MegatronTrainRayActor pid=5231, ip=POD_B_IP) a2-ray-w-b:5231:5231 [0] NCCL INFO Channel 02/0 : 0[0] -> 3[2] [send] via NET/Libfabric/1
+(MegatronTrainRayActor pid=5231, ip=POD_B_IP) a2-ray-w-b:5231:5231 [0] NCCL INFO Channel 00/0 : 1[0] -> 0[0] [receive] via NET/Libfabric/1
+(MegatronTrainRayActor pid=5231, ip=POD_B_IP) a2-ray-w-b:5231:5231 [0] NCCL INFO ncclCommInitRankConfig comm 0x622f9500 rank 0 nranks 7 cudaDev 0 nvmlDev 0 busId b4000 commId 0x41d736dd0c6887e3 - Init COMPLETE [repeated 2x acro
+(MegatronTrainRayActor pid=5231, ip=POD_B_IP) a2-ray-w-b:5231:5231 [0] NCCL INFO Init timings - ncclCommInitRankConfig: rank 0 nranks 7 total 1.02 (kernels 0.00, alloc 0.00, bootstrap 0.56, allgathers 0.04, topo 0.00, graphs 0.

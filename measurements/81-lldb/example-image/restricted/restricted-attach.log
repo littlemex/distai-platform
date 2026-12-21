@@ -1,0 +1,72 @@
+uid=1000(ubuntu) gid=1000(ubuntu) groups=1000(ubuntu),4(adm),20(dialout),24(cdrom),25(floppy),27(sudo),29(audio),30(dip),44(video),46(plugdev)
+(lldb) target create /proc/1/exe
+Current executable set to '/proc/1/exe' (x86_64).
+(lldb) target modules search-paths add / /proc/1/root/
+(lldb) process attach -p 1
+Process 1 stopped
+* thread #1, name = 'gpu-heartbeat', stop reason = signal SIGSTOP
+    frame #0: 0x00007f649ff79468 libcuda.so.1`___lldb_unnamed_symbol_1179330 + 312
+libcuda.so.1`___lldb_unnamed_symbol_1179330:
+->  0x7f649ff79468 <+312>: movl   0x10(%rbx), %eax
+    0x7f649ff7946b <+315>: testl  %eax, %eax
+    0x7f649ff7946d <+317>: je     0x7f649ff79790            ; <+1120>
+    0x7f649ff79473 <+323>: movl   $0x0, -0x3c(%rbp)
+  thread #2, name = 'cuda00001400006', stop reason = signal SIGSTOP
+    frame #0: 0x00007f64a489b3dd libc.so.6`__poll + 77
+libc.so.6`__poll:
+->  0x7f64a489b3dd <+77>: cmpq   $-0x1000, %rax            ; imm = 0xF000 
+    0x7f64a489b3e3 <+83>: ja     0x7f64a489b410            ; <+128>
+    0x7f64a489b3e5 <+85>: movl   %r8d, %edi
+    0x7f64a489b3e8 <+88>: movl   %eax, -0x8(%rbp)
+  thread #3, name = 'cuda-EvtHandlr', stop reason = signal SIGSTOP
+    frame #0: 0x00007f64a489b3dd libc.so.6`__poll + 77
+libc.so.6`__poll:
+->  0x7f64a489b3dd <+77>: cmpq   $-0x1000, %rax            ; imm = 0xF000 
+    0x7f64a489b3e3 <+83>: ja     0x7f64a489b410            ; <+128>
+    0x7f64a489b3e5 <+85>: movl   %r8d, %edi
+    0x7f64a489b3e8 <+88>: movl   %eax, -0x8(%rbp)
+  thread #4, name = 'gpu-heartbeat', stop reason = signal SIGSTOP
+    frame #0: 0x00007f64a489b3dd libc.so.6`__poll + 77
+libc.so.6`__poll:
+->  0x7f64a489b3dd <+77>: cmpq   $-0x1000, %rax            ; imm = 0xF000 
+    0x7f64a489b3e3 <+83>: ja     0x7f64a489b410            ; <+128>
+    0x7f64a489b3e5 <+85>: movl   %r8d, %edi
+    0x7f64a489b3e8 <+88>: movl   %eax, -0x8(%rbp)
+(lldb) thread backtrace all
+warning: Executable binary changed from "/proc/1/exe" to "/opt/gpu-debug/bin/gpu-heartbeat".
+* thread #1, name = 'gpu-heartbeat', stop reason = signal SIGSTOP
+  * frame #0: 0x00007f649ff79468 libcuda.so.1`___lldb_unnamed_symbol_1179330 + 312
+    frame #1: 0x00007f649f02c15d libcuda.so.1`___lldb_unnamed_symbol_22bd80 + 989
+    frame #2: 0x00007f649f041599 libcuda.so.1`___lldb_unnamed_symbol_241490 + 265
+    frame #3: 0x00007f649f04220e libcuda.so.1`___lldb_unnamed_symbol_2420e0 + 302
+    frame #4: 0x00007f649f120703 libcuda.so.1`___lldb_unnamed_symbol_3205f0 + 275
+    frame #5: 0x00007f649f11341a libcuda.so.1`cuCtxSynchronize_v2 + 26
+    frame #6: 0x0000564fb6fbc6bd gpu-heartbeat`libcudart_static_ff466e58390a44a174cd1b2084ede65f6033356c + 141
+    frame #7: 0x0000564fb6ffad05 gpu-heartbeat`cudaDeviceSynchronize + 405
+    frame #8: 0x0000564fb6fbad73 gpu-heartbeat`main + 239
+    frame #9: 0x00007f64a47aa1ca libc.so.6`___lldb_unnamed_symbol_2a150 + 122
+    frame #10: 0x00007f64a47aa28b libc.so.6`__libc_start_main + 139
+    frame #11: 0x0000564fb6fbaaf5 gpu-heartbeat`_start + 37
+  thread #2, name = 'cuda00001400006', stop reason = signal SIGSTOP
+    frame #0: 0x00007f64a489b3dd libc.so.6`__poll + 77
+    frame #1: 0x00007f649f1038d7 libcuda.so.1`___lldb_unnamed_symbol_303790 + 327
+    frame #2: 0x00007f649f1df215 libcuda.so.1`___lldb_unnamed_symbol_3df140 + 213
+    frame #3: 0x00007f649f0ee373 libcuda.so.1`___lldb_unnamed_symbol_2ee320 + 83
+    frame #4: 0x00007f64a481c874 libc.so.6`___lldb_unnamed_symbol_9c4f0 + 900
+    frame #5: 0x00007f64a48a9904 libc.so.6`__clone + 68
+  thread #3, name = 'cuda-EvtHandlr', stop reason = signal SIGSTOP
+    frame #0: 0x00007f64a489b3dd libc.so.6`__poll + 77
+    frame #1: 0x00007f649f1038d7 libcuda.so.1`___lldb_unnamed_symbol_303790 + 327
+    frame #2: 0x00007f649f1df215 libcuda.so.1`___lldb_unnamed_symbol_3df140 + 213
+    frame #3: 0x00007f649f0ee373 libcuda.so.1`___lldb_unnamed_symbol_2ee320 + 83
+    frame #4: 0x00007f64a481c874 libc.so.6`___lldb_unnamed_symbol_9c4f0 + 900
+    frame #5: 0x00007f64a48a9904 libc.so.6`__clone + 68
+  thread #4, name = 'gpu-heartbeat', stop reason = signal SIGSTOP
+    frame #0: 0x00007f64a489b3dd libc.so.6`__poll + 77
+    frame #1: 0x00007f649f1038d7 libcuda.so.1`___lldb_unnamed_symbol_303790 + 327
+    frame #2: 0x00007f649f1df215 libcuda.so.1`___lldb_unnamed_symbol_3df140 + 213
+    frame #3: 0x00007f649f0ee373 libcuda.so.1`___lldb_unnamed_symbol_2ee320 + 83
+    frame #4: 0x00007f64a481c874 libc.so.6`___lldb_unnamed_symbol_9c4f0 + 900
+    frame #5: 0x00007f64a48a9904 libc.so.6`__clone + 68
+(lldb) detach
+Process 1 detached

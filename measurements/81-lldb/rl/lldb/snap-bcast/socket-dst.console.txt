@@ -1,0 +1,1 @@
+[    2.064]   attach->detach 1.855s  threads=73 names={'python#': 69, 'cuda#a': 1, 'cuda-EvtHandlr': 1, 'pt_nccl_watchdg': 1, 'pt_nccl_heartbt': 1}  gpu=None  t={'attach_start': 0.208, 'cpu_stopped': 2.021, 'cpu_collected': 2.035, 'cpu_bt_done': 2.063, 'detached': 2.063}

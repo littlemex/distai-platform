@@ -1,0 +1,8 @@
+phase=gen train_max=0 roll_max=100 at 18:20:40.177451691
+[    3.112]   attach->detach 2.91s  threads=34 names={'sglang::schedul': 12, 'cuda#': 1, 'ZMQbg/Reaper': 1, 'ZMQbg/IO/#': 2, 'cuda-EvtHandlr': 1, 'pt_tcpstore_uv': 1, 'pt_nccl_watchdg': 5, 'pt_nccl_he
++5s cudadebugger_maps=0 threads=34 wchan=0
++10s cudadebugger_maps=0 threads=34 wchan=0
++15s cudadebugger_maps=0 threads=34 wchan=0
++20s cudadebugger_maps=0 threads=34 wchan=0
++25s cudadebugger_maps=0 threads=34 wchan=0
++30s cudadebugger_maps=0 threads=34 wchan=0

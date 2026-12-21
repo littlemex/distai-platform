@@ -1,0 +1,6 @@
+84888 cudadebugger_maps=5 threads=35 main_wchan=0
+84891 cudadebugger_maps=0 threads=34 main_wchan=0
+84894 cudadebugger_maps=5 threads=35 main_wchan=futex_do_wait
+84897 cudadebugger_maps=0 threads=34 main_wchan=0
+84900 cudadebugger_maps=0 threads=34 main_wchan=0
+84904 cudadebugger_maps=0 threads=34 main_wchan=0

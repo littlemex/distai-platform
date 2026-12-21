@@ -1,0 +1,15 @@
+=== kubectl label --dry-run=server --overwrite ns lldb-exp pod-security.kubernetes.io/enforce=baseline
+Warning: existing pods in namespace "lldb-exp" violate the new PodSecurity enforce level "baseline:latest"
+Warning: a1-build (and 2 other pods): non-default capabilities, hostPath volumes
+Warning: a1-perm-default (and 3 other pods): hostPath volumes
+namespace/lldb-exp labeled (server dry run)
+=== kubectl label --dry-run=server --overwrite ns lldb-exp pod-security.kubernetes.io/enforce=restricted
+Warning: existing pods in namespace "lldb-exp" violate the new PodSecurity enforce level "restricted:latest"
+Warning: a1-build (and 5 other pods): allowPrivilegeEscalation != false, unrestricted capabilities, restricted volume types, runAsNonRoot != true, seccompProfile
+Warning: a1-perm-dropall: allowPrivilegeEscalation != false, restricted volume types, runAsNonRoot != true, seccompProfile
+Warning: a2-ray-head: allowPrivilegeEscalation != false, unrestricted capabilities, runAsNonRoot != true, seccompProfile
+namespace/lldb-exp labeled (server dry run)
+
+=== current ns labels
+NAME       STATUS   AGE   LABELS
+lldb-exp   Active   70m   kubernetes.io/metadata.name=lldb-exp

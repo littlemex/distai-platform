@@ -1,0 +1,23 @@
+breakpoint set -n add2_warp_specialized_kernel
+run
+@wait_gpu_stop 300
+@sel gpu
+thread list
+@py import collections, json; g = gpu_target().GetProcess(); seen = collections.OrderedDict()
+@py exec("for t in g:\n s=lldb.SBStream(); t.GetInfoItemByPathAsString('cuda', s) if False else None\n f=t.GetFrameAtIndex(0); le=f.GetLineEntry(); key=(t.GetName().split(' threadIdx')[0], hex(f.GetPC()), str(le.GetLine()))\n seen.setdefault(key, 0); seen[key]+=1")
+@py [print("block/pc/line", k, "threads", v) for k, v in list(seen.items())[:20]]
+breakpoint delete -f
+@mark second-stop-with-line-bp
+breakpoint set -f vector-add2.py -l 89
+breakpoint set -f vector-add2.py -l 96
+continue
+@wait_gpu_stop 120
+thread list
+@py seen = collections.OrderedDict()
+@py exec("for t in gpu_target().GetProcess():\n f=t.GetFrameAtIndex(0); le=f.GetLineEntry(); key=(hex(f.GetPC()), str(le.GetLine()), t.GetStopDescription(60))\n seen.setdefault(key, 0); seen[key]+=1")
+@py [print("pc/line/stop", k, "threads", v) for k, v in seen.items()]
+@sel gpu
+thread info -j
+disassemble -p -c 4
+breakpoint delete -f
+@run_to_exit 240

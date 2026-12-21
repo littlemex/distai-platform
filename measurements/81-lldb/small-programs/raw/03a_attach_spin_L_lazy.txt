@@ -1,0 +1,107 @@
+[   0.001] MARK attach-start
+[   0.001] (lldb) process attach -p 23625
+Process 23625 stopped
+* thread #1, name = 'spin_L', stop reason = signal SIGSTOP
+    frame #0: 0x00007f4cda150adf libc.so.6`clock_nanosleep + 191
+libc.so.6`clock_nanosleep:
+->  0x7f4cda150adf <+191>: movl   %r8d, %edi
+    0x7f4cda150ae2 <+194>: movq   %rax, %rbx
+    0x7f4cda150ae5 <+197>: callq  0x7f4cda0fc5d0            ; ___lldb_unnamed_symbol_985d0
+    0x7f4cda150aea <+202>: jmp    0x7f4cda150a7d            ; <+93>
+  thread #2, name = 'cuda00001400006', stop reason = signal SIGSTOP
+    frame #0: 0x00007f4cda17f4fd libc.so.6`__poll + 77
+libc.so.6`__poll:
+->  0x7f4cda17f4fd <+77>: cmpq   $-0x1000, %rax            ; imm = 0xF000 
+    0x7f4cda17f503 <+83>: ja     0x7f4cda17f530            ; <+128>
+    0x7f4cda17f505 <+85>: movl   %r8d, %edi
+    0x7f4cda17f508 <+88>: movl   %eax, -0x8(%rbp)
+  thread #3, name = 'cuda-EvtHandlr', stop reason = signal SIGSTOP
+    frame #0: 0x00007f4cda17f4fd libc.so.6`__poll + 77
+libc.so.6`__poll:
+->  0x7f4cda17f4fd <+77>: cmpq   $-0x1000, %rax            ; imm = 0xF000 
+    0x7f4cda17f503 <+83>: ja     0x7f4cda17f530            ; <+128>
+    0x7f4cda17f505 <+85>: movl   %r8d, %edi
+    0x7f4cda17f508 <+88>: movl   %eax, -0x8(%rbp)
+  thread #4, name = 'spin_L', stop reason = signal SIGSTOP
+    frame #0: 0x00007f4cda17f4fd libc.so.6`__poll + 77
+libc.so.6`__poll:
+->  0x7f4cda17f4fd <+77>: cmpq   $-0x1000, %rax            ; imm = 0xF000 
+    0x7f4cda17f503 <+83>: ja     0x7f4cda17f530            ; <+128>
+    0x7f4cda17f505 <+85>: movl   %r8d, %edi
+    0x7f4cda17f508 <+88>: movl   %eax, -0x8(%rbp)
+Executable binary set to "/root/t/spin_L".
+Architecture set to: x86_64-unknown-linux-gnu.
+[   2.070] OK cpu stopped
+[   2.070] MARK attach-cpu-stopped
+[   2.070] selected cpu
+[   2.070] (lldb) thread list
+Process 23625 stopped
+* thread #1: tid = 23625, 0x00007f4cda150adf libc.so.6`clock_nanosleep + 191, name = 'spin_L', stop reason = signal SIGSTOP
+  thread #2: tid = 23627, 0x00007f4cda17f4fd libc.so.6`__poll + 77, name = 'cuda00001400006', stop reason = signal SIGSTOP
+  thread #3: tid = 23628, 0x00007f4cda17f4fd libc.so.6`__poll + 77, name = 'cuda-EvtHandlr', stop reason = signal SIGSTOP
+  thread #4: tid = 23629, 0x00007f4cda17f4fd libc.so.6`__poll + 77, name = 'spin_L', stop reason = signal SIGSTOP
+[   3.071] MARK continue-cpu
+[   3.071] continue cpu
+[   3.071] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+error: The CUDA driver attached without reporting the application's CUDA contexts and modules, as it does when the application loads modules lazily. To debug its GPU, start the application with CUDA_MODULE_LOADING=EAGER and CUDA_DISABLE_FUNCTION_LAZY_FINALIZATION=1 before attaching
+[   3.311] EVENT target=nvptx64-nvidia-cuda state=running restarted=False
+[   3.312] EVENT target=nvptx64-nvidia-cuda state=stopped restarted=False
+[   3.312] OK gpu target exists
+[   3.312] MARK gpu-target-exists
+[   4.312] OK gpu stopped
+[   4.312] MARK gpu-stopped
+[   4.312] (lldb) target list
+Current targets:
+  target #0: /root/t/spin_L ( arch=x86_64-unknown-linux-gnu, platform=host, pid=23625, state=running )
+* target #1: NVIDIA GPU Session ( arch=nvptx64-nvidia-cuda, platform=nvgpu, pid=1, state=stopped )
+[   5.312] selected gpu
+[   5.312] (lldb) thread list
+Process 1 stopped
+* 1 thread(s) at pc=0x0: Invalid thread, stop reason = The CUDA driver attached without reporting the application's CUDA contexts and modules, as it does when the application loads modules lazily. To debug its GPU, start the application with CUDA_MODULE_LOADING=EAGER and CUDA_DISABLE_FUNCTION_LAZY_FINALIZATION=1 before attaching
+    0x0000000000000000 0x0000000000000000
+[   6.312] (lldb) bt
+* thread #1, name = 'Invalid thread', stop reason = The CUDA driver attached without reporting the application's CUDA contexts and modules, as it does when the application loads modules lazily. To debug its GPU, start the application with CUDA_MODULE_LOADING=EAGER and CUDA_DISABLE_FUNCTION_LAZY_FINALIZATION=1 before attaching
+  * frame #0: 0x0000000000000000
+[   7.313] (lldb) frame variable
+[   8.313] (lldb) register read PC R0 R1 R2 R3 R4 R5
+      PC = 0x0000000000000000
+R0           = error: unavailable
+R1           = error: unavailable
+R2           = error: unavailable
+R3           = error: unavailable
+R4           = error: unavailable
+R5           = error: unavailable
+[   9.313] (lldb) thread info -j
+thread #1: tid = 0x0001, 0x0000000000000000, name = 'Invalid thread', stop reason = The CUDA driver attached without reporting the application's CUDA contexts and modules, as it does when the application loads modules lazily. To debug its GPU, start the application with CUDA_MODULE_LOADING=EAGER and CUDA_DISABLE_FUNCTION_LAZY_FINALIZATION=1 before attaching
+
+{}
+[  10.314] (lldb) disassemble -p -c 6
+error: memory read failed for 0x0
+error: Failed to disassemble memory at 0x00000000.
+[  11.314] MARK resume-both
+[  11.314] continue gpu
+[  11.314] EVENT target=nvptx64-nvidia-cuda state=running restarted=False
+[  11.314] EVENT target=nvptx64-nvidia-cuda state=stopped restarted=False
+[  16.315] MARK interrupt-gpu
+[  16.315] selected gpu
+[  16.315] (lldb) process interrupt
+error: Failed to halt process: Process is not running.
+[  18.315] OK gpu stopped
+[  18.316] MARK gpu-interrupted
+[  18.316] (lldb) thread list
+Process 1 stopped
+* 1 thread(s) at pc=0x0: Invalid thread, stop reason = The CUDA driver attached without reporting the application's CUDA contexts and modules, as it does when the application loads modules lazily. To debug its GPU, start the application with CUDA_MODULE_LOADING=EAGER and CUDA_DISABLE_FUNCTION_LAZY_FINALIZATION=1 before attaching
+    0x0000000000000000 0x0000000000000000
+[  19.316] selected cpu
+[  19.316] (lldb) process status
+Process 23625 is running.
+[  20.316] MARK detach
+[  20.316] detach gpu -> success
+[  20.527] EVENT target=nvptx64-nvidia-cuda state=detached restarted=False
+[  20.527] detach cpu -> success
+[  20.628] EVENT target=x86_64-unknown-linux-gnu state=detached restarted=False
+[  22.628] (lldb) target list
+Current targets:
+* target #0: /root/t/spin_L ( arch=x86_64-unknown-linux-gnu, platform=host, pid=23625, state=detached )
+  target #1: NVIDIA GPU Session ( arch=nvptx64-nvidia-cuda, platform=nvgpu, pid=1, state=detached )
+[  24.628] END

@@ -1,0 +1,64 @@
+=== GPU pod (a1-build, nvidia.com/gpu: 2)
+crw-rw-rw-. 1 root root 195,   1 Dec 20 16:13 /dev/nvidia1
+crw-rw-rw-. 1 root root 195,   2 Dec 20 16:13 /dev/nvidia2
+crw-rw-rw-. 1 root root 195, 255 Dec 20 16:13 /dev/nvidiactl
+crw-rw-rw-. 1 root root 195, 254 Dec 20 16:13 /dev/nvidia-modeset
+crw-rw-rw-. 1 root root 237,   0 Dec 20 16:13 /dev/nvidia-uvm
+crw-rw-rw-. 1 root root 237,   1 Dec 20 16:13 /dev/nvidia-uvm-tools
+
+/dev/nvidia-caps:
+total 0
+drwxr-xr-x. 2 root root     80 Dec 20 16:13 .
+drwxr-xr-x. 7 root root    520 Dec 20 16:13 ..
+cr--------. 1 root root 241, 1 Dec 20 16:13 nvidia-cap1
+cr--r--r--. 1 root root 241, 2 Dec 20 16:13 nvidia-cap2
+tmpfs on /run/nvidia-persistenced/socket type tmpfs (rw,nosuid,nodev,noexec,seclabel,size=152305452k,nr_inodes=819200,mode=755)
+/dev/nvme0n1p1 on /usr/bin/nvidia-cuda-mps-control type xfs (ro,nosuid,nodev,noatime,seclabel,inode64,logbufs=8,logbsize=32k,sunit=1024,swidth=1024,noquota)
+/dev/nvme0n1p1 on /usr/bin/nvidia-cuda-mps-server type xfs (ro,nosuid,nodev,noatime,seclabel,inode64,logbufs=8,logbsize=32k,sunit=1024,swidth=1024,noquota)
+/dev/nvme0n1p1 on /usr/bin/nvidia-debugdump type xfs (ro,nosuid,nodev,noatime,seclabel,inode64,logbufs=8,logbsize=32k,sunit=1024,swidth=1024,noquota)
+/dev/nvme0n1p1 on /usr/bin/nvidia-imex type xfs (ro,nosuid,nodev,noatime,seclabel,inode64,logbufs=8,logbsize=32k,sunit=1024,swidth=1024,noquota)
+/dev/nvme0n1p1 on /usr/bin/nvidia-imex-ctl type xfs (ro,nosuid,nodev,noatime,seclabel,inode64,logbufs=8,logbsize=32k,sunit=1024,swidth=1024,noquota)
+/dev/nvme0n1p1 on /usr/bin/nvidia-persistenced type xfs (ro,nosuid,nodev,noatime,seclabel,inode64,logbufs=8,logbsize=32k,sunit=1024,swidth=1024,noquota)
+/dev/nvme0n1p1 on /usr/bin/nvidia-smi type xfs (ro,nosuid,nodev,noatime,seclabel,inode64,logbufs=8,logbsize=32k,sunit=1024,swidth=1024,noquota)
+/dev/nvme0n1p1 on /usr/bin/nvidia-xconfig type xfs (ro,nosuid,nodev,noatime,seclabel,inode64,logbufs=8,logbsize=32k,sunit=1024,swidth=1024,noquota)
+/dev/nvme0n1p1 on /usr/lib64/libEGL_nvidia.so.595.91.07 type xfs (ro,nosuid,nodev,noatime,seclabel,inode64,logbufs=8,logbsize=32k,sunit=1024,swidth=1024,noquota)
+/dev/nvme0n1p1 on /usr/lib64/libGLESv1_CM_nvidia.so.595.91.07 type xfs (ro,nosuid,nodev,noatime,seclabel,inode64,logbufs=8,logbsize=32k,sunit=1024,swidth=1024,noquota)
+/dev/nvme0n1p1 on /usr/lib64/libGLESv2_nvidia.so.595.91.07 type xfs (ro,nosuid,nodev,noatime,seclabel,inode64,logbufs=8,logbsize=32k,sunit=1024,swidth=1024,noquota)
+/dev/nvme0n1p1 on /usr/lib64/libGLX_nvidia.so.595.91.07 type xfs (ro,nosuid,nodev,noatime,seclabel,inode64,logbufs=8,logbsize=32k,sunit=1024,swidth=1024,noquota)
+/dev/nvme0n1p1 on /usr/lib64/libcuda.so.595.91.07 type xfs (ro,nosuid,nodev,noatime,seclabel,inode64,logbufs=8,logbsize=32k,sunit=1024,swidth=1024,noquota)
+/dev/nvme0n1p1 on /usr/lib64/libcudadebugger.so.595.91.07 type xfs (ro,nosuid,nodev,noatime,seclabel,inode64,logbufs=8,logbsize=32k,sunit=1024,swidth=1024,noquota)
+/dev/nvme0n1p1 on /usr/lib64/libnvidia-allocator.so.595.91.07 type xfs (ro,nosuid,nodev,noatime,seclabel,inode64,logbufs=8,logbsize=32k,sunit=1024,swidth=1024,noquota)
+/dev/nvme0n1p1 on /usr/lib64/libnvidia-cfg.so.595.91.07 type xfs (ro,nosuid,nodev,noatime,seclabel,inode64,logbufs=8,logbsize=32k,sunit=1024,swidth=1024,noquota)
+/dev/nvme0n1p1 on /usr/lib64/libnvidia-egl-gbm.so.1.1.4 type xfs (ro,nosuid,nodev,noatime,seclabel,inode64,logbufs=8,logbsize=32k,sunit=1024,swidth=1024,noquota)
+/dev/nvme0n1p1 on /usr/lib64/libnvidia-egl-wayland2.so.1.0.2 type xfs (ro,nosuid,nodev,noatime,seclabel,inode64,logbufs=8,logbsize=32k,sunit=1024,swidth=1024,noquota)
+/dev/nvme0n1p1 on /usr/lib64/libnvidia-egl-xcb.so.1.0.6 type xfs (ro,nosuid,nodev,noatime,seclabel,inode64,logbufs=8,logbsize=32k,sunit=1024,swidth=1024,noquota)
+NVIDIA_VISIBLE_DEVICES=GPU-UUID-1,GPU-UUID-2
+NVIDIA_REQUIRE_CUDA=cuda>=13.0 brand=unknown,driver>=535,driver<536 brand=grid,driver>=535,driver<536 brand=tesla,driver>=535,driver<536 brand=nvidia,driver>=535,driver<536 brand=quadro,driver>=535,driver<536 brand=quadrortx,driver>=535,driver<536 brand=nvidiartx,driver>=535,driver<536 brand=vapps,driver>=535,driver<536 brand=vpc,driver>=535,driver<536 brand=vcs,driver>=535,driver<536 brand=vws,driver>=535,driver<536 brand=cloudgaming,driver>=535,driver<536 brand=unknown,driver>=550,driver<551 brand=grid,driver>=550,driver<551 brand=tesla,driver>=550,driver<551 brand=nvidia,driver>=550,driver<551 brand=quadro,driver>=550,driver<551 brand=quadrortx,driver>=550,driver<551 brand=nvidiartx,driver>=550,driver<551 brand=vapps,driver>=550,driver<551 brand=vpc,driver>=550,driver<551 brand=vcs,driver>=550,driver<551 brand=vws,driver>=550,driver<551 brand=cloudgaming,driver>=550,driver<551 brand=unknown,driver>=565,driver<566 brand=grid,driver>=565,driver<566 brand=tesla,driver>=565,driver<566 brand=nvidia,driver>=565,driver<566 brand=quadro,driver>=565,driver<566 brand=quadrortx,driver>=565,driver<566 brand=nvidiartx,driver>=565,driver<566 brand=vapps,driver>=565,driver<566 brand=vpc,driver>=565,driver<566 brand=vcs,driver>=565,driver<566 brand=vws,driver>=565,driver<566 brand=cloudgaming,driver>=565,driver<566 brand=unknown,driver>=570,driver<571 brand=grid,driver>=570,driver<571 brand=tesla,driver>=570,driver<571 brand=nvidia,driver>=570,driver<571 brand=quadro,driver>=570,driver<571 brand=quadrortx,driver>=570,driver<571 brand=nvidiartx,driver>=570,driver<571 brand=vapps,driver>=570,driver<571 brand=vpc,driver>=570,driver<571 brand=vcs,driver>=570,driver<571 brand=vws,driver>=570,driver<571 brand=cloudgaming,driver>=570,driver<571 brand=unknown,driver>=575,driver<576 brand=grid,driver>=575,driver<576 brand=tesla,driver>=575,driver<576 brand=nvidia,driver>=575,driver<576 brand=quadro,driver>=575,driver<576 brand=quadrortx,driver>=575,driver<576 brand=nvidiartx,driver>=575,driver<576 brand=vapps,driver>=575,driver<576 brand=vpc,driver>=575,driver<576 brand=vcs,driver>=575,driver<576 brand=vws,driver>=575,driver<576 brand=cloudgaming,driver>=575,driver<576
+NVIDIA_DRIVER_CAPABILITIES=compute,utility
+NVIDIA_PRODUCT_NAME=CUDA
+lrwxrwxrwx. 1 root root       28 Dec 20 16:13 /usr/lib64/libcudadebugger.so.1 -> libcudadebugger.so.595.91.07
+-rwxr-xr-x. 1 root root 11732120 Jul 29 02:13 /usr/lib64/libcudadebugger.so.595.91.07
+
+=== non-GPU pod (a1-perm-default, no nvidia.com/gpu)
+crw-rw-rw-. 1 root root 195,   0 Dec 20 17:00 /dev/nvidia0
+crw-rw-rw-. 1 root root 195,   1 Dec 20 17:00 /dev/nvidia1
+crw-rw-rw-. 1 root root 195,   2 Dec 20 17:00 /dev/nvidia2
+/usr/lib64/libcudadebugger.so.1
+/usr/lib64/libcudadebugger.so.595.91.07
+NVIDIA_VISIBLE_DEVICES=all
+NVIDIA_REQUIRE_CUDA=cuda>=13.0 brand=unknown,driver>=535,driver<536 brand=grid,driver>=535,driver<536 brand=tesla,driver>=535,driver<536 brand=nvidia,driver>=535,driver<536 brand=quadro,driver>=535,driver<536 brand=quadrortx,driver>=535,driver<536 brand=nvidiartx,driver>=535,driver<536 brand=vapps,driver>=535,driver<536 brand=vpc,driver>=535,driver<536 brand=vcs,driver>=535,driver<536 brand=vws,driver>=535,driver<536 brand=cloudgaming,driver>=535,driver<536 brand=unknown,driver>=550,driver<551 brand=grid,driver>=550,driver<551 brand=tesla,driver>=550,driver<551 brand=nvidia,driver>=550,driver<551 brand=quadro,driver>=550,driver<551 brand=quadrortx,driver>=550,driver<551 brand=nvidiartx,driver>=550,driver<551 brand=vapps,driver>=550,driver<551 brand=vpc,driver>=550,driver<551 brand=vcs,driver>=550,driver<551 brand=vws,driver>=550,driver<551 brand=cloudgaming,driver>=550,driver<551 brand=unknown,driver>=565,driver<566 brand=grid,driver>=565,driver<566 brand=tesla,driver>=565,driver<566 brand=nvidia,driver>=565,driver<566 brand=quadro,driver>=565,driver<566 brand=quadrortx,driver>=565,driver<566 brand=nvidiartx,driver>=565,driver<566 brand=vapps,driver>=565,driver<566 brand=vpc,driver>=565,driver<566 brand=vcs,driver>=565,driver<566 brand=vws,driver>=565,driver<566 brand=cloudgaming,driver>=565,driver<566 brand=unknown,driver>=570,driver<571 brand=grid,driver>=570,driver<571 brand=tesla,driver>=570,driver<571 brand=nvidia,driver>=570,driver<571 brand=quadro,driver>=570,driver<571 brand=quadrortx,driver>=570,driver<571 brand=nvidiartx,driver>=570,driver<571 brand=vapps,driver>=570,driver<571 brand=vpc,driver>=570,driver<571 brand=vcs,driver>=570,driver<571 brand=vws,driver>=570,driver<571 brand=cloudgaming,driver>=570,driver<571 brand=unknown,driver>=575,driver<576 brand=grid,driver>=575,driver<576 brand=tesla,driver>=575,driver<576 brand=nvidia,driver>=575,driver<576 brand=quadro,driver>=575,driver<576 brand=quadrortx,driver>=575,driver<576 brand=nvidiartx,driver>=575,driver<576 brand=vapps,driver>=575,driver<576 brand=vpc,driver>=575,driver<576 brand=vcs,driver>=575,driver<576 brand=vws,driver>=575,driver<576 brand=cloudgaming,driver>=575,driver<576
+NVIDIA_DRIVER_CAPABILITIES=compute,utility
+NVIDIA_PRODUCT_NAME=CUDA
+GPU 0: NVIDIA RTX PRO 4500 Blackwell Server Edition (UUID: GPU-UUID-3)
+GPU 1: NVIDIA RTX PRO 4500 Blackwell Server Edition (UUID: GPU-UUID-1)
+8
+8
+index, uuid, memory.used [MiB]
+0, GPU-UUID-3, 11012 MiB
+1, GPU-UUID-1, 265 MiB
+2, GPU-UUID-2, 3 MiB
+3, GPU-UUID-4, 11026 MiB
+4, GPU-UUID-5, 24172 MiB
+5, GPU-UUID-6, 24232 MiB
+6, GPU-UUID-7, 24194 MiB
+7, GPU-UUID-8, 24172 MiB

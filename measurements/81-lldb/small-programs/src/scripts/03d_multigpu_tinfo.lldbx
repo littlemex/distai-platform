@@ -1,0 +1,9 @@
+breakpoint set -n gpu0Kernel
+run
+@wait_gpu_stop 120
+@sel gpu
+thread list
+@py [print(t.GetIndexID(), t.GetName()) for t in list(gpu_target().GetProcess())[:3]]
+@py import json; devs={}; [devs.__setitem__(t.GetName(), 1) for t in gpu_target().GetProcess()]; print("gpu threads listed:", len(devs))
+breakpoint delete -f
+@run_to_exit 120

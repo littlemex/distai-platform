@@ -1,0 +1,149 @@
+[   0.001] MARK attach-start
+[   0.001] (lldb) process attach -p 23552
+Process 23552 stopped
+* thread #1, name = 'spin_L', stop reason = signal SIGSTOP
+    frame #0: 0x00007f4274ebbadf libc.so.6`clock_nanosleep + 191
+libc.so.6`clock_nanosleep:
+->  0x7f4274ebbadf <+191>: movl   %r8d, %edi
+    0x7f4274ebbae2 <+194>: movq   %rax, %rbx
+    0x7f4274ebbae5 <+197>: callq  0x7f4274e675d0            ; ___lldb_unnamed_symbol_985d0
+    0x7f4274ebbaea <+202>: jmp    0x7f4274ebba7d            ; <+93>
+  thread #2, name = 'cuda00001400006', stop reason = signal SIGSTOP
+    frame #0: 0x00007f4274eea4fd libc.so.6`__poll + 77
+libc.so.6`__poll:
+->  0x7f4274eea4fd <+77>: cmpq   $-0x1000, %rax            ; imm = 0xF000 
+    0x7f4274eea503 <+83>: ja     0x7f4274eea530            ; <+128>
+    0x7f4274eea505 <+85>: movl   %r8d, %edi
+    0x7f4274eea508 <+88>: movl   %eax, -0x8(%rbp)
+  thread #3, name = 'cuda-EvtHandlr', stop reason = signal SIGSTOP
+    frame #0: 0x00007f4274eea4fd libc.so.6`__poll + 77
+libc.so.6`__poll:
+->  0x7f4274eea4fd <+77>: cmpq   $-0x1000, %rax            ; imm = 0xF000 
+    0x7f4274eea503 <+83>: ja     0x7f4274eea530            ; <+128>
+    0x7f4274eea505 <+85>: movl   %r8d, %edi
+    0x7f4274eea508 <+88>: movl   %eax, -0x8(%rbp)
+  thread #4, name = 'spin_L', stop reason = signal SIGSTOP
+    frame #0: 0x00007f4274eea4fd libc.so.6`__poll + 77
+libc.so.6`__poll:
+->  0x7f4274eea4fd <+77>: cmpq   $-0x1000, %rax            ; imm = 0xF000 
+    0x7f4274eea503 <+83>: ja     0x7f4274eea530            ; <+128>
+    0x7f4274eea505 <+85>: movl   %r8d, %edi
+    0x7f4274eea508 <+88>: movl   %eax, -0x8(%rbp)
+Executable binary set to "/root/t/spin_L".
+Architecture set to: x86_64-unknown-linux-gnu.
+[   2.071] OK cpu stopped
+[   2.071] MARK attach-cpu-stopped
+[   2.071] selected cpu
+[   2.071] (lldb) thread list
+Process 23552 stopped
+* thread #1: tid = 23552, 0x00007f4274ebbadf libc.so.6`clock_nanosleep + 191, name = 'spin_L', stop reason = signal SIGSTOP
+  thread #2: tid = 23554, 0x00007f4274eea4fd libc.so.6`__poll + 77, name = 'cuda00001400006', stop reason = signal SIGSTOP
+  thread #3: tid = 23555, 0x00007f4274eea4fd libc.so.6`__poll + 77, name = 'cuda-EvtHandlr', stop reason = signal SIGSTOP
+  thread #4: tid = 23556, 0x00007f4274eea4fd libc.so.6`__poll + 77, name = 'spin_L', stop reason = signal SIGSTOP
+[   3.071] MARK continue-cpu
+[   3.071] continue cpu
+[   3.071] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[   3.325] EVENT target=nvptx64-nvidia-cuda state=running restarted=False
+[   3.325] OK gpu target exists
+[   3.325] MARK gpu-target-exists
+[   3.413] EVENT target=x86_64-unknown-linux-gnu state=stopped restarted=False
+[   3.448] EVENT target=nvptx64-nvidia-cuda state=stopped restarted=False
+[   3.448] OK gpu stopped
+[   3.448] MARK gpu-stopped
+[   3.448] (lldb) target list
+Current targets:
+  target #0: /root/t/spin_L ( arch=x86_64-unknown-linux-gnu, platform=host, pid=23552, state=stopped )
+* target #1: NVIDIA GPU Session ( arch=nvptx64-nvidia-cuda, platform=nvgpu, pid=1, state=stopped )
+[   4.449] selected gpu
+[   4.449] (lldb) thread list
+Process 1 stopped
+* 1 thread(s): blockIdx(x=0 y=0 z=0) threadIdx(x=0 y=0 z=0), stop reason = signal SIGSTOP
+    spinForever.cubin`spinForever(int volatile*, unsigned long long*) at spin.cu:7
+
+  1023 thread(s): blockIdx(x=[0...7] y=0 z=0) threadIdx(x=[0...127] y=0 z=0)
+    spinForever.cubin`spinForever(int volatile*, unsigned long long*) at spin.cu:7
+[   5.450] (lldb) bt
+* thread #1, name = 'blockIdx(x=0 y=0 z=0) threadIdx(x=0 y=0 z=0)', stop reason = signal SIGSTOP
+  * frame #0: 0x00007f405b6f37b0 spinForever.cubin`spinForever(int volatile*, unsigned long long*) at spin.cu:7
+[   6.450] (lldb) frame variable
+[   7.450] (lldb) register read PC R0 R1 R2 R3 R4 R5
+      PC = 0x00007f405b6f37b0 spinForever.cubin`spinForever(int volatile*, unsigned long long*) + 432 at spin.cu:7  spinForever.cubin`spinForever(int volatile*, unsigned long long*) + 432 at spin.cu:7
+      R0 = 0x00000000
+      R1 = 0x00fffdc0
+      R2 = 0xbba80eef
+      R3 = 0x933f09b3
+      R4 = 0xb10fdaff
+      R5 = 0x6b5bdb10
+[   8.451] (lldb) thread info -j
+thread #1: tid = 0x0001, 0x00007f405b6f37b0 spinForever.cubin`spinForever(int volatile*, unsigned long long*) at spin.cu:7, name = 'blockIdx(x=0 y=0 z=0) threadIdx(x=0 y=0 z=0)', stop reason = signal SIGSTOP
+
+{
+  "cuda": {
+    "block_idx": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+    },
+    "cluster_dim": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+    },
+    "cluster_idx": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+    },
+    "context_id": 93869452829232,
+    "device": 0,
+    "grid_id": 1,
+    "is_active": true,
+    "lane": 0,
+    "sm": 0,
+    "thread_idx": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+    },
+    "warp": 0
+  }
+}
+[   9.451] (lldb) disassemble -p -c 6
+spinForever.cubin`spinForever:
+->  0x7f405b6f37b0 <+432>: ISETP.NE.AND P0,PT,R0,RZ,PT
+    0x7f405b6f37c0 <+448>: @!P0 BRA 0x7f405b6f3680
+    0x7f405b6f37d0 <+464>: EXIT   
+    0x7f405b6f37e0 <+480>: BRA    0x7f405b6f37e0
+    0x7f405b6f37f0 <+496>: NOP    
+    0x7f405b6f3800 <+512>: NOP    
+[  10.764] MARK resume-both
+[  10.764] continue gpu
+[  10.767] EVENT target=nvptx64-nvidia-cuda state=running restarted=False
+[  10.767] continue cpu
+[  10.767] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[  15.768] MARK interrupt-gpu
+[  15.768] selected gpu
+[  15.768] (lldb) process interrupt
+[  15.903] EVENT target=nvptx64-nvidia-cuda state=stopped restarted=False
+[  16.903] OK gpu stopped
+[  16.903] MARK gpu-interrupted
+[  16.903] (lldb) thread list
+Process 1 stopped
+* 1 thread(s): blockIdx(x=0 y=0 z=0) threadIdx(x=0 y=0 z=0), stop reason = signal SIGSTOP
+    spinForever.cubin`spinForever(int volatile*, unsigned long long*) at spin.cu:7
+
+  1023 thread(s): blockIdx(x=[0...7] y=0 z=0) threadIdx(x=[0...127] y=0 z=0)
+    spinForever.cubin`spinForever(int volatile*, unsigned long long*) at spin.cu:7
+[  17.904] selected cpu
+[  17.904] (lldb) process status
+Process 23552 is running.
+[  18.904] MARK detach
+[  18.904] detach gpu -> success
+[  19.115] EVENT target=nvptx64-nvidia-cuda state=detached restarted=False
+[  19.115] detach cpu -> success
+[  19.216] EVENT target=x86_64-unknown-linux-gnu state=detached restarted=False
+[  21.216] (lldb) target list
+Current targets:
+* target #0: /root/t/spin_L ( arch=x86_64-unknown-linux-gnu, platform=host, pid=23552, state=detached )
+  target #1: NVIDIA GPU Session ( arch=nvptx64-nvidia-cuda, platform=nvgpu, pid=1, state=detached )
+[  23.216] END

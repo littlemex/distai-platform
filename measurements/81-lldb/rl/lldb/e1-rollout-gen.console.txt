@@ -1,0 +1,6 @@
+phase=gen train_max=0 roll_max=100 at 17:22:05.850799184
+[    0.143] lldb attach rollout 50471
+error: The CUDA driver attached without reporting the application's CUDA contexts and modules, as it does when the application loads modules lazily. To debug its GPU, start the application with CUDA_MODULE_LOADING=EAGER and CUDA_DISABLE_FUNCTION_LAZY_FINALIZATION=1 before attaching
+[    3.897]   attach->detach 3.679s  threads=34 names={'sglang::schedul': 12, 'cuda#': 1, 'ZMQbg/Reaper': 1, 'ZMQbg/IO/#': 2, 'cuda-EvtHandlr': 1, 'pt_tcpstore_uv': 1, 'pt_nccl_watchdg': 5, 'pt_nccl_heartbt': 5, 'pt_gloo_runloop': 6}  gpu={'kernels': {'0x0000000000000000 0x0000000000000000': 1}, 'stop_reasons': {"The CUDA driver attached without reporting the application's CUDA contexts and m": 1}}  t={'attach_start': 0.217, 'cpu_stopped': 3.069, 'cpu_collected': 3.08, 'cpu_bt_done': 3.108, 'cpu_continued': 3.109, 'gpu_target': 3.331, 'gpu_stopped': 3.532, 'gpu_collected': 3.533, 'detached': 3.896}
+rc=0
+17:22:09.917310362

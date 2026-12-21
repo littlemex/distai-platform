@@ -1,0 +1,54 @@
+# [dp81 diff] node-local storage: the second g7 node needs its own copy of the models, the data
+# and the torch_dist conversion. One Pod does all three (awsome splits download into data-prep
+# and conversion into a step on a Ray worker). Anti-affinity to node A makes Karpenter add node B.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: a2-prep-b
+  namespace: lldb-exp
+  labels: { app: a2-prep }
+spec:
+  restartPolicy: Never
+  nodeSelector: { karpenter.sh/nodepool: g7 }
+  affinity:
+    # Karpenter refuses kubernetes.io/hostname in node affinity, so keep off node A by pod
+    # anti-affinity to the node-A Ray worker, and stay in node A's AZ (EFA does not cross AZs).
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - { key: topology.kubernetes.io/zone, operator: In, values: [eu-south-2b] }
+    podAntiAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        - labelSelector: { matchLabels: { ray.io/cluster: a2-miles, ray.io/node-type: worker } }
+          topologyKey: kubernetes.io/hostname
+  tolerations:
+    - { key: nvidia.com/gpu, operator: Exists, effect: NoSchedule }
+  containers:
+    - name: prep
+      image: ${REGISTRY}/miles:dp81-cuda13-efa-0.1
+      command: ["bash", "-lc"]
+      args:
+        - |
+          set -eux
+          pip install -q -U "huggingface_hub[cli]" || true
+          for m in Qwen3-0.6B Qwen3-1.7B; do hf download Qwen/$m --local-dir /fsx/models/$m >/dev/null; done
+          hf download --repo-type dataset zhuzilin/dapo-math-17k --local-dir /fsx/data/dapo-math-17k >/dev/null
+          hf download --repo-type dataset zhuzilin/aime-2024 --local-dir /fsx/data/aime-2024 >/dev/null
+          cd /root/miles
+          for m in 0.6B 1.7B; do
+            ( source scripts/models/qwen3-$m.sh
+              PYTHONPATH=/root/Megatron-LM python3 tools/convert_hf_to_torch_dist.py "${MODEL_ARGS[@]}" \
+                --hf-checkpoint /fsx/models/Qwen3-$m --save /fsx/models/Qwen3-${m}_torch_dist ) > /fsx/convert-$m.log 2>&1
+            tail -1 /fsx/convert-$m.log
+          done
+          du -sh /fsx/models/* /fsx/data/*
+          echo PREP-DONE
+      resources:
+        requests: { cpu: "8", memory: 64Gi, nvidia.com/gpu: "1" }
+        limits: { cpu: "8", memory: 64Gi, nvidia.com/gpu: "1" }
+      volumeMounts:
+        - { mountPath: /fsx, name: fsx }
+  volumes:
+    - name: fsx
+      hostPath: { path: /var/lib/dp81/fsx, type: DirectoryOrCreate }

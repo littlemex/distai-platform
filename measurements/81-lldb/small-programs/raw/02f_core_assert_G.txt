@@ -1,0 +1,19 @@
+[   0.001] (lldb) target create --core /root/t/cores/assert_G.nvcudmp
+Core file '/root/t/cores/assert_G.nvcudmp' (nvptx64) was loaded.
+[   0.017] (lldb) target list
+Current targets:
+* target #0: assert_G.nvcudmp ( arch=nvptx64-nvidia-cuda, platform=nvgpu, pid=1, state=stopped )
+[   1.017] (lldb) thread list -c 3
+error: unknown or ambiguous option
+[   2.018] (lldb) thread info
+thread #1: tid = 0x0001, 0x00007f01b36f45a0 assert.cubin`__assert_fail + 416, name = 'blockIdx(x=0 y=0 z=0) threadIdx(x=42 y=0 z=0)', stop reason = CUDA Exception(12): Warp Assert
+
+[   3.018] (lldb) bt
+* thread #1, name = 'blockIdx(x=0 y=0 z=0) threadIdx(x=42 y=0 z=0)', stop reason = CUDA Exception(12): Warp Assert
+  * frame #0: 0x00007f01b36f45a0 assert.cubin`__assert_fail + 416
+    frame #1: 0x00007f01b36f39e0 assert.cubin`checkKernel(v=generic#0x00007f0196000000) at assert.cu:6
+[   4.028] (lldb) frame variable
+[   5.029] (lldb) register read PC errorPC
+      PC = 0x00007f01b36f45a0 assert.cubin`__assert_fail + 416  assert.cubin`__assert_fail + 416
+ errorPC = 0x0000000000000000
+[   7.029] END

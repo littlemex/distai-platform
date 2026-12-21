@@ -1,0 +1,40 @@
+[   0.001] (lldb) target create --core /root/t/cores/illegal_L.nvcudmp
+Core file '/root/t/cores/illegal_L.nvcudmp' (nvptx64) was loaded.
+[   0.017] (lldb) target list
+Current targets:
+* target #0: illegal_L.nvcudmp ( arch=nvptx64-nvidia-cuda, platform=nvgpu, pid=1, state=stopped )
+[   1.017] (lldb) thread list
+Process 1 stopped
+* 32 thread(s): blockIdx(x=0 y=0 z=0) threadIdx(x=[64...95] y=0 z=0), stop reason = CUDA Exception(30): Warp MMU Fault at 0x7f07bd6f3810
+    badStore.cubin`badStore(int*, int) at illegal.cu:6
+[   2.018] (lldb) thread info
+thread #1: tid = 0x0001, 0x00007f07bd6f3820 badStore.cubin`badStore(int*, int) at illegal.cu:7, name = 'blockIdx(x=0 y=0 z=0) threadIdx(x=64 y=0 z=0)', stop reason = CUDA Exception(30): Warp MMU Fault at 0x7f07bd6f3810
+
+[   3.018] (lldb) bt
+* thread #1, name = 'blockIdx(x=0 y=0 z=0) threadIdx(x=64 y=0 z=0)', stop reason = CUDA Exception(30): Warp MMU Fault at 0x7f07bd6f3810
+  * frame #0: 0x00007f07bd6f3820 badStore.cubin`badStore(int*, int) at illegal.cu:7
+[   4.018] (lldb) frame variable
+[   5.018] (lldb) register read PC errorPC R0 R1 R2 R3
+      PC = 0x00007f07bd6f3820 badStore.cubin`badStore(int*, int) + 544  badStore.cubin`badStore(int*, int) + 544
+ errorPC = 0x00007f07bd6f3810 badStore.cubin`badStore(int*, int) + 528  badStore.cubin`badStore(int*, int) + 528
+      R0 = 0x00000040
+      R1 = 0x00fffdc0
+      R2 = 0xb6200100
+      R3 = 0x00007f07
+[   6.019] memvar: no variable p
+[   6.019] (lldb) disassemble -p -c 4
+badStore.cubin`badStore:
+->  0x7f07bd6f3820 <+544>: EXIT   
+    0x7f07bd6f3830 <+560>: BRA    0x7f07bd6f3830
+    0x7f07bd6f3840 <+576>: NOP    
+    0x7f07bd6f3850 <+592>: NOP    
+[   7.335] (lldb) image list
+[  0] 1C9246AC memcpyA3DtoA3D.cubin[0x0000000000000000] memcpyA3DtoA3D.cubin 
+[  1]                                                         /root/t/cores/illegal_L.nvcudmp 
+[  2] 1822096A memcpy_post_faster.cubin[0x0000000000000000] memcpy_post_faster.cubin 
+[  3] 827719EB memcpyDtoD3D_alignedSrcDst.cubin[0x0000000000000000] memcpyDtoD3D_alignedSrcDst.cubin 
+[  4] 9A08FD37 CharAligned_AtoA_nosurf.cubin[0x0000000000000000] CharAligned_AtoA_nosurf.cubin 
+[  5] DBFC564F memset32.cubin[0x0000000000000000] memset32.cubin 
+[  6] 6C055472 deviceGraphScheduler.cubin[0x0000000000000000] deviceGraphScheduler.cubin 
+[  7] 2662A3DC badStore.cubin[0x0000000000000000] badStore.cubin 
+[   9.336] END

@@ -1,0 +1,47 @@
+# launch, breakpoint by kernel name, then by line
+breakpoint set -n vectorAdd
+breakpoint set -f vadd.cu -l 10
+run
+@wait_gpu_stop 180
+target list
+@sel gpu
+thread list
+thread info -j
+bt
+register read
+register read -a
+frame variable
+@py memvar("global", "a", 8, "f")
+@py memvar("generic", "a", 8, "f")
+@py memvar("local", "local_tmp", 4, "f", addr_of=True)
+image list
+@mark select-another-thread
+thread select --blockidx 3 --threadidx 7
+thread info
+frame variable i
+@mark continue-to-line10
+continue
+@wait_gpu_stop 180
+thread list
+frame variable
+@mark step-over
+thread step-over
+@wait_gpu_stop 120
+bt
+frame variable s
+@mark step-inst
+register read PC
+thread step-inst
+@wait_gpu_stop 120
+register read PC
+disassemble -p -c 6
+@mark disassemble-whole-kernel-head
+disassemble -n vectorAdd -c 12
+@mark finish
+breakpoint delete -f
+continue
+@sleep 3
+@sel cpu
+process status
+continue
+@wait_exit 120

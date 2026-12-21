@@ -1,0 +1,170 @@
+[   0.001] (lldb) target create python3
+Current executable set to '/usr/bin/python3' (x86_64).
+[   0.012] (lldb) settings set target.run-args /root/t/tri_add.py 3
+[   0.012] (lldb) breakpoint set -n add_kernel
+Breakpoint 1: no locations (pending).
+WARNING:  Unable to resolve breakpoint to any actual locations.
+[   1.012] (lldb) run
+Process 25639 launched: '/usr/bin/python3' (x86_64)
+[   1.041] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[   5.970] EVENT target=nvptx64-nvidia-cuda state=running restarted=False
+[   7.508] EVENT target=x86_64-unknown-linux-gnu state=stopped restarted=True
+[   7.508] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[   7.511] EVENT target=x86_64-unknown-linux-gnu state=stopped restarted=True
+[   7.511] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[   7.512] EVENT target=x86_64-unknown-linux-gnu state=stopped restarted=True
+[   7.512] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[   7.516] EVENT target=x86_64-unknown-linux-gnu state=stopped restarted=True
+[   7.516] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[   7.519] EVENT target=x86_64-unknown-linux-gnu state=stopped restarted=True
+[   7.519] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[   7.526] EVENT target=x86_64-unknown-linux-gnu state=stopped restarted=True
+[   7.526] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[   7.529] EVENT target=x86_64-unknown-linux-gnu state=stopped restarted=True
+[   7.529] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[   7.532] EVENT target=x86_64-unknown-linux-gnu state=stopped restarted=True
+[   7.532] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[   7.712] EVENT target=x86_64-unknown-linux-gnu state=stopped restarted=True
+[   7.712] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[   8.062] EVENT target=x86_64-unknown-linux-gnu state=stopped restarted=True
+[   8.062] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[   8.065] EVENT target=x86_64-unknown-linux-gnu state=stopped restarted=True
+[   8.065] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[   8.067] EVENT target=x86_64-unknown-linux-gnu state=stopped restarted=True
+[   8.067] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[   8.070] EVENT target=x86_64-unknown-linux-gnu state=stopped restarted=True
+[   8.070] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[   8.073] EVENT target=x86_64-unknown-linux-gnu state=stopped restarted=True
+[   8.073] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[   8.075] EVENT target=x86_64-unknown-linux-gnu state=stopped restarted=True
+[   8.075] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[   8.102] EVENT target=x86_64-unknown-linux-gnu state=stopped restarted=True
+[   8.102] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[   8.105] EVENT target=x86_64-unknown-linux-gnu state=stopped restarted=True
+[   8.105] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[   8.115] EVENT target=x86_64-unknown-linux-gnu state=stopped restarted=True
+[   8.115] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[   8.120] EVENT target=x86_64-unknown-linux-gnu state=stopped restarted=True
+[   8.120] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[   8.123] EVENT target=x86_64-unknown-linux-gnu state=stopped restarted=True
+[   8.123] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[   8.252] EVENT target=x86_64-unknown-linux-gnu state=stopped restarted=True
+[   8.252] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[   8.319] EVENT target=x86_64-unknown-linux-gnu state=stopped restarted=False
+[   9.240] EVENT target=nvptx64-nvidia-cuda state=stopped restarted=False
+[   9.241] OK gpu stopped
+[   9.241] (lldb) target list
+Current targets:
+  target #0: /usr/bin/python3 ( arch=x86_64-unknown-linux-gnu, platform=host, pid=25639, state=stopped )
+* target #1: NVIDIA GPU Session ( arch=nvptx64-nvidia-cuda, platform=nvgpu, pid=1, state=stopped )
+[  10.241] selected gpu
+[  10.241] (lldb) thread list
+Process 1 stopped
+* 8192 thread(s): blockIdx(x=[0...63] y=0 z=0) threadIdx(x=[0...127] y=0 z=0), stop reason = breakpoint 1.1
+    add_kernel.cubin`add_kernel
+[  11.250] (lldb) thread info -j
+thread #1: tid = 0x0001, 0x00007ffbfaf75900 add_kernel.cubin`add_kernel, name = 'blockIdx(x=0 y=0 z=0) threadIdx(x=32 y=0 z=0)', stop reason = breakpoint 1.1
+
+{
+  "cuda": {
+    "block_idx": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+    },
+    "cluster_dim": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+    },
+    "cluster_idx": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+    },
+    "context_id": 127870992,
+    "device": 0,
+    "grid_id": 3,
+    "is_active": true,
+    "lane": 0,
+    "sm": 0,
+    "thread_idx": {
+      "x": 32,
+      "y": 0,
+      "z": 0
+    },
+    "warp": 0
+  }
+}
+[  12.251] (lldb) bt
+* thread #1, name = 'blockIdx(x=0 y=0 z=0) threadIdx(x=32 y=0 z=0)', stop reason = breakpoint 1.1
+  * frame #0: 0x00007ffbfaf75900 add_kernel.cubin`add_kernel
+[  13.252] (lldb) image list add_kernel
+error: no modules found that match 'add_kernel'
+[  14.253] (lldb) image lookup -a $pc
+      Address: add_kernel.cubin[0x00007ffbfaf75900] (add_kernel.cubin..text.add_kernel + 0)
+      Summary: add_kernel.cubin`add_kernel
+[  15.281] (lldb) register read
+General Purpose Registers:
+        PC = 0x00007ffbfaf75900 add_kernel.cubin`add_kernel  add_kernel.cubin`add_kernel
+   errorPC = 0x0000000000000000
+        SP = 0xe0a5e6fa
+        FP = 0xbba81aff
+
+[  16.282] (lldb) register read R0 R1 R2 R3 R4 R5 R6 R7
+      R0 = 0xaa030e3b
+      R1 = 0xe0a5e6fa
+      R2 = 0xbba81aff
+      R3 = 0xd37f09f3
+      R4 = 0xb183d2ff
+      R5 = 0x6fdbdb91
+      R6 = 0xa0b394b8
+      R7 = 0x81906f76
+[  17.282] (lldb) frame variable
+[  18.282] (lldb) disassemble -p -c 8
+add_kernel.cubin`add_kernel:
+->  0x7ffbfaf75900 <+0>:   LDC    R1,c[0x0][0x37c]
+    0x7ffbfaf75910 <+16>:  S2R    R0,SR_TID.X
+    0x7ffbfaf75920 <+32>:  LDCU   UR6,c[0x0][0x398]
+    0x7ffbfaf75930 <+48>:  LDC.64 R2,c[0x0][0x380]
+    0x7ffbfaf75940 <+64>:  CS2R   R12,SRZ
+    0x7ffbfaf75950 <+80>:  S2R    R25,SR_CTAID.X
+    0x7ffbfaf75960 <+96>:  LDCU.64 UR4,c[0x0][0x358]
+    0x7ffbfaf75970 <+112>: CS2R   R14,SRZ
+[  19.598] (lldb) source info
+error: no debug info for the selected frame
+[  20.598] (lldb) breakpoint set -f tri_add.py -l 11
+Breakpoint 2: no locations (pending).
+WARNING:  Unable to resolve breakpoint to any actual locations.
+[  21.599] (lldb) breakpoint list
+Current breakpoints:
+1: name = 'add_kernel', locations = 1, resolved = 1, hit count = 8192
+  1.1: where = add_kernel.cubin`add_kernel, address = 0x00007ffbfaf75900, resolved, hit count = 8192 
+
+2: file = 'tri_add.py', line = 11, exact_match = 0, locations = 0 (pending)
+
+[  22.599] (lldb) continue
+Process 1 resuming
+[  22.635] EVENT target=nvptx64-nvidia-cuda state=running restarted=False
+[  23.827] EVENT target=nvptx64-nvidia-cuda state=stopped restarted=False
+[  23.827] OK gpu stopped
+[  23.827] (lldb) thread list
+Process 1 stopped
+* 8192 thread(s): blockIdx(x=[0...63] y=0 z=0) threadIdx(x=[0...127] y=0 z=0), stop reason = breakpoint 1.1
+    add_kernel.cubin`add_kernel
+[  24.835] (lldb) bt
+* thread #1, name = 'blockIdx(x=0 y=0 z=0) threadIdx(x=0 y=0 z=0)', stop reason = breakpoint 1.1
+  * frame #0: 0x00007ffbfaf75900 add_kernel.cubin`add_kernel
+[  25.835] (lldb) breakpoint delete -f
+All breakpoints removed. (2 breakpoints)
+[  27.836] GPU-STOP threads=8192 sel='blockIdx(x=0 y=0 z=0) threadIdx(x=0 y=0 z=0)' reason=3 desc='breakpoint 1.1'
+[  27.876] EVENT target=nvptx64-nvidia-cuda state=running restarted=False
+[  27.876] CPU-STOP reason=18 desc='target sync with target #1'
+[  27.878] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[  27.930] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[  27.930] INFERIOR-STDOUT: triton 3.6.0 o[5]= 11.0 file /root/t/tri_add.py
+[  28.378] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[  28.426] EVENT target=x86_64-unknown-linux-gnu state=exited restarted=False
+[  28.426] OK cpu exited status=0
+[  28.426] EVENT target=nvptx64-nvidia-cuda state=exited restarted=False
+[  28.426] END

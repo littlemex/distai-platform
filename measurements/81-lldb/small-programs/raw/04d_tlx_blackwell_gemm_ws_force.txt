@@ -1,0 +1,23 @@
+70:def is_blackwell():
+71-    return is_cuda() and torch.cuda.get_device_capability()[0] in [10, 11]
+72-
+73-
+--
+96:def is_blackwell_ultra():
+97-    return is_cuda() and torch.cuda.get_device_capability()[0:2] == (10, 3)
+98-
+99-
+--
+108:def is_hopper():
+109-    return is_cuda() and torch.cuda.get_device_capability()[0] == 9
+110-
+111-
+test_correctness.py:7: in <module>
+    from triton.language.extra.tlx.tutorials.blackwell_gemm_ws import (
+E   ModuleNotFoundError: No module named 'triton.language.extra.tlx.tutorials'
+!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
+1 error in 1.30s
+Traceback (most recent call last):
+  File "/tmp/force_bw.py", line 2, in <module>
+    from triton.language.extra.tlx.tutorials.blackwell_gemm_ws import matmul
+ModuleNotFoundError: No module named 'triton.language.extra.tlx.tutorials'

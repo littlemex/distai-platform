@@ -1,0 +1,16 @@
+6,7c6,7
+<   name: miles-efa-build
+<   namespace: ${NAMESPACE}
+---
+>   name: a2-miles-efa-build
+>   namespace: lldb-exp
+13a14,18
+>       # [dp81 diff] no large-disk CPU pool here: build on the g7 node (no GPU requested)
+>       nodeSelector:
+>         karpenter.sh/nodepool: g7
+>       tolerations:
+>         - { key: nvidia.com/gpu, operator: Exists, effect: NoSchedule }
+37c42
+<                 --output type=image,name=${FULL_IMAGE},push=true \
+---
+>                 --output type=image,name=${REGISTRY}/miles:dp81-cuda13-efa-0.1,push=true \

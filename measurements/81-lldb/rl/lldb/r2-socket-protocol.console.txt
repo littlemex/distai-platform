@@ -1,0 +1,29 @@
+=== 18:07:48.755 trainer rank0 pid=6826 (B), scheduler on gpu0 pid=84894 (A)
+trainer  pid=6826    threads=141  gpus=gpu0:14708MiB        ray::MegatronTrainRayActor
+trainer  pid=6903    threads=134  gpus=gpu3:14662MiB        ray::MegatronTrainRayActor
+trainer  pid=6904    threads=134  gpus=gpu1:14704MiB        ray::MegatronTrainRayActor
+trainer  pid=6906    threads=134  gpus=gpu2:14662MiB        ray::MegatronTrainRayActor
+rollout  pid=84888   threads=34   gpus=gpu1:24876MiB        sglang::scheduler
+rollout  pid=84891   threads=34   gpus=gpu3:24876MiB        sglang::scheduler
+rollout  pid=84894   threads=34   gpus=gpu0:24876MiB        sglang::scheduler
+rollout  pid=84897   threads=34   gpus=gpu4:24856MiB        sglang::scheduler
+rollout  pid=84900   threads=34   gpus=gpu2:24876MiB        sglang::scheduler
+rollout  pid=84904   threads=34   gpus=gpu5:24876MiB        sglang::scheduler
+engine   pid=84153   threads=53   gpus=-                    ray::SGLangEngine
+engine   pid=84154   threads=53   gpus=-                    ray::SGLangEngine
+engine   pid=84155   threads=53   gpus=-                    ray::SGLangEngine
+engine   pid=84156   threads=53   gpus=-                    ray::SGLangEngine
+engine   pid=84157   threads=53   gpus=-                    ray::SGLangEngine
+engine   pid=84158   threads=53   gpus=-                    ray::SGLangEngine
+manager  pid=83721   threads=69   gpus=-                    ray::RolloutManager.generate
+router   pid=83967   threads=85   gpus=-                    sglang::router
+command terminated with exit code 143
+=== 18:07:57.371 S1 generation
+phase=gen train_max=0 roll_max=78 at 18:08:11.804019699
+[    0.085] lldb attach trainer 6826
+[    0.156] lldb attach rollout 84894
+[    3.154]   attach->detach 2.92s  threads=34 names={'sglang::schedul': 12, 'cuda#': 1, 'ZMQbg/Reaper': 1, 'ZMQbg/IO/#': 2, 'cuda-EvtHandlr': 1, 'pt_tcpstore_uv': 1, 'pt_nccl_watchdg': 5, 'pt_nccl_heartbt': 5, 'pt_gloo_runloop': 6}  gpu=None  t={'attach_start': 0.233, 'cpu_stopped': 3.113, 'cpu_collected': 3.124, 'cpu_bt_done': 3.152, 'detached': 3.153}
+warning: This version of LLDB has no plugin for the language "go". Inspection of frame variables will be limited.
+[    3.693]   attach->detach 3.53s  threads=141 names={'ray::MegatronTr': 27, 'gcs_client_io_s': 1, 'default-executo': 1, 'resolver-execut': 1, 'grpc_global_tim': 2, 'client.poll#': 4, 'event_engine': 16, 'timer_manager': 1, 'worker.io': 3, 'nexting_thread': 16, 'grpcpp_sync_ser': 1, 'server.poll#': 1, 'task_event_buff': 1, 'ray::IDLE': 8, 'cuda#a#b': 1, 'jemalloc_bg_thd': 3, 'polars-ooc-clea': 1, 'cuda-EvtHandlr': 1, 'pt_tcpstore_uv': 2, 'pt_nccl_watchdg': 19, 'pt_nccl_heartbt': 19, 'pt_gloo_runloop': 8, 'pt_autograd_#': 4}  gpu=None  t={'attach_start': 0.161, 'cpu_stopped': 3.602, 'cpu_collected': 3.657, 'cpu_bt_done': 3.69, 'detached': 3.691}
+=== 18:08:58.840 S2 training
+command terminated with exit code 143

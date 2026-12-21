@@ -1,0 +1,20 @@
+/bin/sh: 11: sudo: not found
+Stack dump for root        1170  1.6  0.0 4278564 151660 ?      Sl   17:34   0:54 ray::DashboardAgent
+/bin/sh: 22: sudo: not found
+
+Stack dump for root        1172  0.0  0.0 2230648 86376 ?       Sl   17:34   0:01 ray::RuntimeEnvAgent
+
+Stack dump for root       10803 53.6  1.1 593181564 8810604 ?   RLl  18:17   5:57 ray::MegatronTrainRayActor.train
+/bin/sh: 22: sudo: not found
+
+Stack dump for root       10879 49.9  1.1 526521500 8707512 ?   RLl  18:18   5:26 ray::MegatronTrainRayActor.train
+/bin/sh: 22: sudo: not found
+/bin/sh: 22: sudo: not found
+
+Stack dump for root       10880 50.9  1.1 526587232 8714832 ?   RLl  18:18   5:32 ray::MegatronTrainRayActor.train
+/bin/sh: 22: sudo: not found
+
+Stack dump for root       10882 51.1  1.1 526314992 8628968 ?   RLl  18:18   5:34 ray::MegatronTrainRayActor.train
+/bin/sh: 22: sudo: not found
+
+kubectl -n lldb-exp exec a2-ray-w-b -- ray stack  0.45s user 0.30s system 18% cpu 3.936 total

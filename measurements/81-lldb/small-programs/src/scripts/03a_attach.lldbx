@@ -1,0 +1,35 @@
+@mark attach-start
+process attach -p $PID
+@wait_cpu_stop 60
+@mark attach-cpu-stopped
+@sel cpu
+thread list
+@mark continue-cpu
+@cont_all
+@wait_gpu_target 60
+@mark gpu-target-exists
+@wait_gpu_stop 90
+@mark gpu-stopped
+target list
+@sel gpu
+thread list
+bt
+frame variable
+register read PC R0 R1 R2 R3 R4 R5
+thread info -j
+disassemble -p -c 6
+@mark resume-both
+@cont_all
+@sleep 5
+@mark interrupt-gpu
+@sel gpu
+process interrupt
+@wait_gpu_stop 60
+@mark gpu-interrupted
+thread list
+@sel cpu
+process status
+@mark detach
+@detach_all
+@sleep 2
+target list

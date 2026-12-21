@@ -1,0 +1,357 @@
+[   0.001] (lldb) target create ./vadd_G
+Current executable set to '/root/t/vadd_G' (x86_64).
+[   0.007] (lldb) settings set target.run-args 1
+[   0.007] (lldb) breakpoint set -n vectorAdd
+Breakpoint 1: where = vadd_G`vectorAdd(float const*, float const*, float*, int) + 50 at vadd.cu:13:1, address = 0x0000000000009113
+[   1.008] (lldb) breakpoint set -f vadd.cu -l 10
+Breakpoint 2: where = vadd_G`vectorAdd(float const*, float const*, float*, int) + 50 at vadd.cu:13:1, address = 0x0000000000009113
+[   2.008] (lldb) run
+Process 22665 launched: '/root/t/vadd_G' (x86_64)
+[   2.037] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[   2.827] EVENT target=nvptx64-nvidia-cuda state=running restarted=False
+[   3.763] EVENT target=x86_64-unknown-linux-gnu state=stopped restarted=False
+[  51.654] EVENT target=nvptx64-nvidia-cuda state=stopped restarted=False
+[  51.655] OK gpu stopped
+[  51.655] (lldb) target list
+Current targets:
+  target #0: /root/t/vadd_G ( arch=x86_64-unknown-linux-gnu, platform=host, pid=22665, state=stopped )
+* target #1: NVIDIA GPU Session ( arch=nvptx64-nvidia-cuda, platform=nvgpu, pid=1, state=stopped )
+[  52.656] selected gpu
+[  52.656] (lldb) thread list
+Process 1 stopped
+* 125952 thread(s): blockIdx(x=[0...491] y=0 z=0) threadIdx(x=[0...255] y=0 z=0), stop reason = breakpoint 1.1
+    vadd.cubin`vectorAdd(float const*, float const*, float*, int) at vadd.cu:6
+[  53.787] (lldb) thread info -j
+thread #1: tid = 0x0001, 0x00007ffdd76f42f0 vadd.cubin`vectorAdd(a=generic#0x00007ffdbe000000, b=generic#0x00007ffdbe400000, c=generic#0x00007ffdbe800000, n=1048576) at vadd.cu:6, name = 'blockIdx(x=0 y=0 z=0) threadIdx(x=0 y=0 z=0)', stop reason = breakpoint 1.1
+
+{
+  "cuda": {
+    "block_idx": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+    },
+    "cluster_dim": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+    },
+    "cluster_idx": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+    },
+    "context_id": 93824993462336,
+    "device": 0,
+    "grid_id": 1,
+    "is_active": true,
+    "lane": 0,
+    "sm": 0,
+    "thread_idx": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+    },
+    "warp": 0
+  }
+}
+[  54.818] (lldb) bt
+* thread #1, name = 'blockIdx(x=0 y=0 z=0) threadIdx(x=0 y=0 z=0)', stop reason = breakpoint 1.1
+  * frame #0: 0x00007ffdd76f42f0 vadd.cubin`vectorAdd(a=generic#0x00007ffdbe000000, b=generic#0x00007ffdbe400000, c=generic#0x00007ffdbe800000, n=1048576) at vadd.cu:6
+[  55.819] (lldb) register read
+General Purpose Registers:
+        PC = 0x00007ffdd76f42f0 vadd.cubin`vectorAdd(float const*, float const*, float*, int) + 496 at vadd.cu:6  vadd.cubin`vectorAdd(float const*, float const*, float*, int) + 496 at vadd.cu:6
+   errorPC = 0x0000000000000000
+        SP = 0x00fffdb0
+        FP = 0xe1fffdb0
+
+[  56.819] (lldb) register read -a
+General Purpose Registers:
+        PC = 0x00007ffdd76f42f0 vadd.cubin`vectorAdd(float const*, float const*, float*, int) + 496 at vadd.cu:6  vadd.cubin`vectorAdd(float const*, float const*, float*, int) + 496 at vadd.cu:6
+   errorPC = 0x0000000000000000
+        SP = 0x00fffdb0
+        FP = 0xe1fffdb0
+        RA = 0x68ca61892653405c
+
+Regular Registers:
+        R0 = 0x00100000
+        R1 = 0x00fffdb0
+        R2 = 0xe1fffdb0
+        R3 = 0x00007ffd
+        R4 = 0xbe000000
+        R5 = 0x00007ffd
+        R6 = 0xbe800000
+        R7 = 0x00007ffd
+        R8 = 0xbe400000
+        R9 = 0x00007ffd
+       R10 = 0x789756b8
+       R11 = 0x00100000
+       R12 = 0xdabe8930
+       R13 = 0xa852c3b5
+       R14 = 0x00000000
+       R15 = 0x00000000
+       R16 = 0xb5ed1d27
+       R17 = 0x1e9792a1
+       R18 = 0x2f001096
+       R19 = 0xaa51ee19
+       R20 = 0x2653405c
+       R21 = 0x68ca6189
+       R22 = 0x00000000
+       R23 = 0x00000000
+        RZ = 0x00000000
+231 registers were unavailable.
+
+Predicate Registers:
+        P0 = true
+        P1 = false
+        P2 = false
+        P3 = false
+        P4 = false
+        P5 = false
+        P6 = false
+        P7 = true
+
+Uniform Registers:
+       UR0 = 0x00000000
+       UR1 = 0x00000000
+       UR2 = 0x00000000
+       UR3 = 0x00000000
+       UR4 = 0x00000000
+       UR5 = 0x00000000
+       UR6 = 0x00000000
+       UR7 = 0x00000000
+       UR8 = 0x00000000
+       UR9 = 0x00000000
+      UR10 = 0x00000000
+      UR11 = 0x00000000
+      UR12 = 0x00000000
+      UR13 = 0x00000000
+      UR14 = 0x00000000
+      UR15 = 0x00000000
+      UR16 = 0x00000000
+      UR17 = 0x00000000
+      UR18 = 0x00000000
+      UR19 = 0x00000000
+      UR20 = 0x00000000
+      UR21 = 0x00000000
+      UR22 = 0x00000000
+      UR23 = 0x00000000
+      UR24 = 0x00000000
+      UR25 = 0x00000000
+      UR26 = 0x00000000
+      UR27 = 0x00000000
+      UR28 = 0x00000000
+      UR29 = 0x00000000
+      UR30 = 0x00000000
+      UR31 = 0x00000000
+      UR32 = 0x00000000
+      UR33 = 0x00000000
+      UR34 = 0x00000000
+      UR35 = 0x00000000
+      UR36 = 0x00000000
+      UR37 = 0x00000000
+      UR38 = 0x00000000
+      UR39 = 0x00000000
+      UR40 = 0x00000000
+      UR41 = 0x00000000
+      UR42 = 0x00000000
+      UR43 = 0x00000000
+      UR44 = 0x00000000
+      UR45 = 0x00000000
+      UR46 = 0x00000000
+      UR47 = 0x00000000
+      UR48 = 0x00000000
+      UR49 = 0x00000000
+      UR50 = 0x00000000
+      UR51 = 0x00000000
+      UR52 = 0x00000000
+      UR53 = 0x00000000
+      UR54 = 0x00000000
+      UR55 = 0x00000000
+      UR56 = 0x00000000
+      UR57 = 0x00000000
+      UR58 = 0x00000000
+      UR59 = 0x00000000
+      UR60 = 0x00000000
+      UR61 = 0x00000000
+      UR62 = 0x00000000
+      UR63 = 0x00000000
+      UR64 = 0x00000000
+      UR65 = 0x00000000
+      UR66 = 0x00000000
+      UR67 = 0x00000000
+      UR68 = 0x00000000
+      UR69 = 0x00000000
+      UR70 = 0x00000000
+      UR71 = 0x00000000
+      UR72 = 0x00000000
+      UR73 = 0x00000000
+      UR74 = 0x00000000
+      UR75 = 0x00000000
+      UR76 = 0x00000000
+      UR77 = 0x00000000
+      UR78 = 0x00000000
+      UR79 = 0x00000000
+       URZ = 0x00000000
+175 registers were unavailable.
+
+Uniform Predicate Registers:
+       UP0 = false
+       UP1 = false
+       UP2 = false
+       UP3 = false
+       UP4 = false
+       UP5 = false
+       UP6 = false
+       UP7 = true
+
+CUDA Builtins:
+  threadIdx = {0x00000000 0x00000000 0x00000000}
+  blockIdx = {0x00000000 0x00000000 0x00000000}
+  blockDim = {0x00000100 0x00000001 0x00000001}
+   gridDim = {0x00001000 0x00000001 0x00000001}
+  warpSize = 32
+
+[  57.829] (lldb) frame variable
+(const float *) a = generic#0x00007ffdbe000000
+(const float *) b = generic#0x00007ffdbe400000
+(float *) c = generic#0x00007ffdbe800000
+(int) n = 1048576
+(float[4]) local_tmp = (0, 0, 0, 0)
+(int) i = <variable not available>
+
+[  58.832] memvar a: addr_of=False addr=0x7ffdbe000000 (var value text=generic#0x00007ffdbe000000 loc=param#0x0000000000000380)
+[  58.832] (lldb) memory read -p global -s 4 -f f -c 8 0x7ffdbe000000
+0x7ffdbe000000: 0
+0x7ffdbe000004: 1
+0x7ffdbe000008: 2
+0x7ffdbe00000c: 3
+0x7ffdbe000010: 4
+0x7ffdbe000014: 5
+0x7ffdbe000018: 6
+0x7ffdbe00001c: 7
+[  58.832] memvar a: addr_of=False addr=0x7ffdbe000000 (var value text=generic#0x00007ffdbe000000 loc=param#0x0000000000000380)
+[  58.832] (lldb) memory read -p generic -s 4 -f f -c 8 0x7ffdbe000000
+0x7ffdbe000000: 0
+0x7ffdbe000004: 1
+0x7ffdbe000008: 2
+0x7ffdbe00000c: 3
+0x7ffdbe000010: 4
+0x7ffdbe000014: 5
+0x7ffdbe000018: 6
+0x7ffdbe00001c: 7
+[  58.832] memvar local_tmp: addr_of=True addr=0xfffdb0 (var value text=None loc=local#0x0000000000fffdb0)
+[  58.832] (lldb) memory read -p local -s 4 -f f -c 4 0xfffdb0
+0x00fffdb0: 0
+0x00fffdb4: 0
+0x00fffdb8: 0
+0x00fffdbc: 0
+[  58.833] (lldb) image list
+[  0] 395C842B memset32.cubin[0x0000000000000000] memset32.cubin 
+[  1] 593D4503 deviceGraphScheduler.cubin[0x0000000000000000] deviceGraphScheduler.cubin 
+[  2] 4E577F78 CharAligned_AtoA_nosurf.cubin[0x0000000000000000] CharAligned_AtoA_nosurf.cubin 
+[  3] BB34468A memcpyDtoD3D_alignedSrcDst.cubin[0x0000000000000000] memcpyDtoD3D_alignedSrcDst.cubin 
+[  4] 3AAA0E27 memcpy_post_faster.cubin[0x0000000000000000] memcpy_post_faster.cubin 
+[  5] 8D5B9C0C memcpyA3DtoA3D.cubin[0x0000000000000000] memcpyA3DtoA3D.cubin 
+[  6] 22B7E88E vadd.cubin[0x0000000000000000] vadd.cubin 
+[  59.833] MARK select-another-thread
+[  59.833] (lldb) thread select --blockidx 3 --threadidx 7
+[  60.841] (lldb) thread info
+thread #23048: tid = 0x5a08, 0x00007ffdd76f42f0 vadd.cubin`vectorAdd(a=generic#0x00007ffdbe000000, b=generic#0x00007ffdbe400000, c=generic#0x00007ffdbe800000, n=1048576) at vadd.cu:6, name = 'blockIdx(x=3 y=0 z=0) threadIdx(x=7 y=0 z=0)', stop reason = breakpoint 1.1
+
+[  61.843] (lldb) frame variable i
+(int) i = <variable not available>
+
+[  62.843] MARK continue-to-line10
+[  62.843] (lldb) continue
+Process 1 resuming
+[  63.516] EVENT target=nvptx64-nvidia-cuda state=running restarted=False
+[  89.630] EVENT target=nvptx64-nvidia-cuda state=stopped restarted=False
+[  89.630] OK gpu stopped
+[  89.631] (lldb) thread list
+Process 1 stopped
+* 72320 thread(s): blockIdx(x=* y=0 z=0) threadIdx(x=[0...255] y=0 z=0), stop reason = breakpoint 2.1
+    vadd.cubin`vectorAdd(float const*, float const*, float*, int) at vadd.cu:10
+
+  7776 thread(s): blockIdx(x=* y=0 z=0) threadIdx(x=[0...255] y=0 z=0)
+    vadd.cubin`vectorAdd(float const*, float const*, float*, int) at vadd.cu:10
+
+  8000 thread(s): blockIdx(x=* y=0 z=0) threadIdx(x=[0...255] y=0 z=0)
+    vadd.cubin`vectorAdd(float const*, float const*, float*, int) at vadd.cu:9
+
+  37856 thread(s): blockIdx(x=* y=0 z=0) threadIdx(x=[0...255] y=0 z=0)
+    vadd.cubin`vectorAdd(float const*, float const*, float*, int) at vadd.cu:8
+[  90.755] (lldb) frame variable
+(const float *) a = generic#0x00007ffdbe000000
+(const float *) b = generic#0x00007ffdbe400000
+(float *) c = generic#0x00007ffdbe800000
+(int) n = 1048576
+(float[4]) local_tmp = (0, 0, 0, 0)
+(int) i = 0
+(float) s = <variable not available>
+
+[  91.757] MARK step-over
+[  91.757] (lldb) thread step-over
+[  92.604] EVENT target=nvptx64-nvidia-cuda state=running restarted=False
+[ 107.666] EVENT target=nvptx64-nvidia-cuda state=stopped restarted=False
+[ 107.667] OK gpu stopped
+[ 107.667] (lldb) bt
+* thread #513, name = 'blockIdx(x=164 y=0 z=0) threadIdx(x=64 y=0 z=0)', stop reason = breakpoint 2.1
+  * frame #0: 0x00007ffdd76f4a10 vadd.cubin`vectorAdd(a=generic#0x00007ffdbe000000, b=generic#0x00007ffdbe400000, c=generic#0x00007ffdbe800000, n=1048576) at vadd.cu:10
+[ 108.668] (lldb) frame variable s
+(float) s = <variable not available>
+
+[ 109.668] MARK step-inst
+[ 109.668] (lldb) register read PC
+      PC = 0x00007ffdd76f4a10 vadd.cubin`vectorAdd(float const*, float const*, float*, int) + 2320 at vadd.cu:10  vadd.cubin`vectorAdd(float const*, float const*, float*, int) + 2320 at vadd.cu:10
+[ 110.668] (lldb) thread step-inst
+[ 111.208] EVENT target=nvptx64-nvidia-cuda state=running restarted=False
+[ 115.037] EVENT target=nvptx64-nvidia-cuda state=stopped restarted=False
+[ 115.038] OK gpu stopped
+[ 115.038] (lldb) register read PC
+      PC = 0x00007ffdd76f4a20 vadd.cubin`vectorAdd(float const*, float const*, float*, int) + 2336 at vadd.cu:10  vadd.cubin`vectorAdd(float const*, float const*, float*, int) + 2336 at vadd.cu:10
+[ 116.038] (lldb) disassemble -p -c 6
+vadd.cubin`vectorAdd:
+->  0x7ffdd76f4a20 <+2336>: SHF.R.S32.HI R13,RZ,0x1f,R12
+    0x7ffdd76f4a30 <+2352>: MOV.64 R12,R12
+    0x7ffdd76f4a40 <+2368>: MOV    R11,R12
+    0x7ffdd76f4a50 <+2384>: MOV    R13,R13
+    0x7ffdd76f4a60 <+2400>: SHF.L.U64.HI R13,R11,0x2,R13
+    0x7ffdd76f4a70 <+2416>: SHF.L.U32 R12,R11,0x2,RZ
+[ 117.351] MARK disassemble-whole-kernel-head
+[ 117.351] (lldb) disassemble -n vectorAdd -c 12
+vadd.cubin`vectorAdd:
+    0x7ffdd76f4100 <+0>:   LDC    R1,c[0x0][0x37c]
+    0x7ffdd76f4110 <+16>:  IADD3  R1,PT,PT,R1,-0x10,RZ
+    0x7ffdd76f4120 <+32>:  S2R    R0,SR_LMEMHIOFF
+    0x7ffdd76f4130 <+48>:  ISETP.GE.U32.AND P0,PT,R1,R0,PT
+    0x7ffdd76f4140 <+64>:  @P0 BRA 0x7ffdd76f4160
+    0x7ffdd76f4150 <+80>:  BPT.TRAP 0x1
+    0x7ffdd76f4160 <+96>:  LDC.64 R14,c[0x0][0x358]
+    0x7ffdd76f4170 <+112>: IADD3  R0,PT,PT,R1,RZ,RZ
+    0x7ffdd76f4180 <+128>: MOV    R2,R0
+    0x7ffdd76f4190 <+144>: MOV    R3,RZ
+    0x7ffdd76f41a0 <+160>: MOV.64 R2,R2
+    0x7ffdd76f41b0 <+176>: LDC    R4,c[0x0][0x2f8]
+[ 118.654] MARK finish
+[ 118.654] (lldb) breakpoint delete -f
+All breakpoints removed. (2 breakpoints)
+[ 119.655] (lldb) continue
+Process 1 resuming
+[ 120.144] EVENT target=nvptx64-nvidia-cuda state=running restarted=False
+[ 125.584] EVENT target=nvptx64-nvidia-cuda state=stopped restarted=False
+[ 125.584] selected cpu
+[ 125.584] (lldb) process status
+Process 22665 stopped
+* thread #1, name = 'vadd_G', stop reason = target sync with target #1
+    frame #0: 0x00007ffff2616420 libcuda.so.1`___lldb_unnamed_symbol_416420
+libcuda.so.1`___lldb_unnamed_symbol_416420:
+->  0x7ffff2616420 <+0>: pushq  %rbp
+    0x7ffff2616421 <+1>: movq   %rsp, %rbp
+    0x7ffff2616424 <+4>: pushq  %r15
+    0x7ffff2616426 <+6>: pushq  %r14
+[ 126.585] (lldb) continue
+Process 22665 resuming
+[ 126.586] EVENT target=x86_64-unknown-linux-gnu state=running restarted=False
+[ 246.596] TIMEOUT cpu exited (120.0s)
+[ 247.596] END

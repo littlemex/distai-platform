@@ -1,0 +1,123 @@
+render manifests/00-namespace.yaml | kubectl apply -f -
+namespace/gpu-debug-extra created
+kubectl label namespace "$NAMESPACE" pod-security.kubernetes.io/enforce=restricted --overwrite
+namespace/gpu-debug-extra labeled
+render manifests/core-gpu-pod.yaml | kubectl -n "$NAMESPACE" apply -f -
+pod/gpu-debug-core created
+render manifests/target-pod.yaml | kubectl -n "$NAMESPACE" apply -f -
+pod/gpu-debug-target created
+kubectl -n "$NAMESPACE" wait --for=condition=Ready pod/gpu-debug-core pod/gpu-debug-target --timeout=15m
+pod/gpu-debug-core condition met
+pod/gpu-debug-target condition met
+kubectl -n "$NAMESPACE" exec gpu-debug-core -- id
+uid=1000(ubuntu) gid=1000(ubuntu) groups=1000(ubuntu),4(adm),20(dialout),24(cdrom),25(floppy),27(sudo),29(audio),30(dip),44(video),46(plugdev)
+unsetopt verbose; echo '[README interactive line, exception session, run by expect]'; expect $(dirname "$0")/interactive.exp "$NAMESPACE" exception; setopt verbose
+[README interactive line, exception session, run by expect]
+spawn kubectl -n gpu-debug-extra exec -it gpu-debug-core -- lldb -o settings set target.disable-aslr false illegal-address-debug
+(lldb) target create "illegal-address-debug"
+Current executable set to '/opt/gpu-debug/bin/illegal-address-debug' (x86_64).
+(lldb) settings set target.disable-aslr false
+(lldb) run
+Process 80 launched: '/opt/gpu-debug/bin/illegal-address-debug' (x86_64)
+gpu-debug-core: CUDA coredump is not supported with other CUDA debugging tools. Disabling coredump.
+
+Target 0: (illegal-address-debug) stopped.
+(lldb) Process 1 stopped
+* thread #65, name = 'blockIdx(x=0 y=0 z=0) threadIdx(x=64 y=0 z=0)', stop reason = CUDA Exception(30): Warp MMU Fault at 0x7f754f6f4710
+    frame #0: 0x00007f754f6f4740 illegal-address.cubin`badStore(p=generic#0x00007f7548a00000, n=1024) at illegal-address.cu:13
+target list
+Current targets:
+  target #0: /opt/gpu-debug/bin/illegal-address-debug ( arch=x86_64-unknown-linux-gnu, platform=host, pid=80, state=stopped )
+* target #1: NVIDIA GPU Session ( arch=nvptx64-nvidia-cuda, platform=nvgpu, pid=1, state=stopped )
+(lldb) thread select 78
+(lldb) * thread #78, name = 'blockIdx(x=0 y=0 z=0) threadIdx(x=77 y=0 z=0)', stop reason = CUDA Exception(30): Warp MMU Fault at 0x7f754f6f4710
+    frame #0: 0x00007f754f6f4740 illegal-address.cubin`badStore(p=generic#0x0000000000000010, n=1024) at illegal-address.cu:13
+frame variable i q
+(int) i = 77
+(int *) q = generic#0x0000000000000010
+(lldb) kill
+Process 1 detached
+(lldb) quit
+Quitting LLDB will kill one or more processes. Do you really want to proceed: [Y/n] Y
+kubectl -n "$NAMESPACE" exec gpu-debug-core -- illegal-address-debug; echo "exit=$?"
+Starting GPU coredump generation, set the CUDA_COREDUMP_SHOW_PROGRESS environment variable to 1 to enable more detailed output
+command terminated with exit code 134
+exit=134
+kubectl -n "$NAMESPACE" exec gpu-debug-core -- env CUDA_ENABLE_CPU_COREDUMP_ON_EXCEPTION=0 CUDA_COREDUMP_FILE=/cores/cpu0.nvcudmp illegal-address-debug; echo "exit=$?"
+Starting GPU coredump generation, set the CUDA_COREDUMP_SHOW_PROGRESS environment variable to 1 to enable more detailed output
+cudaDeviceSynchronize: no error
+exit=0
+kubectl -n "$NAMESPACE" exec gpu-debug-core -- env -u CUDA_ENABLE_COREDUMP_ON_EXCEPTION -u CUDA_COREDUMP_FILE illegal-address-debug; echo "exit=$?"
+cudaDeviceSynchronize: an illegal memory access was encountered
+command terminated with exit code 1
+exit=1
+kubectl -n "$NAMESPACE" exec gpu-debug-core -- env CUDA_COREDUMP_FILE=/cores/core.%h.%p.nvcudmp illegal-address-debug; echo "exit=$?"
+Starting GPU coredump generation, set the CUDA_COREDUMP_SHOW_PROGRESS environment variable to 1 to enable more detailed output
+command terminated with exit code 134
+exit=134
+kubectl -n "$NAMESPACE" exec gpu-debug-core -- ls -l /cores
+total 34620
+-rw-r--r--. 1 ubuntu ubuntu 11813868 Dec 21 03:30 core.gpu-debug-core.141.nvcudmp
+-rw-r--r--. 1 ubuntu ubuntu 11813868 Dec 21 03:29 cpu0.nvcudmp
+-rw-r--r--. 1 ubuntu ubuntu 11813868 Dec 21 03:29 illegal-address.nvcudmp
+kubectl -n "$NAMESPACE" exec gpu-debug-core -- bash -c 'cat /proc/sys/kernel/core_pattern; ulimit -c 0; ulimit -c; illegal-address-debug; echo "exit=$?"'
+|/usr/lib/systemd/systemd-coredump %P %u %g %s %t %c %h
+0
+Starting GPU coredump generation, set the CUDA_COREDUMP_SHOW_PROGRESS environment variable to 1 to enable more detailed output
+exit=134
+bash: line 1:   170 Aborted                 (core dumped) illegal-address-debug
+kubectl -n "$NAMESPACE" exec gpu-debug-core -- bash -c 'lldb -b -o "run" illegal-address-debug 2>&1 | tail -n 3'
+Current executable set to '/opt/gpu-debug/bin/illegal-address-debug' (x86_64).
+(lldb) run
+error: Cannot launch '/opt/gpu-debug/bin/illegal-address-debug': personality set failed: Operation not permitted
+kubectl -n "$NAMESPACE" exec gpu-debug-target -c app -- bash -c 'echo "NVIDIA_VISIBLE_DEVICES=${NVIDIA_VISIBLE_DEVICES:0:4}..."; ls /dev/nvidia* | head -n 3'
+NVIDIA_VISIBLE_DEVICES=GPU-...
+/dev/nvidia-modeset
+/dev/nvidia-uvm
+/dev/nvidia-uvm-tools
+kubectl -n "$NAMESPACE" debug gpu-debug-target --target=app --profile=restricted --image="$IMAGE" --container=lldb --attach=false -- sleep 3600
+Targeting container "app". If you don't see processes from this container it may be because the container runtime doesn't support this feature.
+until kubectl -n "$NAMESPACE" get pod gpu-debug-target -o jsonpath='{.status.ephemeralContainerStatuses[0].state.running.startedAt}' | grep -q .; do sleep 5; done
+kubectl -n "$NAMESPACE" get pod gpu-debug-target -o jsonpath='{.spec.ephemeralContainers[0].securityContext}{"\n"}'
+{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]},"runAsNonRoot":true,"seccompProfile":{"type":"RuntimeDefault"}}
+kubectl -n "$NAMESPACE" exec gpu-debug-target -c lldb -- bash -c 'id; echo "NVIDIA_VISIBLE_DEVICES=${NVIDIA_VISIBLE_DEVICES:-unset}"; ls /dev/nvidia* 2>&1 | head -n 1; ldconfig -p | grep -c -E "libcuda|libcudadebugger" || true'
+uid=1000(ubuntu) gid=1000(ubuntu) groups=1000(ubuntu),4(adm),20(dialout),24(cdrom),25(floppy),27(sudo),29(audio),30(dip),44(video),46(plugdev)
+NVIDIA_VISIBLE_DEVICES=unset
+ls: cannot access '/dev/nvidia*': No such file or directory
+0
+kubectl -n "$NAMESPACE" exec gpu-debug-target -c lldb -- bash -c 'pid=$(pgrep -x gpu-heartbeat); lldb -b -o "target create /proc/$pid/exe" -o "process attach -p $pid" -o "thread backtrace 1" -o "detach" 2>&1 | grep -E "frame #[0-9]+:" | head -n 4'
+    frame #0: 0x00007f9fe0979330
+    frame #0: 0x00007f9fe53533dd libc.so.6`__poll + 77
+    frame #0: 0x00007f9fe53533dd libc.so.6`__poll + 77
+    frame #0: 0x00007f9fe53533dd libc.so.6`__poll + 77
+for i in 1 2 3 4 5; do kubectl -n "$NAMESPACE" exec gpu-debug-target -c lldb -- bash -c 'pid=$(pgrep -x gpu-heartbeat); lldb -b -o "script import time" -o "target create /proc/$pid/exe" -o "target modules search-paths add / /proc/$pid/root/" -o "script t0=time.monotonic()" -o "process attach -p $pid" -o "thread backtrace all" -o "detach" -o "script print(\"attach_to_detach_s=%.3f\" % (time.monotonic()-t0))"' 2>&1 | grep "^attach_to_detach_s="; sleep 5; done
+attach_to_detach_s=0.170
+attach_to_detach_s=0.048
+attach_to_detach_s=0.047
+attach_to_detach_s=0.047
+attach_to_detach_s=0.047
+kubectl -n "$NAMESPACE" logs gpu-debug-target -c app | grep launches_per_s | sort -t= -k3 -n | head -n 7
+t=68 launches_per_s=798.2
+t=76 launches_per_s=914.4
+t=84 launches_per_s=915.0
+t=100 launches_per_s=915.1
+t=92 launches_per_s=915.7
+t=65 launches_per_s=930.2
+t=1 launches_per_s=951.7
+kubectl -n "$NAMESPACE" logs gpu-debug-target -c app --tail=2
+t=108 launches_per_s=954.1
+t=109 launches_per_s=954.2
+for i in 1 2; do kubectl -n "$NAMESPACE" create configmap gpu-debug-build-context --from-file=Dockerfile --from-file=src/ --dry-run=client -o yaml | kubectl -n "$NAMESPACE" apply -f -; done
+configmap/gpu-debug-build-context created
+configmap/gpu-debug-build-context unchanged
+ECR_TOKEN=$(aws ecr get-login-password --region "$AWS_REGION")
+for i in 1 2; do : "${ECR_TOKEN:?}" && printf '{"auths":{"%s":{"auth":"%s"}}}' "$REGISTRY" "$(printf 'AWS:%s' "$ECR_TOKEN" | base64 | tr -d '\n')" | kubectl -n "$NAMESPACE" create secret generic gpu-debug-push --type=kubernetes.io/dockerconfigjson --from-file=.dockerconfigjson=/dev/stdin --dry-run=client -o yaml | kubectl -n "$NAMESPACE" apply -f -; done
+secret/gpu-debug-push created
+secret/gpu-debug-push unchanged
+unset ECR_TOKEN
+kubectl -n "$NAMESPACE" get secret gpu-debug-push -o jsonpath='{.data.\.dockerconfigjson}' | base64 -d | python3 -c 'import json,sys; d=json.load(sys.stdin); print("registries:", len(d["auths"]), "auth field present:", all("auth" in v for v in d["auths"].values()))'
+registries: 1 auth field present: True
+kubectl -n "$NAMESPACE" delete job gpu-debug-build --ignore-not-found
+kubectl delete namespace "$NAMESPACE"
+namespace "gpu-debug-extra" deleted
+EXIT=0

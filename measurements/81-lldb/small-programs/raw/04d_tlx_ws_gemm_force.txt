@@ -1,0 +1,30 @@
+===== blackwell_gemm_ws.py
+nanobind: leaked 413 functions!
+ - leaked function "create_fcmpOGE"
+ - leaked function "create_fp_trunc"
+ - leaked function "create_async_tma_reduce"
+ - leaked function "get_int16_ty"
+ - leaked function "create_icmpSGE"
+ - leaked function "create_map_elementwise_ret"
+ - leaked function "create_async_tma_scatter"
+ - leaked function "create_icmpUGE"
+ - leaked function "create_icmpULT"
+ - leaked function "create_utlx_async_tdm_copy_local_to_global"
+ - ... skipped remainder
+nanobind: this is likely caused by a reference counting issue in the binding code.
+See https://nanobind.readthedocs.io/en/latest/refleaks.html
+===== hopper_gemm_ws.py
+triton.compiler.errors.CompilationError: at 190:26:
+                        bars_full_a,
+                        buf + NUM_STAGES * tlx.async_task_replica_id())  # noqa
+                    full_b = tlx.local_view(bars_full_b, buf)
+                    tlx.barrier_wait(bar=full_a, phase=p)
+                    tlx.barrier_wait(bar=full_b, phase=p)
+
+                    # async_dot
+                    data_a = tlx.local_view(
+                        a,
+                        buf + NUM_STAGES * tlx.async_task_replica_id())  # noqa
+                    data_b = tlx.local_view(b, buf)
+                    acc = tlx.async_dot(
+                          ^

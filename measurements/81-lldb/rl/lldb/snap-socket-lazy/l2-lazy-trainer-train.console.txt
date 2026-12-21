@@ -1,0 +1,6 @@
+phase=train train_max=92 roll_max=0 at 18:22:07.824571049
+[    3.177]   attach->detach 3.001s  threads=141 names={'ray::MegatronTr': 27, 'gcs_client_io_s': 1, 'default-executo': 1, 'resolver-execut': 1, 'grpc_global_tim': 2, 'client.poll#': 4, 'event_engine'
++5s cudadebugger_maps=0 threads=141 wchan=futex_do_wait
++10s cudadebugger_maps=0 threads=141 wchan=futex_do_wait
++15s cudadebugger_maps=0 threads=141 wchan=ep_poll
++20s cudadebugger_maps=0 threads=141 wchan=ep_poll

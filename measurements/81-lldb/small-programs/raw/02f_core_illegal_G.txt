@@ -1,0 +1,56 @@
+[   0.001] (lldb) target create --core /root/t/cores/illegal_G.nvcudmp
+Core file '/root/t/cores/illegal_G.nvcudmp' (nvptx64) was loaded.
+[   0.020] (lldb) target list
+Current targets:
+* target #0: illegal_G.nvcudmp ( arch=nvptx64-nvidia-cuda, platform=nvgpu, pid=1, state=stopped )
+[   1.020] (lldb) thread list
+Process 1 stopped
+  224 thread(s): blockIdx(x=0 y=0 z=0) threadIdx(x=* y=0 z=0)
+    illegal.cubin`badStore(int*, int) at illegal.cu:7
+
+* 32 thread(s): blockIdx(x=0 y=0 z=0) threadIdx(x=[64...95] y=0 z=0), stop reason = CUDA Exception(30): Warp MMU Fault at 0x7f33c36f3c10
+    illegal.cubin`badStore(int*, int) at illegal.cu:6
+[   2.021] (lldb) thread info
+thread #65: tid = 0x0041, 0x00007f33c36f3c40 illegal.cubin`badStore(p=generic#0x00007f33bc200000, n=1024) at illegal.cu:7, name = 'blockIdx(x=0 y=0 z=0) threadIdx(x=64 y=0 z=0)', stop reason = CUDA Exception(30): Warp MMU Fault at 0x7f33c36f3c10
+
+[   3.031] (lldb) bt
+* thread #65, name = 'blockIdx(x=0 y=0 z=0) threadIdx(x=64 y=0 z=0)', stop reason = CUDA Exception(30): Warp MMU Fault at 0x7f33c36f3c10
+  * frame #0: 0x00007f33c36f3c40 illegal.cubin`badStore(p=generic#0x00007f33bc200000, n=1024) at illegal.cu:7
+[   4.032] (lldb) frame variable
+(int *) p = generic#0x00007f33bc200000
+(int) n = 1024
+(int) i = 64
+(int *) q = generic#0x00007f33bc200000
+[   5.032] (lldb) register read PC errorPC R0 R1 R2 R3
+      PC = 0x00007f33c36f3c40 illegal.cubin`badStore(int*, int) + 1600 at illegal.cu:7  illegal.cubin`badStore(int*, int) + 1600 at illegal.cu:7
+ errorPC = 0x00007f33c36f3c10 illegal.cubin`badStore(int*, int) + 1552 at illegal.cu:6  illegal.cubin`badStore(int*, int) + 1552 at illegal.cu:6
+      R0 = 0x00000040
+      R1 = 0x00fffdc0
+      R2 = 0xbc200000
+      R3 = 0x00007f33
+[   6.032] memvar p: addr_of=False addr=0x7f33bc200000 (var value text=generic#0x00007f33bc200000 loc=0x000000000dea27c0)
+[   6.032] (lldb) memory read -p global -s 4 -f d -c 8 0x7f33bc200000
+0x7f33bc200000: 0
+0x7f33bc200004: 1
+0x7f33bc200008: 2
+0x7f33bc20000c: 3
+0x7f33bc200010: 4
+0x7f33bc200014: 5
+0x7f33bc200018: 6
+0x7f33bc20001c: 7
+[   6.033] (lldb) disassemble -p -c 4
+illegal.cubin`badStore:
+->  0x7f33c36f3c40 <+1600>: ERRBAR 
+    0x7f33c36f3c50 <+1616>: CGAERRBAR 
+    0x7f33c36f3c60 <+1632>: EXIT   
+    0x7f33c36f3c70 <+1648>: MEMBAR.SC.VC 
+[   7.348] (lldb) image list
+[  0] E1E8D8AD memcpyA3DtoA3D.cubin[0x0000000000000000] memcpyA3DtoA3D.cubin 
+[  1]                                                         /root/t/cores/illegal_G.nvcudmp 
+[  2] 92658DB5 memcpy_post_faster.cubin[0x0000000000000000] memcpy_post_faster.cubin 
+[  3] 7BE836D7 memcpyDtoD3D_alignedSrcDst.cubin[0x0000000000000000] memcpyDtoD3D_alignedSrcDst.cubin 
+[  4] A2A5C8A5 CharAligned_AtoA_nosurf.cubin[0x0000000000000000] CharAligned_AtoA_nosurf.cubin 
+[  5] DADAFB1C memset32.cubin[0x0000000000000000] memset32.cubin 
+[  6] 862B356B deviceGraphScheduler.cubin[0x0000000000000000] deviceGraphScheduler.cubin 
+[  7] FBBC36EC illegal.cubin[0x0000000000000000] illegal.cubin 
+[   9.348] END

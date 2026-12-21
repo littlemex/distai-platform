@@ -1,0 +1,30 @@
+=== default
+CapEff:	00000000a80425fb
+target=816 (parent=1, not a child of this shell) uid=0
+Process 816 stopped
+* thread #1, name = 'sleep', stop reason = signal SIGSTOP
+Process 816 stopped
+* thread #1: tid = 816, 0x00007f4a3dd943d4 libc.so.6`pause + 20, name = 'sleep', stop reason = signal SIGSTOP
+Process 816 detached
+-- gdb for comparison
+* 1    Thread 0x7f4a3dc97740 (LWP 816) "sleep" 0x00007f4a3dd943d4 in pause () from /lib/x86_64-linux-gnu/libc.so.6
+=== ptrace
+CapEff:	00000000a80c25fb
+target=812 (parent=1, not a child of this shell) uid=0
+Process 812 stopped
+* thread #1, name = 'sleep', stop reason = signal SIGSTOP
+Process 812 stopped
+* thread #1: tid = 812, 0x00007f69279cb3d4 libc.so.6`pause + 20, name = 'sleep', stop reason = signal SIGSTOP
+Process 812 detached
+-- gdb for comparison
+* 1    Thread 0x7f69278ce740 (LWP 812) "sleep" 0x00007f69279cb3d4 in pause () from /lib/x86_64-linux-gnu/libc.so.6
+=== dropall
+CapEff:	0000000000000000
+target=812 (parent=1, not a child of this shell) uid=0
+Process 812 stopped
+* thread #1, name = 'sleep', stop reason = signal SIGSTOP
+Process 812 stopped
+* thread #1: tid = 812, 0x00007f308e3443d4 libc.so.6`pause + 20, name = 'sleep', stop reason = signal SIGSTOP
+Process 812 detached
+-- gdb for comparison
+* 1    Thread 0x7f308e247740 (LWP 812) "sleep" 0x00007f308e3443d4 in pause () from /lib/x86_64-linux-gnu/libc.so.6

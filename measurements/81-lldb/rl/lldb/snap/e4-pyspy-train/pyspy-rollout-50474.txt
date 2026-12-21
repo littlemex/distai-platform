@@ -1,0 +1,10 @@
+Process 50474: sglang::scheduler
+Python v3.12.3 (/usr/bin/python3.12)
+
+Error: Failed to get stack traces
+
+Caused by:
+    0: Failed to call get_stack_trace for thread 139680708756800
+    1: Failed to copy PyCodeObject
+    2: Bad address (os error 14)
+    3: Bad address (os error 14)

@@ -1,0 +1,15 @@
+wall=1797786038.681 attach begin
+wall=1797786039.749 attach cpu stopped dt=1.068s err=None threads=4
+wall=1797786039.749 event x86_64-unknown-linux-gnu running
+wall=1797786039.998 event nvptx64-nvidia-cuda running
+wall=1797786039.998 gpu target created dt_from_attach=1.318s
+wall=1797786040.077 event nvptx64-nvidia-cuda stopped
+wall=1797786040.077 gpu stopped dt_from_attach=1.396s gpu_threads=1 reason=signal SIGSTOP
+wall=1797786040.077 event x86_64-unknown-linux-gnu stopped
+wall=1797786040.077 event nvptx64-nvidia-cuda running
+wall=1797786041.077 event x86_64-unknown-linux-gnu running
+wall=1797786045.078 attached-running begin cpu=running gpu=running
+wall=1797786075.080 detach begin
+wall=1797786075.515 event nvptx64-nvidia-cuda detached
+wall=1797786075.515 event x86_64-unknown-linux-gnu detached
+wall=1797786076.515 detached

@@ -1,0 +1,13 @@
+pid 27647
+/root/t/torch_loop.py:23: UserWarning: Converting a tensor with requires_grad=True to a scalar may lead to unexpected behavior.
+Consider using tensor.detach() first. (Triggered internally at /pytorch/torch/csrc/autograd/generated/python_variable_methods.cpp:836.)
+  print("step", step, float(loss), flush=True)
+step 200 0.5966345071792603
+step 400 0.23240911960601807
+step 600 0.12773364782333374
+step 800 0.08166894316673279
+step 1000 0.056871429085731506
+step 1200 0.04183357208967209
+step 1400 0.031963951885700226
+step 1600 0.025111012160778046
+step 1800 0.020148027688264847

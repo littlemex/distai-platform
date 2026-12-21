@@ -1,0 +1,4 @@
+rank 1 net=Socket total=3.2GiB buckets=7 host_enqueue_s=[0.0003, 0.0002, 0.0003, 0.0003, 0.0002] synced_s=[1.595, 1.709, 1.736, 1.904, 1.763] median_synced_s=1.736 GB/s=1.98
+rank 0 net=Socket total=3.2GiB buckets=7 host_enqueue_s=[0.0004, 0.0004, 0.0003, 0.0003, 0.0003] synced_s=[1.589, 1.702, 1.729, 1.897, 1.757] median_synced_s=1.729 GB/s=1.99
+rank 1 net=default total=3.2GiB buckets=7 host_enqueue_s=[0.0003, 0.0002, 0.0002, 0.0002, 0.0002] synced_s=[0.201, 0.204, 0.206, 0.207, 0.208] median_synced_s=0.206 GB/s=16.70
+rank 0 net=default total=3.2GiB buckets=7 host_enqueue_s=[0.0003, 0.0002, 0.0003, 0.0002, 0.0002] synced_s=[0.2, 0.203, 0.205, 0.207, 0.207] median_synced_s=0.205 GB/s=16.79

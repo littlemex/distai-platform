@@ -1,0 +1,55 @@
+From https://github.com/clayborg/llvm-project
+ * branch                ebc66f262920ab78385b12fb42be1c9e37a57dfb -> FETCH_HEAD
+ebc66f262920ab78385b12fb42be1c9e37a57dfb Thu Dec 17 18:20:41 2026 -0600
+-- Performing Test HAVE_CXX_FLAG_PEDANTIC - Success
+-- Performing Test HAVE_CXX_FLAG_PEDANTIC_ERRORS
+-- Performing Test HAVE_CXX_FLAG_PEDANTIC_ERRORS - Success
+-- Performing Test HAVE_CXX_FLAG_WSHORTEN_64_TO_32
+-- Performing Test HAVE_CXX_FLAG_WSHORTEN_64_TO_32 - Failed
+-- Performing Test HAVE_CXX_FLAG_FSTRICT_ALIASING
+-- Performing Test HAVE_CXX_FLAG_FSTRICT_ALIASING - Success
+-- Performing Test HAVE_CXX_FLAG_WNO_DEPRECATED_DECLARATIONS
+-- Performing Test HAVE_CXX_FLAG_WNO_DEPRECATED_DECLARATIONS - Success
+-- Performing Test HAVE_CXX_FLAG_FNO_EXCEPTIONS
+-- Performing Test HAVE_CXX_FLAG_FNO_EXCEPTIONS - Success
+-- Performing Test HAVE_CXX_FLAG_WSTRICT_ALIASING
+-- Performing Test HAVE_CXX_FLAG_WSTRICT_ALIASING - Success
+-- Performing Test HAVE_CXX_FLAG_WD654
+-- Performing Test HAVE_CXX_FLAG_WD654 - Failed
+-- Performing Test HAVE_CXX_FLAG_WTHREAD_SAFETY
+-- Performing Test HAVE_CXX_FLAG_WTHREAD_SAFETY - Failed
+-- Performing Test HAVE_CXX_FLAG_COVERAGE
+-- Performing Test HAVE_CXX_FLAG_COVERAGE - Success
+-- Compiling and running to test HAVE_GNU_POSIX_REGEX
+-- Performing Test HAVE_GNU_POSIX_REGEX -- failed to compile
+-- Compiling and running to test HAVE_POSIX_REGEX
+-- Performing Test HAVE_POSIX_REGEX -- success
+-- Compiling and running to test HAVE_STEADY_CLOCK
+-- Performing Test HAVE_STEADY_CLOCK -- success
+-- Compiling and running to test HAVE_PTHREAD_AFFINITY
+-- Performing Test HAVE_PTHREAD_AFFINITY -- success
+-- Configuring done (11.3s)
+-- Generating done (3.6s)
+-- Build files have been written to: /var/lib/dp81/a1work/build
+[4199/4203] Python script sym-linking LLDB Python API
+[4200/4203] Running utility command for lldb-python
+[4201/4203] Building CXX object tools/lldb/tools/driver/CMakeFiles/lldb.dir/Platform.cpp.o
+[4202/4203] Building CXX object tools/lldb/tools/driver/CMakeFiles/lldb.dir/Driver.cpp.o
+[4203/4203] Linking CXX executable bin/lldb
+
+real	2m24.330s
+user	156m46.967s
+sys	11m3.147s
+-- Installing: /opt/lldb-nvgpu/local/lib/python3.12/dist-packages/lldb/lldb-argdumper
+[6/7] cd /var/lib/dp81/a1work/build/tools/lldb/tools/driver && /usr/local/bin/cmake -DCMAKE_INSTALL_COMPONENT="lldb" -P /var/lib/dp81/a1work/build/cmake_install.cmake
+-- Install configuration: "Release"
+-- Installing: /opt/lldb-nvgpu/bin/lldb
+-- Set non-toolchain portion of runtime path of "/opt/lldb-nvgpu/bin/lldb" to "$ORIGIN/../lib"
+
+real	0m1.152s
+user	0m0.612s
+sys	0m0.379s
+
+real	3m22.682s
+user	157m14.115s
+sys	11m11.846s

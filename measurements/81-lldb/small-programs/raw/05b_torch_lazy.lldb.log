@@ -1,0 +1,25 @@
+wall=1797786920.588 attach begin
+wall=1797786923.258 attach cpu stopped dt=2.670s err=None threads=69
+wall=1797786923.258 event x86_64-unknown-linux-gnu running
+error: The CUDA driver attached without reporting the application's CUDA contexts and modules, as it does when the application loads modules lazily. To debug its GPU, start the application with CUDA_MODULE_LOADING=EAGER and CUDA_DISABLE_FUNCTION_LAZY_FINALIZATION=1 before attaching
+wall=1797786923.485 event nvptx64-nvidia-cuda running
+wall=1797786923.485 gpu target created dt_from_attach=2.897s
+wall=1797786923.485 event nvptx64-nvidia-cuda stopped
+wall=1797786923.485 gpu stopped dt_from_attach=2.897s gpu_threads=1 reason=The CUDA driver attached without reporting the application's CUDA contexts and modules, as it does when the application
+wall=1797786923.485 event nvptx64-nvidia-cuda running
+wall=1797786923.485 event nvptx64-nvidia-cuda stopped
+wall=1797786924.485 event nvptx64-nvidia-cuda running
+wall=1797786924.485 event nvptx64-nvidia-cuda stopped
+wall=1797786925.486 event nvptx64-nvidia-cuda running
+wall=1797786925.486 event nvptx64-nvidia-cuda stopped
+wall=1797786926.486 event nvptx64-nvidia-cuda running
+wall=1797786926.486 event nvptx64-nvidia-cuda stopped
+wall=1797786927.486 event nvptx64-nvidia-cuda running
+wall=1797786927.486 event nvptx64-nvidia-cuda stopped
+wall=1797786928.487 attached-running begin cpu=running gpu=stopped
+wall=1797786928.487 event nvptx64-nvidia-cuda running
+wall=1797786928.487 event nvptx64-nvidia-cuda stopped
+wall=1797786948.488 detach begin
+wall=1797786948.804 event nvptx64-nvidia-cuda detached
+wall=1797786948.804 event x86_64-unknown-linux-gnu detached
+wall=1797786949.804 detached

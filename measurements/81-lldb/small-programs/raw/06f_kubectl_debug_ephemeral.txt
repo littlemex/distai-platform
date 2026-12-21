@@ -1,0 +1,51 @@
+===== ephemeral profile=general
+uid=0(root) gid=0(root) groups=0(root)
+CapEff:	00000000a80c25fb
+/dev/nvidia0 /dev/nvidia1 /dev/nvidia2 /dev/nvidia3 /dev/nvidia4 /dev/nvidia5 /dev/nvidia6 /dev/nvidia7 
+/usr/lib64/libcudadebugger.so.1
+spin pid=36979
+main fs at /root/t: no (/proc/36979/root is the way)
+Process 36979 stopped
+[   2.032] OK cpu stopped
+[  62.037] TIMEOUT gpu target exists (60.0s)
+[ 122.042] TIMEOUT gpu stopped (60.0s)
+* target #0: <none> ( arch=x86_64-unknown-linux-gnu, platform=host, pid=36979, state=running )
+error: Process is running.  Use 'process interrupt' to pause execution.
+error: Command requires a process which is currently stopped.
+[ 125.042] detach cpu -> success
+[ 125.143] EVENT target=x86_64-unknown-linux-gnu state=detached restarted=False
+===== ephemeral profile=baseline
+uid=0(root) gid=0(root) groups=0(root)
+CapEff:	00000000a80425fb
+/dev/nvidia0 /dev/nvidia1 /dev/nvidia2 /dev/nvidia3 /dev/nvidia4 /dev/nvidia5 /dev/nvidia6 /dev/nvidia7 
+/usr/lib64/libcudadebugger.so.1
+spin pid=36979
+main fs at /root/t: no (/proc/36979/root is the way)
+cp: cannot stat '/proc/36979/root/root/t/scripts/06f_eph.lldbx': Permission denied
+===== baseline: attach
+CapPrm:	00000000a80c25fb
+CapPrm:	00000000a80425fb
+error: attach failed: Operation not permitted
+===== main container: spin still running?
+t=156 ticks=2232
+t=157 ticks=2248
+===== general: attach with target created from /proc/PID/root path
+[   0.001] (lldb) target create /proc/36979/root/root/t/spin_L
+Current executable set to '/proc/36979/root/root/t/spin_L' (x86_64).
+* thread #1, name = 'spin_L', stop reason = signal SIGSTOP
+  thread #4, name = 'spin_L', stop reason = signal SIGSTOP
+[   2.073] OK cpu stopped
+[  0] 19B01EC1-01AF-EC9F-DF1D-87BC2C534BA8-BB95EA02 0x00005569af40e000 /proc/36979/root/root/t/spin_L 
+[  7] F5196A66-C4B4-C412-2E38-24C3A5AA8973-4C258F7D 0x00007f067e800000 /usr/lib64/libcuda.so.1 
+[   4.351] OK gpu target exists
+[   4.478] OK gpu stopped
+  target #0: /proc/36979/root/root/t/spin_L ( arch=x86_64-unknown-linux-gnu, platform=host, pid=36979, state=stopped )
+* target #1: NVIDIA GPU Session ( arch=nvptx64-nvidia-cuda, platform=nvgpu, pid=1, state=stopped )
+* 1 thread(s): blockIdx(x=0 y=0 z=0) threadIdx(x=0 y=0 z=0), stop reason = signal SIGSTOP
+    spinForever.cubin`spinForever(int volatile*, unsigned long long*) at spin.cu:7
+  1023 thread(s): blockIdx(x=[0...7] y=0 z=0) threadIdx(x=[0...127] y=0 z=0)
+    spinForever.cubin`spinForever(int volatile*, unsigned long long*) at spin.cu:7
+[   6.480] detach gpu -> success
+[   6.515] EVENT target=nvptx64-nvidia-cuda state=detached restarted=False
+[   6.515] detach cpu -> success
+[   6.516] EVENT target=x86_64-unknown-linux-gnu state=detached restarted=False

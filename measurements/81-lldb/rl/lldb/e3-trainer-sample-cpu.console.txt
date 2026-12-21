@@ -1,0 +1,25 @@
+phase=train train_max=100 roll_max=0 at 17:26:32.726117107
+17:26:32.727067880
+[    3.205] attached 49191 cpu stopped after 0.202
+[   34.446] sample 0: paused 30.24s threads=0 main=[] gpu=[]
+[   35.616] sample 1: paused 0.17s threads=144 main=['libc.so.6`___lldb_unnamed_symbol_98c90', 'libc.so.6`pthread_cond_wait'] gpu=[]
+[   36.754] sample 2: paused 0.138s threads=144 main=['libc.so.6`___lldb_unnamed_symbol_98c90', 'libc.so.6`pthread_cond_wait'] gpu=[]
+[   37.892] sample 3: paused 0.138s threads=144 main=['libc.so.6`___lldb_unnamed_symbol_98c90', 'libc.so.6`pthread_cond_wait'] gpu=[]
+[   39.029] sample 4: paused 0.137s threads=144 main=['libc.so.6`___lldb_unnamed_symbol_98c90', 'libc.so.6`pthread_cond_wait'] gpu=[]
+[   40.167] sample 5: paused 0.137s threads=144 main=['libc.so.6`___lldb_unnamed_symbol_98c90', 'libc.so.6`pthread_cond_wait'] gpu=[]
+[   41.304] sample 6: paused 0.137s threads=144 main=['libc.so.6`___lldb_unnamed_symbol_98c90', 'libc.so.6`pthread_cond_wait'] gpu=[]
+[   42.442] sample 7: paused 0.138s threads=144 main=['libc.so.6`___lldb_unnamed_symbol_98c90', 'libc.so.6`pthread_cond_wait'] gpu=[]
+[   43.579] sample 8: paused 0.137s threads=144 main=['libc.so.6`___lldb_unnamed_symbol_98c90', 'libc.so.6`pthread_cond_wait'] gpu=[]
+[   44.716] sample 9: paused 0.137s threads=144 main=['libc.so.6`___lldb_unnamed_symbol_98c90', 'libc.so.6`pthread_cond_wait'] gpu=[]
+[   45.854] sample 10: paused 0.138s threads=144 main=['libc.so.6`___lldb_unnamed_symbol_98c90', 'libc.so.6`pthread_cond_wait'] gpu=[]
+[   46.991] sample 11: paused 0.137s threads=144 main=['libc.so.6`___lldb_unnamed_symbol_98c90', 'libc.so.6`pthread_cond_wait'] gpu=[]
+[   48.129] sample 12: paused 0.138s threads=144 main=['libc.so.6`___lldb_unnamed_symbol_98c90', 'libc.so.6`pthread_cond_wait'] gpu=[]
+[   49.266] sample 13: paused 0.137s threads=144 main=['libc.so.6`___lldb_unnamed_symbol_98c90', 'libc.so.6`pthread_cond_wait'] gpu=[]
+[   50.403] sample 14: paused 0.137s threads=144 main=['libc.so.6`___lldb_unnamed_symbol_98c90', 'libc.so.6`pthread_cond_wait'] gpu=[]
+[   51.541] sample 15: paused 0.138s threads=144 main=['libc.so.6`___lldb_unnamed_symbol_98c90', 'libc.so.6`pthread_cond_wait'] gpu=[]
+[   52.679] sample 16: paused 0.138s threads=144 main=['libc.so.6`___lldb_unnamed_symbol_98c90', 'libc.so.6`pthread_cond_wait'] gpu=[]
+[   53.816] sample 17: paused 0.137s threads=144 main=['libc.so.6`___lldb_unnamed_symbol_98c90', 'libc.so.6`pthread_cond_wait'] gpu=[]
+[   54.954] sample 18: paused 0.137s threads=144 main=['libc.so.6`___lldb_unnamed_symbol_98c90', 'libc.so.6`pthread_cond_wait'] gpu=[]
+[   56.091] sample 19: paused 0.137s threads=144 main=['libc.so.6`___lldb_unnamed_symbol_98c90', 'libc.so.6`pthread_cond_wait'] gpu=[]
+rc=0
+17:27:29.136965114

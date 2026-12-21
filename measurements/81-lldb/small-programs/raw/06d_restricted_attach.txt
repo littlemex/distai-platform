@@ -1,0 +1,7 @@
+uid=65534(nobody) gid=65534(nogroup) groups=65534(nogroup)
+CapEff:	0000000000000000
+NoNewPrivs:	1
+Seccomp:	2
+target=810
+Process 810 stopped
+Process 810 detached

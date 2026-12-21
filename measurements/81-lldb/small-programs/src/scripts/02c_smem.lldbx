@@ -1,0 +1,19 @@
+breakpoint set -f smem.cu -l 10
+run
+@wait_gpu_stop 120
+@sel gpu
+thread list
+thread info -j
+frame variable
+@py memvar("shared", "buf", 16, "d", addr_of=True)
+memory read -p shared -s 4 -f d -c 16 0x0
+@mark switch-block
+thread select --blockidx 5 --threadidx 1
+frame variable t s
+register read R0 R1 R2 R3 P0
+@py memvar("shared", "buf", 8, "d", addr_of=True)
+@mark write-shared
+@py memvar("shared", "buf", 2, "d", addr_of=True)
+breakpoint delete -f
+continue
+@run_to_exit 180

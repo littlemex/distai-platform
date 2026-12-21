@@ -1,0 +1,28 @@
+Process 6826: ray::MegatronTrainRayActor
+Python v3.12.3 (/usr/bin/python3.12)
+
+Thread 6826 (idle): "MainThread"
+    main_loop (ray/_private/worker.py:1066)
+    <module> (ray/_private/workers/default_worker.py:323)
+Thread 6878 (idle): "PythonGCThread"
+    wait (threading.py:355)
+    wait (threading.py:655)
+    run (ray/_private/gc_collect_manager.py:29)
+    _bootstrap_inner (threading.py:1073)
+    _bootstrap (threading.py:1030)
+Thread 7378 (idle): "tqdm_monitor"
+    wait (threading.py:359)
+    wait (threading.py:655)
+    run (tqdm/_monitor.py:69)
+    _bootstrap_inner (threading.py:1073)
+    _bootstrap (threading.py:1030)
+Thread 7431 (idle): "InductorSubproc"
+    _recv_msg (torch/_inductor/compile_worker/subproc_pool.py:76)
+    _read_thread (torch/_inductor/compile_worker/subproc_pool.py:271)
+    run (threading.py:1010)
+    _bootstrap_inner (threading.py:1073)
+    _bootstrap (threading.py:1030)
+Thread 7726 (idle)
+Thread 7728 (idle)
+Thread 7730 (idle)
+Thread 7731 (idle)
