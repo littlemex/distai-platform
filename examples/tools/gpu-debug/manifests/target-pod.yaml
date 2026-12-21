@@ -2,7 +2,8 @@
 # loop and prints its launch rate once per second. It is started the default
 # way (lazy CUDA module loading): every CPU-side attach to such a process in
 # the measurements left it running afterwards, while processes started with
-# CUDA_MODULE_LOADING=EAGER did not reliably resume; see "Known issues" in
+# CUDA_MODULE_LOADING=EAGER and CUDA_DISABLE_FUNCTION_LAZY_FINALIZATION=1 (not
+# separated) did not reliably resume; see "Known issues" in
 # README.md before attaching to one.
 #
 # The Pod meets Pod Security "restricted" and runs as UID 1000 (the image's
