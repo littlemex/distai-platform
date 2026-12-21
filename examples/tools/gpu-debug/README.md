@@ -129,7 +129,7 @@ job.batch/gpu-debug-build condition met
 
 ### 3. Produce a GPU core file and read it on the GPU node
 
-The program aborts (exit code 134) after the driver has written the core file, about 11 MB. LLDB opens the core file as a GPU target: the warp of threads 64 to 95 stopped with `Warp MMU Fault`, and `errorPC` points at the store on line 12 of `src/illegal-address.cu`. The fault is reported for the whole warp and LLDB selects its first thread (64); selecting thread 78 (thread index 77) shows the bad pointer `q = 0x10`; the store of that thread goes to `q[77]`, address `0x144`. In batch mode LLDB may print the status of `thread select` after the next command's output, as it does here (and does not in step 4).
+The program aborts (exit code 134) after the driver has written the core file, about 11 MB. LLDB opens the core file as a GPU target: the warp of threads 64 to 95 stopped with `Warp MMU Fault`, and `errorPC` points at the store on line 12 of `src/illegal-address.cu`. The fault is reported for the whole warp and LLDB selects its first thread (64); selecting thread 78 (thread index 77) shows the bad pointer `q = 0x10`; the store of that thread goes to `q[77]`, address `0x144`. In batch mode LLDB may print the status of `thread select` after the next command's output, as it does here (and does not in step 4). The line after the `wait` prints the image ID of the container and compares it with `IMAGE_REF` from step 2; steps 4 and 5 do the same for their containers.
 
 ```bash
 render manifests/core-gpu-pod.yaml | kubectl -n "$NAMESPACE" apply -f -
@@ -190,6 +190,7 @@ The core file is copied out of the GPU Pod through the machine that runs `kubect
 for i in {1..5}; do kubectl -n "$NAMESPACE" cp gpu-debug-core:/cores/illegal-address.nvcudmp "$CORE_DIR/illegal-address.nvcudmp" && break; done
 render manifests/core-reader-pod.yaml | kubectl -n "$NAMESPACE" apply -f -
 kubectl -n "$NAMESPACE" wait --for=condition=Ready pod/gpu-debug-core-reader --timeout=10m
+id=$(kubectl -n "$NAMESPACE" get pod gpu-debug-core-reader -o jsonpath='{.status.containerStatuses[0].imageID}') && echo "$id" && [ "$id" = "$IMAGE_REF" ] && echo "gpu-debug-core-reader runs the image of step 2" || echo "gpu-debug-core-reader does not run the image of step 2"
 kubectl get node "$(kubectl -n "$NAMESPACE" get pod gpu-debug-core-reader -o jsonpath='{.spec.nodeName}')" -o jsonpath='{.metadata.labels.node\.kubernetes\.io/instance-type} nvidia.com/gpu={.status.allocatable.nvidia\.com/gpu}{"\n"}'
 kubectl -n "$NAMESPACE" exec gpu-debug-core-reader -- bash -c 'ls /dev/nvidia* 2>&1 | head -n 1; ldconfig -p | grep -c -E "libcuda|libcudadebugger" || true'
 kubectl -n "$NAMESPACE" cp "$CORE_DIR/illegal-address.nvcudmp" gpu-debug-core-reader:/cores/illegal-address.nvcudmp
