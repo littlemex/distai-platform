@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Static checks for examples/tools/gpu-debug (issue #81). No AWS credentials,
-# no cluster, no GPU, no image build. Run via the EC2 runner, never the Mac:
-#   runner/run.sh --ref <branch> -- bash examples/tools/gpu-debug/tests/0.static.sh
+# no cluster, no GPU, no image build. From the root of a clone:
+#   bash examples/tools/gpu-debug/tests/0.static.sh
+# Requires bash, python3 with PyYAML, shellcheck, and npx (Node.js) for
+# markdownlint. A missing tool fails the run.
 # Deliberately no `set -e`: every check runs and reports, and the exit status
 # says whether any of them failed.
 set -uo pipefail
@@ -26,7 +28,7 @@ if command -v shellcheck >/dev/null 2>&1; then
     shellcheck "${BASE_DIR}/tests/0.static.sh"
     check "shellcheck: tests/0.static.sh" "$?"
 else
-    echo "SKIP: shellcheck not installed"
+    check "shellcheck: not installed" 1
 fi
 
 echo "=== Dockerfile, manifests and README agree ==="
@@ -168,6 +170,32 @@ if env.get("CUDA_ENABLE_COREDUMP_ON_EXCEPTION") == "1" and env.get("CUDA_COREDUM
     ok("core-gpu-pod.yaml turns GPU core dumps on and writes them under /cores")
 else:
     fail("core-gpu-pod.yaml does not set the GPU core dump variables")
+if "CUDA_ENABLE_CPU_COREDUMP_ON_EXCEPTION" in env:
+    fail("core-gpu-pod.yaml sets CUDA_ENABLE_CPU_COREDUMP_ON_EXCEPTION (hides the failure)")
+
+# 5b. No service account token in any Pod; the three Pods meet Pod Security
+#     "restricted" (the build Job cannot: rootless BuildKit needs Unconfined).
+for name, doc in docs.items():
+    if doc.get("kind") not in ("Pod", "Job"):
+        continue
+    spec = pod_spec(doc)
+    if spec.get("automountServiceAccountToken") is False:
+        ok(f"{name}: automountServiceAccountToken: false")
+    else:
+        fail(f"{name}: the service account token is mounted")
+    if doc.get("kind") != "Pod":
+        continue
+    psc = spec.get("securityContext", {})
+    good = (psc.get("runAsNonRoot") is True and isinstance(psc.get("runAsUser"), int) and psc["runAsUser"] > 0
+            and psc.get("seccompProfile", {}).get("type") == "RuntimeDefault")
+    for c in spec.get("containers", []):
+        csc = c.get("securityContext", {})
+        good = good and csc.get("allowPrivilegeEscalation") is False and csc.get("capabilities", {}).get("drop") == ["ALL"] \
+            and not csc.get("capabilities", {}).get("add") and not csc.get("privileged")
+    if good:
+        ok(f"{name}: Pod Security restricted security context")
+    else:
+        fail(f"{name}: security context does not meet Pod Security restricted")
 
 # 6. The build context the Job mounts is exactly the Dockerfile plus src/.
 job = pod_spec(docs.get("build-job.yaml", {}))
@@ -196,6 +224,15 @@ for i, block in enumerate(blocks, 1):
         if re.search(r"<[A-Za-z][A-Za-z0-9_ -]*>", s):
             fail(f"README bash block {i}: placeholder: {s}")
 ok(f"checked {len(blocks)} README bash blocks for comments and placeholders")
+commands = "\n".join(blocks)
+if "--profile=restricted" in commands and not re.search(r"--profile=(general|sysadmin|netadmin)", commands):
+    ok("kubectl debug uses --profile=restricted")
+else:
+    fail("kubectl debug must use --profile=restricted")
+if "--docker-password" in commands or "--from-file=.dockerconfigjson=/dev/stdin" not in commands:
+    fail("the registry token must reach kubectl on stdin, not in argv")
+else:
+    ok("the registry token is passed on stdin")
 
 # 8. No environment-specific values in the shipped files.
 patterns = {
@@ -224,7 +261,7 @@ if command -v npx >/dev/null 2>&1; then
         "examples/tools/gpu-debug/README.md" "docs/design-notes/lldb-gpu-debugging.md")
     check "markdownlint: README.md, docs/design-notes/lldb-gpu-debugging.md" "$?"
 else
-    echo "SKIP: npx not installed"
+    check "markdownlint: npx not installed" 1
 fi
 
 echo "=== $([[ ${FAILED} -eq 0 ]] && echo ALL PASS || echo SOME FAILED) ==="

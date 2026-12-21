@@ -3,6 +3,12 @@
 # get the same core file; nothing else about the workload changes. The core
 # file goes to an emptyDir at /cores; copy it out before deleting the Pod.
 #
+# The Pod meets Pod Security "restricted" and runs as UID 1000 (the image's
+# "ubuntu" user). Its RuntimeDefault seccomp profile rejects the personality()
+# call with which LLDB turns off address randomization for a program it
+# launches, so README.md starts LLDB with "settings set target.disable-aslr
+# false".
+#
 # __IMAGE__ and __GPU_NODEPOOL__ are replaced by the sed command in README.md.
 apiVersion: v1
 kind: Pod
@@ -13,6 +19,13 @@ metadata:
     app.kubernetes.io/component: core
 spec:
   restartPolicy: Never
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 1000
+    runAsGroup: 1000
+    seccompProfile:
+      type: RuntimeDefault
   nodeSelector:
     karpenter.sh/nodepool: __GPU_NODEPOOL__
   tolerations:
@@ -22,6 +35,10 @@ spec:
   containers:
     - name: app
       image: __IMAGE__
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: ["ALL"]
       command: ["sleep", "3600"]
       env:
         # Write a GPU core file when a kernel raises a CUDA exception. The

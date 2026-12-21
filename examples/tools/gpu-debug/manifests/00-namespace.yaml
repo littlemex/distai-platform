@@ -1,8 +1,9 @@
-# The namespace this example runs in. The build Job needs an Unconfined
-# seccomp profile and the debugger needs SYS_PTRACE; Pod Security "baseline"
-# rejects both. This manifest sets no enforce level, so the cluster's default
-# applies, and labels warn and audit with "baseline" so that kubectl prints
-# which objects would not pass it. See "Permissions" in README.md.
+# A namespace for this example only; step 6 of README.md deletes it. The build
+# Job needs Unconfined seccomp and AppArmor profiles, which Pod Security
+# "baseline" rejects, and privilege escalation; the Pods and the debugger
+# container meet "restricted". This manifest sets no enforce level, so the cluster's
+# default applies, and labels warn and audit with "baseline" so that kubectl
+# prints which objects would not pass it. See "Permissions" in README.md.
 apiVersion: v1
 kind: Namespace
 metadata:

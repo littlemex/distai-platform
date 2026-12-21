@@ -4,9 +4,12 @@
 # Secret gpu-debug-push; README.md creates both.
 #
 # __IMAGE__ and __BUILD_NODEPOOL__ are replaced by the sed command in README.md.
-# The build needs about 30 GiB of disk and 24 GiB of memory, and takes about
-# 35 minutes on 8 vCPUs. It requests no GPU; the toleration only lets it run on
-# a GPU node pool whose nodes have the disk for it.
+# Measured on 8 vCPUs (g7.2xlarge): 23 to 25 minutes from the start of the Pod
+# to the push, at most 13.8 GiB of ephemeral storage and 6.3 GiB of memory
+# (working set, sampled every 30 s). The requests leave room above that; the
+# memory request also covers the link steps, which the sampling can miss. It
+# requests no GPU; the toleration only lets it run on a GPU node pool when no
+# CPU node pool has nodes this large.
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -24,6 +27,7 @@ spec:
         app.kubernetes.io/component: build
     spec:
       restartPolicy: Never
+      automountServiceAccountToken: false
       nodeSelector:
         karpenter.sh/nodepool: __BUILD_NODEPOOL__
       tolerations:
@@ -65,10 +69,10 @@ spec:
             requests:
               cpu: "6"
               memory: 24Gi
-              ephemeral-storage: 60Gi
+              ephemeral-storage: 20Gi
             limits:
               memory: 28Gi
-              ephemeral-storage: 120Gi
+              ephemeral-storage: 40Gi
           volumeMounts:
             - name: context
               mountPath: /workspace

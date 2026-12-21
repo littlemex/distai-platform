@@ -1,7 +1,7 @@
 # A Pod with no GPU in which LLDB reads a GPU core file. It requests no
 # nvidia.com/gpu and has no GPU toleration, so it runs on a CPU node, and the
 # image sets no NVIDIA_VISIBLE_DEVICES, so no GPU or driver library is visible
-# in it even on a node that has them.
+# in it even on a node that has them. The Pod meets Pod Security "restricted".
 #
 # __IMAGE__ is replaced by the sed command in README.md.
 apiVersion: v1
@@ -13,9 +13,20 @@ metadata:
     app.kubernetes.io/component: core-reader
 spec:
   restartPolicy: Never
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 1000
+    runAsGroup: 1000
+    seccompProfile:
+      type: RuntimeDefault
   containers:
     - name: lldb
       image: __IMAGE__
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: ["ALL"]
       command: ["sleep", "3600"]
       resources:
         requests:
