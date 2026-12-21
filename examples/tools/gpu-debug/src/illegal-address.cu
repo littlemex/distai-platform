@@ -6,7 +6,7 @@
 
 __global__ void badStore(int *p, int n) {
   int i = blockIdx.x * blockDim.x + threadIdx.x;
-  // Thread 77 writes to address 0x10; every other thread writes into p.
+  // Thread 77 gets the pointer 0x10 and stores to q[77] (address 0x144); the others into p.
   int *q = (i == 77) ? reinterpret_cast<int *>(0x10) : p;
   // The faulting store.
   q[i % n] = i;

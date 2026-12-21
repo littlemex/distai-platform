@@ -1,14 +1,16 @@
 # Stands in for a running GPU workload: gpu-heartbeat launches kernels in a
 # loop and prints its launch rate once per second. It is started the default
-# way (lazy CUDA module loading), which is the only way in which a CPU-side
-# attach leaves the process running afterwards; see "Known issues" in
-# README.md before attaching to a process started with
-# CUDA_MODULE_LOADING=EAGER.
+# way (lazy CUDA module loading): every CPU-side attach to such a process in
+# the measurements left it running afterwards, while processes started with
+# CUDA_MODULE_LOADING=EAGER did not reliably resume; see "Known issues" in
+# README.md before attaching to one.
 #
 # The Pod meets Pod Security "restricted" and runs as UID 1000 (the image's
 # "ubuntu" user). The pod-level securityContext also applies to the ephemeral
 # container that "kubectl debug --profile=restricted" adds, so LLDB in it runs
 # as the same UID with no capabilities, which is all a same-UID attach needs.
+# The profile sets runAsNonRoot on that container and the image has no USER,
+# so without the pod-level runAsUser the ephemeral container would not start.
 #
 # __IMAGE__ and __GPU_NODEPOOL__ are replaced by the sed command in README.md.
 apiVersion: v1

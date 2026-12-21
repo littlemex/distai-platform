@@ -84,6 +84,18 @@ if len(commits) == 1 and len(next(iter(commits))) == 40:
             ok(f"{label} names the same commit")
         else:
             fail(f"{label} does not name commit {commit}")
+        # No link into the fork at any other commit.
+        others = sorted(set(re.findall(r"clayborg/llvm-project/(?:tree|blob)/([0-9a-f]{7,40})", text)) - {commit})
+        if others:
+            fail(f"{label} links the fork at other commits: {others}")
+        else:
+            ok(f"{label} links the fork at the pinned commit only")
+    # The image tag of step 1 names the same commit.
+    tags = re.findall(r"^export IMAGE_TAG=(\S+)$", readme, re.M)
+    if len(tags) == 1 and tags[0].startswith(f"lldb-{commit[:8]}"):
+        ok(f"IMAGE_TAG {tags[0]} names the pinned commit")
+    else:
+        fail(f"IMAGE_TAG {tags} does not start with lldb-{commit[:8]}")
 else:
     fail(f"LLVM_FORK_COMMIT values: {commits}")
 if "clayborg/llvm-project.git" in dockerfile and "meta-nvidia" in readme:

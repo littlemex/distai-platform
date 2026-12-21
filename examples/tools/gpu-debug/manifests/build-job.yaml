@@ -4,12 +4,16 @@
 # Secret gpu-debug-push; README.md creates both.
 #
 # __IMAGE__ and __BUILD_NODEPOOL__ are replaced by the sed command in README.md.
-# Measured on 8 vCPUs (g7.2xlarge): 23 to 25 minutes from the start of the Pod
-# to the push, at most 14.1 GiB of ephemeral storage and 9.7 GiB of memory
-# (working set, sampled every 30 s). The requests leave room above that; the
-# memory request also covers the link steps, which the sampling can miss. It
-# requests no GPU; the toleration only lets it run on a GPU node pool when no
-# CPU node pool has nodes this large.
+# The requests are sized from the build's measured duration, ephemeral storage
+# and memory, which are in README.md (step 2) and the design note; the memory
+# request also covers the link steps, which the sampling can miss. It requests
+# no GPU; the toleration only lets it run on a GPU node pool when no CPU node
+# pool has nodes this large.
+#
+# --oci-worker-no-process-sandbox: without a privileged container, rootless
+# BuildKit runs the RUN steps in its own PID namespace, so a build step can see
+# and signal the daemon, which holds the registry login. See "Permissions" in
+# README.md.
 apiVersion: batch/v1
 kind: Job
 metadata:
