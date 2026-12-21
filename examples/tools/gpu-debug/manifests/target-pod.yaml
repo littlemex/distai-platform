@@ -1,0 +1,34 @@
+# Stands in for a running GPU workload: gpu-heartbeat launches kernels in a
+# loop and prints its launch rate once per second. It is started the default
+# way (lazy CUDA module loading), which is the only way in which a CPU-side
+# attach leaves the process running afterwards; see "Known issues" in
+# README.md before attaching to a process started with
+# CUDA_MODULE_LOADING=EAGER.
+#
+# __IMAGE__ and __GPU_NODEPOOL__ are replaced by the sed command in README.md.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: gpu-debug-target
+  labels:
+    app.kubernetes.io/name: gpu-debug
+    app.kubernetes.io/component: target
+spec:
+  restartPolicy: Never
+  nodeSelector:
+    karpenter.sh/nodepool: __GPU_NODEPOOL__
+  tolerations:
+    - key: nvidia.com/gpu
+      operator: Exists
+      effect: NoSchedule
+  containers:
+    - name: app
+      image: __IMAGE__
+      command: ["gpu-heartbeat"]
+      resources:
+        limits:
+          nvidia.com/gpu: 1
+          memory: 4Gi
+        requests:
+          cpu: "1"
+          memory: 2Gi

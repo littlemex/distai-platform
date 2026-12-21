@@ -1,0 +1,51 @@
+# A GPU Pod in which a CUDA program crashes and the CUDA driver writes a GPU
+# core file. The CUDA_* variables below are what a workload of your own sets to
+# get the same core file; nothing else about the workload changes. The core
+# file goes to an emptyDir at /cores; copy it out before deleting the Pod.
+#
+# __IMAGE__ and __GPU_NODEPOOL__ are replaced by the sed command in README.md.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: gpu-debug-core
+  labels:
+    app.kubernetes.io/name: gpu-debug
+    app.kubernetes.io/component: core
+spec:
+  restartPolicy: Never
+  nodeSelector:
+    karpenter.sh/nodepool: __GPU_NODEPOOL__
+  tolerations:
+    - key: nvidia.com/gpu
+      operator: Exists
+      effect: NoSchedule
+  containers:
+    - name: app
+      image: __IMAGE__
+      command: ["sleep", "3600"]
+      env:
+        # Write a GPU core file when a kernel raises a CUDA exception. The
+        # process then aborts, as it would have failed without this variable.
+        # Do not add CUDA_ENABLE_CPU_COREDUMP_ON_EXCEPTION=0: the process then
+        # continues and the failing CUDA call returns success (README.md,
+        # Known issues).
+        - name: CUDA_ENABLE_COREDUMP_ON_EXCEPTION
+          value: "1"
+        # A fixed name keeps the README's commands copy-pasteable. A job with
+        # several processes uses %h (host name) and %p (process ID) in it.
+        - name: CUDA_COREDUMP_FILE
+          value: /cores/illegal-address.nvcudmp
+      resources:
+        limits:
+          nvidia.com/gpu: 1
+          memory: 8Gi
+        requests:
+          cpu: "1"
+          memory: 4Gi
+      volumeMounts:
+        - name: cores
+          mountPath: /cores
+  volumes:
+    - name: cores
+      emptyDir:
+        sizeLimit: 10Gi
