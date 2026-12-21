@@ -175,15 +175,16 @@ A workload of your own gets a core file of the same kind by setting the `CUDA_*`
 
 ### 4. Read the core file on a node with no GPU
 
-The core file is copied out of the GPU Pod through the machine that runs `kubectl`, and into a Pod that has no GPU. The reader Pod landed on a `c7a.medium`, which has no `nvidia.com/gpu`, no `/dev/nvidia*` and no CUDA driver library, and LLDB reads the same threads, exception, line, variables and registers there.
+The core file is copied out of the GPU Pod through the machine that runs `kubectl`, and into a Pod that has no GPU. `kubectl cp` streams the file through the API server. During the verification, the stream out of the GPU Pod was reset in some of the copies (2 of 6 in a row in a separate test), and `kubectl cp` then exited with status 1 and left a shorter file (for example 10,280,443 of 11,813,868 bytes); LLDB reads such a file with `warning: GPU corefile appears truncated`. The `for` loop repeats the copy until `kubectl cp` succeeds, at most 5 times, and the line after the copy into the reader Pod compares the SHA-256 of the file in both Pods. The reader Pod landed on a `c7a.medium`, which has no `nvidia.com/gpu`, no `/dev/nvidia*` and no CUDA driver library, and LLDB reads the same threads, exception, line, variables and registers there.
 
 ```bash
-kubectl -n "$NAMESPACE" cp gpu-debug-core:/cores/illegal-address.nvcudmp "$CORE_DIR/illegal-address.nvcudmp"
+for i in {1..5}; do kubectl -n "$NAMESPACE" cp gpu-debug-core:/cores/illegal-address.nvcudmp "$CORE_DIR/illegal-address.nvcudmp" && break; done
 render manifests/core-reader-pod.yaml | kubectl -n "$NAMESPACE" apply -f -
 kubectl -n "$NAMESPACE" wait --for=condition=Ready pod/gpu-debug-core-reader --timeout=10m
 kubectl get node "$(kubectl -n "$NAMESPACE" get pod gpu-debug-core-reader -o jsonpath='{.spec.nodeName}')" -o jsonpath='{.metadata.labels.node\.kubernetes\.io/instance-type} nvidia.com/gpu={.status.allocatable.nvidia\.com/gpu}{"\n"}'
 kubectl -n "$NAMESPACE" exec gpu-debug-core-reader -- bash -c 'ls /dev/nvidia* 2>&1 | head -n 1; ldconfig -p | grep -c -E "libcuda|libcudadebugger" || true'
 kubectl -n "$NAMESPACE" cp "$CORE_DIR/illegal-address.nvcudmp" gpu-debug-core-reader:/cores/illegal-address.nvcudmp
+[ "$(kubectl -n "$NAMESPACE" exec gpu-debug-core -- sha256sum /cores/illegal-address.nvcudmp)" = "$(kubectl -n "$NAMESPACE" exec gpu-debug-core-reader -- sha256sum /cores/illegal-address.nvcudmp)" ] && echo "the same core file in both Pods" || echo "the copy differs from the original: run the two cp lines again"
 kubectl -n "$NAMESPACE" exec gpu-debug-core-reader -- lldb -b -o "target create --core /cores/illegal-address.nvcudmp" -o "thread list" -o "frame variable" -o "register read PC errorPC" -o "thread select 78" -o "frame variable i q"
 ```
 
