@@ -10,11 +10,13 @@
 
 ARG CUDA_DEVEL_IMAGE=nvidia/cuda:13.2.1-devel-ubuntu24.04@sha256:44a9504c6dfb50b1241464241b02a93871928f373de6f5a644cf5fe9f080aa63
 ARG RUNTIME_IMAGE=ubuntu:noble-20261214@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
+# The fork commit, declared once here and used by both stages.
+ARG LLVM_FORK_COMMIT=ebc66f262920ab78385b12fb42be1c9e37a57dfb
 
 FROM ${CUDA_DEVEL_IMAGE} AS build
 
 ARG LLVM_FORK_REPO=https://github.com/clayborg/llvm-project.git
-ARG LLVM_FORK_COMMIT=ebc66f262920ab78385b12fb42be1c9e37a57dfb
+ARG LLVM_FORK_COMMIT
 ARG BUILD_JOBS=8
 ARG LINK_JOBS=2
 # Real SASS for these architectures plus PTX for the newest one. Only sm_120
@@ -67,7 +69,7 @@ RUN mkdir -p /opt/gpu-debug/bin \
 
 FROM ${RUNTIME_IMAGE} AS runtime
 
-ARG LLVM_FORK_COMMIT=ebc66f262920ab78385b12fb42be1c9e37a57dfb
+ARG LLVM_FORK_COMMIT
 
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
@@ -91,4 +93,7 @@ RUN missing="$(ldd /opt/lldb/bin/lldb /opt/lldb/bin/lldb-server /opt/lldb/lib/li
  && PYTHONPATH="$(lldb -P)" python3 -c 'import lldb; print(lldb.SBDebugger.GetVersionString())'
 
 WORKDIR /work
+# UID 1000 is the "ubuntu" user of the base image; the Pods of README.md run
+# as the same UID.
+USER 1000:1000
 CMD ["sleep", "infinity"]

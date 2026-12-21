@@ -98,6 +98,16 @@ if len(commits) == 1 and len(next(iter(commits))) == 40:
         fail(f"IMAGE_TAG {tags} does not start with lldb-{commit[:8]}")
 else:
     fail(f"LLVM_FORK_COMMIT values: {commits}")
+stages = dockerfile.split("\nFROM ")[1:]
+if len(stages) == 2 and all(re.search(r"^ARG LLVM_FORK_COMMIT$", st, re.M) for st in stages) \
+        and re.search(r"^ARG LLVM_FORK_COMMIT=", dockerfile.split("\nFROM ")[0], re.M):
+    ok("LLVM_FORK_COMMIT has its value before the first FROM and is declared in both stages")
+else:
+    fail("LLVM_FORK_COMMIT is not declared once before the first FROM and in both stages")
+if re.findall(r"^USER (\S+)$", stages[-1] if stages else "", re.M) == ["1000:1000"]:
+    ok("runtime stage runs as USER 1000:1000")
+else:
+    fail("runtime stage does not set USER 1000:1000")
 if "clayborg/llvm-project.git" in dockerfile and "meta-nvidia" in readme:
     ok("fork repository in the Dockerfile and branch in the README")
 else:
@@ -127,7 +137,9 @@ else:
 # 5. Manifests: render the tokens the README's sed commands replace; each is
 #    valid YAML with no token left; images are the built image only.
 tokens_in_readme = set(re.findall(r"s\|(__[A-Z_]+__)\|", readme))
-values = {"__IMAGE__": "registry.example/gpu-debug:test", "__NAMESPACE__": "gpu-debug",
+values = {"__PUSH_IMAGE__": "registry.example/gpu-debug:test",
+          "__IMAGE__": "registry.example/gpu-debug@sha256:" + "0" * 64,
+          "__NAMESPACE__": "gpu-debug",
           "__BUILD_NODEPOOL__": "build-pool", "__GPU_NODEPOOL__": "gpu-pool"}
 manifest_dir = os.path.join(base, "manifests")
 docs = {}
@@ -168,6 +180,22 @@ for name, doc in docs.items():
             ok(f"{name}/{c['name']}: image pinned or the built image")
         else:
             fail(f"{name}/{c['name']}: image {img} not pinned by digest")
+
+# The build pushes by tag; every Pod and kubectl debug run the pushed image
+# by the digest that step 2 looks up.
+for name in sorted(os.listdir(manifest_dir)):
+    text = open(os.path.join(manifest_dir, name), encoding="utf-8").read()
+    want, other = ("__PUSH_IMAGE__", "__IMAGE__") if name == "build-job.yaml" else ("__IMAGE__", "__PUSH_IMAGE__")
+    if want in text and other not in text:
+        ok(f"{name}: uses {want} only")
+    else:
+        fail(f"{name}: should use {want} and not {other}")
+for needle in (': "${IMAGE_DIGEST:?}"', "export IMAGE_REF=${REGISTRY:?}/${ECR_REPOSITORY:?}@${IMAGE_DIGEST:?}",
+               '--image="${IMAGE_REF:?}"', 's|__IMAGE__|${IMAGE_REF:-}|g', 's|__PUSH_IMAGE__|${IMAGE:?}|g'):
+    if needle in readme:
+        ok(f"README.md: {needle}")
+    else:
+        fail(f"README.md does not contain {needle}")
 
 reader = pod_spec(docs.get("core-reader-pod.yaml", {}))
 reader_limits = [c.get("resources", {}) for c in reader.get("containers", [])]

@@ -9,10 +9,11 @@
 # "ubuntu" user). The pod-level securityContext also applies to the ephemeral
 # container that "kubectl debug --profile=restricted" adds, so LLDB in it runs
 # as the same UID with no capabilities, which is all a same-UID attach needs.
-# The profile sets runAsNonRoot on that container and the image has no USER,
-# so without the pod-level runAsUser the ephemeral container would not start.
+# The profile sets runAsNonRoot on that container; the pod-level runAsUser
+# makes it run as the target's UID whatever the image's USER is.
 #
-# __IMAGE__ and __GPU_NODEPOOL__ are replaced by the sed command in README.md.
+# __IMAGE__ (the image of step 2 by digest) and __GPU_NODEPOOL__ are replaced
+# by the sed command in README.md.
 apiVersion: v1
 kind: Pod
 metadata:

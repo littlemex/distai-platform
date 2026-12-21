@@ -3,7 +3,8 @@
 # image sets no NVIDIA_VISIBLE_DEVICES, so no GPU or driver library is visible
 # in it even on a node that has them. The Pod meets Pod Security "restricted".
 #
-# __IMAGE__ is replaced by the sed command in README.md.
+# __IMAGE__ (the image of step 2 by digest) is replaced by the sed command in
+# README.md.
 apiVersion: v1
 kind: Pod
 metadata:

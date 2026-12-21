@@ -1,7 +1,11 @@
 # A GPU Pod in which a CUDA program crashes and the CUDA driver writes a GPU
 # core file. The CUDA_* variables below are what a workload of your own sets to
-# get the same core file; nothing else about the workload changes. The core
-# file goes to an emptyDir at /cores; copy it out before deleting the Pod.
+# get the same core file. With them, the failing process waits for the core
+# file to be written and then aborts (exit code 134) instead of returning the
+# CUDA error to the program, and the kernel hands its CPU core to the node's
+# crash handler (README.md, Known issues). The GPU core file holds the
+# process's GPU memory, such as model weights and batches. It goes to an
+# emptyDir at /cores; copy it out before deleting the Pod.
 #
 # The Pod meets Pod Security "restricted" and runs as UID 1000 (the image's
 # "ubuntu" user). Its RuntimeDefault seccomp profile rejects the personality()
@@ -9,7 +13,8 @@
 # launches, so README.md starts LLDB with "settings set target.disable-aslr
 # false".
 #
-# __IMAGE__ and __GPU_NODEPOOL__ are replaced by the sed command in README.md.
+# __IMAGE__ (the image of step 2 by digest) and __GPU_NODEPOOL__ are replaced
+# by the sed command in README.md.
 apiVersion: v1
 kind: Pod
 metadata:

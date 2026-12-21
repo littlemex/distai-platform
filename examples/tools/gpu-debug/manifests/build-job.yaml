@@ -3,7 +3,8 @@
 # the ConfigMap gpu-debug-build-context, and the registry login from the
 # Secret gpu-debug-push; README.md creates both.
 #
-# __IMAGE__ and __BUILD_NODEPOOL__ are replaced by the sed command in README.md.
+# __PUSH_IMAGE__ (the image by tag) and __BUILD_NODEPOOL__ are replaced by the
+# sed command in README.md.
 # The requests are sized from the build's measured duration, ephemeral storage
 # and memory, which are in README.md (step 2) and the design note; the memory
 # request also covers the link steps, which the sampling can miss. It requests
@@ -61,7 +62,7 @@ spec:
             - --local
             - dockerfile=/workspace
             - --output
-            - type=image,name=__IMAGE__,push=true
+            - type=image,name=__PUSH_IMAGE__,push=true
             - --progress=plain
           securityContext:
             allowPrivilegeEscalation: true
