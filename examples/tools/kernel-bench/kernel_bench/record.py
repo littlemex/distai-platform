@@ -1,0 +1,165 @@
+"""The result record: one JSON object per line (JSON Lines).
+
+Every mode writes the same record, one per (implementation, case), where a
+case is one shape with one dtype, layout and input distribution. Each line
+starts with ``{"record": "kernel-bench/v1"`` so that records can be picked out
+of a container log that also holds other output. The fields are accelerator
+neutral: ``accelerator.type`` says which backend wrote the record, and the
+backend-specific details sit under ``accelerator`` and ``toolchain``.
+
+A record with ``error`` set has no timing; a record without ``error`` has a
+timing and a TFLOPS value. ``validate`` checks this and the field types.
+"""
+
+import datetime
+import json
+import secrets
+
+RECORD_ID = "kernel-bench/v1"
+MODES = ("bench", "tune", "profile")
+CONFIG_SOURCES = (
+    "library",    # chosen inside a vendor library (cuBLAS, cuDNN); not visible
+    "internal",   # chosen by the implementation's own dispatch code
+    "heuristic",  # a shape-based rule of the implementation, no measurement
+    "autotune",   # the implementation's autotuner measured candidates
+)
+
+# Field name -> allowed types. None means JSON null.
+_NUM = (int, float)
+FIELDS = {
+    "record": (str,),
+    "run_id": (str,),
+    "mode": (str,),
+    "replica": (int, type(None)),
+    "time_utc": (str,),
+    "accelerator": (dict,),
+    "toolchain": (dict,),
+    "impl": (str,),
+    "impl_source": (dict, type(None)),
+    "op": (str,),
+    "shape": (dict,),
+    "dtype": (str,),
+    "layout": (dict,),
+    "input": (dict,),
+    "config": (dict,),
+    "timing": (dict, type(None)),
+    "ms_median": _NUM + (type(None),),
+    "ms_p10": _NUM + (type(None),),
+    "ms_p90": _NUM + (type(None),),
+    "flops": (int, type(None)),
+    "flops_convention": (str,),
+    "tflops": _NUM + (type(None),),
+    "accuracy": (dict, type(None)),
+    "warmup": (dict, type(None)),
+    "profile": (dict, type(None)),
+    "error": (str, type(None)),
+}
+
+ACCELERATOR_REQUIRED = ("type", "name", "driver")
+TOOLCHAIN_REQUIRED = ("name", "python", "packages")
+INPUT_REQUIRED = ("distribution", "params", "seed")
+TIMING_REQUIRED = ("method", "rounds", "launches_per_round", "ms_rounds")
+
+
+def make_run_id(now=None, token=None):
+    """``YYYYMMDDTHHMMSSZ-xxxxxx``: the UTC start time and 6 random hex digits."""
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    token = token if token is not None else secrets.token_hex(3)
+    return now.strftime("%Y%m%dT%H%M%SZ") + "-" + token
+
+
+def utc_now():
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def new_record(**values):
+    """A record with every field present, ``record`` first, unknown keys refused."""
+    unknown = set(values) - set(FIELDS)
+    if unknown:
+        raise KeyError(f"unknown record fields: {sorted(unknown)}")
+    rec = {name: None for name in FIELDS}
+    rec["record"] = RECORD_ID
+    rec.update(values)
+    rec["record"] = RECORD_ID
+    return rec
+
+
+def validate(rec):
+    """Problems with a record, as a list of strings; empty when it is valid."""
+    problems = []
+    if not isinstance(rec, dict):
+        return ["record is not a JSON object"]
+    for name, types in FIELDS.items():
+        if name not in rec:
+            problems.append(f"missing field {name}")
+            continue
+        value = rec[name]
+        # bool is an int in Python; no numeric field may be a bool.
+        if isinstance(value, bool) or not isinstance(value, types):
+            problems.append(f"field {name} has type {type(value).__name__}")
+    for name in rec:
+        if name not in FIELDS:
+            problems.append(f"unknown field {name}")
+    if problems:
+        return problems
+    if rec["record"] != RECORD_ID:
+        problems.append(f"record is {rec['record']!r}, expected {RECORD_ID!r}")
+    if rec["mode"] not in MODES:
+        problems.append(f"mode {rec['mode']!r} is not one of {MODES}")
+    for key in ACCELERATOR_REQUIRED:
+        if key not in rec["accelerator"]:
+            problems.append(f"accelerator.{key} missing")
+    for key in TOOLCHAIN_REQUIRED:
+        if key not in rec["toolchain"]:
+            problems.append(f"toolchain.{key} missing")
+    for key in INPUT_REQUIRED:
+        if key not in rec["input"]:
+            problems.append(f"input.{key} missing")
+    for key in ("id", "dims"):
+        if key not in rec["shape"]:
+            problems.append(f"shape.{key} missing")
+    if rec["config"].get("source") not in CONFIG_SOURCES:
+        problems.append(f"config.source {rec['config'].get('source')!r} is not one of {CONFIG_SOURCES}")
+    if rec["error"] is None:
+        for key in ("ms_median", "ms_p10", "ms_p90", "tflops", "flops"):
+            if rec[key] is None:
+                problems.append(f"{key} is null in a record without error")
+        if rec["timing"] is None:
+            problems.append("timing is null in a record without error")
+        else:
+            for key in TIMING_REQUIRED:
+                if key not in rec["timing"]:
+                    problems.append(f"timing.{key} missing")
+        if not problems:
+            if not rec["ms_p10"] <= rec["ms_median"] <= rec["ms_p90"]:
+                problems.append("ms_p10 <= ms_median <= ms_p90 does not hold")
+            if rec["ms_median"] <= 0:
+                problems.append("ms_median is not positive")
+    elif rec["error"] == "":
+        problems.append("error is an empty string; use null for no error")
+    return problems
+
+
+def dumps(rec):
+    """One line of JSON, ``record`` first, no NaN or Infinity."""
+    return json.dumps(rec, allow_nan=False, separators=(", ", ": "))
+
+
+def is_record_line(line):
+    return line.startswith('{"record": "' + RECORD_ID + '"')
+
+
+def parse_lines(lines):
+    """Records among text lines (a JSONL file or a container log); other
+    lines are skipped."""
+    out = []
+    for line in lines:
+        line = line.strip()
+        if is_record_line(line):
+            out.append(json.loads(line))
+    return out
+
+
+def read_jsonl(path):
+    with open(path, encoding="utf-8") as f:
+        return parse_lines(f)
