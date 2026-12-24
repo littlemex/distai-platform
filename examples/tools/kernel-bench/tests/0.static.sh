@@ -1,0 +1,453 @@
+#!/usr/bin/env bash
+# Static checks for examples/tools/kernel-bench (issue #167). No AWS
+# credentials, no cluster, no GPU, no image build. Run via the EC2 runner,
+# never the Mac:
+#   runner/run.sh --ref <branch> -- bash examples/tools/kernel-bench/tests/0.static.sh
+# Needs bash, python3 with PyYAML, shellcheck, and npx (Node.js) for
+# markdownlint. A missing tool fails the run; it is never skipped.
+#
+# These checks are written against the acceptance criteria of issue #167,
+# not against any particular implementation. The few file locations they
+# need are the variables in the "Layout" block below; each one can be
+# overridden from the environment, and a missing file fails with a message
+# naming the variable.
+#
+# Format expected of the third-party pin file (KBENCH_PINS_FILE), YAML or
+# JSON (JSON is valid YAML):
+#   sources:
+#     - repo: https://github.com/OWNER/REPO
+#       commit: 40-hex commit id
+#       files:
+#         - path: path/inside/the/repo.py
+#           sha256: 64-hex digest
+# `files` may also be a mapping of path to sha256.
+#
+# Deliberately no `set -e`: every check runs and reports, and the exit
+# status says whether any of them failed. The `[[ ... ]]` / `check "..." "$?"`
+# pairs pass the condition's own status on purpose, so SC2319 does not apply.
+# shellcheck disable=SC2319
+set -uo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+BASE_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+REPO_DIR="$(cd "${BASE_DIR}/../../.." && pwd)"
+FAILED=0
+
+# ---- Layout (relative to examples/tools/kernel-bench) ----------------------
+# The image definition.
+KBENCH_DOCKERFILE="${KBENCH_DOCKERFILE:-Dockerfile}"
+# One pinned requirements file per toolchain (*.txt), at least two.
+KBENCH_REQUIREMENTS_DIR="${KBENCH_REQUIREMENTS_DIR:-requirements}"
+# Commit and per-file SHA-256 of every fetched third-party kernel source.
+KBENCH_PINS_FILE="${KBENCH_PINS_FILE:-third_party/pins.yaml}"
+# Kubernetes manifests (*.yaml, *.yml, *.tmpl); __TOKEN__ and ${VAR}
+# placeholders are rendered with dummy values before parsing.
+KBENCH_MANIFEST_DIR="${KBENCH_MANIFEST_DIR:-manifests}"
+# The commit of the TLX fork the issue's measurements were taken at.
+KBENCH_TLX_COMMIT="${KBENCH_TLX_COMMIT:-778f87ccfcab15a452b3822e9137a44a85ec79b1}"
+export KBENCH_DOCKERFILE KBENCH_REQUIREMENTS_DIR KBENCH_PINS_FILE KBENCH_MANIFEST_DIR KBENCH_TLX_COMMIT
+# ---------------------------------------------------------------------------
+
+check() {
+    local desc="$1" ok="$2"
+    if [[ "${ok}" == "0" ]]; then
+        echo "PASS: ${desc}"
+    else
+        echo "FAIL: ${desc}"
+        FAILED=1
+    fi
+}
+
+echo "=== expected files ==="
+for var in KBENCH_DOCKERFILE KBENCH_PINS_FILE; do
+    path="${!var}"
+    [[ -f "${BASE_DIR}/${path}" ]]
+    check "${path} exists (set ${var} if the file lives elsewhere)" "$?"
+done
+for var in KBENCH_REQUIREMENTS_DIR KBENCH_MANIFEST_DIR; do
+    path="${!var}"
+    [[ -d "${BASE_DIR}/${path}" ]]
+    check "${path}/ exists (set ${var} if the directory lives elsewhere)" "$?"
+done
+for f in README.md tests/1.unit.sh; do
+    [[ -f "${BASE_DIR}/${f}" ]]
+    check "${f} exists" "$?"
+done
+
+echo "=== shellcheck ==="
+mapfile -t SHELL_FILES < <(find "${BASE_DIR}" -type f -name '*.sh' | sort)
+if command -v shellcheck >/dev/null 2>&1; then
+    shellcheck "${SHELL_FILES[@]}"
+    check "shellcheck: ${#SHELL_FILES[@]} shell scripts" "$?"
+else
+    check "shellcheck: not installed" 1
+fi
+
+echo "=== Python files compile ==="
+mapfile -t PY_FILES < <(find "${BASE_DIR}" -type f -name '*.py' | sort)
+if [[ ${#PY_FILES[@]} -gt 0 ]]; then
+    python3 - "${PY_FILES[@]}" <<'PYEOF'
+import sys
+failed = False
+for path in sys.argv[1:]:
+    try:
+        compile(open(path, encoding="utf-8").read(), path, "exec")
+    except SyntaxError as e:
+        print("  FAIL:", e)
+        failed = True
+sys.exit(1 if failed else 0)
+PYEOF
+    check "python: ${#PY_FILES[@]} files compile" "$?"
+else
+    check "python: no .py files found under ${BASE_DIR}" 1
+fi
+
+echo "=== image, requirements, pins, manifests and README ==="
+# PyYAML is required: a missing parser fails the check, it does not skip it.
+python3 - "${BASE_DIR}" <<'PYEOF'
+import glob
+import os
+import re
+import shlex
+import sys
+
+import yaml
+
+base = sys.argv[1]
+env = os.environ
+failures = []
+DIGEST = re.compile(r"@sha256:[0-9a-f]{64}$")
+PLACEHOLDER = re.compile(r"__[A-Z0-9_]+__|\$\{[A-Za-z_][A-Za-z0-9_]*(?::?[-=?][^}]*)?\}")
+
+
+def fail(msg):
+    failures.append(msg)
+    print("  FAIL:", msg)
+
+
+def ok(msg):
+    print("  ok:", msg)
+
+
+def read(rel):
+    path = os.path.join(base, rel)
+    if not os.path.isfile(path):
+        return None
+    return open(path, encoding="utf-8").read()
+
+
+readme = read("README.md") or ""
+
+# 1. Dockerfile: every external image is pinned by digest; pip installs are
+#    pinned; fetched sources are checked against SHA-256; the toolchain that
+#    would pull a second triton is installed with --no-deps.
+dockerfile_rel = env["KBENCH_DOCKERFILE"]
+dockerfile = read(dockerfile_rel)
+if dockerfile is None:
+    fail(f"{dockerfile_rel} missing (KBENCH_DOCKERFILE)")
+    dockerfile = ""
+joined = re.sub(r"\\\n", " ", dockerfile)
+args = dict(re.findall(r"^\s*ARG\s+([A-Za-z_][A-Za-z0-9_]*)=(\S+)", joined, re.M | re.I))
+
+
+def resolve(ref):
+    return re.sub(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?", lambda m: args.get(m.group(1), m.group(0)), ref).strip("\"'")
+
+
+stages = set()
+froms = re.findall(r"^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?", joined, re.M | re.I)
+if not froms and dockerfile:
+    fail(f"{dockerfile_rel}: no FROM line")
+for ref, alias in froms:
+    real = resolve(ref)
+    if real.lower() in stages or real == "scratch":
+        ok(f"FROM {ref}: earlier stage")
+    elif DIGEST.search(real) and ":latest@" not in real:
+        ok(f"FROM {ref}: pinned by digest")
+    else:
+        fail(f"FROM {ref} -> {real}: not pinned by digest")
+    if alias:
+        stages.add(alias.lower())
+for ref in re.findall(r"--from=(\S+)", joined):
+    real = resolve(ref)
+    if real.lower() in stages or real.isdigit():
+        continue
+    if DIGEST.search(real):
+        ok(f"COPY --from={ref}: pinned by digest")
+    else:
+        fail(f"COPY --from={ref} -> {real}: not pinned by digest")
+
+OPT_WITH_VALUE = {"-r", "--requirement", "-c", "--constraint", "-i", "--index-url", "--extra-index-url",
+                  "-f", "--find-links", "-t", "--target", "--prefix", "--root", "--python", "-p",
+                  "--platform", "--python-version", "--implementation", "--abi", "--only-binary",
+                  "--no-binary", "--cache-dir", "--trusted-host"}
+pip_cmds = 0
+for m in re.finditer(r"\bpip3?\s+install\b([^&;|\n]*)", joined):
+    pip_cmds += 1
+    try:
+        toks = shlex.split(m.group(1))
+    except ValueError:
+        toks = m.group(1).split()
+    skip = False
+    for t in toks:
+        if skip:
+            skip = False
+            continue
+        if t.startswith("-"):
+            if t in OPT_WITH_VALUE:
+                skip = True
+            continue
+        if t.startswith(("/", ".", "$")) or t.endswith((".txt", ".whl")):
+            continue
+        if "==" in t:
+            continue
+        fail(f"{dockerfile_rel}: pip install argument {t!r} is not pinned with ==")
+ok(f"{dockerfile_rel}: checked {pip_cmds} pip install commands")
+if "--no-deps" in joined:
+    ok(f"{dockerfile_rel}: uses pip install --no-deps")
+else:
+    fail(f"{dockerfile_rel}: no --no-deps install (packages that pull a second triton must use it)")
+pins_rel = env["KBENCH_PINS_FILE"]
+if re.search(r"sha256", joined, re.I) and os.path.basename(pins_rel) in joined:
+    ok(f"{dockerfile_rel}: uses {os.path.basename(pins_rel)} and SHA-256 at build time")
+else:
+    fail(f"{dockerfile_rel}: does not check fetched sources against {pins_rel} with SHA-256")
+if "NVIDIA_VISIBLE_DEVICES" in re.sub(r"#.*", "", dockerfile):
+    fail(f"{dockerfile_rel}: sets NVIDIA_VISIBLE_DEVICES")
+
+# 2. Requirements: one pinned file per toolchain, every requirement ==.
+req_dir = env["KBENCH_REQUIREMENTS_DIR"]
+req_files = sorted(glob.glob(os.path.join(base, req_dir, "*.txt")))
+if len(req_files) >= 2:
+    ok(f"{req_dir}/: {len(req_files)} requirements files (one per toolchain)")
+else:
+    fail(f"{req_dir}/: expected one *.txt per toolchain (at least 2), found {len(req_files)} (KBENCH_REQUIREMENTS_DIR)")
+REQ = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*(\[[A-Za-z0-9._,-]+\])?==[A-Za-z0-9._+!-]+(\s*;[^#]*?)?(\s+--hash=sha256:[0-9a-f]{64})*$")
+OPT_LINE = re.compile(r"^(-r|-c|--requirement|--constraint|--index-url|--extra-index-url|-f|--find-links|--only-binary|--no-binary)\b")
+for path in req_files:
+    rel = os.path.relpath(path, base)
+    text = re.sub(r"\\\n", " ", open(path, encoding="utf-8").read())
+    names = []
+    for line in text.splitlines():
+        s = re.sub(r"(^|\s)#.*", "", line).strip()
+        if not s:
+            continue
+        if OPT_LINE.match(s):
+            continue
+        if REQ.match(s):
+            names.append(re.split(r"[\[=]", s, 1)[0].lower().replace("_", "-"))
+        else:
+            fail(f"{rel}: not pinned with ==: {s}")
+    if not names:
+        fail(f"{rel}: no requirements")
+    if "triton" in names and "fbtriton" in names:
+        fail(f"{rel}: pins both triton and fbtriton in one environment")
+    ok(f"{rel}: {len(names)} pinned requirements")
+
+# 3. Third-party pins: full commit, one SHA-256 per fetched file.
+pins_text = read(pins_rel)
+if pins_text is None:
+    fail(f"{pins_rel} missing (KBENCH_PINS_FILE)")
+else:
+    try:
+        pins = yaml.safe_load(pins_text)
+    except yaml.YAMLError as e:
+        pins = None
+        fail(f"{pins_rel}: not YAML/JSON: {e}")
+    sources = pins.get("sources") if isinstance(pins, dict) else None
+    if not isinstance(sources, list) or not sources:
+        fail(f"{pins_rel}: no non-empty 'sources' list")
+        sources = []
+    for i, src in enumerate(sources):
+        label = f"{pins_rel} sources[{i}]"
+        if not isinstance(src, dict):
+            fail(f"{label}: not a mapping")
+            continue
+        repo = str(src.get("repo", ""))
+        commit = str(src.get("commit", ""))
+        if not repo:
+            fail(f"{label}: no repo")
+        if re.fullmatch(r"[0-9a-f]{40}", commit):
+            ok(f"{label} {repo}: commit {commit[:12]}")
+        else:
+            fail(f"{label} {repo}: commit {commit!r} is not a full 40-hex id")
+        if "facebookexperimental/triton" in repo and commit != env["KBENCH_TLX_COMMIT"]:
+            fail(f"{label}: TLX fork at {commit}, issue #167 measured {env['KBENCH_TLX_COMMIT']} (KBENCH_TLX_COMMIT)")
+        files = src.get("files")
+        if isinstance(files, dict):
+            files = [{"path": p, "sha256": h} for p, h in files.items()]
+        if not isinstance(files, list) or not files:
+            fail(f"{label}: no files listed")
+            continue
+        for f in files:
+            if not (isinstance(f, dict) and f.get("path") and re.fullmatch(r"[0-9a-f]{64}", str(f.get("sha256", "")))):
+                fail(f"{label}: file entry without a path and a 64-hex sha256: {f}")
+        ok(f"{label}: {len(files)} files with SHA-256")
+        if commit and commit not in readme:
+            fail(f"README.md does not name the pinned commit {commit}")
+
+# 4. Manifests: valid YAML after rendering placeholders; images pinned or set
+#    by the README; Pod Security fields; no service account token; one-GPU
+#    Job; Nsight Compute off by default.
+man_dir = env["KBENCH_MANIFEST_DIR"]
+man_files = sorted(p for p in glob.glob(os.path.join(base, man_dir, "*"))
+                   if p.endswith((".yaml", ".yml", ".tmpl")))
+if not man_files:
+    fail(f"{man_dir}/: no manifests (KBENCH_MANIFEST_DIR)")
+POD_KINDS = {"Pod", "Job", "CronJob", "Deployment", "StatefulSet", "DaemonSet", "ReplicaSet"}
+
+
+def pod_spec(doc):
+    kind = doc.get("kind")
+    spec = doc.get("spec") or {}
+    if kind == "Pod":
+        return spec
+    if kind == "CronJob":
+        return ((spec.get("jobTemplate") or {}).get("spec") or {}).get("template", {}).get("spec") or {}
+    return (spec.get("template") or {}).get("spec") or {}
+
+
+def gpu_count(c):
+    res = c.get("resources") or {}
+    vals = [(res.get(k) or {}).get("nvidia.com/gpu") for k in ("limits", "requests")]
+    vals = [int(v) for v in vals if v is not None and str(v).isdigit()]
+    return max(vals) if vals else 0
+
+
+documented_escalation = "allowPrivilegeEscalation" in readme
+one_gpu_jobs = 0
+TRUTHY = {"1", "true", "yes", "on"}
+for path in man_files:
+    rel = os.path.relpath(path, base)
+    raw = open(path, encoding="utf-8").read()
+    raw_images = re.findall(r"^\s*-?\s*image:\s*[\"']?([^\"'\s]+)", raw, re.M)
+    for img in raw_images:
+        if PLACEHOLDER.fullmatch(img):
+            name = img if img.startswith("__") else re.match(r"\$\{([A-Za-z_][A-Za-z0-9_]*)", img).group(1)
+            if name in readme:
+                ok(f"{rel}: image {img} is set by README.md")
+            else:
+                fail(f"{rel}: image placeholder {img} is not set anywhere in README.md")
+        elif DIGEST.search(img):
+            ok(f"{rel}: image {img.split('@')[0]} pinned by digest")
+        else:
+            fail(f"{rel}: image {img} is not pinned by digest")
+    rendered = PLACEHOLDER.sub("placeholder", raw)
+    try:
+        docs = [d for d in yaml.safe_load_all(rendered) if d]
+    except yaml.YAMLError as e:
+        fail(f"{rel}: invalid YAML: {e}")
+        continue
+    if not docs:
+        fail(f"{rel}: no YAML documents")
+    ok(f"{rel}: {len(docs)} valid YAML documents")
+    if f"{man_dir}/{os.path.basename(path)}" not in readme:
+        fail(f"{rel}: not referenced from README.md")
+    for doc in docs:
+        if not isinstance(doc, dict) or doc.get("kind") not in POD_KINDS:
+            continue
+        name = f"{rel}:{doc.get('kind')}/{(doc.get('metadata') or {}).get('name')}"
+        spec = pod_spec(doc)
+        psc = spec.get("securityContext") or {}
+        if spec.get("automountServiceAccountToken") is False:
+            ok(f"{name}: automountServiceAccountToken: false")
+        else:
+            fail(f"{name}: the service account token is mounted")
+        containers = (spec.get("initContainers") or []) + (spec.get("containers") or [])
+        gpus = 0
+        for c in containers:
+            csc = c.get("securityContext") or {}
+            cname = f"{name}/{c.get('name')}"
+            if psc.get("runAsNonRoot") is True or csc.get("runAsNonRoot") is True:
+                ok(f"{cname}: runAsNonRoot")
+            else:
+                fail(f"{cname}: runAsNonRoot is not true")
+            seccomp = (csc.get("seccompProfile") or psc.get("seccompProfile") or {}).get("type")
+            if seccomp == "RuntimeDefault":
+                ok(f"{cname}: seccomp RuntimeDefault")
+            else:
+                fail(f"{cname}: seccompProfile is {seccomp!r}, not RuntimeDefault")
+            escalates = csc.get("allowPrivilegeEscalation") is not False or csc.get("privileged") is True
+            if not escalates:
+                ok(f"{cname}: no privilege escalation")
+            elif documented_escalation:
+                ok(f"{cname}: privilege escalation, documented in README.md")
+            else:
+                fail(f"{cname}: allowPrivilegeEscalation is not false and README.md does not document why")
+            command = " ".join(str(x) for x in (c.get("command") or []) + (c.get("args") or []))
+            if re.search(r"(^|[\s/;&|])ncu(\s|$)", command):
+                fail(f"{cname}: runs Nsight Compute (ncu) by default")
+            for e in c.get("env") or []:
+                if "NCU" in str(e.get("name", "")).upper() and str(e.get("value", "")).strip().lower() in TRUTHY:
+                    fail(f"{cname}: {e['name']}={e.get('value')} turns Nsight Compute on by default")
+            gpus += gpu_count(c)
+        if doc.get("kind") == "Job" and gpus == 1:
+            one_gpu_jobs += 1
+        if gpus > 1:
+            fail(f"{name}: requests {gpus} GPUs; the example is a one-GPU Job")
+if one_gpu_jobs:
+    ok(f"{one_gpu_jobs} Job(s) request exactly one nvidia.com/gpu")
+else:
+    fail("no Job requests exactly one nvidia.com/gpu")
+
+# 5. README: required sections, Nsight Compute documented and off by default,
+#    copy-pasteable command blocks.
+for heading in ("prerequisites", "known issues"):
+    if re.search(rf"^#+\s.*{heading}", readme, re.M | re.I):
+        ok(f"README.md has a '{heading}' section")
+    else:
+        fail(f"README.md has no '{heading}' heading")
+if re.search(r"Nsight Compute", readme) and re.search(r"performance counter", readme, re.I) \
+        and re.search(r"off by default|disabled by default|not enabled by default", readme, re.I):
+    ok("README.md documents Nsight Compute, the GPU performance counter permission, and that it is off by default")
+else:
+    fail("README.md must document Nsight Compute, the GPU performance counter permission it needs, and that it is off by default")
+if "nsys-rep" in readme:
+    ok("README.md names the nsys-rep report of the profile mode")
+else:
+    fail("README.md does not name the nsys-rep report of the profile mode")
+blocks = re.findall(r"```(?:bash|sh|shell)\n(.*?)```", readme, re.S)
+if not blocks:
+    fail("README.md has no bash blocks")
+for i, block in enumerate(blocks, 1):
+    for line in block.splitlines():
+        s = line.strip()
+        unquoted = re.sub(r"'[^']*'|\"(?:\\.|[^\"\\])*\"", "''", s)
+        if re.search(r"(^|\s)#", unquoted):
+            fail(f"README bash block {i}: comment: {s}")
+        if re.search(r"<[A-Za-z][A-Za-z0-9_ .-]*>", unquoted):
+            fail(f"README bash block {i}: angle-bracket placeholder: {s}")
+ok(f"checked {len(blocks)} README bash blocks for comments and placeholders")
+
+# 6. No environment-specific values anywhere in the example.
+patterns = {
+    "12-digit account id": r"(?<![0-9A-Za-z])[0-9]{12}(?![0-9A-Za-z])",
+    "private IPv4 address": r"\b(?:10|172\.(?:1[6-9]|2[0-9]|3[01])|192\.168)\.\d{1,3}\.\d{1,3}(?:\.\d{1,3})?\b",
+    "EC2 node name": r"\bip-\d+-\d+-\d+-\d+\b",
+    "resource id": r"\b(?:vpc|subnet|sg|i|cr|eni|vol)-0[0-9a-f]{7,}\b",
+    "ECR registry host": r"[0-9]+\.dkr\.ecr\.[a-z0-9-]+\.amazonaws\.com",
+}
+files = [os.path.join(dp, f) for dp, _, fs in os.walk(base) if "__pycache__" not in dp for f in fs]
+for path in files:
+    text = open(path, encoding="utf-8", errors="replace").read()
+    rel = os.path.relpath(path, base)
+    for label, pat in patterns.items():
+        for m in re.finditer(pat, text):
+            fail(f"{rel}: {label}: {m.group(0)}")
+ok(f"scanned {len(files)} files for environment-specific values")
+
+sys.exit(1 if failures else 0)
+PYEOF
+check "image, requirements, pins, manifests and README" "$?"
+
+echo "=== markdownlint ==="
+mapfile -t MD_FILES < <(cd "${REPO_DIR}" && find examples/tools/kernel-bench -type f -name '*.md' | sort)
+if command -v npx >/dev/null 2>&1; then
+    (cd "${REPO_DIR}" && npx --yes markdownlint-cli2@0.24.1 "${MD_FILES[@]}")
+    check "markdownlint: ${#MD_FILES[@]} Markdown files" "$?"
+else
+    check "markdownlint: npx not installed" 1
+fi
+
+echo "=== $([[ ${FAILED} -eq 0 ]] && echo ALL PASS || echo SOME FAILED) ==="
+exit "${FAILED}"
