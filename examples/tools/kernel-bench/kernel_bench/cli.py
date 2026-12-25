@@ -1,0 +1,209 @@
+"""Command line: ``python -m kernel_bench MODE ...``.
+
+Modes:
+  bench    time implementations of one op, interleaved on one GPU
+  tune     run each implementation's own autotuner and record its choice
+  profile  one (implementation, shape) under Nsight Systems or Nsight Compute
+  compare  compare the records of one or more runs, inside each process and device
+  list     shape tables and implementations
+
+Exit status: 0 when every record of the run has no error, 1 when at least
+one has an error or a failed accuracy check (the records say which and
+why), or when no record was written, 2 for invalid arguments (including an
+unknown implementation name).
+"""
+
+import argparse
+import os
+import sys
+
+from . import record, shapes
+from .inputs import DEFAULT as DEFAULT_DIST
+from .inputs import parse_distribution
+
+
+def _add_case_args(p, mode):
+    p.add_argument("--op", choices=shapes.OPS, required=True)
+    p.add_argument("--impl", default=None,
+                   help="comma-separated implementations (default: every one available here"
+                        + (", that has an autotuner)" if mode == "tune" else ")"))
+    p.add_argument("--shapes", default="paper" if mode != "profile" else None, required=mode == "profile",
+                   help="table names (paper, extra, smoke, all), row IDs or MxNxK / BxHxSxD, comma-separated"
+                        + ("; exactly one shape" if mode == "profile" else " (default: paper)"))
+    p.add_argument("--dtype", choices=("bf16", "fp16"), default="bf16")
+    p.add_argument("--dist", action="append", default=None,
+                   help="input distribution: normal[:STD|:MEAN,STD] (default normal), uniform[:LO,HI], "
+                        "int[:LO,HI], zeros; repeat to run every shape with each"
+                        + ("" if mode != "profile" else " (profile: once)"))
+    p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--layout", choices=("nk", "kn"), default="nk",
+                   help="GEMM: B stored as N x K (nk, default) or K x N (kn) row-major; A is M x K row-major")
+    p.add_argument("--attn-layout", choices=("bshd", "bhsd"), default="bshd",
+                   help="attention: Q, K, V stored as B x S x H x D (default) or B x H x S x D")
+    p.add_argument("--phase", choices=shapes.PHASES, default="fwd",
+                   help="attention rows outside the paper table: forward or backward")
+    p.add_argument("--mask", choices=("noncausal", "causal"), default="noncausal",
+                   help="attention rows outside the paper table: causal mask or none")
+    p.add_argument("--rounds", type=int, default=None,
+                   help="interleaved rounds (default 15; 3 for profile with nsys, 1 with ncu)")
+    p.add_argument("--warmup", type=int, default=10, help="untimed calls per implementation before the rounds")
+    p.add_argument("--launches", type=int, default=None,
+                   help="back-to-back calls per measurement (default: as many as take --target-ms)")
+    p.add_argument("--target-ms", type=float, default=20.0)
+    p.add_argument("--timer", choices=("events", "do_bench"), default="events")
+    p.add_argument("--accuracy", choices=("fp64", "off"), default="fp64")
+    p.add_argument("--run-id", default=None, help="default: a new ID from the UTC time and random digits")
+    p.add_argument("--replica", type=int, default=None, help="default: $JOB_COMPLETION_INDEX when set")
+    p.add_argument("--out", default=None, help="append records to this JSONL file (they also go to stdout)")
+    p.add_argument("--no-stdout", action="store_true", help="do not print records to stdout")
+    p.add_argument("--profile-capture", action="store_true", help=argparse.SUPPRESS)
+    p.add_argument("--record-mode", choices=record.MODES, default=None, help=argparse.SUPPRESS)
+    if mode == "profile":
+        p.add_argument("--profiler", choices=("nsys", "ncu"), default="nsys",
+                       help="nsys (default) or ncu (needs GPU performance counters, see README.md)")
+        p.add_argument("--out-dir", default=".", help="where the report and the records go")
+        p.add_argument("--ncu-set", default="basic", help="ncu --set (default basic)")
+        p.add_argument("--ncu-launch-count", type=int, default=10, help="ncu --launch-count (default 10)")
+
+
+def parser():
+    p = argparse.ArgumentParser(prog="kernel-bench", description=__doc__.split("\n\n")[0])
+    sub = p.add_subparsers(dest="mode", required=True)
+    for mode, text in (("bench", "time implementations interleaved on one GPU"),
+                       ("tune", "run each implementation's autotuner and record the chosen config"),
+                       ("profile", "one implementation and shape under nsys or ncu")):
+        _add_case_args(sub.add_parser(mode, help=text), mode)
+    c = sub.add_parser("compare", help="compare records inside each process and device")
+    c.add_argument("files", nargs="+", help="JSONL files or saved container logs")
+    c.add_argument("--baseline", default=None,
+                   help="default per accelerator type (nvidia-gpu: cublas for gemm, sdpa-cudnn for attention); "
+                        "required for other accelerator types")
+    c.add_argument("--include-profile", action="store_true",
+                   help="also compare records of profile mode (timed under a profiler; left out by default)")
+    c.add_argument("--json", action="store_true",
+                   help="print the rows as JSON lines (errors and warnings go to standard error)")
+    ls = sub.add_parser("list", help="shape tables and implementations")
+    ls.add_argument("--op", choices=shapes.OPS, default=None)
+    return p
+
+
+def _finish_case_opts(p, opts):
+    opts.dists = opts.dist or [DEFAULT_DIST]
+    try:
+        for dist in opts.dists:
+            parse_distribution(dist)
+        opts.shapes = shapes.resolve(opts.op, opts.shapes, opts.phase, opts.mask == "causal")
+    except ValueError as e:
+        p.error(str(e))
+    opts.shape_token = None
+    opts.impls = [n.strip() for n in opts.impl.split(",") if n.strip()] if opts.impl else None
+    from . import impls
+
+    for name in opts.impls or ():
+        try:
+            impls.by_name(opts.op, name)
+        except KeyError as e:
+            p.error(e.args[0])
+    if opts.mode == "profile":
+        if not opts.impls or len(opts.impls) != 1:
+            p.error("profile takes exactly one --impl")
+        if len(opts.shapes) != 1:
+            p.error("profile takes exactly one shape")
+        if len(opts.dists) != 1:
+            p.error("profile takes at most one --dist")
+        opts.shape_token = opts.shapes_arg
+    if opts.rounds is None:
+        opts.rounds = 15 if opts.mode != "profile" else (3 if opts.profiler == "nsys" else 1)
+    if opts.mode == "profile" and opts.profiler == "ncu" and opts.launches is None:
+        opts.launches = 1
+    for name in ("rounds", "warmup"):
+        if getattr(opts, name) < 1:
+            p.error(f"--{name} must be >= 1")
+    if opts.launches is not None and opts.launches < 1:
+        p.error("--launches must be >= 1")
+    if opts.replica is None and os.environ.get("JOB_COMPLETION_INDEX", "").isdigit():
+        opts.replica = int(os.environ["JOB_COMPLETION_INDEX"])
+    opts.run_id = opts.run_id or record.make_run_id()
+    opts.record_mode = opts.record_mode or opts.mode
+    opts.profile_info = None
+    if opts.mode == "profile" and opts.out is None:
+        opts.out = os.path.join(opts.out_dir, opts.run_id + ".jsonl")
+
+
+def _list(op):
+    for name in shapes.OPS:
+        if op and name != op:
+            continue
+        print(f"{name} shapes:")
+        for table in shapes.TABLE_NAMES:
+            for row in shapes.tables(name)[table]:
+                extra = ""
+                if name == "attention" and row.phase:
+                    extra = f" {row.phase} {'causal' if row.causal else 'non-causal'}"
+                dims = " ".join(f"{k}={v}" for k, v in row.dims().items())
+                print(f"  {table:6s} {row.id:6s} {dims}{extra}")
+    try:
+        from . import envinfo, impls
+
+        cc = envinfo.capability(0)
+        status = lambda i: i.available(cc) or "available"  # noqa: E731
+    except Exception as e:  # noqa: BLE001
+        print(f"(no GPU or no PyTorch here, availability not checked: {e!r})"[:200])
+        from . import impls
+
+        status = lambda i: "-"  # noqa: E731
+    print("implementations:")
+    for i in impls.REGISTRY:
+        if op and i.op != op:
+            continue
+        print(f"  {i.op:9s} {i.name:28s} {'tunable ' if i.tunable else ''}{i.summary}; {status(i)}")
+    return 0
+
+
+def main(argv=None):
+    p = parser()
+    argv = list(sys.argv[1:] if argv is None else argv)
+    opts = p.parse_args(argv)
+    if opts.mode == "list":
+        return _list(opts.op)
+    if opts.mode == "compare":
+        from . import compare
+
+        records, unreadable = [], []
+        for path in opts.files:
+            records.extend(record.read_jsonl(path, unreadable))
+        try:
+            summary = compare.summarize(records, opts.baseline, include_profile=opts.include_profile)
+        except ValueError as e:
+            p.error(str(e))
+        summary["warnings"] = unreadable + summary["warnings"]
+        if opts.json:
+            import json
+
+            for row in summary["rows"]:
+                print(json.dumps(row))
+            # Standard output holds only the rows; the errors, accuracy
+            # failures and warnings go to standard error.
+            notes = compare.format_notes(summary)
+            if notes:
+                print(notes.lstrip("\n"), file=sys.stderr)
+        else:
+            print(compare.format_report(summary))
+        return 0
+    opts.shapes_arg = opts.shapes
+    _finish_case_opts(p, opts)
+
+    from .runner import Writer
+
+    writer = Writer(opts.out, stdout=not opts.no_stdout)
+    if opts.mode == "profile":
+        from . import profile
+
+        status = profile.run(opts, writer)
+        return 1 if status else 0
+    from . import runner
+
+    runner.run(opts, writer)
+    if not writer.records:
+        return 1
+    return 1 if any(record.has_error(r) for r in writer.records) else 0

@@ -1,0 +1,18 @@
+# A namespace for this example only. README.md creates it unless it exists
+# and deletes it at the end only when it carries the label
+# app.kubernetes.io/name=kernel-bench below. The bench and profile Jobs meet
+# Pod Security "restricted"; the build Job does not (it needs Unconfined
+# seccomp and AppArmor profiles and privilege escalation, which "baseline"
+# already rejects). This manifest sets no enforce level, so the cluster's
+# default applies, and labels warn and audit with "restricted": kubectl
+# prints a warning for the build Job, which is expected, and for any bench or
+# profile Job that falls below "restricted", which is not. See "Permissions"
+# in README.md.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: __NAMESPACE__
+  labels:
+    app.kubernetes.io/name: kernel-bench
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/audit: restricted
