@@ -293,3 +293,43 @@ def test_a_later_warmup_failure_keeps_the_first_error():
     with pytest.raises(timing.WarmupFailed) as e:
         timing.warmup(P, 3, sync=lambda: None)
     assert "failure 1" in str(e.value) and "failure 3" in str(e.value)
+
+
+class FirstCallFails(FakeImpl):
+    """An implementation whose first call raises once and then works."""
+
+    def __init__(self):
+        super().__init__("retried", FakeAutotuner(), False)
+        self.failed = False
+
+    def prepare(self, case):
+        p = super().prepare(case)
+        inner = p.call
+
+        def call():
+            if not self.failed:
+                self.failed = True
+                raise AttributeError("first call only")
+            return inner()
+
+        p.call = call
+        return p
+
+
+def test_a_launch_count_failure_keeps_warmup_config_and_accuracy(monkeypatch):
+    def broken(call, target_ms):
+        raise RuntimeError("estimate failed")
+
+    monkeypatch.setattr(timing, "launches_for", broken)
+    opts = make_opts(launches=None)
+    writer = runner.Writer(stdout=False)
+    impl = FirstCallFails()
+    case = SimpleNamespace(shape=SHAPE, dist="normal")
+    runner.run_case(make_ctx(opts), opts, writer, [impl], case, {"requested": "nk"}, "normal", SHAPE,
+                    FakeDevice())
+    (rec,) = writer.records
+    assert "estimate failed" in rec["error"]
+    assert "first call only" in rec["warmup"]["first_call_error"]
+    assert rec["config"]["source"] == "autotune" and rec["config"]["values"]["tag"] == "retried/normal"
+    assert rec["config"]["tuned_on"] == {"shape": "GS1", "distribution": "normal"}
+    assert rec["ms_median"] is None

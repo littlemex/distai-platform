@@ -174,3 +174,22 @@ def test_json_output_keeps_errors_and_warnings_on_stderr(tmp_path, capsys):
     assert [r["impl"] for r in rows] == ["cublas"]
     assert "duplicate" in err
     assert "no config" in err
+
+
+def test_cut_off_record_lines_are_skipped_and_named(tmp_path, capsys):
+    import json
+
+    cli = load("cli")
+    record = load("record")
+    good = [record.dumps(rec("cublas", [1.0, 1.0, 1.0])), record.dumps(rec("triton", [2.0, 2.0, 2.0]))]
+    path = tmp_path / "run.log"
+    path.write_text("\n".join(["other output", good[0], good[1][:40], good[1], good[0][:-1]]) + "\n",
+                    encoding="utf-8")
+    notes = []
+    assert [r["impl"] for r in record.read_jsonl(str(path), notes)] == ["cublas", "triton"]
+    assert len(notes) == 1 and "run.log" in notes[0] and "2 record line(s)" in notes[0]
+    assert "line 3, 5" in notes[0]
+    assert cli.main(["compare", "--json", str(path)]) == 0
+    out, err = capsys.readouterr()
+    assert sorted(json.loads(line)["impl"] for line in out.splitlines()) == ["cublas", "triton"]
+    assert "could not be read" in err and "line 3, 5" in err

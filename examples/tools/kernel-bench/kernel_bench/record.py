@@ -182,17 +182,36 @@ def is_record_line(line):
     return line.startswith('{"record": "' + RECORD_ID + '"')
 
 
-def parse_lines(lines):
+def parse_lines(lines, unreadable=None):
     """Records among text lines (a JSONL file or a container log); other
-    lines are skipped."""
+    lines are skipped. A line that starts like a record but is not a JSON
+    object (for example cut off when a log stream stopped) is skipped too,
+    and its 1-based line number is appended to ``unreadable`` when given."""
     out = []
-    for line in lines:
+    for n, line in enumerate(lines, 1):
         line = line.strip()
-        if is_record_line(line):
-            out.append(json.loads(line))
+        if not is_record_line(line):
+            continue
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            rec = None
+        if isinstance(rec, dict):
+            out.append(rec)
+        elif unreadable is not None:
+            unreadable.append(n)
     return out
 
 
-def read_jsonl(path):
+def read_jsonl(path, notes=None):
+    """The records of a file. When ``notes`` is given and record lines could
+    not be read, one message naming the file, their count and their line
+    numbers is appended to it."""
+    unreadable = []
     with open(path, encoding="utf-8") as f:
-        return parse_lines(f)
+        records = parse_lines(f, unreadable)
+    if unreadable and notes is not None:
+        shown = ", ".join(str(n) for n in unreadable[:10]) + (", ..." if len(unreadable) > 10 else "")
+        notes.append(f"{path}: {len(unreadable)} record line(s) could not be read and were skipped "
+                     f"(line {shown})")
+    return records

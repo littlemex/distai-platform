@@ -169,13 +169,14 @@ def main(argv=None):
     if opts.mode == "compare":
         from . import compare
 
-        records = []
+        records, unreadable = [], []
         for path in opts.files:
-            records.extend(record.read_jsonl(path))
+            records.extend(record.read_jsonl(path, unreadable))
         try:
             summary = compare.summarize(records, opts.baseline, include_profile=opts.include_profile)
         except ValueError as e:
             p.error(str(e))
+        summary["warnings"] = unreadable + summary["warnings"]
         if opts.json:
             import json
 

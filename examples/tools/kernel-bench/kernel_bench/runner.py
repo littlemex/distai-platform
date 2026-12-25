@@ -212,14 +212,18 @@ def run_case(ctx, opts, writer, chosen, case, layout, dist, shape, device):
     outputs.clear()
     device.free()
 
+    by_name = {impl.name: impl for impl in chosen}
     launches = {}
     for name, p in list(prepared.items()):
         try:
             if opts.timer == "events":
                 launches[name] = opts.launches or timing.launches_for(p.call, opts.target_ms)
         except Exception as e:  # noqa: BLE001
-            impl = impls.by_name(opts.op, name)
-            writer.write(ctx.error(impl, shape, layout, _err(e), dist))
+            # The same context as a record that failed in the timed rounds:
+            # what the warm-up, the configuration and the accuracy check found.
+            writer.write(ctx.error(by_name[name], shape, dict(layout, outputs=out_layouts[name]), _err(e), dist,
+                                   impl_source=p.impl_source, config=configs[name], accuracy=acc.get(name),
+                                   warmup={"calls": opts.warmup, "first_call_error": first_errors.get(name)}))
             del prepared[name]
     calls = {name: p.call for name, p in prepared.items()}
     if opts.profile_capture:
@@ -230,7 +234,7 @@ def run_case(ctx, opts, writer, chosen, case, layout, dist, shape, device):
         device.profiler_stop()
 
     for name, p in prepared.items():
-        impl = impls.by_name(opts.op, name)
+        impl = by_name[name]
         impl_layout = dict(layout, outputs=out_layouts[name])
         writer.write(result_record(ctx, opts, impl, shape, impl_layout, dist, p, configs[name], acc.get(name),
                                    first_errors.get(name), launches.get(name), ms[name], cpu_ms[name],
