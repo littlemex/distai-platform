@@ -1,29 +1,24 @@
 """Shared setup for the kernel-bench CPU-only unit tests (issue #167).
 
-Interface assumed by these tests (written from the issue, not from the
-implementation; the orchestrator reconciles any difference in names):
+Interface under test (``kernel_bench``, importable from the example root or
+from the directory named by ``KERNEL_BENCH_PYTHONPATH``):
 
-- A package ``kbench`` importable from the example root, from ``src/``, or
-  from the directory named by ``KBENCH_PYTHONPATH``.
-- ``kbench.record``
-  - ``REQUIRED_FIELDS``: the field names every result record carries,
-    a superset of ``EXPECTED_FIELDS`` below.
-  - ``validate(record: dict) -> None``: raises ``ValueError`` (or a
-    subclass) for an invalid record.
-  - ``dumps(record: dict) -> str``: one JSONL line (no newline inside),
-    validating first.
-- ``kbench.schedule.interleave(impls, rounds)``: a list of ``rounds``
+- ``kernel_bench.record``
+  - ``FIELDS``: the top-level field names of a result record, a superset of
+    ``EXPECTED_FIELDS`` below; ``new_record(**values)`` fills every field.
+  - ``validate(record) -> list[str]``: the problems of a record, empty when
+    it is valid; ``check(record)`` raises ``ValueError`` for an invalid one.
+  - ``dumps(record) -> str``: one JSONL line; raises ``ValueError`` for a
+    record that ``validate`` rejects.
+- ``kernel_bench.schedule.schedule(impls, rounds)``: a list of ``rounds``
   orders, each a permutation of ``impls``.
-- ``kbench.shapes``
-  - ``GEMM_SHAPES``: mapping of name to ``(M, N, K)``; holds GB1-GB16 of
-    the TLX paper Table 3.
-  - ``ATTENTION_SHAPES``: the attention table of the paper, a mapping or a
-    sequence whose entries are ``(B, H, S, D)`` tuples or objects/mappings
-    with ``B``, ``H``, ``S``, ``D``.
-- ``kbench.flops``
-  - ``gemm_flops(M, N, K)``
-  - ``attention_flops(B, H, S, D, causal=False, backward=False)``
-- None of these four modules imports torch or triton at import time.
+- ``kernel_bench.shapes``
+  - ``GEMM_TABLES["paper"]``: rows with ``id``, ``M``, ``N``, ``K``; GB1-GB16
+    of the TLX paper Table 3.
+  - ``ATTENTION_TABLES["paper"]``: rows with ``id``, ``B``, ``H``, ``S_q``,
+    ``S_kv``, ``D``, ``phase`` and ``causal``; the paper's Table 6.
+  - ``gemm_flops(M, N, K)``, ``attention_flops(B, H, S_q, S_kv, D, causal, phase)``.
+- The modules listed in ``CPU_MODULES`` import neither torch nor triton.
 """
 
 import importlib
@@ -34,51 +29,79 @@ from pathlib import Path
 import pytest
 
 BASE_DIR = Path(__file__).resolve().parents[2]
-SEARCH_PATH = [p for p in (os.environ.get("KBENCH_PYTHONPATH"), str(BASE_DIR / "src"), str(BASE_DIR)) if p]
+SEARCH_PATH = [p for p in (os.environ.get("KERNEL_BENCH_PYTHONPATH"), str(BASE_DIR)) if p]
 for p in reversed(SEARCH_PATH):
     if p not in sys.path:
         sys.path.insert(0, p)
 
-# The record fields issue #167 lists for every result.
+CPU_MODULES = ("record", "schedule", "shapes", "stats", "inputs", "compare", "third_party")
+
+# The record fields issue #167 lists for every result, by their names in
+# the record: top-level fields, and (field, key) for nested ones.
 EXPECTED_FIELDS = (
     "run_id",
-    "gpu",
-    "driver",
-    "versions",
+    "accelerator",
+    "toolchain",
     "impl",
+    "op",
     "shape",
+    "dtype",
     "layout",
+    "input",
     "config",
-    "ms",
+    "timing",
+    "ms_median",
+    "ms_p10",
+    "ms_p90",
     "tflops",
+    "accuracy",
     "error",
-    "input_dist",
-    "timing_method",
+)
+EXPECTED_NESTED = (
+    ("accelerator", "type"),
+    ("accelerator", "name"),
+    ("accelerator", "driver"),
+    ("toolchain", "packages"),
+    ("input", "distribution"),
+    ("timing", "method"),
 )
 
 
 def load(module):
-    """Import kbench.<module>, failing (not skipping) when it is missing."""
+    """Import kernel_bench.<module>, failing (not skipping) when it is missing."""
     try:
-        return importlib.import_module(f"kbench.{module}")
+        return importlib.import_module(f"kernel_bench.{module}")
     except ImportError as e:
-        pytest.fail(f"cannot import kbench.{module} from {SEARCH_PATH}: {e}", pytrace=False)
+        pytest.fail(f"cannot import kernel_bench.{module} from {SEARCH_PATH}: {e}", pytrace=False)
 
 
 @pytest.fixture
 def valid_record():
-    return {
-        "run_id": "20261225T000000-test",
-        "gpu": "NVIDIA B200",
-        "driver": "595.112.07",
-        "versions": {"torch": "2.16.0+cu132"},
-        "impl": "cublas",
-        "shape": {"M": 8192, "N": 8192, "K": 1024},
-        "layout": "row-major",
-        "config": {"source": "heuristic"},
-        "ms": 1.25,
-        "tflops": 1400.0,
-        "error": 1.5e-4,
-        "input_dist": "normal(0,1)",
-        "timing_method": "interleaved-warm",
-    }
+    record = load("record")
+    return record.new_record(
+        run_id="20261225T000000Z-abcdef",
+        mode="bench",
+        replica=0,
+        time_utc="2026-12-25T00:00:00Z",
+        accelerator={"type": "nvidia-gpu", "name": "NVIDIA B200", "driver": "595.112.07"},
+        toolchain={"name": "upstream", "python": "3.12.3", "packages": {"torch": "2.16.0"}},
+        impl="cublas",
+        impl_source=None,
+        op="gemm",
+        shape={"id": "GB1", "table": "paper", "dims": {"M": 8192, "N": 8192, "K": 1024}},
+        dtype="bf16",
+        layout={"a": {"stored": "MK"}, "b": {"stored": "NK"}},
+        input={"distribution": "normal", "params": {"mean": 0.0, "std": 1.0}, "seed": 0},
+        config={"source": "library", "values": None},
+        timing={"method": "events", "rounds": 3, "launches_per_round": 10, "ms_rounds": [1.2, 1.25, 1.3]},
+        ms_median=1.25,
+        ms_p10=1.21,
+        ms_p90=1.29,
+        flops=2 * 8192 * 8192 * 1024,
+        flops_convention="2*M*N*K",
+        tflops=110.0,
+        accuracy={"reference": "float64", "outputs": {"c": {"max_abs": 1e-2, "mean_abs": 1.5e-4}}},
+        warmup={"calls": 10, "first_call_error": None},
+        profile=None,
+        error=None,
+    )

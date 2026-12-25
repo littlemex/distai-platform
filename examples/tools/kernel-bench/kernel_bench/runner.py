@@ -30,9 +30,6 @@ class Writer:
         self.records = []
 
     def write(self, rec):
-        problems = record.validate(rec)
-        if problems:
-            raise AssertionError(f"invalid record for {rec.get('impl')}: {problems}")
         line = record.dumps(rec)
         if self.stdout:
             print(line, flush=True)
@@ -63,6 +60,7 @@ class Context:
             op=o.op, shape=shape_record(shape), dtype=o.dtype, layout=layout,
             input=input_record(dist, o.seed),
             config={"source": impl.config_source, "values": None},
+            timing={"method": o.timer, "rounds": o.rounds, "warmup_calls": o.warmup, "ms_rounds": []},
             flops=None, tflops=None, flops_convention=(GEMM_FLOPS_CONVENTION if o.op == "gemm"
                                                        else ATTENTION_FLOPS_CONVENTION),
             profile=o.profile_info,

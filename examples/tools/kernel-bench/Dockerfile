@@ -7,8 +7,10 @@
 #
 # Two Triton builds cannot share one environment: both install the Python
 # package "triton", and the one installed last overwrites the other's files.
-# Every pip install below therefore uses --no-deps (and --require-hashes for
-# the locks), so nothing pulls a second triton; kernel_bench.selfcheck fails
+# Every installation with pip below therefore passes --no-deps (and
+# --require-hashes for the locks), so nothing pulls a second triton; the
+# third-party files are checked against the SHA-256 of sources.tsv; and
+# kernel_bench.selfcheck fails
 # the build if an environment holds anything other than its one Triton.
 #
 # Third-party kernel sources are not vendored in this repository: the runtime

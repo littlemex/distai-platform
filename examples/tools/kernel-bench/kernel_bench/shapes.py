@@ -225,7 +225,8 @@ def attention_flops(b, h, s_q, s_kv, d, causal, phase):
     fwd = 4 * b * h * s_q * s_kv * d
     if causal:
         fwd = fwd // 2
-    return fwd if phase == "fwd" else int(fwd * 2.5)
+    # Integer arithmetic: 2.5 * fwd as a float loses digits above 2**53.
+    return fwd if phase == "fwd" else fwd * 5 // 2
 
 
 def shape_record(shape):

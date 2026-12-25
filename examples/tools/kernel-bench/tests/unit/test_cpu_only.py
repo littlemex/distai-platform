@@ -1,15 +1,16 @@
-"""The record, schedule, shapes and flops modules are usable on a CPU-only
-host: importing them pulls in neither torch nor triton."""
+"""The CPU-side modules are usable on a CPU-only host: importing them pulls
+in neither torch nor triton."""
 
 import os
 import subprocess
 import sys
 
-from conftest import SEARCH_PATH
+from conftest import CPU_MODULES, SEARCH_PATH
 
 CODE = (
-    "import sys\n"
-    "import kbench.record, kbench.schedule, kbench.shapes, kbench.flops\n"
+    "import importlib, sys\n"
+    f"for m in {CPU_MODULES!r}:\n"
+    "    importlib.import_module('kernel_bench.' + m)\n"
     "heavy = sorted(m for m in ('torch', 'triton') if m in sys.modules)\n"
     "print(','.join(heavy))\n"
 )

@@ -1,5 +1,6 @@
 """Shape tables: GB1-GB16 of the TLX paper (arXiv:2605.10905) Table 3, and
-the attention table B=4, H=48, D=128, S in 1024..16384."""
+its Table 6: B=4, H=48, D=128, S in 1024..16384, forward causal (AFC),
+forward non-causal (AFN) and backward (ABC, "Non-Causal" in the table)."""
 
 import pytest
 
@@ -25,32 +26,67 @@ PAPER_GEMM = {
     "GB15": (2304, 1024, 63488),
     "GB16": (2304, 1024, 65536),
 }
-PAPER_ATTENTION = {(4, 48, s, 128) for s in (1024, 2048, 4096, 8192, 16384)}
+SEQ = (1024, 2048, 4096, 8192, 16384)
+PAPER_ATTENTION = {}
+for prefix, phase, causal in (("AFC", "fwd", True), ("AFN", "fwd", False), ("ABC", "bwd", False)):
+    for i, s in enumerate(SEQ, 1):
+        PAPER_ATTENTION[f"{prefix}{i}"] = ((4, 48, s, s, 128), phase, causal)
 
-
-def as_tuple(entry, keys):
-    if isinstance(entry, dict):
-        lower = {str(k).lower(): v for k, v in entry.items()}
-        return tuple(int(lower[k.lower()]) for k in keys)
-    if all(hasattr(entry, k) for k in keys):
-        return tuple(int(getattr(entry, k)) for k in keys)
-    return tuple(int(v) for v in entry)
+GEMM_PAPER = {r.id: r for r in shapes.GEMM_TABLES["paper"]}
+ATTN_PAPER = {r.id: r for r in shapes.ATTENTION_TABLES["paper"]}
 
 
 @pytest.mark.parametrize("name", sorted(PAPER_GEMM, key=lambda n: int(n[2:])))
 def test_gemm_shape(name):
-    assert name in shapes.GEMM_SHAPES, f"{name} missing from GEMM_SHAPES"
-    assert as_tuple(shapes.GEMM_SHAPES[name], ("M", "N", "K")) == PAPER_GEMM[name]
+    assert name in GEMM_PAPER, f"{name} missing from the paper GEMM table"
+    r = GEMM_PAPER[name]
+    assert (r.M, r.N, r.K) == PAPER_GEMM[name]
 
 
 def test_no_other_gb_names():
-    gb = {n for n in shapes.GEMM_SHAPES if str(n).upper().startswith("GB")}
+    gb = {r.id for rows in shapes.GEMM_TABLES.values() for r in rows if r.id.upper().startswith("GB")}
     assert gb == set(PAPER_GEMM), f"unexpected GB names: {sorted(gb - set(PAPER_GEMM))}"
 
 
-def test_attention_table():
-    table = shapes.ATTENTION_SHAPES
-    entries = list(table.values()) if isinstance(table, dict) else list(table)
-    got = [as_tuple(e, ("B", "H", "S", "D")) for e in entries]
-    assert len(got) == len(set(got)), "duplicate attention shapes"
-    assert set(got) == PAPER_ATTENTION
+@pytest.mark.parametrize("name", sorted(PAPER_ATTENTION))
+def test_attention_shape(name):
+    assert name in ATTN_PAPER, f"{name} missing from the paper attention table"
+    r = ATTN_PAPER[name]
+    assert ((r.B, r.H, r.S_q, r.S_kv, r.D), r.phase, r.causal) == PAPER_ATTENTION[name]
+
+
+def test_attention_table_has_only_the_paper_rows():
+    assert set(ATTN_PAPER) == set(PAPER_ATTENTION)
+
+
+def test_extra_tables_are_outside_the_paper():
+    paper_g = set(PAPER_GEMM.values())
+    for r in shapes.GEMM_TABLES["extra"]:
+        assert (r.M, r.N, r.K) not in paper_g, f"{r.id} is a paper shape"
+    paper_a = {v[0] for v in PAPER_ATTENTION.values()}
+    for r in shapes.ATTENTION_TABLES["extra"]:
+        assert (r.B, r.H, r.S_q, r.S_kv, r.D) not in paper_a, f"{r.id} is a paper shape"
+
+
+def test_ids_are_unique_per_op():
+    for op in shapes.OPS:
+        ids = [r.id for r in shapes.all_rows(op)]
+        assert len(ids) == len(set(ids)), f"duplicate {op} IDs"
+
+
+def test_resolve_keeps_paper_phase_and_fills_others():
+    rows = shapes.resolve("attention", "AFC1,AX1", "bwd", True)
+    assert (rows[0].phase, rows[0].causal) == ("fwd", True)
+    assert (rows[1].phase, rows[1].causal) == ("bwd", True)
+
+
+def test_resolve_explicit_and_dedup():
+    rows = shapes.resolve("gemm", "GB1,GB1,1000x2000x3000")
+    assert [r.id for r in rows] == ["GB1", "custom-1000x2000x3000"]
+    assert (rows[1].M, rows[1].N, rows[1].K) == (1000, 2000, 3000)
+
+
+@pytest.mark.parametrize("spec", ["", "GB99", "1x2", "axbxc"])
+def test_resolve_rejects_unknown(spec):
+    with pytest.raises(ValueError):
+        shapes.resolve("gemm", spec)

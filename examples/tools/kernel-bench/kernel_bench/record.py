@@ -7,8 +7,12 @@ of a container log that also holds other output. The fields are accelerator
 neutral: ``accelerator.type`` says which backend wrote the record, and the
 backend-specific details sit under ``accelerator`` and ``toolchain``.
 
-A record with ``error`` set has no timing; a record without ``error`` has a
-timing and a TFLOPS value. ``validate`` checks this and the field types.
+Every record names its run (``run_id``), its input distribution
+(``input.distribution``) and its timing method (``timing.method``), also a
+record with ``error`` set, so that no record can be read without them. A
+record with ``error`` set has no timing result; a record without ``error`` has
+one and a TFLOPS value. ``validate`` checks this and the field types;
+``dumps`` refuses a record that ``validate`` rejects.
 """
 
 import datetime
@@ -42,7 +46,7 @@ FIELDS = {
     "layout": (dict,),
     "input": (dict,),
     "config": (dict,),
-    "timing": (dict, type(None)),
+    "timing": (dict,),
     "ms_median": _NUM + (type(None),),
     "ms_p10": _NUM + (type(None),),
     "ms_p90": _NUM + (type(None),),
@@ -104,6 +108,11 @@ def validate(rec):
         return problems
     if rec["record"] != RECORD_ID:
         problems.append(f"record is {rec['record']!r}, expected {RECORD_ID!r}")
+    for name, value in (("run_id", rec["run_id"]),
+                        ("input.distribution", rec["input"].get("distribution")),
+                        ("timing.method", rec["timing"].get("method"))):
+        if not isinstance(value, str) or not value.strip():
+            problems.append(f"{name} is missing or empty")
     if rec["mode"] not in MODES:
         problems.append(f"mode {rec['mode']!r} is not one of {MODES}")
     for key in ACCELERATOR_REQUIRED:
@@ -124,12 +133,9 @@ def validate(rec):
         for key in ("ms_median", "ms_p10", "ms_p90", "tflops", "flops"):
             if rec[key] is None:
                 problems.append(f"{key} is null in a record without error")
-        if rec["timing"] is None:
-            problems.append("timing is null in a record without error")
-        else:
-            for key in TIMING_REQUIRED:
-                if key not in rec["timing"]:
-                    problems.append(f"timing.{key} missing")
+        for key in TIMING_REQUIRED:
+            if key not in rec["timing"]:
+                problems.append(f"timing.{key} missing")
         if not problems:
             if not rec["ms_p10"] <= rec["ms_median"] <= rec["ms_p90"]:
                 problems.append("ms_p10 <= ms_median <= ms_p90 does not hold")
@@ -140,8 +146,21 @@ def validate(rec):
     return problems
 
 
+class InvalidRecord(ValueError):
+    """A record that ``validate`` rejects."""
+
+
+def check(rec):
+    """Raise ``InvalidRecord`` (a ``ValueError``) when ``validate`` finds problems."""
+    problems = validate(rec)
+    if problems:
+        raise InvalidRecord("; ".join(problems))
+
+
 def dumps(rec):
-    """One line of JSON, ``record`` first, no NaN or Infinity."""
+    """One line of JSON, ``record`` first, no NaN or Infinity; raises
+    ``InvalidRecord`` for a record that ``validate`` rejects."""
+    check(rec)
     return json.dumps(rec, allow_nan=False, separators=(", ", ": "))
 
 

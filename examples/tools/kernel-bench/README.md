@@ -43,6 +43,8 @@ A replica of the Job does the same on another GPU. `compare` divides each implem
 | `manifests/build-job.yaml` | Rootless BuildKit Job that builds the `Dockerfile` in the cluster and pushes it to Amazon ECR, as [`../gpu-debug/manifests/build-job.yaml`](../gpu-debug/manifests/build-job.yaml) does; the build context arrives as one tar file in a ConfigMap |
 | `manifests/bench-job.yaml` | Indexed Job: `REPLICAS` Pods with one GPU each, each running `bench` or `tune` |
 | `manifests/profile-job.yaml` | Job with one GPU running `profile`; it waits until the report has been copied out |
+| `tests/0.static.sh` | Static checks: pinned images and requirements, the third-party pins and the TLX commit, manifests render, Pod Security fields, one GPU per Pod, Nsight Compute off by default, README sections and copy-pasteable command blocks, no environment-specific values. Needs `python3` with PyYAML, `shellcheck` and `npx`, and fails when one is missing |
+| `tests/1.unit.sh`, `tests/unit/` | CPU-only unit tests (pytest through `uv`) of the record, the round order, the shape tables, the FLOP counts and the modules that must not import torch |
 
 ## Implementations
 
@@ -297,7 +299,7 @@ The parts that would be shared with a Neuron backend are the CLI and its mode na
 
 ## Re-pinning
 
-The third-party sources are pinned in one place, `third_party/sources.tsv`. To move the TLX fork, change the commit of the three `facebookexperimental/triton` rows together (the compiler and the tutorials must come from one commit), put the SHA-256 of the new files in the `file` rows (`curl -fsSL https://raw.githubusercontent.com/REPOSITORY/COMMIT/PATH | sha256sum`), change `IMAGE_TAG` in step 1, rebuild and run the steps again. Tutorial 09 is pinned to the commit of the Triton release that `requirements/upstream.lock` installs; move both together.
+The third-party sources are pinned in one place, `third_party/sources.tsv`. To move the TLX fork, change the commit of the three `facebookexperimental/triton` rows together (the compiler and the tutorials must come from one commit), put the SHA-256 of the new files in the `file` rows (`curl -fsSL https://raw.githubusercontent.com/REPOSITORY/COMMIT/PATH | sha256sum`), change `IMAGE_TAG` in step 1, rebuild and run the steps again. The pinned commits are [`778f87ccfcab15a452b3822e9137a44a85ec79b1`](https://github.com/facebookexperimental/triton/tree/778f87ccfcab15a452b3822e9137a44a85ec79b1) of `facebookexperimental/triton` (the TLX compiler and tutorials) and [`b7ddcf86c095de79527ba3098503e73158bb94bd`](https://github.com/triton-lang/triton/tree/b7ddcf86c095de79527ba3098503e73158bb94bd) of `triton-lang/triton` (tag `v3.9.0`, tutorial 09). Tutorial 09 is pinned to the commit of the Triton release that `requirements/upstream.lock` installs; move both together; `tests/0.static.sh` fails while the TLX commit of `sources.tsv` differs from the one the measurements of #167 were taken at, or while `README.md` does not name a pinned commit.
 
 The locks are compiled with `uv` for Python 3.12 on x86_64 Linux, from PyPI only, and `tlx.lock` is `upstream.lock` without its `triton` entry:
 

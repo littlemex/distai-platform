@@ -2,13 +2,13 @@
 # CPU-only unit tests for examples/tools/kernel-bench (issue #167): the
 # result record schema, the interleaving order, the shape tables and the
 # FLOP counts. No AWS credentials, no cluster, no GPU, and no torch: the
-# tests import only the CPU-side modules of the kbench package (the
+# tests import only the CPU-side modules of the kernel_bench package (the
 # interface they assume is listed in tests/unit/conftest.py).
 #
 # Run via the EC2 runner, never the Mac:
 #   runner/run.sh --ref <branch> -- bash examples/tools/kernel-bench/tests/1.unit.sh
-# Needs uv. KBENCH_PYTHONPATH may name the directory that contains the
-# kbench package if it is not the example root or src/.
+# Needs uv. KERNEL_BENCH_PYTHONPATH may name the directory that contains the
+# kernel_bench package if it is not the example root.
 set -euo pipefail
 
 BASE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

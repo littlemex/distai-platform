@@ -12,15 +12,11 @@
 # overridden from the environment, and a missing file fails with a message
 # naming the variable.
 #
-# Format expected of the third-party pin file (KBENCH_PINS_FILE), YAML or
-# JSON (JSON is valid YAML):
-#   sources:
-#     - repo: https://github.com/OWNER/REPO
-#       commit: 40-hex commit id
-#       files:
-#         - path: path/inside/the/repo.py
-#           sha256: 64-hex digest
-# `files` may also be a mapping of path to sha256.
+# Format of the third-party pin file (KERNEL_BENCH_PINS_FILE): tab-separated
+# rows, "#" comment lines, columns
+#   kind  name  repository  commit  path  sha256  file
+# kind "git" (a clone at a commit; path, sha256 and file are "-") or "file"
+# (one file fetched at the commit and checked against its 64-hex SHA-256).
 #
 # Deliberately no `set -e`: every check runs and reports, and the exit
 # status says whether any of them failed. The `[[ ... ]]` / `check "..." "$?"`
@@ -35,17 +31,17 @@ FAILED=0
 
 # ---- Layout (relative to examples/tools/kernel-bench) ----------------------
 # The image definition.
-KBENCH_DOCKERFILE="${KBENCH_DOCKERFILE:-Dockerfile}"
-# One pinned requirements file per toolchain (*.txt), at least two.
-KBENCH_REQUIREMENTS_DIR="${KBENCH_REQUIREMENTS_DIR:-requirements}"
+KERNEL_BENCH_DOCKERFILE="${KERNEL_BENCH_DOCKERFILE:-Dockerfile}"
+# One hashed lock per toolchain (*.lock), at least two.
+KERNEL_BENCH_REQUIREMENTS_DIR="${KERNEL_BENCH_REQUIREMENTS_DIR:-requirements}"
 # Commit and per-file SHA-256 of every fetched third-party kernel source.
-KBENCH_PINS_FILE="${KBENCH_PINS_FILE:-third_party/pins.yaml}"
+KERNEL_BENCH_PINS_FILE="${KERNEL_BENCH_PINS_FILE:-third_party/sources.tsv}"
 # Kubernetes manifests (*.yaml, *.yml, *.tmpl); __TOKEN__ and ${VAR}
 # placeholders are rendered with dummy values before parsing.
-KBENCH_MANIFEST_DIR="${KBENCH_MANIFEST_DIR:-manifests}"
+KERNEL_BENCH_MANIFEST_DIR="${KERNEL_BENCH_MANIFEST_DIR:-manifests}"
 # The commit of the TLX fork the issue's measurements were taken at.
-KBENCH_TLX_COMMIT="${KBENCH_TLX_COMMIT:-778f87ccfcab15a452b3822e9137a44a85ec79b1}"
-export KBENCH_DOCKERFILE KBENCH_REQUIREMENTS_DIR KBENCH_PINS_FILE KBENCH_MANIFEST_DIR KBENCH_TLX_COMMIT
+KERNEL_BENCH_TLX_COMMIT="${KERNEL_BENCH_TLX_COMMIT:-778f87ccfcab15a452b3822e9137a44a85ec79b1}"
+export KERNEL_BENCH_DOCKERFILE KERNEL_BENCH_REQUIREMENTS_DIR KERNEL_BENCH_PINS_FILE KERNEL_BENCH_MANIFEST_DIR KERNEL_BENCH_TLX_COMMIT
 # ---------------------------------------------------------------------------
 
 check() {
@@ -59,12 +55,12 @@ check() {
 }
 
 echo "=== expected files ==="
-for var in KBENCH_DOCKERFILE KBENCH_PINS_FILE; do
+for var in KERNEL_BENCH_DOCKERFILE KERNEL_BENCH_PINS_FILE; do
     path="${!var}"
     [[ -f "${BASE_DIR}/${path}" ]]
     check "${path} exists (set ${var} if the file lives elsewhere)" "$?"
 done
-for var in KBENCH_REQUIREMENTS_DIR KBENCH_MANIFEST_DIR; do
+for var in KERNEL_BENCH_REQUIREMENTS_DIR KERNEL_BENCH_MANIFEST_DIR; do
     path="${!var}"
     [[ -d "${BASE_DIR}/${path}" ]]
     check "${path}/ exists (set ${var} if the directory lives elsewhere)" "$?"
@@ -141,10 +137,10 @@ readme = read("README.md") or ""
 # 1. Dockerfile: every external image is pinned by digest; pip installs are
 #    pinned; fetched sources are checked against SHA-256; the toolchain that
 #    would pull a second triton is installed with --no-deps.
-dockerfile_rel = env["KBENCH_DOCKERFILE"]
+dockerfile_rel = env["KERNEL_BENCH_DOCKERFILE"]
 dockerfile = read(dockerfile_rel)
 if dockerfile is None:
-    fail(f"{dockerfile_rel} missing (KBENCH_DOCKERFILE)")
+    fail(f"{dockerfile_rel} missing (KERNEL_BENCH_DOCKERFILE)")
     dockerfile = ""
 joined = re.sub(r"\\\n", " ", dockerfile)
 args = dict(re.findall(r"^\s*ARG\s+([A-Za-z_][A-Za-z0-9_]*)=(\S+)", joined, re.M | re.I))
@@ -207,7 +203,7 @@ if "--no-deps" in joined:
     ok(f"{dockerfile_rel}: uses pip install --no-deps")
 else:
     fail(f"{dockerfile_rel}: no --no-deps install (packages that pull a second triton must use it)")
-pins_rel = env["KBENCH_PINS_FILE"]
+pins_rel = env["KERNEL_BENCH_PINS_FILE"]
 if re.search(r"sha256", joined, re.I) and os.path.basename(pins_rel) in joined:
     ok(f"{dockerfile_rel}: uses {os.path.basename(pins_rel)} and SHA-256 at build time")
 else:
@@ -216,12 +212,12 @@ if "NVIDIA_VISIBLE_DEVICES" in re.sub(r"#.*", "", dockerfile):
     fail(f"{dockerfile_rel}: sets NVIDIA_VISIBLE_DEVICES")
 
 # 2. Requirements: one pinned file per toolchain, every requirement ==.
-req_dir = env["KBENCH_REQUIREMENTS_DIR"]
-req_files = sorted(glob.glob(os.path.join(base, req_dir, "*.txt")))
+req_dir = env["KERNEL_BENCH_REQUIREMENTS_DIR"]
+req_files = sorted(glob.glob(os.path.join(base, req_dir, "*.lock")))
 if len(req_files) >= 2:
     ok(f"{req_dir}/: {len(req_files)} requirements files (one per toolchain)")
 else:
-    fail(f"{req_dir}/: expected one *.txt per toolchain (at least 2), found {len(req_files)} (KBENCH_REQUIREMENTS_DIR)")
+    fail(f"{req_dir}/: expected one *.lock per toolchain (at least 2), found {len(req_files)} (KERNEL_BENCH_REQUIREMENTS_DIR)")
 REQ = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*(\[[A-Za-z0-9._,-]+\])?==[A-Za-z0-9._+!-]+(\s*;[^#]*?)?(\s+--hash=sha256:[0-9a-f]{64})*$")
 OPT_LINE = re.compile(r"^(-r|-c|--requirement|--constraint|--index-url|--extra-index-url|-f|--find-links|--only-binary|--no-binary)\b")
 for path in req_files:
@@ -244,56 +240,61 @@ for path in req_files:
         fail(f"{rel}: pins both triton and fbtriton in one environment")
     ok(f"{rel}: {len(names)} pinned requirements")
 
-# 3. Third-party pins: full commit, one SHA-256 per fetched file.
+# 3. Third-party pins: full commit, one SHA-256 per fetched file, the TLX
+#    fork at the commit of the issue's measurements, every commit named in
+#    the README.
 pins_text = read(pins_rel)
+PIN_COLS = ("kind", "name", "repository", "commit", "path", "sha256", "file")
 if pins_text is None:
-    fail(f"{pins_rel} missing (KBENCH_PINS_FILE)")
+    fail(f"{pins_rel} missing (KERNEL_BENCH_PINS_FILE)")
 else:
-    try:
-        pins = yaml.safe_load(pins_text)
-    except yaml.YAMLError as e:
-        pins = None
-        fail(f"{pins_rel}: not YAML/JSON: {e}")
-    sources = pins.get("sources") if isinstance(pins, dict) else None
-    if not isinstance(sources, list) or not sources:
-        fail(f"{pins_rel}: no non-empty 'sources' list")
-        sources = []
-    for i, src in enumerate(sources):
-        label = f"{pins_rel} sources[{i}]"
-        if not isinstance(src, dict):
-            fail(f"{label}: not a mapping")
+    rows = []
+    for n, line in enumerate(pins_text.splitlines(), 1):
+        if not line.strip() or line.startswith("#"):
             continue
-        repo = str(src.get("repo", ""))
-        commit = str(src.get("commit", ""))
-        if not repo:
-            fail(f"{label}: no repo")
-        if re.fullmatch(r"[0-9a-f]{40}", commit):
-            ok(f"{label} {repo}: commit {commit[:12]}")
+        parts = line.split("\t")
+        if len(parts) != len(PIN_COLS):
+            fail(f"{pins_rel}:{n}: {len(parts)} tab-separated columns, expected {len(PIN_COLS)}")
+            continue
+        rows.append((n, dict(zip(PIN_COLS, parts))))
+    if not rows:
+        fail(f"{pins_rel}: no pins")
+    if not any(r["kind"] == "file" for _, r in rows):
+        fail(f"{pins_rel}: no fetched file")
+    tlx_seen = False
+    for n, r in rows:
+        label = f"{pins_rel}:{n} {r['name']}"
+        if r["kind"] not in ("git", "file"):
+            fail(f"{label}: kind {r['kind']!r} is not git or file")
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", r["repository"]):
+            fail(f"{label}: repository {r['repository']!r} is not OWNER/REPO")
+        if re.fullmatch(r"[0-9a-f]{40}", r["commit"]):
+            ok(f"{label}: {r['repository']} at {r['commit'][:12]}")
         else:
-            fail(f"{label} {repo}: commit {commit!r} is not a full 40-hex id")
-        if "facebookexperimental/triton" in repo and commit != env["KBENCH_TLX_COMMIT"]:
-            fail(f"{label}: TLX fork at {commit}, issue #167 measured {env['KBENCH_TLX_COMMIT']} (KBENCH_TLX_COMMIT)")
-        files = src.get("files")
-        if isinstance(files, dict):
-            files = [{"path": p, "sha256": h} for p, h in files.items()]
-        if not isinstance(files, list) or not files:
-            fail(f"{label}: no files listed")
-            continue
-        for f in files:
-            if not (isinstance(f, dict) and f.get("path") and re.fullmatch(r"[0-9a-f]{64}", str(f.get("sha256", "")))):
-                fail(f"{label}: file entry without a path and a 64-hex sha256: {f}")
-        ok(f"{label}: {len(files)} files with SHA-256")
-        if commit and commit not in readme:
-            fail(f"README.md does not name the pinned commit {commit}")
+            fail(f"{label}: commit {r['commit']!r} is not a full 40-hex id")
+        if r["repository"] == "facebookexperimental/triton":
+            tlx_seen = True
+            if r["commit"] != env["KERNEL_BENCH_TLX_COMMIT"]:
+                fail(f"{label}: TLX fork at {r['commit']}, issue #167 measured {env['KERNEL_BENCH_TLX_COMMIT']} (KERNEL_BENCH_TLX_COMMIT)")
+        if r["kind"] == "file":
+            if not (r["path"] not in ("", "-") and re.fullmatch(r"[0-9a-f]{64}", r["sha256"])
+                    and re.fullmatch(r"[A-Za-z0-9_.-]+", r["file"])):
+                fail(f"{label}: file pin without a path, a 64-hex sha256 and a plain file name")
+        elif (r["path"], r["sha256"], r["file"]) != ("-", "-", "-"):
+            fail(f"{label}: git pin with path, sha256 or file set")
+        if r["commit"] not in readme:
+            fail(f"README.md does not name the pinned commit {r['commit']}")
+    if not tlx_seen:
+        fail(f"{pins_rel}: no facebookexperimental/triton pin")
 
 # 4. Manifests: valid YAML after rendering placeholders; images pinned or set
 #    by the README; Pod Security fields; no service account token; one-GPU
 #    Job; Nsight Compute off by default.
-man_dir = env["KBENCH_MANIFEST_DIR"]
+man_dir = env["KERNEL_BENCH_MANIFEST_DIR"]
 man_files = sorted(p for p in glob.glob(os.path.join(base, man_dir, "*"))
                    if p.endswith((".yaml", ".yml", ".tmpl")))
 if not man_files:
-    fail(f"{man_dir}/: no manifests (KBENCH_MANIFEST_DIR)")
+    fail(f"{man_dir}/: no manifests (KERNEL_BENCH_MANIFEST_DIR)")
 POD_KINDS = {"Pod", "Job", "CronJob", "Deployment", "StatefulSet", "DaemonSet", "ReplicaSet"}
 
 
@@ -315,6 +316,8 @@ def gpu_count(c):
 
 
 documented_escalation = "allowPrivilegeEscalation" in readme
+documented_unconfined = bool(re.search(r"seccomp[^|\n]*`?Unconfined", readme, re.I))
+gpus_of = gpu_count
 one_gpu_jobs = 0
 TRUTHY = {"1", "true", "yes", "on"}
 for path in man_files:
@@ -365,6 +368,8 @@ for path in man_files:
             seccomp = (csc.get("seccompProfile") or psc.get("seccompProfile") or {}).get("type")
             if seccomp == "RuntimeDefault":
                 ok(f"{cname}: seccomp RuntimeDefault")
+            elif seccomp == "Unconfined" and documented_unconfined and gpus_of(c) == 0:
+                ok(f"{cname}: seccomp Unconfined without a GPU, documented in README.md (rootless BuildKit)")
             else:
                 fail(f"{cname}: seccompProfile is {seccomp!r}, not RuntimeDefault")
             escalates = csc.get("allowPrivilegeEscalation") is not False or csc.get("privileged") is True
