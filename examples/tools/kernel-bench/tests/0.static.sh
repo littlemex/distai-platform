@@ -359,7 +359,8 @@ def pod_problems(doc, name):
         csc = c.get("securityContext") or {}
         cname = f"{name}/{c.get('name')}"
         rootless = job == rootless_job and c.get("name") == rootless_container
-        if psc.get("runAsNonRoot") is True or csc.get("runAsNonRoot") is True:
+        # The container's value overrides the Pod's.
+        if csc.get("runAsNonRoot", psc.get("runAsNonRoot")) is True:
             oks.append(f"{cname}: runAsNonRoot")
         else:
             problems.append(f"{cname}: runAsNonRoot is not true")
@@ -462,6 +463,7 @@ MUTATIONS = {
         seccompProfile={"type": "Unconfined"}),
     "hostPath": lambda c, spec: spec.setdefault("volumes", []).append({"name": "host", "hostPath": {"path": "/"}}),
     "hostPID": lambda c, spec: spec.update(hostPID=True),
+    "runAsNonRoot false": lambda c, spec: c.setdefault("securityContext", {}).update(runAsNonRoot=False),
 }
 checked = 0
 for name, doc in workloads:

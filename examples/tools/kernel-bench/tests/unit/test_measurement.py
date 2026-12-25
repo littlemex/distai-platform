@@ -254,3 +254,42 @@ def test_launch_bound():
     assert timing.launch_bound([1.0, 1.0, 1.0], [0.1, 0.1, 0.1]) is False
     assert timing.launch_bound([1.0], [None]) is None
     assert timing.launch_bound([], []) is None
+
+
+class FailingImpl(FakeImpl):
+    """An implementation whose preparation fails with the given errors in turn."""
+
+    def __init__(self, errors):
+        super().__init__("failing", FakeAutotuner(), False)
+        self.errors = list(errors)
+
+    def prepare(self, case):
+        raise self.errors.pop(0)
+
+
+def test_both_long_warmup_errors_reach_the_record():
+    opts = make_opts()
+    writer = runner.Writer(stdout=False)
+    first, second = "A" * 600, "B" * 600
+    impl = FailingImpl([AttributeError(first), RuntimeError(second)])
+    case = SimpleNamespace(shape=SHAPE, dist="normal")
+    runner.warm_up_case(make_ctx(opts), opts, writer, [impl], case, {"requested": "nk"}, "normal", SHAPE,
+                        FakeDevice())
+    (rec,) = writer.records
+    assert "AttributeError" in rec["error"] and "AAAA" in rec["error"]
+    assert "RuntimeError" in rec["error"] and "BBBB" in rec["error"]
+
+
+def test_a_later_warmup_failure_keeps_the_first_error():
+    state = {"calls": 0}
+
+    class P:
+        def call(self):
+            state["calls"] += 1
+            if state["calls"] in (1, 3):
+                raise AttributeError(f"failure {state['calls']}")
+            return "result"
+
+    with pytest.raises(timing.WarmupFailed) as e:
+        timing.warmup(P, 3, sync=lambda: None)
+    assert "failure 1" in str(e.value) and "failure 3" in str(e.value)

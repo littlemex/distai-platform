@@ -48,8 +48,14 @@ class WarmupFailed(RuntimeError):
     """Both the first and the second attempt to prepare and call failed."""
 
 
+# Each error kept in a warm-up failure is cut to this length, so that the two
+# of WarmupFailed together stay below the length of a record's error
+# (runner.ERROR_CHARS) and neither is lost.
+ERROR_CHARS = 400
+
+
 def _short(e):
-    return repr(e)[:500]
+    return repr(e)[:ERROR_CHARS]
 
 
 def warmup(prepare, calls, sync=sync):
@@ -59,7 +65,9 @@ def warmup(prepare, calls, sync=sync):
     building it may already run the kernel (the forward pass of a backward
     case). When preparing or the first call raises, both are tried once more:
     on success the first error is returned, so that it is recorded; when the
-    second attempt fails too, ``WarmupFailed`` carries both errors.
+    second attempt fails too, ``WarmupFailed`` carries both errors. When a
+    later warm-up call fails after a first error, ``WarmupFailed`` carries
+    that failure and the first error.
 
     Returns ``(prepared, first_result, first_call_error)``."""
     first_error = None
@@ -75,9 +83,14 @@ def warmup(prepare, calls, sync=sync):
             sync()
         except Exception as e2:  # noqa: BLE001
             raise WarmupFailed(f"first call: {first_error}; second call: {_short(e2)}") from e2
-    for _ in range(max(0, calls - 1)):
-        p.call()
-    sync()
+    try:
+        for _ in range(max(0, calls - 1)):
+            p.call()
+        sync()
+    except Exception as e:  # noqa: BLE001
+        if first_error is None:
+            raise
+        raise WarmupFailed(f"warm-up call: {_short(e)}; first call: {first_error}") from e
     return p, result, first_error
 
 

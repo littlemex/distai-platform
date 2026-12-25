@@ -50,3 +50,70 @@ def test_there_is_no_backend_option_without_a_second_backend():
     with pytest.raises(SystemExit) as e:
         cli.parser().parse_args(["bench", "--op", "gemm", "--backend", "cuda"])
     assert e.value.code == 2
+
+
+class FakeProfiler:
+    """Stands for subprocess.run: answers --version, and for the profiled
+    command writes the child's records and the report, then returns
+    ``returncode``."""
+
+    def __init__(self, records, returncode, report=True):
+        self.records, self.returncode, self.report = records, returncode, report
+
+    def __call__(self, command, **kwargs):
+        from types import SimpleNamespace
+
+        record = load("record")
+        if "--version" in command:
+            return SimpleNamespace(stdout="NVIDIA Nsight Systems version 2025.6.3\n", returncode=0)
+        child_out = command[command.index("--out") + 1]
+        base = command[command.index("-o") + 1]
+        with open(child_out, "w", encoding="utf-8") as f:
+            for r in self.records:
+                f.write(record.dumps(r) + "\n")
+        if self.report:
+            with open(base + ".nsys-rep", "wb") as f:
+                f.write(b"report")
+        return SimpleNamespace(returncode=self.returncode)
+
+
+def run_profile(tmp_path, monkeypatch, records, returncode, report=True):
+    runner = load("runner")
+    monkeypatch.setenv("KERNEL_BENCH_NSYS", "/opt/nsys/bin/nsys")
+    monkeypatch.setattr(profile.subprocess, "run", FakeProfiler(records, returncode, report))
+    opts = finish(PROFILE + ["--out-dir", str(tmp_path)])
+    writer = runner.Writer(stdout=False)
+    status = profile.run(opts, writer)
+    return status, writer.records
+
+
+def test_profile_keeps_the_timing_when_only_the_accuracy_check_failed(tmp_path, monkeypatch):
+    from conftest import make_record
+
+    failed = {"reference": "float64", "outputs": {}, "error": "reference: OutOfMemoryError"}
+    child = make_record("cublas", [1.0, 1.0, 1.0], mode="profile", accuracy=failed)
+    status, (rec,) = run_profile(tmp_path, monkeypatch, [child], returncode=1)
+    assert status == 1
+    assert rec["error"] is None
+    assert rec["ms_median"] == 1.0
+    assert rec["profile"]["report_sha256"]
+
+
+def test_profile_without_a_report_is_an_error_without_timing(tmp_path, monkeypatch):
+    from conftest import make_record
+
+    child = make_record("cublas", [1.0, 1.0, 1.0], mode="profile")
+    status, (rec,) = run_profile(tmp_path, monkeypatch, [child], returncode=0, report=False)
+    assert status == 1
+    assert "wrote no report" in rec["error"]
+    assert rec["ms_median"] is None and rec["tflops"] is None
+
+
+def test_profile_unexplained_exit_status_is_an_error(tmp_path, monkeypatch):
+    from conftest import make_record
+
+    child = make_record("cublas", [1.0, 1.0, 1.0], mode="profile")
+    status, (rec,) = run_profile(tmp_path, monkeypatch, [child], returncode=1)
+    assert status == 1
+    assert "exited with status 1" in rec["error"]
+    assert rec["ms_median"] is None

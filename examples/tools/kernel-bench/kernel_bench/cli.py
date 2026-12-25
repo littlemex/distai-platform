@@ -80,7 +80,8 @@ def parser():
                         "required for other accelerator types")
     c.add_argument("--include-profile", action="store_true",
                    help="also compare records of profile mode (timed under a profiler; left out by default)")
-    c.add_argument("--json", action="store_true", help="print the comparison as JSON lines")
+    c.add_argument("--json", action="store_true",
+                   help="print the rows as JSON lines (errors and warnings go to standard error)")
     ls = sub.add_parser("list", help="shape tables and implementations")
     ls.add_argument("--op", choices=shapes.OPS, default=None)
     return p
@@ -180,6 +181,11 @@ def main(argv=None):
 
             for row in summary["rows"]:
                 print(json.dumps(row))
+            # Standard output holds only the rows; the errors, accuracy
+            # failures and warnings go to standard error.
+            notes = compare.format_notes(summary)
+            if notes:
+                print(notes.lstrip("\n"), file=sys.stderr)
         else:
             print(compare.format_report(summary))
         return 0

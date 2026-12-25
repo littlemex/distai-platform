@@ -39,8 +39,13 @@ class Writer:
         self.records.append(rec)
 
 
+# The longest error a record keeps; long enough for both errors of a
+# timing.WarmupFailed.
+ERROR_CHARS = 1000
+
+
 def _err(e):
-    return f"{type(e).__name__}: {e}"[:500] or type(e).__name__
+    return f"{type(e).__name__}: {e}"[:ERROR_CHARS] or type(e).__name__
 
 
 class Context:

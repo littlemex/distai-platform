@@ -4,34 +4,9 @@ toolchains, modes and runs kept apart; broken accuracy made visible."""
 import pytest
 
 from conftest import load
+from conftest import make_record as rec
 
 compare = load("compare")
-record = load("record")
-stats = load("stats")
-
-
-def rec(impl, rounds, run_id="run-1", replica=0, uuid="GPU-a", toolchain="upstream", mode="bench",
-        accelerator_type="nvidia-gpu", op="gemm", accuracy=None, launch_bound=None, error=None):
-    values = dict(
-        run_id=run_id, mode=mode, replica=replica, time_utc="2026-12-25T00:00:00Z",
-        accelerator={"type": accelerator_type, "name": "fake", "driver": "0", "uuid": uuid},
-        toolchain={"name": toolchain, "python": "3.12", "packages": {}},
-        impl=impl, op=op,
-        shape={"id": "GS1", "table": "smoke", "dims": {"M": 1024, "N": 1024, "K": 1024}},
-        dtype="bf16", layout={"b": {"stored": "NK"}},
-        input={"distribution": "normal", "params": {"mean": 0.0, "std": 1.0}, "seed": 0},
-        config={"source": "library", "values": None},
-        timing={"method": "events", "rounds": len(rounds), "launches_per_round": 10, "ms_rounds": rounds,
-                "launch_bound": launch_bound},
-        flops=2 * 1024 ** 3, flops_convention="2*M*N*K", accuracy=accuracy, error=error,
-    )
-    if error is None:
-        s = stats.summarize(rounds)
-        values.update(ms_median=s["ms_median"], ms_p10=s["ms_p10"], ms_p90=s["ms_p90"],
-                      tflops=2 * 1024 ** 3 / s["ms_median"] * 1e-9)
-    r = record.new_record(**values)
-    record.check(r)
-    return r
 
 
 def rows_by(summary, **match):
@@ -169,3 +144,33 @@ def test_device_spread():
     row = one(compare.summarize(records), impl="cublas")
     assert row["devices"] == 2
     assert row["device_spread"] == pytest.approx(0.5)
+
+
+def test_two_gpu_models_get_rows_of_their_own():
+    records = [
+        rec("cublas", [1.0, 1.0, 1.0], accelerator_name="NVIDIA L40S", uuid="GPU-a"),
+        rec("cublas", [3.0, 3.0, 3.0], accelerator_name="NVIDIA A10G", uuid="GPU-b", replica=1),
+    ]
+    s = compare.summarize(records)
+    assert one(s, accelerator="NVIDIA L40S")["ms_median"] == 1.0
+    assert one(s, accelerator="NVIDIA A10G")["ms_median"] == 3.0
+    assert all(r["device_spread"] == 0.0 for r in s["rows"])
+    assert any("accelerator models" in w for w in s["warnings"])
+    assert "NVIDIA A10G" in compare.format_table(s["rows"])
+
+
+def test_json_output_keeps_errors_and_warnings_on_stderr(tmp_path, capsys):
+    import json
+
+    cli = load("cli")
+    record = load("record")
+    path = tmp_path / "records.jsonl"
+    records = [rec("cublas", [1.0, 1.0, 1.0]), rec("cublas", [2.0, 2.0, 2.0]),
+               rec("triton", [], error="ValueError: no config")]
+    path.write_text("".join(record.dumps(r) + "\n" for r in records), encoding="utf-8")
+    assert cli.main(["compare", "--json", str(path)]) == 0
+    out, err = capsys.readouterr()
+    rows = [json.loads(line) for line in out.splitlines()]
+    assert [r["impl"] for r in rows] == ["cublas"]
+    assert "duplicate" in err
+    assert "no config" in err

@@ -9,8 +9,10 @@ and ``speedup`` > 1 means faster than the baseline. Records of different
 units are never divided into each other.
 
 The table has one row per (case, toolchain, mode, implementation). A case is
-the op, shape, phase, mask, dtype, layout, input distribution, timer and
-accelerator type. Per row:
+the op, shape, phase, mask, dtype, layout, input distribution, timer,
+accelerator type and accelerator model (``accelerator.name``), so that
+records of two GPU models never share a row; a run whose records come from
+more than one model gets a warning. Per row:
 
 - ``x base``: the median of the per-round ratios, pooled over the units,
   with their 10th and 90th percentile (how much the ratio moves from round
@@ -54,6 +56,10 @@ def device_key(rec):
     return acc.get("uuid") or f"replica-{rec.get('replica')}"
 
 
+def accelerator_name(rec):
+    return (rec.get("accelerator") or {}).get("name")
+
+
 def toolchain_name(rec):
     return (rec.get("toolchain") or {}).get("name")
 
@@ -72,6 +78,7 @@ def case_key(rec):
     return (
         rec["op"], s["id"], json.dumps(s.get("dims"), sort_keys=True), s.get("phase"), s.get("causal"),
         rec["dtype"], stored, json.dumps(rec["input"], sort_keys=True), timer, accelerator_type(rec),
+        accelerator_name(rec),
     )
 
 
@@ -118,6 +125,7 @@ def summarize(records, baseline=None, include_profile=False):
     groups = {}
     errors, accuracy_failures, warnings = [], [], []
     excluded = 0
+    models = {}
     for rec in records:
         if rec.get("mode") == "profile" and not include_profile:
             excluded += 1
@@ -127,6 +135,7 @@ def summarize(records, baseline=None, include_profile=False):
             continue
         if accuracy_summary(rec)[2]:
             accuracy_failures.append(rec)
+        models.setdefault(rec.get("run_id"), set()).add(accelerator_name(rec))
         key = case_key(rec) + (toolchain_name(rec), rec.get("mode"))
         unit = groups.setdefault(key, {}).setdefault(unit_key(rec), {})
         if rec["impl"] in unit:
@@ -134,6 +143,10 @@ def summarize(records, baseline=None, include_profile=False):
                             f"replica {rec.get('replica')} device {device_key(rec)}; the first one is kept")
             continue
         unit[rec["impl"]] = rec
+    for run_id, names in sorted(models.items(), key=str):
+        if len(names) > 1:
+            warnings.append(f"run {run_id} has records from {len(names)} accelerator models "
+                            f"({', '.join(sorted(map(str, names)))}); each model has rows of its own")
     rows = []
     for key in sorted(groups, key=str):
         units = groups[key]
@@ -180,7 +193,7 @@ def _row(key, base, name, units, warnings):
     return {
         "op": key[0], "shape": key[1], "phase": key[3], "causal": key[4], "dtype": key[5],
         "layout": key[6], "input": json.loads(key[7]), "timer": key[8], "accelerator_type": key[9],
-        "toolchain": key[10], "mode": key[11],
+        "accelerator": key[10], "toolchain": key[11], "mode": key[12],
         "impl": name, "baseline": base, "units": n_units, "devices": len(device_medians),
         "ms_median": percentile(all_medians, 50),
         "ms_p10": percentile(p10s, 50),
@@ -214,8 +227,8 @@ def _error_cell(r):
 
 
 def format_table(rows):
-    header = ["shape", "phase", "mask", "dtype", "layout", "input", "toolchain", "impl", "devices",
-              "ms (p10-p90)", "TFLOPS", "x base med (round p10-p90) [unit min-max]", "device spread",
+    header = ["accelerator", "shape", "phase", "mask", "dtype", "layout", "input", "toolchain", "impl",
+              "devices", "ms (p10-p90)", "TFLOPS", "x base med (round p10-p90) [unit min-max]", "device spread",
               "mean abs err"]
     lines = [header]
     for r in rows:
@@ -227,7 +240,8 @@ def format_table(rows):
         impl = r["impl"] + (" (base)" if r["impl"] == r["baseline"] else "") + (
             " launch-bound" if r["launch_bound"] else "")
         lines.append([
-            r["shape"], r["phase"] or "-", "-" if r["causal"] is None else ("causal" if r["causal"] else "full"),
+            str(r["accelerator"]), r["shape"], r["phase"] or "-",
+            "-" if r["causal"] is None else ("causal" if r["causal"] else "full"),
             r["dtype"], r["layout"] or "-", inp["distribution"] + (f"({params})" if params else ""),
             str(r["toolchain"]), impl, str(r["devices"]),
             f"{_fmt(r['ms_median'], '.4f')} ({_fmt(r['ms_p10'], '.4f')}-{_fmt(r['ms_p90'], '.4f')})",
@@ -248,7 +262,14 @@ def format_errors(errors):
 
 def format_report(summary):
     """The table followed by the errors, accuracy failures and warnings."""
-    parts = [format_table(summary["rows"])]
+    notes = format_notes(summary)
+    return format_table(summary["rows"]) + ("\n" + notes if notes else "")
+
+
+def format_notes(summary):
+    """The errors, accuracy failures, warnings and the number of profile
+    records left out, as text; empty when there is none."""
+    parts = []
     if summary["excluded_profile"]:
         parts.append(f"\n{summary['excluded_profile']} profile record(s) left out (--include-profile compares them)")
     if summary["errors"]:

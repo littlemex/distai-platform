@@ -130,7 +130,12 @@ def run(opts, writer):
 
     children = record.read_jsonl(child_out) if os.path.exists(child_out) else []
     problem = None
-    if proc.returncode != 0:
+    # Exit status 1 of the child means "a record has an error or a failed
+    # accuracy check" (cli.py); those records say so themselves, and the
+    # others keep their timing. Any other status, or 1 without such a
+    # record, is a failure of the profiled process as a whole.
+    explained = proc.returncode == 1 and any(record.has_error(r) for r in children)
+    if proc.returncode != 0 and not explained:
         problem = f"the profiled process exited with status {proc.returncode}"
     if not os.path.exists(report):
         problem = (problem + "; " if problem else "") + f"{opts.profiler} wrote no report {os.path.basename(report)}"

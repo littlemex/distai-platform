@@ -24,7 +24,8 @@ from the directory named by ``KERNEL_BENCH_PYTHONPATH``):
   ``runner.warm_up_case``, ``impls.reset_autotuner``, ``timing.warmup``,
   ``timing.interleaved``, ``timing.launches_for``, ``timing.launch_bound``,
   ``accuracy._Acc.add_counts``, ``compare.summarize``, ``cli`` option
-  handling and ``profile.profiler_args``.
+  handling, ``profile.profiler_args`` and ``profile.run`` with a fake
+  ``subprocess.run``. ``make_record`` builds a valid record for them.
 """
 
 import importlib
@@ -115,3 +116,32 @@ def valid_record():
         profile=None,
         error=None,
     )
+
+
+def make_record(impl, rounds, run_id="run-1", replica=0, uuid="GPU-a", toolchain="upstream", mode="bench",
+                accelerator_type="nvidia-gpu", accelerator_name="fake", op="gemm", accuracy=None,
+                launch_bound=None, error=None):
+    """A valid record of a GEMM on GS1 with the given per-round times
+    (none for an error record)."""
+    record, stats = load("record"), load("stats")
+    values = dict(
+        run_id=run_id, mode=mode, replica=replica, time_utc="2026-12-25T00:00:00Z",
+        accelerator={"type": accelerator_type, "name": accelerator_name, "driver": "0",
+                     "uuid": uuid},
+        toolchain={"name": toolchain, "python": "3.12", "packages": {}},
+        impl=impl, op=op,
+        shape={"id": "GS1", "table": "smoke", "dims": {"M": 1024, "N": 1024, "K": 1024}},
+        dtype="bf16", layout={"b": {"stored": "NK"}},
+        input={"distribution": "normal", "params": {"mean": 0.0, "std": 1.0}, "seed": 0},
+        config={"source": "library", "values": None},
+        timing={"method": "events", "rounds": len(rounds), "launches_per_round": 10, "ms_rounds": rounds,
+                "launch_bound": launch_bound},
+        flops=2 * 1024 ** 3, flops_convention="2*M*N*K", accuracy=accuracy, error=error,
+    )
+    if error is None:
+        s = stats.summarize(rounds)
+        values.update(ms_median=s["ms_median"], ms_p10=s["ms_p10"], ms_p90=s["ms_p90"],
+                      tflops=2 * 1024 ** 3 / s["ms_median"] * 1e-9)
+    r = record.new_record(**values)
+    record.check(r)
+    return r
