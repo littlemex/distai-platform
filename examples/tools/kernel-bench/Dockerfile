@@ -8,14 +8,17 @@
 # Two Triton builds cannot share one environment: both install the Python
 # package "triton", and the one installed last overwrites the other's files.
 # Every installation with pip below therefore passes --no-deps (and
-# --require-hashes for the locks), so nothing pulls a second triton; the
-# third-party files are checked against the SHA-256 of sources.tsv; and
-# kernel_bench.selfcheck fails
-# the build if an environment holds anything other than its one Triton.
+# --require-hashes for the locks), so nothing pulls a second triton, and
+# kernel_bench.selfcheck fails the build if an environment holds anything
+# other than its one Triton.
 #
-# Third-party kernel sources are not vendored in this repository: the runtime
-# stage fetches each file of third_party/sources.tsv at its pinned commit and
-# checks its SHA-256.
+# What is checked here, and what is not: the Python packages are checked
+# against the SHA-256 of the locks, the fork is checked out at its full
+# commit, and the third-party kernel files (not vendored in this repository)
+# are fetched at their pinned commit and checked against the SHA-256 of
+# third_party/sources.tsv. The LLVM build and the NVIDIA tools that the
+# fork's setup.py downloads while building are NOT checked by this
+# repository; see the tlx-build stage below and "Known issues" in README.md.
 
 ARG CUDA_DEVEL_IMAGE=nvidia/cuda:13.2.1-devel-ubuntu24.04@sha256:44a9504c6dfb50b1241464241b02a93871928f373de6f5a644cf5fe9f080aa63
 
@@ -46,7 +49,10 @@ RUN read -r repo commit < <(awk -F'\t' '$1 == "git" && $2 == "tlx-compiler" {pri
 
 # The fork's setup.py downloads the LLVM build and the NVIDIA tools (ptxas,
 # cuobjdump, nvdisasm, ...) that the fork itself pins at this commit
-# (cmake/llvm-hash.txt, cmake/nvidia-toolchain-version.json).
+# (cmake/llvm-hash.txt, cmake/nvidia-toolchain-version.json). Their versions
+# are fixed by the commit, but their files are not checked against a SHA-256
+# here: this is the one download of the build that this repository does not
+# verify (README.md, "Known issues").
 RUN cd /src/triton \
  && MAX_JOBS="${BUILD_JOBS}" TRITON_HOME=/src/triton-home \
     /opt/build-venv/bin/pip wheel --no-cache-dir --no-deps --no-build-isolation -w /wheels . \
@@ -55,9 +61,10 @@ RUN cd /src/triton \
 FROM ${CUDA_DEVEL_IMAGE} AS runtime
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
-# The Nsight Systems and Nsight Compute releases that the CUDA 13.2.2
-# packages cuda-nsight-systems-13-2 and cuda-nsight-compute-13-2 depend on,
-# from the CUDA apt repository the base image is configured with.
+# The Nsight Systems and Nsight Compute releases that the CUDA 13.2.1
+# packages cuda-nsight-systems-13-2 and cuda-nsight-compute-13-2 (the CUDA
+# release of the base image) depend on, from the CUDA apt repository the base
+# image is configured with.
 ARG NSIGHT_SYSTEMS_VERSION=2025.6.3
 ARG NSIGHT_SYSTEMS_PACKAGE_VERSION=2025.6.3.541-256337736014v0
 ARG NSIGHT_COMPUTE_VERSION=2026.1.1

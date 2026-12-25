@@ -148,7 +148,8 @@ jobs:
   #      their own. The kernel-bench scripts added later read nothing
   #      outside `examples/tools/kernel-bench/` except the repository's
   #      own `.markdownlint.jsonc`, which markdownlint picks up from the
-  #      repository root.
+  #      repository root; it is a further trigger for `kernel_bench`
+  #      below, so that a change to the lint rules runs that check too.
   changed-paths:
     name: changed paths
     runs-on: ubuntu-24.04
@@ -225,6 +226,7 @@ jobs:
               "training:gitops/charts/jobset-crd/"
               "run_board:examples/tools/run-board/"
               "kernel_bench:examples/tools/kernel-bench/"
+              "kernel_bench:\.markdownlint\.jsonc"
             )
             for rule in "${trigger_patterns[@]}"; do
               name="${rule%%:*}"

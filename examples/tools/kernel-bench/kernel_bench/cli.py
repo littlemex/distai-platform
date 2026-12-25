@@ -4,11 +4,13 @@ Modes:
   bench    time implementations of one op, interleaved on one GPU
   tune     run each implementation's own autotuner and record its choice
   profile  one (implementation, shape) under Nsight Systems or Nsight Compute
-  compare  compare the records of one or more runs, per GPU
+  compare  compare the records of one or more runs, inside each process and device
   list     shape tables and implementations
 
 Exit status: 0 when every record of the run has no error, 1 when at least
-one has an error (the records say which and why), 2 for invalid arguments.
+one has an error or a failed accuracy check (the records say which and
+why), or when no record was written, 2 for invalid arguments (including an
+unknown implementation name).
 """
 
 import argparse
@@ -19,12 +21,8 @@ from . import record, shapes
 from .inputs import DEFAULT as DEFAULT_DIST
 from .inputs import parse_distribution
 
-BACKENDS = ("cuda",)
-
 
 def _add_case_args(p, mode):
-    p.add_argument("--backend", choices=BACKENDS, default="cuda",
-                   help="accelerator backend (only cuda exists; a Neuron backend would be added here)")
     p.add_argument("--op", choices=shapes.OPS, required=True)
     p.add_argument("--impl", default=None,
                    help="comma-separated implementations (default: every one available here"
@@ -75,9 +73,13 @@ def parser():
                        ("tune", "run each implementation's autotuner and record the chosen config"),
                        ("profile", "one implementation and shape under nsys or ncu")):
         _add_case_args(sub.add_parser(mode, help=text), mode)
-    c = sub.add_parser("compare", help="compare records per GPU")
+    c = sub.add_parser("compare", help="compare records inside each process and device")
     c.add_argument("files", nargs="+", help="JSONL files or saved container logs")
-    c.add_argument("--baseline", default=None, help="default: cublas for gemm, sdpa-cudnn for attention")
+    c.add_argument("--baseline", default=None,
+                   help="default per accelerator type (nvidia-gpu: cublas for gemm, sdpa-cudnn for attention); "
+                        "required for other accelerator types")
+    c.add_argument("--include-profile", action="store_true",
+                   help="also compare records of profile mode (timed under a profiler; left out by default)")
     c.add_argument("--json", action="store_true", help="print the comparison as JSON lines")
     ls = sub.add_parser("list", help="shape tables and implementations")
     ls.add_argument("--op", choices=shapes.OPS, default=None)
@@ -94,6 +96,13 @@ def _finish_case_opts(p, opts):
         p.error(str(e))
     opts.shape_token = None
     opts.impls = [n.strip() for n in opts.impl.split(",") if n.strip()] if opts.impl else None
+    from . import impls
+
+    for name in opts.impls or ():
+        try:
+            impls.by_name(opts.op, name)
+        except KeyError as e:
+            p.error(e.args[0])
     if opts.mode == "profile":
         if not opts.impls or len(opts.impls) != 1:
             p.error("profile takes exactly one --impl")
@@ -104,8 +113,8 @@ def _finish_case_opts(p, opts):
         opts.shape_token = opts.shapes_arg
     if opts.rounds is None:
         opts.rounds = 15 if opts.mode != "profile" else (3 if opts.profiler == "nsys" else 1)
-        if opts.mode == "profile" and opts.profiler == "ncu" and opts.launches is None:
-            opts.launches = 1
+    if opts.mode == "profile" and opts.profiler == "ncu" and opts.launches is None:
+        opts.launches = 1
     for name in ("rounds", "warmup"):
         if getattr(opts, name) < 1:
             p.error(f"--{name} must be >= 1")
@@ -162,17 +171,17 @@ def main(argv=None):
         records = []
         for path in opts.files:
             records.extend(record.read_jsonl(path))
-        rows, errors = compare.summarize(records, opts.baseline)
+        try:
+            summary = compare.summarize(records, opts.baseline, include_profile=opts.include_profile)
+        except ValueError as e:
+            p.error(str(e))
         if opts.json:
             import json
 
-            for row in rows:
+            for row in summary["rows"]:
                 print(json.dumps(row))
         else:
-            print(compare.format_table(rows))
-            if errors:
-                print(f"\n{len(errors)} record(s) with an error:")
-                print(compare.format_errors(errors))
+            print(compare.format_report(summary))
         return 0
     opts.shapes_arg = opts.shapes
     _finish_case_opts(p, opts)
@@ -190,4 +199,4 @@ def main(argv=None):
     runner.run(opts, writer)
     if not writer.records:
         return 1
-    return 1 if any(r["error"] is not None for r in writer.records) else 0
+    return 1 if any(record.has_error(r) for r in writer.records) else 0

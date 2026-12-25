@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
 # Static checks for examples/tools/kernel-bench (issue #167). No AWS
-# credentials, no cluster, no GPU, no image build. Run via the EC2 runner,
-# never the Mac:
-#   runner/run.sh --ref <branch> -- bash examples/tools/kernel-bench/tests/0.static.sh
-# Needs bash, python3 with PyYAML, shellcheck, and npx (Node.js) for
-# markdownlint. A missing tool fails the run; it is never skipped.
+# credentials, no cluster, no GPU, no image build. Run from anywhere:
+#   bash examples/tools/kernel-bench/tests/0.static.sh
+# Needs bash (3.2 or newer), python3 with PyYAML, shellcheck, and npx (Node.js)
+# for markdownlint. A missing tool fails the run; it is never skipped.
 #
 # These checks are written against the acceptance criteria of issue #167,
 # not against any particular implementation. The few file locations they
@@ -41,7 +40,12 @@ KERNEL_BENCH_PINS_FILE="${KERNEL_BENCH_PINS_FILE:-third_party/sources.tsv}"
 KERNEL_BENCH_MANIFEST_DIR="${KERNEL_BENCH_MANIFEST_DIR:-manifests}"
 # The commit of the TLX fork the issue's measurements were taken at.
 KERNEL_BENCH_TLX_COMMIT="${KERNEL_BENCH_TLX_COMMIT:-778f87ccfcab15a452b3822e9137a44a85ec79b1}"
+# The one container allowed privilege escalation and Unconfined seccomp and
+# AppArmor profiles, as JOB/CONTAINER: rootless BuildKit, which requests no
+# GPU. Every other container must meet Pod Security "restricted".
+KERNEL_BENCH_ROOTLESS_BUILD="${KERNEL_BENCH_ROOTLESS_BUILD:-kernel-bench-build/buildkit}"
 export KERNEL_BENCH_DOCKERFILE KERNEL_BENCH_REQUIREMENTS_DIR KERNEL_BENCH_PINS_FILE KERNEL_BENCH_MANIFEST_DIR KERNEL_BENCH_TLX_COMMIT
+export KERNEL_BENCH_ROOTLESS_BUILD
 # ---------------------------------------------------------------------------
 
 check() {
@@ -71,7 +75,8 @@ for f in README.md tests/1.unit.sh; do
 done
 
 echo "=== shellcheck ==="
-mapfile -t SHELL_FILES < <(find "${BASE_DIR}" -type f -name '*.sh' | sort)
+SHELL_FILES=()
+while IFS= read -r f; do SHELL_FILES+=("${f}"); done < <(find "${BASE_DIR}" -type f -name '*.sh' | sort)
 if command -v shellcheck >/dev/null 2>&1; then
     shellcheck "${SHELL_FILES[@]}"
     check "shellcheck: ${#SHELL_FILES[@]} shell scripts" "$?"
@@ -80,7 +85,8 @@ else
 fi
 
 echo "=== Python files compile ==="
-mapfile -t PY_FILES < <(find "${BASE_DIR}" -type f -name '*.py' | sort)
+PY_FILES=()
+while IFS= read -r f; do PY_FILES+=("${f}"); done < <(find "${BASE_DIR}" -type f -name '*.py' | sort)
 if [[ ${#PY_FILES[@]} -gt 0 ]]; then
     python3 - "${PY_FILES[@]}" <<'PYEOF'
 import sys
@@ -101,6 +107,7 @@ fi
 echo "=== image, requirements, pins, manifests and README ==="
 # PyYAML is required: a missing parser fails the check, it does not skip it.
 python3 - "${BASE_DIR}" <<'PYEOF'
+import copy
 import glob
 import os
 import re
@@ -184,6 +191,13 @@ for m in re.finditer(r"\bpip3?\s+install\b([^&;|\n]*)", joined):
         toks = shlex.split(m.group(1))
     except ValueError:
         toks = m.group(1).split()
+    # Every install: --no-deps, so that nothing pulls a second triton; every
+    # install from a lock: --require-hashes as well.
+    if "--no-deps" not in toks:
+        fail(f"{dockerfile_rel}: pip install without --no-deps: pip install{m.group(1)}")
+    locks = [toks[i + 1] for i, t in enumerate(toks[:-1]) if t in ("-r", "--requirement")]
+    if locks and "--require-hashes" not in toks:
+        fail(f"{dockerfile_rel}: pip install -r {' '.join(locks)} without --require-hashes")
     skip = False
     for t in toks:
         if skip:
@@ -199,10 +213,8 @@ for m in re.finditer(r"\bpip3?\s+install\b([^&;|\n]*)", joined):
             continue
         fail(f"{dockerfile_rel}: pip install argument {t!r} is not pinned with ==")
 ok(f"{dockerfile_rel}: checked {pip_cmds} pip install commands")
-if "--no-deps" in joined:
-    ok(f"{dockerfile_rel}: uses pip install --no-deps")
-else:
-    fail(f"{dockerfile_rel}: no --no-deps install (packages that pull a second triton must use it)")
+if pip_cmds == 0 and dockerfile:
+    fail(f"{dockerfile_rel}: no pip install (the toolchains are installed from the locks)")
 pins_rel = env["KERNEL_BENCH_PINS_FILE"]
 if re.search(r"sha256", joined, re.I) and os.path.basename(pins_rel) in joined:
     ok(f"{dockerfile_rel}: uses {os.path.basename(pins_rel)} and SHA-256 at build time")
@@ -218,7 +230,9 @@ if len(req_files) >= 2:
     ok(f"{req_dir}/: {len(req_files)} requirements files (one per toolchain)")
 else:
     fail(f"{req_dir}/: expected one *.lock per toolchain (at least 2), found {len(req_files)} (KERNEL_BENCH_REQUIREMENTS_DIR)")
-REQ = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*(\[[A-Za-z0-9._,-]+\])?==[A-Za-z0-9._+!-]+(\s*;[^#]*?)?(\s+--hash=sha256:[0-9a-f]{64})*$")
+# At least one --hash per requirement: pip --require-hashes needs them, and a
+# lock without them would not pin the files.
+REQ = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*(\[[A-Za-z0-9._,-]+\])?==[A-Za-z0-9._+!-]+(\s*;[^#]*?)?(\s+--hash=sha256:[0-9a-f]{64})+$")
 OPT_LINE = re.compile(r"^(-r|-c|--requirement|--constraint|--index-url|--extra-index-url|-f|--find-links|--only-binary|--no-binary)\b")
 for path in req_files:
     rel = os.path.relpath(path, base)
@@ -233,7 +247,7 @@ for path in req_files:
         if REQ.match(s):
             names.append(re.split(r"[\[=]", s, 1)[0].lower().replace("_", "-"))
         else:
-            fail(f"{rel}: not pinned with ==: {s}")
+            fail(f"{rel}: not pinned with == and at least one --hash=sha256: {s}")
     if not names:
         fail(f"{rel}: no requirements")
     if "triton" in names and "fbtriton" in names:
@@ -315,11 +329,83 @@ def gpu_count(c):
     return max(vals) if vals else 0
 
 
-documented_escalation = "allowPrivilegeEscalation" in readme
-documented_unconfined = bool(re.search(r"seccomp[^|\n]*`?Unconfined", readme, re.I))
-gpus_of = gpu_count
-one_gpu_jobs = 0
+# The rootless BuildKit exception must be documented in README.md on the
+# line of the build Job, not merely mentioned somewhere.
+rootless_job, _, rootless_container = env["KERNEL_BENCH_ROOTLESS_BUILD"].partition("/")
+documented_build = bool(re.search(r"build Job[^\n]*Unconfined[^\n]*allowPrivilegeEscalation", readme))
 TRUTHY = {"1", "true", "yes", "on"}
+
+
+def pod_problems(doc, name):
+    """Pod Security problems of one workload document: (ok messages, problems,
+    GPUs requested)."""
+    oks, problems = [], []
+    spec = pod_spec(doc)
+    psc = spec.get("securityContext") or {}
+    job = (doc.get("metadata") or {}).get("name")
+    if spec.get("automountServiceAccountToken") is False:
+        oks.append(f"{name}: automountServiceAccountToken: false")
+    else:
+        problems.append(f"{name}: the service account token is mounted")
+    for key in ("hostNetwork", "hostPID", "hostIPC"):
+        if spec.get(key):
+            problems.append(f"{name}: {key} is set")
+    for v in spec.get("volumes") or []:
+        if "hostPath" in v:
+            problems.append(f"{name}: volume {v.get('name')} is a hostPath")
+    containers = (spec.get("initContainers") or []) + (spec.get("containers") or [])
+    gpus = 0
+    for c in containers:
+        csc = c.get("securityContext") or {}
+        cname = f"{name}/{c.get('name')}"
+        rootless = job == rootless_job and c.get("name") == rootless_container
+        if psc.get("runAsNonRoot") is True or csc.get("runAsNonRoot") is True:
+            oks.append(f"{cname}: runAsNonRoot")
+        else:
+            problems.append(f"{cname}: runAsNonRoot is not true")
+        if csc.get("privileged") is True:
+            problems.append(f"{cname}: privileged: true (never allowed)")
+        if (csc.get("capabilities") or {}).get("add"):
+            problems.append(f"{cname}: adds capabilities {csc['capabilities']['add']}")
+        seccomp = (csc.get("seccompProfile") or psc.get("seccompProfile") or {}).get("type")
+        escalates = csc.get("allowPrivilegeEscalation") is not False
+        drops_all = "ALL" in ((csc.get("capabilities") or {}).get("drop") or [])
+        if rootless:
+            if gpu_count(c) != 0:
+                problems.append(f"{cname}: the rootless build container requests a GPU")
+            elif not documented_build:
+                problems.append(f"{cname}: rootless build exception not documented on the build Job line of README.md")
+            else:
+                oks.append(f"{cname}: rootless BuildKit (seccomp {seccomp}, privilege escalation), no GPU, "
+                           "documented in README.md")
+        else:
+            if seccomp == "RuntimeDefault":
+                oks.append(f"{cname}: seccomp RuntimeDefault")
+            else:
+                problems.append(f"{cname}: seccompProfile is {seccomp!r}, not RuntimeDefault")
+            if escalates:
+                problems.append(f"{cname}: allowPrivilegeEscalation is not false")
+            else:
+                oks.append(f"{cname}: allowPrivilegeEscalation: false")
+            if drops_all:
+                oks.append(f"{cname}: capabilities drop ALL")
+            else:
+                problems.append(f"{cname}: capabilities.drop does not contain ALL")
+            apparmor = (csc.get("appArmorProfile") or psc.get("appArmorProfile") or {}).get("type")
+            if apparmor == "Unconfined":
+                problems.append(f"{cname}: appArmorProfile Unconfined")
+        command = " ".join(str(x) for x in (c.get("command") or []) + (c.get("args") or []))
+        if re.search(r"(^|[\s/;&|])ncu(\s|$)", command):
+            problems.append(f"{cname}: runs Nsight Compute (ncu) by default")
+        for e in c.get("env") or []:
+            if "NCU" in str(e.get("name", "")).upper() and str(e.get("value", "")).strip().lower() in TRUTHY:
+                problems.append(f"{cname}: {e['name']}={e.get('value')} turns Nsight Compute on by default")
+        gpus += gpu_count(c)
+    return oks, problems, gpus
+
+
+one_gpu_jobs = 0
+workloads = []
 for path in man_files:
     rel = os.path.relpath(path, base)
     raw = open(path, encoding="utf-8").read()
@@ -350,42 +436,12 @@ for path in man_files:
         if not isinstance(doc, dict) or doc.get("kind") not in POD_KINDS:
             continue
         name = f"{rel}:{doc.get('kind')}/{(doc.get('metadata') or {}).get('name')}"
-        spec = pod_spec(doc)
-        psc = spec.get("securityContext") or {}
-        if spec.get("automountServiceAccountToken") is False:
-            ok(f"{name}: automountServiceAccountToken: false")
-        else:
-            fail(f"{name}: the service account token is mounted")
-        containers = (spec.get("initContainers") or []) + (spec.get("containers") or [])
-        gpus = 0
-        for c in containers:
-            csc = c.get("securityContext") or {}
-            cname = f"{name}/{c.get('name')}"
-            if psc.get("runAsNonRoot") is True or csc.get("runAsNonRoot") is True:
-                ok(f"{cname}: runAsNonRoot")
-            else:
-                fail(f"{cname}: runAsNonRoot is not true")
-            seccomp = (csc.get("seccompProfile") or psc.get("seccompProfile") or {}).get("type")
-            if seccomp == "RuntimeDefault":
-                ok(f"{cname}: seccomp RuntimeDefault")
-            elif seccomp == "Unconfined" and documented_unconfined and gpus_of(c) == 0:
-                ok(f"{cname}: seccomp Unconfined without a GPU, documented in README.md (rootless BuildKit)")
-            else:
-                fail(f"{cname}: seccompProfile is {seccomp!r}, not RuntimeDefault")
-            escalates = csc.get("allowPrivilegeEscalation") is not False or csc.get("privileged") is True
-            if not escalates:
-                ok(f"{cname}: no privilege escalation")
-            elif documented_escalation:
-                ok(f"{cname}: privilege escalation, documented in README.md")
-            else:
-                fail(f"{cname}: allowPrivilegeEscalation is not false and README.md does not document why")
-            command = " ".join(str(x) for x in (c.get("command") or []) + (c.get("args") or []))
-            if re.search(r"(^|[\s/;&|])ncu(\s|$)", command):
-                fail(f"{cname}: runs Nsight Compute (ncu) by default")
-            for e in c.get("env") or []:
-                if "NCU" in str(e.get("name", "")).upper() and str(e.get("value", "")).strip().lower() in TRUTHY:
-                    fail(f"{cname}: {e['name']}={e.get('value')} turns Nsight Compute on by default")
-            gpus += gpu_count(c)
+        oks, problems, gpus = pod_problems(doc, name)
+        for m in oks:
+            ok(m)
+        for m in problems:
+            fail(m)
+        workloads.append((name, doc))
         if doc.get("kind") == "Job" and gpus == 1:
             one_gpu_jobs += 1
         if gpus > 1:
@@ -394,6 +450,37 @@ if one_gpu_jobs:
     ok(f"{one_gpu_jobs} Job(s) request exactly one nvidia.com/gpu")
 else:
     fail("no Job requests exactly one nvidia.com/gpu")
+
+# The check above must catch a weakened workload: every mutation below of
+# every GPU workload has to produce a problem.
+MUTATIONS = {
+    "privileged": lambda c, spec: c.setdefault("securityContext", {}).update(privileged=True),
+    "allowPrivilegeEscalation": lambda c, spec: c.setdefault("securityContext", {}).update(
+        allowPrivilegeEscalation=True),
+    "no drop ALL": lambda c, spec: c.setdefault("securityContext", {}).pop("capabilities", None),
+    "seccomp Unconfined": lambda c, spec: c.setdefault("securityContext", {}).update(
+        seccompProfile={"type": "Unconfined"}),
+    "hostPath": lambda c, spec: spec.setdefault("volumes", []).append({"name": "host", "hostPath": {"path": "/"}}),
+    "hostPID": lambda c, spec: spec.update(hostPID=True),
+}
+checked = 0
+for name, doc in workloads:
+    spec = pod_spec(doc)
+    for i, c in enumerate(spec.get("containers") or []):
+        if gpu_count(c) == 0:
+            continue
+        for label, mutate in MUTATIONS.items():
+            weakened = copy.deepcopy(doc)
+            wspec = pod_spec(weakened)
+            mutate(wspec["containers"][i], wspec)
+            if pod_problems(weakened, name)[1]:
+                checked += 1
+            else:
+                fail(f"{name}/{c.get('name')}: the check does not catch {label}")
+if checked:
+    ok(f"the Pod Security check caught all {checked} weakened copies of the GPU workloads")
+else:
+    fail("no GPU workload to test the Pod Security check against")
 
 # 5. README: required sections, Nsight Compute documented and off by default,
 #    copy-pasteable command blocks.
@@ -446,7 +533,8 @@ PYEOF
 check "image, requirements, pins, manifests and README" "$?"
 
 echo "=== markdownlint ==="
-mapfile -t MD_FILES < <(cd "${REPO_DIR}" && find examples/tools/kernel-bench -type f -name '*.md' | sort)
+MD_FILES=()
+while IFS= read -r f; do MD_FILES+=("${f}"); done < <(cd "${REPO_DIR}" && find examples/tools/kernel-bench -type f -name '*.md' | sort)
 if command -v npx >/dev/null 2>&1; then
     (cd "${REPO_DIR}" && npx --yes markdownlint-cli2@0.24.1 "${MD_FILES[@]}")
     check "markdownlint: ${#MD_FILES[@]} Markdown files" "$?"

@@ -9,6 +9,16 @@ distribution, with its input tensors) into a ``Prepared`` object:
   (GEMM: ``c`` as M x N; attention: ``o`` or ``dq``, ``dk``, ``dv`` as
   B x H x S x D views) for the accuracy check.
 - ``config(with_candidates)`` says which configuration ran and who chose it.
+  The runner calls it right after the implementation's own warm-up, before
+  any other implementation runs, because implementations can share one
+  autotuner object (tutorial 09 with and without warp specialization) whose
+  ``best_config`` and ``configs_timings`` describe only its latest run.
+
+``autotuner()`` returns the Triton autotuner object of a tunable
+implementation (None otherwise). The runner resets it at the start of every
+case (``reset_autotuner``), so that each case is tuned on its own shape and
+input distribution and its candidates are that case's, not those of an
+earlier case with the same autotuning key.
 
 ``available(cc)`` returns None when the implementation can run in this
 toolchain on a GPU of compute capability ``cc``, or the reason it cannot.
@@ -72,6 +82,22 @@ def autotune_candidates(autotuner):
     return rows
 
 
+def reset_autotuner(autotuner):
+    """Forget what a Triton autotuner chose before: its in-memory cache of
+    choices, its last choice and timings, and its on-disk cache of choices
+    (the next call then tunes again)."""
+    if autotuner is None:
+        return
+    cache = getattr(autotuner, "cache", None)
+    if isinstance(cache, dict):
+        cache.clear()
+    for attr in ("configs_timings", "best_config"):
+        if hasattr(autotuner, attr):
+            setattr(autotuner, attr, None)
+    if getattr(autotuner, "cache_results", False):
+        autotuner.cache_results = False
+
+
 def _autotune_config(autotuner, with_candidates):
     out = {"source": "autotune", "values": triton_config(getattr(autotuner, "best_config", None))}
     if with_candidates:
@@ -108,6 +134,11 @@ class Impl:
     config_source = "internal"
 
     def available(self, cc):
+        return None
+
+    def autotuner(self):
+        """The autotuner object this implementation's kernel runs through, or
+        None; only called when ``available`` returned None."""
         return None
 
     def prepare(self, case):
@@ -163,6 +194,11 @@ class TritonPlain(Impl):
     def available(self, cc):
         return _try_import("import triton") or _need_cc(cc, minimum=(8, 0))
 
+    def autotuner(self):
+        from . import triton_kernels
+
+        return triton_kernels.plain_matmul_kernel
+
     def prepare(self, case):
         from . import triton_kernels
 
@@ -183,6 +219,9 @@ class Triton09(Impl):
     def available(self, cc):
         return (_try_import("from triton.tools.tensor_descriptor import TensorDescriptor")
                 or _third_party_missing("triton-tutorial-09") or _need_cc(cc, minimum=(9, 0)))
+
+    def autotuner(self):
+        return third_party.load("triton-tutorial-09")[0].matmul_kernel_tma_persistent
 
     def prepare(self, case):
         import torch
@@ -211,6 +250,9 @@ class TLXGemm(Impl):
     def available(self, cc):
         return (_try_import("import triton.language.extra.tlx")
                 or _third_party_missing("tlx-gemm") or _need_cc(cc, majors=(10,)))
+
+    def autotuner(self):
+        return None if self.heuristic else third_party.load("tlx-gemm")[0].matmul_kernel_tma_ws_blackwell
 
     def prepare(self, case):
         m, source = third_party.load("tlx-gemm")
@@ -371,7 +413,7 @@ class GemmCase:
         return {
             "a": {"stored": "MK", "shape": list(self.a.shape), "stride": list(self.a.stride())},
             "b": {"stored": self.b_layout.upper(), "shape": list(self.b.shape), "stride": list(self.b.stride())},
-            "c": "MK row-major output of shape M x N",
+            "c": "MN: an M x N output allocated by each implementation (see outputs)",
         }
 
 

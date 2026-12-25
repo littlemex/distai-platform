@@ -10,9 +10,11 @@ backend-specific details sit under ``accelerator`` and ``toolchain``.
 Every record names its run (``run_id``), its input distribution
 (``input.distribution``) and its timing method (``timing.method``), also a
 record with ``error`` set, so that no record can be read without them. A
-record with ``error`` set has no timing result; a record without ``error`` has
-one and a TFLOPS value. ``validate`` checks this and the field types;
-``dumps`` refuses a record that ``validate`` rejects.
+record with ``error`` set has no timing result (``ms_median``, ``ms_p10``,
+``ms_p90`` and ``tflops`` are null); a record without ``error`` has one.
+``validate`` checks this and the field types; ``dumps`` refuses a record
+that ``validate`` rejects. ``has_error`` is true for a record with ``error``
+set and for one whose accuracy check failed (``accuracy.error``).
 """
 
 import datetime
@@ -63,6 +65,9 @@ ACCELERATOR_REQUIRED = ("type", "name", "driver")
 TOOLCHAIN_REQUIRED = ("name", "python", "packages")
 INPUT_REQUIRED = ("distribution", "params", "seed")
 TIMING_REQUIRED = ("method", "rounds", "launches_per_round", "ms_rounds")
+# The timing result: set in a record without error, null in one with an
+# error (``timing.ms_rounds`` may keep the rounds measured before the error).
+TIMING_RESULT = ("ms_median", "ms_p10", "ms_p90", "tflops")
 
 
 def make_run_id(now=None, token=None):
@@ -141,9 +146,18 @@ def validate(rec):
                 problems.append("ms_p10 <= ms_median <= ms_p90 does not hold")
             if rec["ms_median"] <= 0:
                 problems.append("ms_median is not positive")
-    elif rec["error"] == "":
-        problems.append("error is an empty string; use null for no error")
+    else:
+        if rec["error"] == "":
+            problems.append("error is an empty string; use null for no error")
+        for key in TIMING_RESULT:
+            if rec[key] is not None:
+                problems.append(f"{key} is set in a record with an error; a record with an error has no timing result")
     return problems
+
+
+def has_error(rec):
+    """True when the record has no usable result or its accuracy check failed."""
+    return rec.get("error") is not None or bool((rec.get("accuracy") or {}).get("error"))
 
 
 class InvalidRecord(ValueError):

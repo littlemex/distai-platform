@@ -107,3 +107,18 @@ def test_unknown_field_is_rejected(valid_record):
     valid_record["gpu"] = "NVIDIA B200"
     with pytest.raises(ValueError):
         record.check(valid_record)
+
+
+@pytest.mark.parametrize("field", ["ms_median", "ms_p10", "ms_p90", "tflops"])
+def test_error_record_with_a_timing_result_is_rejected(valid_record, field):
+    valid_record.update(error="the profiled process exited with status 1", ms_median=None, ms_p10=None,
+                        ms_p90=None, tflops=None)
+    valid_record[field] = 1.0
+    with pytest.raises(ValueError):
+        record.check(valid_record)
+
+
+def test_has_error_counts_a_failed_accuracy_check(valid_record):
+    assert record.has_error(valid_record) is False
+    valid_record["accuracy"] = {"reference": "float64", "outputs": {}, "error": "reference: OutOfMemoryError"}
+    assert record.has_error(valid_record) is True

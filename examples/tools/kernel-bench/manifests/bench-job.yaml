@@ -6,8 +6,9 @@
 # "replica". Records go to the container log, one JSON line each.
 #
 # __IMAGE__ (the image by digest), __GPU_NODEPOOL__, __REPLICAS__,
-# __TOOLCHAIN__ (upstream or tlx), __MODE__ (bench or tune), __RUN_ID__ and
-# __ARGS__ are replaced by the sed command in README.md.
+# __TOOLCHAIN__ (upstream or tlx), __MODE__ (bench or tune), __RUN_ID__,
+# __ARGS__ and __DEADLINE_SECONDS__ are replaced by the sed command in
+# README.md.
 #
 # The Pods meet Pod Security "restricted" and run as UID 1000.
 apiVersion: batch/v1
@@ -22,7 +23,10 @@ spec:
   completions: __REPLICAS__
   parallelism: __REPLICAS__
   backoffLimit: 0
-  activeDeadlineSeconds: 10800
+  # When the deadline passes, the Job controller deletes the running Pods
+  # and with them their logs; README.md streams the logs to a file while the
+  # Job runs, so the records written before the deadline are kept.
+  activeDeadlineSeconds: __DEADLINE_SECONDS__
   ttlSecondsAfterFinished: 86400
   template:
     metadata:

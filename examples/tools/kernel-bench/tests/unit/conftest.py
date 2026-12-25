@@ -19,6 +19,12 @@ from the directory named by ``KERNEL_BENCH_PYTHONPATH``):
     ``S_kv``, ``D``, ``phase`` and ``causal``; the paper's Table 6.
   - ``gemm_flops(M, N, K)``, ``attention_flops(B, H, S_q, S_kv, D, causal, phase)``.
 - The modules listed in ``CPU_MODULES`` import neither torch nor triton.
+- The measurement logic, tested with fakes (``test_measurement.py``,
+  ``test_accuracy.py``, ``test_compare.py``, ``test_cli.py``):
+  ``runner.warm_up_case``, ``impls.reset_autotuner``, ``timing.warmup``,
+  ``timing.interleaved``, ``timing.launches_for``, ``timing.launch_bound``,
+  ``accuracy._Acc.add_counts``, ``compare.summarize``, ``cli`` option
+  handling and ``profile.profiler_args``.
 """
 
 import importlib
@@ -34,7 +40,11 @@ for p in reversed(SEARCH_PATH):
     if p not in sys.path:
         sys.path.insert(0, p)
 
-CPU_MODULES = ("record", "schedule", "shapes", "stats", "inputs", "compare", "third_party")
+# Modules that import neither torch nor triton when loaded; the device code
+# of the others is imported inside the functions that need it, so that the
+# measurement logic can be tested here with fakes.
+CPU_MODULES = ("record", "schedule", "shapes", "stats", "inputs", "compare", "third_party",
+               "timing", "accuracy", "impls", "runner", "envinfo", "profile", "cli")
 
 # The record fields issue #167 lists for every result, by their names in
 # the record: top-level fields, and (field, key) for nested ones.

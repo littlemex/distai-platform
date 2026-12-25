@@ -144,8 +144,12 @@ def run(opts, writer):
     for rec in children:
         rec["profile"] = dict(info)
         if problem and rec["error"] is None:
+            # A record with an error has no timing result (record.py); the
+            # rounds stay in timing.ms_rounds.
             rec["error"] = problem
+            for key in record.TIMING_RESULT:
+                rec[key] = None
         writer.write(rec)
     if os.path.exists(child_out):
         os.remove(child_out)
-    return 0 if problem is None and all(r["error"] is None for r in children) else 1
+    return 0 if problem is None and not any(record.has_error(r) for r in children) else 1

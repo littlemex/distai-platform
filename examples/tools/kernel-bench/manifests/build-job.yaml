@@ -10,9 +10,11 @@
 #
 # The requests are not measured yet (see "Known issues" in README.md): the
 # build compiles the TLX fork of Triton, which downloads its LLVM build, and
-# installs two environments of PyTorch with its CUDA libraries. It requests no
-# GPU; the toleration only lets it run on a GPU node pool when no CPU node
-# pool has nodes this large.
+# installs two environments of PyTorch with its CUDA libraries. The
+# ephemeral-storage request equals its limit, so that the Pod stays Pending
+# on nodes whose disk is too small instead of failing late in the build
+# (README.md, Prerequisites). It requests no GPU; the toleration only lets it
+# run on a GPU node pool when no CPU node pool has nodes this large.
 #
 # --oci-worker-no-process-sandbox: without a privileged container, rootless
 # BuildKit runs the RUN steps in its own PID namespace, so a build step can see
@@ -104,7 +106,7 @@ spec:
             requests:
               cpu: "6"
               memory: 24Gi
-              ephemeral-storage: 80Gi
+              ephemeral-storage: 120Gi
             limits:
               memory: 28Gi
               ephemeral-storage: 120Gi
