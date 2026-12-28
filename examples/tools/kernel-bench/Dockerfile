@@ -53,8 +53,10 @@ RUN read -r repo commit < <(awk -F'\t' '$1 == "git" && $2 == "tlx-compiler" {pri
 # are fixed by the commit, but their files are not checked against a SHA-256
 # here: this is the one download of the build that this repository does not
 # verify (README.md, "Known issues").
+# setup.py runs `cmake` (and CMake runs `ninja`) from PATH; both come from
+# tlx-build.lock, so the build venv's bin goes first on PATH.
 RUN cd /src/triton \
- && MAX_JOBS="${BUILD_JOBS}" TRITON_HOME=/src/triton-home \
+ && PATH="/opt/build-venv/bin:${PATH}" MAX_JOBS="${BUILD_JOBS}" TRITON_HOME=/src/triton-home \
     /opt/build-venv/bin/pip wheel --no-cache-dir --no-deps --no-build-isolation -w /wheels . \
  && ls /wheels/triton-*.whl
 

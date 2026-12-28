@@ -220,6 +220,15 @@ if re.search(r"sha256", joined, re.I) and os.path.basename(pins_rel) in joined:
     ok(f"{dockerfile_rel}: uses {os.path.basename(pins_rel)} and SHA-256 at build time")
 else:
     fail(f"{dockerfile_rel}: does not check fetched sources against {pins_rel} with SHA-256")
+# The TLX wheel build runs cmake and ninja from PATH (the fork's setup.py);
+# they are installed from tlx-build.lock into the build venv, which is not
+# activated, so the command that builds the wheel puts its bin on PATH.
+for m in re.finditer(r"^\s*RUN\b[^\n]*\bpip\s+wheel\b[^\n]*", joined, re.M):
+    venv = re.search(r"(\S+)/bin/pip\s+wheel\b", m.group(0))
+    if venv and re.search(r"\bPATH=[\"']?" + re.escape(venv.group(1)) + r"/bin:", m.group(0)):
+        ok(f"{dockerfile_rel}: pip wheel runs with {venv.group(1)}/bin on PATH")
+    else:
+        fail(f"{dockerfile_rel}: pip wheel without its venv's bin on PATH (cmake and ninja come from the lock)")
 if "NVIDIA_VISIBLE_DEVICES" in re.sub(r"#.*", "", dockerfile):
     fail(f"{dockerfile_rel}: sets NVIDIA_VISIBLE_DEVICES")
 
