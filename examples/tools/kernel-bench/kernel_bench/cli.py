@@ -58,6 +58,20 @@ def _add_case_args(p, mode):
     p.add_argument("--no-stdout", action="store_true", help="do not print records to stdout")
     p.add_argument("--profile-capture", action="store_true", help=argparse.SUPPRESS)
     p.add_argument("--record-mode", choices=record.MODES, default=None, help=argparse.SUPPRESS)
+    if mode == "tune":
+        p.add_argument("--save-tuned-configs", default=None, metavar="DIR",
+                       help="write the chosen config of every autotuned, error-free, non-skipped, "
+                            "default-distribution record into DIR as a per-device JSON store "
+                            "(see README, 'Reusing a tuned configuration')")
+    if mode == "bench":
+        p.add_argument("--use-tuned-configs", default=None, metavar="DIR",
+                       help="load a config from DIR's per-device JSON store for this device, shape, "
+                            "dtype and layout instead of autotuning; falls back to autotuning when the "
+                            "store has no matching entry (config.cache.hit: false in the record)")
+        p.add_argument("--allow-triton-disk-cache", action="store_true",
+                       help="for a tunable implementation not served by --use-tuned-configs, let "
+                            "Triton's own on-disk autotune cache (TRITON_CACHE_AUTOTUNING, "
+                            "TRITON_CACHE_DIR) serve this case instead of forcing a fresh autotune")
     if mode == "profile":
         p.add_argument("--profiler", choices=("nsys", "ncu"), default="nsys",
                        help="nsys (default) or ncu (needs GPU performance counters, see README.md)")
@@ -126,6 +140,11 @@ def _finish_case_opts(p, opts):
     opts.run_id = opts.run_id or record.make_run_id()
     opts.record_mode = opts.record_mode or opts.mode
     opts.profile_info = None
+    # Defined only on the tune and bench subparsers respectively; always
+    # present on opts so runner.py can read both unconditionally.
+    opts.tuned_store_save = getattr(opts, "save_tuned_configs", None)
+    opts.tuned_store_use = getattr(opts, "use_tuned_configs", None)
+    opts.allow_triton_disk_cache = getattr(opts, "allow_triton_disk_cache", False)
     if opts.mode == "profile" and opts.out is None:
         opts.out = os.path.join(opts.out_dir, opts.run_id + ".jsonl")
 

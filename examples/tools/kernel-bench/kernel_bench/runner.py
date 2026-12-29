@@ -4,7 +4,8 @@ implementations of a case interleaved round by round."""
 import gc
 import sys
 
-from . import accuracy, envinfo, impls, record, timing
+from . import accuracy, envinfo, impls, record, timing, tuned_store
+from .inputs import DEFAULT as DEFAULT_DIST
 from .inputs import input_record
 from .shapes import ATTENTION_FLOPS_CONVENTION, GEMM_FLOPS_CONVENTION, shape_record
 from .stats import summarize
@@ -164,9 +165,98 @@ def run(opts, writer, device=None):
         device.free()
 
 
+def _entry_compatible(entry, ctx):
+    """Whether a tuned-store entry can be replayed on this toolchain: it
+    must have a config, and when both sides name a Triton module version
+    they must agree (the config's meta-parameters can look identical while
+    meaning something else under a different compiler). Returns
+    ``(ok, reason)``; ``reason`` is only set when not ``ok``."""
+    if not isinstance(entry, dict) or entry.get("config") is None:
+        return False, "the entry has no usable config"
+    stored = entry.get("triton_module_version")
+    current = ctx.toolchain.get("triton_module_version")
+    if stored is not None and current is not None and stored != current:
+        return False, f"entry was tuned with triton {stored}, this run has {current}"
+    return True, None
+
+
+def _setup_autotuner(ctx, opts, at, impl, shape, dist, layout_token):
+    """Reset ``impl``'s autotuner (``at``, already fetched by the caller),
+    then (bench mode only) try the tuned-config store or Triton's own
+    on-disk autotune cache for it. Returns the ``config.cache`` info to
+    attach to this implementation's record, or ``None`` when neither
+    applies. Always leaves the autotuner in a well-defined state, even when
+    the lookup itself raises: reset again and report a miss, so a broken
+    lookup can never silently replay a previous case's or implementation's
+    config on a shared autotuner object (see ``impls.reset_autotuner`` and
+    the ``impls`` module docstring on shared autotuners, e.g. the two
+    Triton tutorial 09 variants). Fetching ``at`` itself is the caller's
+    job and is guarded separately (``warm_up_case``), so one implementation
+    whose ``autotuner()`` raises (a bad ``KERNEL_BENCH_TRITON_CONFIGS``
+    override, say) cannot abort every other implementation's case."""
+    try:
+        impls.reset_autotuner(at)
+        if not (impl.tunable and at is not None):
+            return None
+        cache_info = None
+        if getattr(opts, "tuned_store_use", None):
+            key = tuned_store.shape_key(opts.op, shape, opts.dtype, layout_token)
+            entry, path = tuned_store.lookup(opts.tuned_store_use, opts.op, impl.name,
+                                              ctx.accelerator.get("name"), key,
+                                              toolchain=ctx.toolchain.get("name"))
+            if entry is None:
+                cache_info = {"store": path, "key": key, "hit": False,
+                              "reason": "no entry for this device, shape, dtype and layout"}
+            else:
+                ok, reason = _entry_compatible(entry, ctx)
+                if ok and impls.use_cached_config(at, entry["config"]):
+                    # A store hit replays that config directly; Triton's own
+                    # disk cache (below) would have nothing left to add.
+                    return {"store": path, "key": key, "hit": True}
+                impls.reset_autotuner(at)
+                cache_info = {"store": path, "key": key, "hit": False,
+                              "reason": reason or "stored config is not in the current search space"}
+        if getattr(opts, "allow_triton_disk_cache", False):
+            # Falls through here on a tuned-store miss too (or when
+            # --use-tuned-configs was not given at all), so the two flags
+            # combine instead of the disk cache going unused whenever the
+            # store does not have this case.
+            impls.enable_triton_disk_cache(at)
+        return cache_info
+    except Exception as e:  # noqa: BLE001 - never leave the autotuner half set up
+        try:
+            impls.reset_autotuner(at)
+        except Exception:  # noqa: BLE001
+            pass
+        if getattr(opts, "tuned_store_use", None):
+            return {"store": None, "key": None, "hit": False, "reason": f"tuned-store lookup failed: {_err(e)}"}
+        return None
+
+
 def warm_up_case(ctx, opts, writer, chosen, case, layout, dist, shape, device):
-    """Reset the autotuners, then warm up every implementation of the case
-    and read its configuration right after its own warm-up.
+    """Warm up every implementation of the case and read its configuration
+    right after its own warm-up. Each implementation's autotuner is set up
+    (reset, or a tuned-config/disk-cache lookup) immediately before that
+    same implementation's own warm-up, never in a pass over every
+    implementation first, so two implementations that share one autotuner
+    object never see a setup queued ahead of either one's warm-up.
+
+    Fetching ``impl.autotuner()`` is guarded on its own, separately from
+    the rest of warm-up: a lazy import or an env-var override
+    (``KERNEL_BENCH_TRITON_CONFIGS``) that raises there must give *this*
+    implementation a clean error record, not abort the whole case for
+    every implementation (a prior version of this code called it outside
+    any try/except).
+
+    Each tunable implementation's own ``call`` is then wrapped
+    (``impls.pin_config``) to re-narrow its (possibly shared) autotuner to
+    this implementation's chosen config before every future invocation,
+    including the later, interleaved timed rounds across implementations
+    -- warm-up alone is not enough: two implementations sharing one
+    autotuner object (the two Triton tutorial 09 variants) would otherwise
+    have the *later* implementation's warm-up silently leave the *shared*
+    autotuner pointed at its own config (or its own narrowed/cleared
+    cache) by the time the timed rounds call both.
 
     Returns ``(prepared, outputs, first_errors, configs, out_layouts)``, each
     keyed by implementation name; implementations that are not available or
@@ -181,26 +271,46 @@ def warm_up_case(ctx, opts, writer, chosen, case, layout, dist, shape, device):
             writer.write(ctx.skipped(impl, shape, layout, reason, dist))
         else:
             usable.append(impl)
-    for impl in usable:
-        try:
-            impls.reset_autotuner(impl.autotuner())
-        except Exception:  # noqa: BLE001 - prepare() below reports the same failure
-            pass
+    layout_token = _requested_layout(opts)["requested"]
     prepared, outputs, first_errors, configs, out_layouts = {}, {}, {}, {}, {}
     for impl in usable:
+        try:
+            at = impl.autotuner()
+        except Exception as e:  # noqa: BLE001
+            writer.write(ctx.error(impl, shape, layout, _err(e), dist))
+            device.free()
+            continue
+        cache_info = _setup_autotuner(ctx, opts, at, impl, shape, dist, layout_token)
         try:
             p, result, first_errors[impl.name] = timing.warmup(lambda impl=impl: impl.prepare(case),
                                                                 opts.warmup, device.sync)
             cfg = p.config(with_candidates)
-            if cfg.get("source") == "autotune":
+            if cache_info is not None:
+                cfg["cache"] = cache_info
+                if cache_info["hit"]:
+                    cfg["source"] = "cache"
+            disk_hit = impls.last_disk_cache_hit(at) if impl.tunable else None
+            if disk_hit is not None:
+                cfg["triton_disk_cache"] = {"hit": bool(disk_hit)}
+            if cfg.get("source") == "autotune" and not disk_hit:
                 cfg["tuned_on"] = {"shape": shape.id, "distribution": dist}
             outs = p.outputs(result)
             configs[impl.name], outputs[impl.name], prepared[impl.name] = cfg, outs, p
             out_layouts[impl.name] = {k: _tensor_layout(v) for k, v in outs.items()}
+            if impl.tunable and at is not None:
+                p.call = impls.pin_config(at, getattr(at, "best_config", None), p.call)
             del result
         except Exception as e:  # noqa: BLE001
             first_errors.pop(impl.name, None)
-            writer.write(ctx.error(impl, shape, layout, _err(e), dist))
+            extra = {}
+            if cache_info is not None:
+                # A hit means warm-up was about to replay a stored config
+                # with no benchmarking (``source: "cache"``), same as the
+                # success path above; a miss leaves the usual autotune
+                # source, so the two paths agree on what almost ran.
+                source = "cache" if cache_info["hit"] else impl.config_source
+                extra["config"] = {"source": source, "values": None, "cache": cache_info}
+            writer.write(ctx.error(impl, shape, layout, _err(e), dist, **extra))
             device.free()
     return prepared, outputs, first_errors, configs, out_layouts
 
@@ -243,10 +353,48 @@ def run_case(ctx, opts, writer, chosen, case, layout, dist, shape, device):
     for name, p in prepared.items():
         impl = by_name[name]
         impl_layout = dict(layout, outputs=out_layouts[name])
-        writer.write(result_record(ctx, opts, impl, shape, impl_layout, dist, p, configs[name], acc.get(name),
-                                   first_errors.get(name), launches.get(name), ms[name], cpu_ms[name],
-                                   timing_errors.get(name)))
+        rec = result_record(ctx, opts, impl, shape, impl_layout, dist, p, configs[name], acc.get(name),
+                            first_errors.get(name), launches.get(name), ms[name], cpu_ms[name],
+                            timing_errors.get(name))
+        writer.write(rec)
+        _save_tuned_config(ctx, opts, rec, shape, name, dist)
     del prepared, calls
+
+
+def _save_tuned_config(ctx, opts, rec, shape, name, dist):
+    """Write ``rec``'s chosen config into the tuned-config store
+    (``--save-tuned-configs``), only for a record that genuinely autotuned
+    (not a cache replay or a fallback that still errored), that measured
+    cleanly (no error, no failed accuracy check, not skipped), and that
+    used the default input distribution -- the store has no distribution
+    axis (Triton's own autotune key does not either), so saving only one,
+    fixed distribution keeps "the last `--dist` written wins" from silently
+    picking between distributions that happened to tune differently (see
+    README, Known issues). A write failure (a full or read-only disk) is
+    reported on stderr and does not fail the run; the measurement already
+    succeeded and was written."""
+    store = getattr(opts, "tuned_store_save", None)
+    if not store or rec["config"].get("source") != "autotune" or rec["config"].get("values") is None:
+        return
+    if dist != DEFAULT_DIST or record.has_error(rec) or rec["skipped"] is not None:
+        return
+    layout_token = _requested_layout(opts)["requested"]
+    key = tuned_store.shape_key(opts.op, shape, opts.dtype, layout_token)
+    entry = {
+        "config": rec["config"]["values"],
+        "shape": rec["shape"],
+        "dtype": rec["dtype"],
+        "layout": layout_token,
+        "triton_module_version": ctx.toolchain.get("triton_module_version"),
+        "measured": {"run_id": rec["run_id"], "distribution": dist, "ms_median": rec["ms_median"],
+                    "tflops": rec["tflops"]},
+        "updated": record.utc_now(),
+    }
+    try:
+        tuned_store.save_entry(store, opts.op, name, ctx.accelerator.get("name"), key, entry,
+                               toolchain=ctx.toolchain.get("name"))
+    except (OSError, ValueError) as e:
+        print(f"kernel-bench: could not save the tuned config of {name!r} to {store!r}: {e}", file=sys.stderr)
 
 
 def result_record(ctx, opts, impl, shape, layout, dist, p, config, acc, first_error, launches,

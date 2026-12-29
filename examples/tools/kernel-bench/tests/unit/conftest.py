@@ -45,7 +45,7 @@ for p in reversed(SEARCH_PATH):
 # of the others is imported inside the functions that need it, so that the
 # measurement logic can be tested here with fakes.
 CPU_MODULES = ("record", "schedule", "shapes", "stats", "inputs", "compare", "third_party",
-               "timing", "accuracy", "impls", "runner", "envinfo", "profile", "cli")
+               "timing", "accuracy", "impls", "runner", "envinfo", "profile", "cli", "tuned_store")
 
 # The record fields issue #167 lists for every result, by their names in
 # the record: top-level fields, and (field, key) for nested ones.

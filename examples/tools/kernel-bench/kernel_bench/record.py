@@ -28,6 +28,7 @@ CONFIG_SOURCES = (
     "internal",   # chosen by the implementation's own dispatch code
     "heuristic",  # a shape-based rule of the implementation, no measurement
     "autotune",   # the implementation's autotuner measured candidates
+    "cache",      # a config loaded from a tuned-config store (--use-tuned-configs), no measurement this run
 )
 
 # Field name -> allowed types. None means JSON null.

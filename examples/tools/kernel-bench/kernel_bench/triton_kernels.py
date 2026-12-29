@@ -2,19 +2,70 @@
 specialization, no persistent scheduling, autotuned over block sizes. It is
 the baseline of what a straightforward Triton kernel reaches on a GPU, and
 it runs on every GPU Triton supports (compute capability 8.0 and newer).
-Inputs of any strides; fp32 accumulation; the output has the input dtype."""
+Inputs of any strides; fp32 accumulation; the output has the input dtype.
+
+The search space (``CONFIGS``) can be replaced from outside, without
+editing this file, by pointing ``KERNEL_BENCH_TRITON_CONFIGS`` at a JSON
+file holding a list of objects like
+``{"BM": 128, "BN": 256, "BK": 64, "G": 8, "num_stages": 4, "num_warps": 8}``
+(``BM``/``BN``/``BK``/``G`` are this kernel's own meta-parameters, required
+in every row). Only the small, fixed set of ``triton.Config`` constructor
+keywords this module knows by name (``num_warps``, ``num_stages``,
+``num_ctas``, ``maxnreg``, ``ir_override``) is pulled out for the
+constructor; every *other* key -- including a typo such as ``num_warp`` --
+goes into the kernel's own meta-parameter dict unchanged, the same place
+``BM``/``BN``/``BK``/``G`` do, since this module does not otherwise know
+the kernel's meta-parameter names. A typo there is not rejected here; it
+becomes an extra, unused meta-parameter (Triton itself may then raise when
+the kernel needs it, or silently ignore it if the kernel does not).
+This repository's other tunable kernels (Triton tutorial 09, TLX) are
+pinned, hash-checked third-party files (``third_party/sources.tsv``) that
+are deliberately not modified, so their search spaces are fixed and are
+out of scope for this. Unset (the default): behavior is unchanged from
+before this existed."""
+
+import json
+import os
 
 import torch
 import triton
 import triton.language as tl
 
-CONFIGS = [
+_CONFIG_CTOR_KEYS = ("num_warps", "num_stages", "num_ctas", "maxnreg", "ir_override")
+_DEFAULT_CONFIGS = [
     triton.Config({"BM": bm, "BN": bn, "BK": bk, "G": 8}, num_stages=s, num_warps=w)
     for bm, bn in ((128, 256), (256, 128), (128, 128), (128, 64), (64, 128))
     for bk in (64, 128)
     for s in (3, 4)
     for w in (4, 8)
 ]
+
+
+def _configs_from_env():
+    path = os.environ.get("KERNEL_BENCH_TRITON_CONFIGS")
+    if not path:
+        return _DEFAULT_CONFIGS
+    try:
+        with open(path, encoding="utf-8") as f:
+            rows = json.load(f)
+    except OSError as e:
+        raise ValueError(f"KERNEL_BENCH_TRITON_CONFIGS={path!r}: {e}") from e
+    except json.JSONDecodeError as e:
+        raise ValueError(f"KERNEL_BENCH_TRITON_CONFIGS={path!r}: not valid JSON ({e})") from e
+    if not isinstance(rows, list) or not rows:
+        raise ValueError(f"KERNEL_BENCH_TRITON_CONFIGS={path!r} must be a JSON list of at least one config")
+    return [_config_from_row(path, i, row) for i, row in enumerate(rows)]
+
+
+def _config_from_row(path, i, row):
+    if not isinstance(row, dict) or not {"BM", "BN", "BK", "G"} <= set(row):
+        raise ValueError(f"KERNEL_BENCH_TRITON_CONFIGS={path!r}: row {i} needs BM, BN, BK and G")
+    ctor = {k: v for k, v in row.items() if k in _CONFIG_CTOR_KEYS}
+    kwargs = {k: v for k, v in row.items() if k not in _CONFIG_CTOR_KEYS}
+    return triton.Config(kwargs, **ctor)
+
+
+CONFIGS = _configs_from_env()
 
 
 @triton.autotune(configs=CONFIGS, key=["M", "N", "K"])

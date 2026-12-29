@@ -82,12 +82,32 @@ def autotune_candidates(autotuner):
     return rows
 
 
+def _stash_original_configs(autotuner):
+    """The first time anything here touches ``autotuner.configs``, keep the
+    pristine list it started with, so a later ``reset_autotuner`` can put
+    the *full* search space back, no matter how many times
+    ``use_cached_config`` or ``pin_config`` have narrowed it since."""
+    if not hasattr(autotuner, "_kernel_bench_original_configs") and hasattr(autotuner, "configs"):
+        autotuner._kernel_bench_original_configs = autotuner.configs
+
+
 def reset_autotuner(autotuner):
     """Forget what a Triton autotuner chose before: its in-memory cache of
-    choices, its last choice and timings, and its on-disk cache of choices
-    (the next call then tunes again)."""
+    choices, its last choice and timings, its on-disk cache of choices (the
+    next call then tunes again), and a narrowed candidate list left by
+    ``use_cached_config``/``pin_config`` (restored to the full search space
+    it started with). Always the first thing done to an autotuner at the
+    start of a case, including on the fallback path of
+    ``use_cached_config``, so a case that is not a cache hit is tuned over
+    the *full* space, never a single leftover candidate from an earlier
+    case or implementation that happens to share this autotuner object
+    (``impls.py`` module docstring)."""
     if autotuner is None:
         return
+    _stash_original_configs(autotuner)
+    original = getattr(autotuner, "_kernel_bench_original_configs", None)
+    if original is not None and hasattr(autotuner, "configs"):
+        autotuner.configs = original
     cache = getattr(autotuner, "cache", None)
     if isinstance(cache, dict):
         cache.clear()
@@ -96,6 +116,132 @@ def reset_autotuner(autotuner):
             setattr(autotuner, attr, None)
     if getattr(autotuner, "cache_results", False):
         autotuner.cache_results = False
+    # Also forget any disk-cache hit/miss a *previous* case or a *previous*
+    # implementation sharing this autotuner recorded: a store hit returns
+    # before ``enable_triton_disk_cache`` runs again this case (the store
+    # already answered; Triton's own cache has nothing to add), so without
+    # this a stale flag from whichever implementation last checked the
+    # disk cache would otherwise leak into this implementation's or this
+    # case's record.
+    if hasattr(autotuner, "_kernel_bench_last_disk_cache_hit"):
+        autotuner._kernel_bench_last_disk_cache_hit = None
+
+
+def _json_normalize(d):
+    """Round ``d`` through JSON so that two configs compare equal by value
+    (e.g. a stored ``8`` and a live ``8`` that differ in Python type after a
+    JSON round trip) rather than by identity or Python type."""
+    return json.loads(json.dumps(d, sort_keys=True, allow_nan=False))
+
+
+def use_cached_config(autotuner, stored_cfg):
+    """Make ``autotuner`` run ``stored_cfg`` (as serialized by
+    ``triton_config``) with no benchmarking, by narrowing its candidate list
+    to the matching *original* ``Config`` object from its own search space,
+    not a reconstructed one: Triton's ``Autotuner.run()`` only touches its
+    cache, its disk cache and ``do_bench`` when ``len(self.configs) > 1``;
+    with exactly one config it runs that config directly and still sets
+    ``best_config`` (see autotuner.py, the branch ``else: config =
+    self.configs[0]``), so the existing ``_autotune_config`` plumbing needs
+    no change. Matching against the live list, instead of rebuilding a
+    ``Config`` from the stored dict, keeps attributes ``triton_config``
+    cannot serialize (``pre_hook``, ``post_hook``) exactly as the kernel's
+    own search space defines them, and makes a config the kernel's current
+    search space no longer has a clean miss rather than a fabricated
+    config a newer or changed kernel never offered.
+
+    Returns ``True`` on a match (candidates narrowed to one, the in-memory
+    cache and the previous choice cleared) or ``False`` when nothing
+    matched (nothing is changed; the caller must still call
+    ``reset_autotuner`` to run a full autotune as a fallback)."""
+    _stash_original_configs(autotuner)
+    original = getattr(autotuner, "_kernel_bench_original_configs", None) or []
+    try:
+        target = _json_normalize(stored_cfg)
+        match = next((c for c in original if _json_normalize(triton_config(c)) == target), None)
+    except (TypeError, ValueError):
+        match = None
+    if match is None:
+        return False
+    autotuner.configs = [match]
+    cache = getattr(autotuner, "cache", None)
+    if isinstance(cache, dict):
+        cache.clear()
+    for attr in ("configs_timings", "best_config"):
+        if hasattr(autotuner, attr):
+            setattr(autotuner, attr, None)
+    return True
+
+
+def enable_triton_disk_cache(autotuner):
+    """Opt ``autotuner`` into Triton's own on-disk autotune cache for this
+    case (``TRITON_CACHE_AUTOTUNING`` / ``TRITON_CACHE_DIR``; see README,
+    "Reusing a tuned configuration"), instead of the full reset
+    ``reset_autotuner`` does. Clears the in-memory choice so this case still
+    looks itself up by its own key, but leaves ``cache_results`` set so
+    Triton's ``check_disk_cache`` (not reimplemented here) may serve that
+    lookup from disk. Wraps that one bound method, once, to record its
+    return value (a hit or a miss) on the instance, without deriving
+    Triton's own cache key ourselves; the wrapper is harmless when the
+    installed Triton has no such method (nothing is wrapped, and
+    ``last_disk_cache_hit`` stays unset, read by the caller as ``None``)."""
+    if autotuner is None:
+        return
+    if not getattr(autotuner, "_kernel_bench_disk_cache_wrapped", False):
+        original = getattr(autotuner, "check_disk_cache", None)
+        if callable(original):
+            def wrapped(*args, **kwargs):
+                hit = original(*args, **kwargs)
+                autotuner._kernel_bench_last_disk_cache_hit = hit
+                return hit
+            autotuner.check_disk_cache = wrapped
+        autotuner._kernel_bench_disk_cache_wrapped = True
+    autotuner._kernel_bench_last_disk_cache_hit = None
+    autotuner.cache_results = True
+    cache = getattr(autotuner, "cache", None)
+    if isinstance(cache, dict):
+        cache.clear()
+    for attr in ("configs_timings", "best_config"):
+        if hasattr(autotuner, attr):
+            setattr(autotuner, attr, None)
+
+
+def last_disk_cache_hit(autotuner):
+    return getattr(autotuner, "_kernel_bench_last_disk_cache_hit", None) if autotuner is not None else None
+
+
+def pin_config(autotuner, chosen, call):
+    """Wrap ``call`` so that every invocation, not just the first, runs
+    ``autotuner`` narrowed to ``chosen`` right before launching the kernel.
+
+    Warm-up sets up an autotuner once per implementation, but the timed
+    rounds run later, interleaved across every implementation in the case
+    (``timing.interleaved``). Two implementations can share one Triton
+    autotuner object (tutorial 09 with and without warp specialization);
+    without this, whichever implementation's own warm-up or cache lookup
+    ran *last* leaves ``autotuner.configs`` pointed at its config, so the
+    other implementation's timed calls would silently run that config too,
+    or (on a miss) retune mid-measurement when its narrowed cache is
+    cleared by the next implementation's reset. Re-pinning on every call
+    makes a cache hit and a fresh autotune (``len(configs) == 1`` either
+    way, see ``use_cached_config``) take the same cheap path each time, so
+    this is harmless even for an autotuner no other implementation shares.
+
+    ``chosen`` is the ``Config`` object this implementation already
+    resolved for itself this case (``autotuner.best_config`` right after
+    its own warm-up); the full search space it started with must already
+    be stashed (``reset_autotuner``/``use_cached_config`` do this), so nothing
+    here can lose it for the next case. A ``None`` autotuner or a ``None``
+    chosen config (warm-up never got a config) is a no-op: ``call`` runs
+    unmodified."""
+    if autotuner is None or chosen is None:
+        return call
+
+    def pinned():
+        autotuner.configs = [chosen]
+        return call()
+
+    return pinned
 
 
 def _autotune_config(autotuner, with_candidates):

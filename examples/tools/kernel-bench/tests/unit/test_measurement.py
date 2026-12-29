@@ -28,13 +28,31 @@ class FakeConfig:
 class FakeAutotuner:
     """Behaves like triton's Autotuner: a cache of choices by key; tuning
     sets ``configs_timings`` and ``best_config``; a cache hit only sets
-    ``best_config`` and leaves ``configs_timings`` as the last tuning left it."""
+    ``best_config`` and leaves ``configs_timings`` as the last tuning left
+    it. ``configs`` starts empty (as none of the existing tests narrow it);
+    when a test (via ``impls.use_cached_config``) narrows it to exactly one
+    config, ``run`` takes that config directly with no benchmarking, as the
+    real ``triton.Autotuner.run`` does."""
 
     def __init__(self):
         self.cache, self.best_config, self.configs_timings = {}, None, None
         self.tunings = 0
+        self.configs = []
+        self.cache_results = False
+        # What check_disk_cache returns when run() is set up to exercise it
+        # (impls.enable_triton_disk_cache sets cache_results, as Triton's
+        # real on-disk autotune cache would be consulted inside run()).
+        self.disk_hit = False
+
+    def check_disk_cache(self, *args, **kwargs):
+        return self.disk_hit
 
     def run(self, key, tag):
+        if len(self.configs) == 1:
+            self.best_config = self.configs[0]
+            return
+        if self.cache_results:
+            self.check_disk_cache()
         if key in self.cache:
             self.best_config = self.cache[key]
             return
@@ -82,7 +100,9 @@ class FakeDevice:
 def make_opts(**overrides):
     opts = dict(run_id="20261225T000000Z-abcdef", record_mode="tune", mode="tune", replica=0, op="gemm",
                 dtype="bf16", seed=0, timer="events", rounds=3, warmup=2, profile_info=None, dists=["normal"],
-                accuracy="off", launches=1, target_ms=1.0, profile_capture=False, impls=None)
+                accuracy="off", launches=1, target_ms=1.0, profile_capture=False, impls=None,
+                layout="nk", attn_layout="bshd", tuned_store_save=None, tuned_store_use=None,
+                allow_triton_disk_cache=False)
     opts.update(overrides)
     return SimpleNamespace(**opts)
 
@@ -364,3 +384,267 @@ def test_an_implementation_that_cannot_run_here_is_skipped_not_failed():
 def test_tune_skips_an_implementation_without_an_autotuner():
     (rec,) = _warm_up_records([UntunableImpl("heuristic", FakeAutotuner(), 0)], mode="tune")
     assert rec["error"] is None and "has no autotuner" in rec["skipped"]
+
+
+# ------------------------------------------------- reusing tuned configs
+
+tuned_store = load("tuned_store")
+
+
+def _store_entry(cfg, **extra):
+    return dict({"config": impls.triton_config(cfg)}, **extra)
+
+
+def test_a_tuned_store_hit_is_replayed_with_no_benchmarking(tmp_path):
+    tuner = FakeAutotuner()
+    winner, other = FakeConfig("stored", 1), FakeConfig("stored", 2)
+    tuner.configs = [winner, other]
+    chosen = [FakeImpl("plain", tuner, False)]
+    key = tuned_store.shape_key("gemm", SHAPE, "bf16", "nk")
+    tuned_store.save_entry(str(tmp_path), "gemm", "plain", "fake", key, _store_entry(winner), toolchain="upstream")
+    opts = make_opts(tuned_store_use=str(tmp_path))
+    _, _, _, configs, _ = warm_up(make_ctx(opts), opts, chosen, "normal")
+    cfg = configs["plain"]
+    assert cfg["source"] == "cache"
+    assert cfg["cache"]["hit"] is True and cfg["cache"]["key"] == key
+    assert "tuned_on" not in cfg
+    assert cfg["values"]["n"] == 1
+    assert tuner.tunings == 0, "a cache hit must not run the normal tuning path"
+
+
+def test_a_tuned_store_miss_falls_back_to_a_full_autotune(tmp_path):
+    tuner = FakeAutotuner()
+    tuner.configs = [FakeConfig("stored", 1), FakeConfig("stored", 2)]
+    chosen = [FakeImpl("plain", tuner, False)]
+    opts = make_opts(tuned_store_use=str(tmp_path))
+    _, _, _, configs, _ = warm_up(make_ctx(opts), opts, chosen, "normal")
+    cfg = configs["plain"]
+    assert cfg["source"] == "autotune"
+    assert cfg["cache"]["hit"] is False
+    assert "no entry" in cfg["cache"]["reason"]
+    assert cfg["tuned_on"] == {"shape": "GS1", "distribution": "normal"}
+    assert tuner.tunings == 1, "a miss must fall all the way back to a full autotune"
+
+
+def test_a_tuned_store_miss_still_tries_the_triton_disk_cache(tmp_path):
+    """``--use-tuned-configs`` and ``--allow-triton-disk-cache`` combine: a
+    store miss must fall through to the disk cache, not skip it."""
+    tuner = FakeAutotuner()
+    tuner.disk_hit = True
+    chosen = [FakeImpl("plain", tuner, False)]
+    opts = make_opts(tuned_store_use=str(tmp_path), allow_triton_disk_cache=True)
+    _, _, _, configs, _ = warm_up(make_ctx(opts), opts, chosen, "normal")
+    cfg = configs["plain"]
+    assert cfg["cache"]["hit"] is False and "no entry" in cfg["cache"]["reason"]
+    assert cfg["triton_disk_cache"] == {"hit": True}
+
+
+def test_a_stale_disk_cache_flag_does_not_leak_into_the_next_lookup(tmp_path):
+    """A's disk-cache miss (or hit) must not be read as B's, whether B is a
+    different implementation sharing the autotuner or the next case."""
+    tuner = FakeAutotuner()
+    plain_cfg, ws_cfg = FakeConfig("shared", 1), FakeConfig("shared", 2)
+    tuner.configs = [plain_cfg, ws_cfg]
+    key = tuned_store.shape_key("gemm", SHAPE, "bf16", "nk")
+    # Only "ws" has a store entry; "plain" must fall through to the disk
+    # cache (SF3) and set the flag -- which must not leak into "ws"'s hit.
+    tuned_store.save_entry(str(tmp_path), "gemm", "ws", "fake", key, _store_entry(ws_cfg), toolchain="upstream")
+    chosen = [FakeImpl("plain", tuner, False), FakeImpl("ws", tuner, True)]
+    opts = make_opts(tuned_store_use=str(tmp_path), allow_triton_disk_cache=True)
+    _, _, _, configs, _ = warm_up(make_ctx(opts), opts, chosen, "normal")
+    assert configs["plain"]["cache"]["hit"] is False
+    assert "triton_disk_cache" in configs["plain"]
+    assert configs["ws"]["source"] == "cache" and configs["ws"]["cache"]["hit"] is True
+    assert "triton_disk_cache" not in configs["ws"], "ws never checked the disk cache; plain's flag must not leak"
+
+
+def test_a_cache_hit_that_fails_in_warm_up_keeps_the_cache_source(tmp_path):
+    """A store hit that then fails warming up must still say ``source:
+    "cache"`` in its error record (it was about to replay with no
+    benchmarking), not the generic autotune source."""
+    tuner = FakeAutotuner()
+    winner = FakeConfig("stored", 1)
+    tuner.configs = [winner, FakeConfig("stored", 2)]
+    key = tuned_store.shape_key("gemm", SHAPE, "bf16", "nk")
+    tuned_store.save_entry(str(tmp_path), "gemm", "plain", "fake", key, _store_entry(winner), toolchain="upstream")
+
+    class FailingOnPrepare(FakeImpl):
+        def prepare(self, case):
+            raise RuntimeError("boom")
+
+    bad = FailingOnPrepare("plain", tuner, False)
+    opts = make_opts(tuned_store_use=str(tmp_path))
+    writer = runner.Writer(stdout=False)
+    case = SimpleNamespace(shape=SHAPE, dist="normal")
+    runner.warm_up_case(make_ctx(opts), opts, writer, [bad], case, {"requested": "nk"}, "normal", SHAPE, FakeDevice())
+    (rec,) = writer.records
+    assert rec["config"]["source"] == "cache"
+    assert rec["config"]["cache"]["hit"] is True
+    assert "boom" in rec["error"]
+
+
+def test_a_tuned_store_entry_from_a_different_triton_is_a_miss(tmp_path):
+    tuner = FakeAutotuner()
+    winner = FakeConfig("stored", 1)
+    tuner.configs = [winner, FakeConfig("stored", 2)]
+    chosen = [FakeImpl("plain", tuner, False)]
+    key = tuned_store.shape_key("gemm", SHAPE, "bf16", "nk")
+    tuned_store.save_entry(str(tmp_path), "gemm", "plain", "fake", key,
+                           _store_entry(winner, triton_module_version="3.8.0"), toolchain="upstream")
+    opts = make_opts(tuned_store_use=str(tmp_path))
+    ctx = make_ctx(opts)
+    ctx.toolchain["triton_module_version"] = "3.9.0"
+    _, _, _, configs, _ = warm_up(ctx, opts, chosen, "normal")
+    cfg = configs["plain"]
+    assert cfg["source"] == "autotune"
+    assert cfg["cache"]["hit"] is False and "triton 3.8.0" in cfg["cache"]["reason"]
+
+
+def test_two_implementations_sharing_an_autotuner_each_get_their_own_hit(tmp_path):
+    """The two Triton tutorial 09 variants share one autotuner object; a
+    store hit for one must not leak into the other's record, including
+    later, when the timed rounds call both through the same autotuner."""
+    tuner = FakeAutotuner()
+    plain_cfg, ws_cfg = FakeConfig("shared", 1), FakeConfig("shared", 2)
+    tuner.configs = [plain_cfg, ws_cfg]
+    chosen = [FakeImpl("plain", tuner, False), FakeImpl("ws", tuner, True)]
+    key = tuned_store.shape_key("gemm", SHAPE, "bf16", "nk")
+    tuned_store.save_entry(str(tmp_path), "gemm", "plain", "fake", key, _store_entry(plain_cfg), toolchain="upstream")
+    tuned_store.save_entry(str(tmp_path), "gemm", "ws", "fake", key, _store_entry(ws_cfg), toolchain="upstream")
+    opts = make_opts(tuned_store_use=str(tmp_path))
+    prepared, _, _, configs, _ = warm_up(make_ctx(opts), opts, chosen, "normal")
+    assert configs["plain"]["source"] == "cache" and configs["plain"]["values"]["n"] == 1
+    assert configs["ws"]["source"] == "cache" and configs["ws"]["values"]["n"] == 2
+
+    # The later, interleaved timed rounds call both implementations through
+    # the one shared autotuner, in any order, any number of times: each
+    # call must still run *its own* recorded config, with no re-tuning.
+    prepared["plain"].call()
+    assert tuner.best_config is plain_cfg
+    prepared["ws"].call()
+    assert tuner.best_config is ws_cfg
+    prepared["plain"].call()
+    assert tuner.best_config is plain_cfg
+    assert tuner.tunings == 0, "a cache hit must never fall back to benchmarking"
+
+
+def test_each_implementation_pins_its_own_config_through_the_timed_rounds():
+    """Same as above with no new flags at all (today's default path): a
+    full autotune, not a store hit, for each of two implementations
+    sharing one autotuner object. Without re-pinning before every call,
+    implementation B's warm-up/reset would leave the shared autotuner
+    pointed at B's state by the time the timed rounds call A again."""
+    tuner = FakeAutotuner()
+    plain, ws = FakeImpl("plain", tuner, False), FakeImpl("ws", tuner, True)
+    opts = make_opts()
+    prepared, _, _, configs, _ = warm_up(make_ctx(opts), opts, [plain, ws], "normal")
+    tunings_after_warmup = tuner.tunings
+    assert tunings_after_warmup == 2, "two distinct implementations, two distinct autotune keys"
+
+    prepared["plain"].call()
+    assert tuner.best_config.kwargs["tag"] == "plain/normal"
+    prepared["ws"].call()
+    assert tuner.best_config.kwargs["tag"] == "ws/normal"
+    prepared["plain"].call()
+    assert tuner.best_config.kwargs["tag"] == "plain/normal"
+    assert tuner.tunings == tunings_after_warmup, "no implementation should retune during timed rounds"
+
+
+def test_one_implementations_broken_autotuner_does_not_abort_the_case():
+    """``impl.autotuner()`` raising for one implementation (e.g. a bad
+    ``KERNEL_BENCH_TRITON_CONFIGS`` override) must give that implementation
+    its own error record and let the others complete."""
+    tuner = FakeAutotuner()
+    good = FakeImpl("plain", tuner, False)
+
+    class Broken(FakeImpl):
+        def autotuner(self):
+            raise RuntimeError("boom")
+
+    bad = Broken("broken", tuner, False)
+    opts = make_opts()
+    writer = runner.Writer(stdout=False)
+    case = SimpleNamespace(shape=SHAPE, dist="normal")
+    prepared, _, _, configs, _ = runner.warm_up_case(
+        make_ctx(opts), opts, writer, [bad, good], case, {"requested": "nk"}, "normal", SHAPE, FakeDevice())
+    assert "plain" in prepared and "plain" in configs
+    assert "broken" not in prepared
+    assert len(writer.records) == 1
+    assert writer.records[0]["impl"] == "broken"
+    assert "boom" in writer.records[0]["error"]
+
+
+def test_triton_disk_cache_hit_and_miss_are_recorded_on_the_config():
+    tuner = FakeAutotuner()
+    chosen = [FakeImpl("plain", tuner, False)]
+    opts = make_opts(allow_triton_disk_cache=True)
+    _, _, _, configs, _ = warm_up(make_ctx(opts), opts, chosen, "normal")
+    cfg = configs["plain"]
+    assert cfg["triton_disk_cache"] == {"hit": False}
+    assert cfg["source"] == "autotune"
+    assert cfg["tuned_on"] == {"shape": "GS1", "distribution": "normal"}
+
+    tuner2 = FakeAutotuner()
+    tuner2.disk_hit = True
+    chosen2 = [FakeImpl("plain", tuner2, False)]
+    opts2 = make_opts(allow_triton_disk_cache=True)
+    _, _, _, configs2, _ = warm_up(make_ctx(opts2), opts2, chosen2, "normal")
+    cfg2 = configs2["plain"]
+    assert cfg2["triton_disk_cache"] == {"hit": True}
+    # A disk-cache hit's config may be from an earlier run; it is not this
+    # case's own "tuned_on".
+    assert "tuned_on" not in cfg2
+
+
+def _fake_interleaved(calls, rounds, timer, launches, nvtx=False):
+    """Stands for timing.interleaved without needing torch: every call
+    "succeeds" with the same per-round times."""
+    ms = {name: [1.0] * rounds for name in calls}
+    cpu_ms = {name: [0.1] * rounds for name in calls}
+    return ms, cpu_ms, {}
+
+
+def _tune_run(tmp_path, monkeypatch, dist="normal", impl=None, **overrides):
+    monkeypatch.setattr(runner.timing, "interleaved", _fake_interleaved)
+    tuner = FakeAutotuner()
+    impl = impl or FakeImpl("plain", tuner, False)
+    opts = make_opts(mode="tune", record_mode="tune", tuned_store_save=str(tmp_path), dists=[dist], **overrides)
+    writer = runner.Writer(stdout=False)
+    case = SimpleNamespace(shape=SHAPE, dist=dist)
+    runner.run_case(make_ctx(opts), opts, writer, [impl], case, {"requested": "nk"}, dist, SHAPE, FakeDevice())
+    return writer.records, tuner
+
+
+def test_tune_mode_saves_an_autotuned_record_to_the_store(tmp_path, monkeypatch):
+    records, _ = _tune_run(tmp_path, monkeypatch)
+    (rec,) = [r for r in records if r.get("impl") == "plain"]
+    assert rec["config"]["source"] == "autotune"
+    assert rec["ms_median"] == 1.0 and rec["error"] is None
+    key = tuned_store.shape_key("gemm", SHAPE, "bf16", "nk")
+    entry, _ = tuned_store.lookup(str(tmp_path), "gemm", "plain", rec["accelerator"]["name"], key,
+                                  toolchain="upstream")
+    assert entry is not None
+    assert entry["config"] == rec["config"]["values"]
+    assert entry["measured"]["run_id"] == rec["run_id"]
+
+
+def test_tune_mode_does_not_save_a_non_default_distribution(tmp_path, monkeypatch):
+    records, _ = _tune_run(tmp_path, monkeypatch, dist="zeros")
+    rec = next(r for r in records if r.get("impl") == "plain")
+    key = tuned_store.shape_key("gemm", SHAPE, "bf16", "nk")
+    entry, _ = tuned_store.lookup(str(tmp_path), "gemm", "plain", rec["accelerator"]["name"], key,
+                                  toolchain="upstream")
+    assert entry is None
+
+
+def test_tune_mode_does_not_save_a_failed_record(tmp_path, monkeypatch):
+    impl = FailingImpl([RuntimeError("boom"), RuntimeError("boom again")])
+    records, _ = _tune_run(tmp_path, monkeypatch, impl=impl)
+    (rec,) = records
+    assert rec["error"] is not None
+    key = tuned_store.shape_key("gemm", SHAPE, "bf16", "nk")
+    entry, path = tuned_store.lookup(str(tmp_path), "gemm", "failing", "fake", key, toolchain="upstream")
+    assert entry is None
+    import os
+
+    assert not os.path.exists(path), "a failed warm-up must leave no store file at all"

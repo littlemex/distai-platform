@@ -52,6 +52,37 @@ def test_there_is_no_backend_option_without_a_second_backend():
     assert e.value.code == 2
 
 
+def test_save_tuned_configs_is_a_tune_only_option():
+    with pytest.raises(SystemExit) as e:
+        cli.parser().parse_args(["bench", "--op", "gemm", "--save-tuned-configs", "/tmp/store"])
+    assert e.value.code == 2
+
+
+def test_use_tuned_configs_is_a_bench_only_option():
+    with pytest.raises(SystemExit) as e:
+        cli.parser().parse_args(["tune", "--op", "gemm", "--use-tuned-configs", "/tmp/store"])
+    assert e.value.code == 2
+
+
+def test_tune_opts_default_tuned_store_fields():
+    opts = finish(["tune", "--op", "gemm", "--shapes", "GS1"])
+    assert opts.tuned_store_save is None and opts.tuned_store_use is None
+    assert opts.allow_triton_disk_cache is False
+
+
+def test_bench_wires_the_tuned_store_flags():
+    opts = finish(["bench", "--op", "gemm", "--shapes", "GS1", "--use-tuned-configs", "/tmp/store",
+                   "--allow-triton-disk-cache"])
+    assert opts.tuned_store_use == "/tmp/store"
+    assert opts.tuned_store_save is None
+    assert opts.allow_triton_disk_cache is True
+
+
+def test_tune_wires_save_tuned_configs():
+    opts = finish(["tune", "--op", "gemm", "--shapes", "GS1", "--save-tuned-configs", "/tmp/store"])
+    assert opts.tuned_store_save == "/tmp/store"
+
+
 class FakeProfiler:
     """Stands for subprocess.run: answers --version, and for the profiled
     command writes the child's records and the report, then returns
