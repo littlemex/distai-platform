@@ -1,0 +1,19 @@
+# Static-check input (0.static.sh): an explicit flavorFungibility
+# override (both fields set to Kueue's own non-deprecated values), the
+# shape an admin would use once a cohort (#153, not yet built) makes
+# borrowing/preemption reachable on this queue.
+namespace:
+  name: cpu-queue-cohort
+  create: true
+clusterQueue:
+  name: cpu-queue-cohort
+  flavors:
+    - resourceFlavor: cpu-rsv
+      cpuQuota: "4"
+    - resourceFlavor: cpu-flex
+      cpuQuota: "16"
+  flavorFungibility:
+    whenCanBorrow: TryNextFlavor
+    whenCanPreempt: MayStopSearch
+localQueue:
+  name: cpu-queue-cohort

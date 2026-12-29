@@ -237,15 +237,18 @@ done <<< "${ADDON_REPOS}"
 # identity actually needs, since every admin-delivered Application's own
 # namespace is already a declared, reviewed fact in this checkout, not a
 # runtime choice.
-# Also scans gitops/cells/*/{capacity-pool,smoke,sharedfs}/*.yaml (#63, a
-# review of an earlier version of this fix found that cells.
+# Also scans gitops/cells/*/{capacity-pool,smoke,capacity-queue,sharedfs}/*.yaml
+# (#63, a review of an earlier version of this fix found that cells.
 # ApplicationSet.yaml's own per-cell parameter files - which use this same
 # AppProject - declare namespaces (distai-smoke, every capacity-pool
 # pool's own namespace) this grep did not scan at all, since it looked
 # only at gitops/addons/ and gitops/addon-catalog/; #18 adds the sharedfs
 # glob to cells.ApplicationSet.yaml itself, so it is scanned here too, for
-# the same reason).
-ADDON_NAMESPACES="$( { grep -h '^namespace:' "${REPO_ROOT}"/gitops/addons/*/addon.yaml "${REPO_ROOT}"/gitops/addon-catalog/*/addon.yaml "${REPO_ROOT}"/gitops/cells/*/capacity-pool/*.yaml "${REPO_ROOT}"/gitops/cells/*/smoke/*.yaml "${REPO_ROOT}"/gitops/cells/*/sharedfs/*.yaml 2>/dev/null || true; } \
+# the same reason; #170 adds the capacity-queue glob the same way - its
+# own Namespace is a real destination namespace too, not only a values
+# input, so a cell that never adds it here would have its capacity-queue
+# Application rejected by this same AppProject at sync time).
+ADDON_NAMESPACES="$( { grep -h '^namespace:' "${REPO_ROOT}"/gitops/addons/*/addon.yaml "${REPO_ROOT}"/gitops/addon-catalog/*/addon.yaml "${REPO_ROOT}"/gitops/cells/*/capacity-pool/*.yaml "${REPO_ROOT}"/gitops/cells/*/smoke/*.yaml "${REPO_ROOT}"/gitops/cells/*/capacity-queue/*.yaml "${REPO_ROOT}"/gitops/cells/*/sharedfs/*.yaml 2>/dev/null || true; } \
   | sed -E 's/^namespace:[[:space:]]*//; s/^"(.*)"$/\1/' | sort -u)"
 
 # kube-system is always included, not only when some addon.yaml happens to

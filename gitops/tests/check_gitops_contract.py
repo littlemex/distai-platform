@@ -88,12 +88,15 @@ def main(root: str) -> int:
         # express this add-on's own OR-across-two-vendor-labels opt-in.
         "addons/accel-efa-device-plugin-nvidia/addon.yaml",
         "addons/accel-efa-device-plugin-neuron/addon.yaml",
+        # Issue #170: the ordered, multi-flavor ClusterQueue chart.
+        "charts/capacity-queue/Chart.yaml",
     ]
     for rel in required:
         check(f"file gitops/{rel} exists", os.path.isfile(os.path.join(gitops, rel)))
 
     cell_capacity_pool_files = sorted(glob.glob(os.path.join(gitops, "cells", "*", "capacity-pool", "*.yaml")))
     cell_smoke_files = sorted(glob.glob(os.path.join(gitops, "cells", "*", "smoke", "*.yaml")))
+    cell_capacity_queue_files = sorted(glob.glob(os.path.join(gitops, "cells", "*", "capacity-queue", "*.yaml")))
     check(
         "at least one cells/<cluster>/capacity-pool/*.yaml parameter file exists",
         len(cell_capacity_pool_files) >= 1,
@@ -103,6 +106,11 @@ def main(root: str) -> int:
         "at least one cells/<cluster>/smoke/*.yaml parameter file exists",
         len(cell_smoke_files) >= 1,
         f"found: {cell_smoke_files}",
+    )
+    check(
+        "at least one cells/<cluster>/capacity-queue/*.yaml parameter file exists",
+        len(cell_capacity_queue_files) >= 1,
+        f"found: {cell_capacity_queue_files}",
     )
 
     # Every directory under addons/ has exactly one addon.yaml, and that
@@ -286,6 +294,36 @@ def main(root: str) -> int:
         addons_by_cell.setdefault(os.path.dirname(os.path.dirname(path)), []).append((rel, addon))
         check(f"{rel}'s addon value is 'smoke' or 'smoke-<suffix>' (decision 2)", addon == "smoke" or addon.startswith("smoke-"))
         check(f"{rel}'s wave is one of {sorted(allowed_cells_waves)}", doc.get("wave") in allowed_cells_waves)
+
+    # Issue #170: capacity-queue, the ordered, multi-flavor ClusterQueue
+    # chart. A cell may carry more than one queue (one per workload type),
+    # so 'capacity-queue-<suffix>' is accepted alongside 'capacity-queue',
+    # the same convention cell_smoke_files above already uses.
+    for path in cell_capacity_queue_files:
+        rel = os.path.relpath(path, root)
+        doc = check_addon_yaml(path, allow_dir=True)
+        addon = str(doc.get("addon", ""))
+        addons_by_cell.setdefault(os.path.dirname(os.path.dirname(path)), []).append((rel, addon))
+        check(
+            f"{rel}'s addon value is 'capacity-queue' or 'capacity-queue-<suffix>' (decision 2)",
+            addon == "capacity-queue" or addon.startswith("capacity-queue-"),
+        )
+        check(f"{rel}'s wave is one of {sorted(allowed_cells_waves)}", doc.get("wave") in allowed_cells_waves)
+        if "dir" in doc:
+            check(f"{rel}'s dir points under gitops/charts/", str(doc["dir"]).rstrip("/").endswith("charts/capacity-queue") or "charts/capacity-queue" in str(doc["dir"]))
+        values = doc.get("values") or {}
+        flavors = ((values.get("clusterQueue") or {}).get("flavors")) or []
+        check(
+            f"{rel}'s values.clusterQueue.flavors lists at least one entry (issue #170)",
+            isinstance(flavors, list) and len(flavors) >= 1,
+            f"got {flavors!r}",
+        )
+        names = [str(f.get("resourceFlavor", "")) for f in flavors if isinstance(f, dict)]
+        check(
+            f"{rel}'s values.clusterQueue.flavors names each resourceFlavor at most once (issue #170)",
+            len(names) == len(set(names)),
+            f"got {names!r}",
+        )
 
     # Decision 2: a generated Application is named {{name}}-{{addon}}, so two
     # parameter files of one cell with the same addon value would generate

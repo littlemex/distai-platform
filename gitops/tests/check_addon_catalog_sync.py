@@ -12,8 +12,9 @@ place the two are compared, and enforces Decision 3's five checks:
 
   (0) the marker's filename stem, its `addon` field and its
       `fromCatalog` field are the identical string, and that string is
-      unique across the same cell's capacity-pool/*.yaml, smoke/*.yaml
-      and addons/*.yaml (capacity-pool/smoke share cells.ApplicationSet's
+      unique across the same cell's capacity-pool/*.yaml, smoke/*.yaml,
+      capacity-queue/*.yaml (#170) and addons/*.yaml (capacity-pool/
+      smoke/capacity-queue share cells.ApplicationSet's
       "{{ .name }}-{{ .addon }}" Application name template);
   (1) the fromCatalog entry exists under gitops/addon-catalog/, its tier
       is platform-optional (never workload, never core), and the marker's
@@ -456,7 +457,7 @@ def main(root: str) -> int:
 
     def addon_names(cell_dir: str) -> list[str]:
         names = []
-        for sub in ("capacity-pool", "smoke", "addons"):
+        for sub in ("capacity-pool", "smoke", "capacity-queue", "addons"):
             for p in sorted(glob.glob(os.path.join(cell_dir, sub, "*.yaml"))):
                 d = load_one(p, os.path.relpath(p, root))
                 if d is not None:
@@ -484,7 +485,7 @@ def main(root: str) -> int:
             cell_names[cell_dir] = addon_names(cell_dir)
         count = cell_names[cell_dir].count(addon)
         check(
-            f"{rel}: addon {addon!r} is unique across {os.path.relpath(cell_dir, root)}/{{capacity-pool,smoke,addons}}/*.yaml (check (0))",
+            f"{rel}: addon {addon!r} is unique across {os.path.relpath(cell_dir, root)}/{{capacity-pool,smoke,capacity-queue,addons}}/*.yaml (check (0))",
             count == 1,
             f"appears {count} time(s)",
         )

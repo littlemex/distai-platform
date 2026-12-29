@@ -1,0 +1,15 @@
+# Must fail `helm template` (0.static.sh's expect_render_failure):
+# Borrow is Kueue's own deprecated alias for MayStopSearch -- this chart
+# only accepts the two current, non-deprecated names.
+namespace:
+  name: cpu-queue
+  create: true
+clusterQueue:
+  name: cpu-queue
+  flavors:
+    - resourceFlavor: cpu-od
+      cpuQuota: "4"
+  flavorFungibility:
+    whenCanBorrow: Borrow
+localQueue:
+  name: cpu-queue

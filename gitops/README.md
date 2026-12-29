@@ -21,7 +21,7 @@ gitops/
     root-application.yaml        # template bootstrap.sh applies
   appsets/
     platform.ApplicationSet.yaml # one Application per gitops/addons/*/addon.yaml
-    cells.ApplicationSet.yaml    # one Application per gitops/cells/<cell>/{capacity-pool,smoke,sharedfs}/*.yaml
+    cells.ApplicationSet.yaml    # one Application per gitops/cells/<cell>/{capacity-pool,smoke,capacity-queue,sharedfs}/*.yaml
     addons-optional.ApplicationSet.yaml # one Application per gitops/cells/<cell>/addons/*.yaml
   addons/
     <name>/addon.yaml            # one platform-wide add-on: chart, version, wave, values (tier: core)
@@ -33,6 +33,7 @@ gitops/
     <cluster-name>/
       capacity-pool/*.yaml        # one parameter file per NodePool
       smoke/*.yaml                 # the admin-owned smoke ClusterQueue/LocalQueue
+      capacity-queue/*.yaml         # ordered, multi-flavor ClusterQueue (purchase-option fallback, #170)
       sharedfs/*.yaml               # this cell's static PersistentVolume + FilesystemShare objects (#18)
       addons/*.yaml                # one marker file per platform-optional component this cell opts into
 ```
@@ -40,7 +41,8 @@ gitops/
 Directories are named by **ownership and kind**, not by sync order: a wave
 renumbering is a one-line edit inside an `addon.yaml` or cell parameter
 file, never a directory move (RFC #25 Decision 3). `appsets/`, `bootstrap/`,
-`addons/`, `charts/` and `cells/*/capacity-pool/`, `cells/*/smoke/` are
+`addons/`, `charts/` and `cells/*/capacity-pool/`, `cells/*/smoke/`,
+`cells/*/capacity-queue/` are
 covered today by this repository's single, repository-wide `.github/CODEOWNERS`
 entry (`* @littlemex`) -- which also covers every other path, including
 `cells/*/teams/*` once #22 ships, so nothing in `CODEOWNERS` yet

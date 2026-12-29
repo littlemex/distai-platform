@@ -1,0 +1,28 @@
+# Parameter file for cells.ApplicationSet.yaml's Git file generator
+# (RFC #25 Decision 2/3/9; same "capacity" wave as capacity-pool/smoke --
+# issue #170 needs no new RollingSync step). Names two resourceFlavors
+# this cell's own capacity-pool releases would create ("cpu" and
+# "cpu-rsv", mirroring the shape 1.e2e.sh's issue #27 fixture already
+# uses); the fallback order here is example-cell's own documentation
+# content, not a real workload queue - copy this directory, replace
+# example-cell with the real cell name, and set clusterQueue.flavors to
+# that cell's own real ResourceFlavor names in the real preferred order.
+addon: capacity-queue
+wave: capacity
+dir: gitops/charts/capacity-queue
+namespace: example-queue
+values:
+  namespace:
+    name: example-queue
+    create: true
+  clusterQueue:
+    name: example-queue
+    flavors:
+      - resourceFlavor: cpu-rsv
+        cpuQuota: "2"
+        memQuota: 8192Mi
+      - resourceFlavor: cpu
+        cpuQuota: "8"
+        memQuota: 32Gi
+  localQueue:
+    name: example-queue

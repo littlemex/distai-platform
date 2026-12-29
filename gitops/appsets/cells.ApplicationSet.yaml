@@ -1,10 +1,21 @@
 # RFC #25 Decision 2/3/4. One Application per cell-specific parameter file
-# under gitops/cells/<cluster-name>/{capacity-pool,smoke}/*.yaml, pointing
-# at the shared chart templates in gitops/charts/ (capacity-pool, smoke) via
-# a local "dir", never an upstream "chart" - these are admin-authored,
-# per-cell values, not a registry add-on (Decision 2). Explicit globs, not
-# one all-matching cells/{{.name}}/**/*.yaml, so a stray file under a cell's
-# own directory never becomes an Application with no wave to sync in.
+# under gitops/cells/<cluster-name>/{capacity-pool,smoke,capacity-queue}/*.yaml,
+# pointing at the shared chart templates in gitops/charts/ (capacity-pool,
+# smoke, capacity-queue) via a local "dir", never an upstream "chart" -
+# these are admin-authored, per-cell values, not a registry add-on
+# (Decision 2). Explicit globs, not one all-matching
+# cells/{{.name}}/**/*.yaml, so a stray file under a cell's own directory
+# never becomes an Application with no wave to sync in.
+#
+# #170 adds a fourth glob, capacity-queue
+# (cells/<cluster-name>/capacity-queue/*.yaml -> gitops/charts/capacity-queue),
+# in the same "capacity" wave as capacity-pool/smoke (each parameter
+# file's own wave: field is what RollingSync actually groups by, see
+# templatePatch below) - no new RollingSync step, unlike #18's sharedfs
+# glob immediately below, because a capacity-queue release's own
+# ClusterQueue converges against capacity-pool's ResourceFlavor by retry
+# (Decision 4), the same relationship smoke's own ClusterQueue already
+# has with it today.
 #
 # #18 adds a third glob and RollingSync step, sharedfs
 # (cells/<cluster-name>/sharedfs/*.yaml -> gitops/charts/sharedfs-shares):
@@ -65,6 +76,17 @@ spec:
                 - path: "gitops/cells/{{ .name }}/capacity-pool/*.yaml"
                 - path: "gitops/cells/{{ .name }}/smoke/*.yaml"
                 - path: "gitops/cells/{{ .name }}/sharedfs/*.yaml"
+                # Issue #170: capacity-queue, the ordered, multi-flavor
+                # ClusterQueue chart. Same "capacity" wave as
+                # capacity-pool/smoke above (its own parameter files'
+                # own wave: field is what RollingSync actually groups
+                # by, not this list's own order) -- no new RollingSync
+                # step: a capacity-queue release's own ClusterQueue only
+                # needs its named ResourceFlavor(s) to exist eventually,
+                # the same converge-by-retry relationship smoke's own
+                # ClusterQueue already has with capacity-pool's
+                # ResourceFlavor today (RFC #25 Decision 4).
+                - path: "gitops/cells/{{ .name }}/capacity-queue/*.yaml"
   # RFC #25 Decision 8: see platform.ApplicationSet.yaml.
   syncPolicy:
     preserveResourcesOnDeletion: true

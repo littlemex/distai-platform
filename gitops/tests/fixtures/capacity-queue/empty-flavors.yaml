@@ -1,0 +1,11 @@
+# Must fail `helm template` (0.static.sh's expect_render_failure):
+# clusterQueue.flavors has no entries at all, so there is no fallback
+# order to render.
+namespace:
+  name: cpu-queue
+  create: true
+clusterQueue:
+  name: cpu-queue
+  flavors: []
+localQueue:
+  name: cpu-queue
