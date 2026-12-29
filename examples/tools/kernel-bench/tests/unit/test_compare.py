@@ -193,3 +193,14 @@ def test_cut_off_record_lines_are_skipped_and_named(tmp_path, capsys):
     out, err = capsys.readouterr()
     assert sorted(json.loads(line)["impl"] for line in out.splitlines()) == ["cublas", "triton"]
     assert "could not be read" in err and "line 3, 5" in err
+
+
+def test_skipped_records_are_listed_apart_from_errors():
+    s = compare.summarize([rec("cublas", [1.0, 1.0, 1.0]),
+                           rec("triton-09-tma-persistent-ws", [], skipped="needs compute capability 9.0 or newer")])
+    assert s["errors"] == []
+    assert [r["impl"] for r in s["skipped"]] == ["triton-09-tma-persistent-ws"]
+    assert [r["impl"] for r in s["rows"]] == ["cublas"]
+    notes = compare.format_notes(s)
+    assert "1 record(s) skipped (not an error)" in notes
+    assert "needs compute capability 9.0" in notes

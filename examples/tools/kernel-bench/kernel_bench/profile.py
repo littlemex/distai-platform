@@ -129,6 +129,14 @@ def run(opts, writer):
     info["returncode"] = proc.returncode
 
     children = record.read_jsonl(child_out) if os.path.exists(child_out) else []
+    if proc.returncode == 3 and children and all(record.is_skipped(r) for r in children):
+        # Exit status 3 of the child: the implementation cannot run here, so
+        # nothing was timed and no report is expected (cli.exit_status).
+        for rec in children:
+            rec["profile"] = dict(info)
+            writer.write(rec)
+        os.remove(child_out)
+        return 3
     problem = None
     # Exit status 1 of the child means "a record has an error or a failed
     # accuracy check" (cli.py); those records say so themselves, and the

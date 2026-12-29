@@ -11,6 +11,7 @@ from conftest import load
 
 impls = load("impls")
 runner = load("runner")
+record_mod = load("record")
 schedule = load("schedule")
 shapes = load("shapes")
 timing = load("timing")
@@ -333,3 +334,33 @@ def test_a_launch_count_failure_keeps_warmup_config_and_accuracy(monkeypatch):
     assert rec["config"]["source"] == "autotune" and rec["config"]["values"]["tag"] == "retried/normal"
     assert rec["config"]["tuned_on"] == {"shape": "GS1", "distribution": "normal"}
     assert rec["ms_median"] is None
+
+
+class UnavailableImpl(FakeImpl):
+    def available(self, cc):
+        return "needs compute capability 11.0 or newer, this GPU is 10.0"
+
+
+class UntunableImpl(FakeImpl):
+    tunable = False
+
+
+def _warm_up_records(chosen, **overrides):
+    opts = make_opts(**overrides)
+    ctx = make_ctx(opts)
+    writer = runner.Writer(stdout=False)
+    case = SimpleNamespace(shape=SHAPE, dist="normal")
+    runner.warm_up_case(ctx, opts, writer, chosen, case, {"requested": "nk"}, "normal", SHAPE, FakeDevice())
+    return writer.records
+
+
+def test_an_implementation_that_cannot_run_here_is_skipped_not_failed():
+    (rec,) = _warm_up_records([UnavailableImpl("tma", FakeAutotuner(), 0)])
+    assert rec["error"] is None
+    assert rec["skipped"].startswith("needs compute capability 11.0")
+    assert not record_mod.has_error(rec) and record_mod.validate(rec) == []
+
+
+def test_tune_skips_an_implementation_without_an_autotuner():
+    (rec,) = _warm_up_records([UntunableImpl("heuristic", FakeAutotuner(), 0)], mode="tune")
+    assert rec["error"] is None and "has no autotuner" in rec["skipped"]

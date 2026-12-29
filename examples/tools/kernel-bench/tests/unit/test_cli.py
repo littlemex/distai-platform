@@ -117,3 +117,25 @@ def test_profile_unexplained_exit_status_is_an_error(tmp_path, monkeypatch):
     assert status == 1
     assert "exited with status 1" in rec["error"]
     assert rec["ms_median"] is None
+
+
+def test_exit_status_separates_failed_skipped_and_measured():
+    from conftest import make_record
+
+    ok = make_record("cublas", [1.0, 1.0, 1.0])
+    skipped = make_record("triton-09-tma-persistent-ws", [], skipped="needs compute capability 9.0 or newer")
+    failed = make_record("triton", [], error="RuntimeError: boom")
+    assert cli.exit_status([ok, skipped]) == cli.EXIT_OK == 0
+    assert cli.exit_status([skipped, skipped]) == cli.EXIT_NOTHING_RAN == 3
+    assert cli.exit_status([]) == cli.EXIT_NOTHING_RAN
+    assert cli.exit_status([ok, skipped, failed]) == cli.EXIT_ERROR == 1
+
+
+def test_profile_of_an_implementation_that_cannot_run_here_is_skipped(tmp_path, monkeypatch):
+    from conftest import make_record
+
+    child = make_record("cublas", [], mode="profile", skipped="needs compute capability 9.0 or newer")
+    status, (rec,) = run_profile(tmp_path, monkeypatch, [child], returncode=3, report=False)
+    assert status == 3
+    assert rec["error"] is None and rec["skipped"]
+    assert rec["profile"]["returncode"] == 3

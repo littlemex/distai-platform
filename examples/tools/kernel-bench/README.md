@@ -62,7 +62,7 @@ A replica of the Job does the same on another GPU. `compare` takes ratios to the
 | attention | `fa4` | FlashAttention 4, `flash_attn.cute.flash_attn_func` | `internal` | 9.x and 10.x |
 | attention | `tlx` | TLX Blackwell attention tutorial (warp-specialized, pipelined, persistent) | `internal` | 10.x, toolchain `tlx` |
 
-`python -m kernel_bench list` prints the shape tables and, on a GPU, whether each implementation is available there and why not. Without `--impl`, every available implementation runs; an implementation named in `--impl` that is not available gives a record whose `error` says why, and a name that does not exist is an argument error (exit status 2).
+`python -m kernel_bench list` prints the shape tables and, on a GPU, whether each implementation is available there and why not. Without `--impl`, every available implementation runs; an implementation named in `--impl` that is not available gives a record whose `skipped` says why (not an error), and a name that does not exist is an argument error (exit status 2). See [Exit status](#exit-status).
 
 The shape tables (`--shapes`): `paper` is Table 3 (GEMM, GB1 to GB16) and Table 6 (attention, AFC/AFN/ABC 1 to 5) of the TLX paper, [arXiv:2605.10905](https://arxiv.org/abs/2605.10905); `extra` are shapes outside those tables (a sequence length that is not a power of two, head dimension 64, M and N that are not a multiple of 128); `smoke` are small shapes for any GPU. Rows of the paper's attention table carry their own phase and mask; every other attention row takes `--phase` and `--mask`. Explicit shapes are `MxNxK` and `BxHxSxD`.
 
@@ -162,7 +162,7 @@ echo "$IMAGE_REF"
 
 ### 3. Compare implementations on two GPUs of the light tier
 
-Two replicas, each on one GPU, run the cuBLAS and plain Triton GEMMs on the small shapes and on GX6 (4000 x 4000 x 4000, not a multiple of 128), with three input distributions, and then the SDPA backends on the small attention shapes. The records are the lines of the container logs that start with `{"record": "kernel-bench/v1"`; `compare` picks them out of the saved logs. The Job's exit status is 1 when any record has an error or a failed accuracy check, so a `Failed` Job still has records; `compare` lists the errors.
+Two replicas, each on one GPU, run the cuBLAS and plain Triton GEMMs on the small shapes and on GX6 (4000 x 4000 x 4000, not a multiple of 128), with three input distributions, and then the SDPA backends on the small attention shapes. The records are the lines of the container logs that start with `{"record": "kernel-bench/v1"`; `compare` picks them out of the saved logs. The Job's exit status is 1 when any record has an error or a failed accuracy check, so a `Failed` Job still has records; `compare` lists the errors (see [Exit status](#exit-status)).
 
 ```bash
 export TOOLCHAIN=upstream MODE=bench REPLICAS=2 DEADLINE_SECONDS=10800
@@ -200,6 +200,8 @@ The attention rows also carry `mean abs err` (the larger of the outputs' mean ab
 ### 5. Run an autotuner and record its choice
 
 `tune` runs only implementations that have an autotuner, and records, next to the timing of the chosen configuration, every candidate the autotuner measured (`config.candidates`, fastest first, each with Triton's `[median, p20, p80]` in ms) and the case it was tuned on (`config.tuned_on`). Here: the autotuners of the TLX GEMM and of tutorial 09 on GB6 and on GX3, a shape of the same category that is not in the paper's table. The heuristic configuration of the TLX GEMM is not tunable and runs in `bench` as `tlx-heuristic` (step 4).
+
+On a GPU of compute capability below 9.0, such as the light tier, tutorial 09 and TLX cannot run and give `skipped` records; the plain `triton` GEMM is the autotuner that runs there (`--impl triton,triton-09-tma-persistent-ws` tunes `triton` and skips the other, exit status 0).
 
 ```bash
 export TOOLCHAIN=tlx MODE=tune REPLICAS=1 DEADLINE_SECONDS=10800
@@ -297,10 +299,22 @@ One JSON object per line, one per (implementation, case); `kernel_bench/record.p
 | `warmup` | Number of warm-up calls and `first_call_error` (the error of the first attempt when the second succeeded) |
 | `profile` | In `profile` mode: the profiler, its version, the report file, its SHA-256 and size, the command and its exit status |
 | `error` | Null, or why this implementation has no timing for this case; a record with an error has `ms_median`, `ms_p10`, `ms_p90` and `tflops` null (`timing.ms_rounds` keeps the rounds measured before the error) |
+| `skipped` | Null, or why this implementation was not run for this case because it cannot run here: the GPU's compute capability, the toolchain, or (in `tune`) no autotuner. A skipped record has no timing result and is not an error; `error` and `skipped` are never both set |
 
 `--timer do_bench` uses `triton.testing.do_bench` (median, L2 cleared before every call) inside the same interleaved rounds, as a cross-check. Its numbers measure cold-L2 calls and are not comparable with `events` numbers; `compare` keeps the two apart.
 
 `compare` divides records into each other only inside one process on one device, that is one `(run_id, replica, accelerator.uuid, toolchain.name, mode)`, and pairs the rounds (both records must have completed the same number of rounds; otherwise it gives no ratio for that pair and prints a warning). Toolchains, modes and accelerator models (`accelerator.name`) are separate rows. With `--json`, standard output holds only the rows and the errors and warnings go to standard error. Two records of the same implementation in one such unit are a duplicate; the first is kept and a warning printed. The default baseline depends on `accelerator.type` (`nvidia-gpu`: `cublas` for GEMM, `sdpa-cudnn` for attention); records of another accelerator type need `--baseline`.
+
+### Exit status
+
+| Status | Meaning |
+|---|---|
+| 0 | At least one record was measured, and no record has an error or a failed accuracy check. Records of implementations that cannot run here (`skipped`) do not change this |
+| 1 | A record has an error or a failed accuracy check (`compare` lists them) |
+| 2 | An argument error (for example an implementation name that does not exist) |
+| 3 | Nothing was measured: every selected implementation was skipped, or none is available for this op on this GPU and toolchain. For example `tune` with only `triton-09-tma-persistent-ws` on a GPU of compute capability 8.9 |
+
+A Kubernetes Job shows 1 and 3 alike as `Failed`; the Pod's exit code and the records tell them apart.
 
 ## Known issues
 
@@ -318,7 +332,7 @@ One JSON object per line, one per (implementation, case); `kernel_bench/record.p
 | The fork's build downloads are not checked by this repository | The LLVM build and the NVIDIA tools (`ptxas` and others) that the fork's `setup.py` downloads are fixed in version by the fork's commit (`cmake/llvm-hash.txt`, `cmake/nvidia-toolchain-version.json`), but neither the `Dockerfile` nor `sources.tsv` checks their SHA-256; every other download of the build is checked (the locks, the commit of the fork, the third-party files). These `RUN` steps also share a process namespace with the BuildKit daemon, which holds the registry login (`--oci-worker-no-process-sandbox`, [Permissions](#permissions)) | Not verified in this example. Fetching these archives in a separate step with pinned SHA-256 values and handing them to `setup.py`, or building without the registry login and pushing from a separate container, would close it |
 | A Job that reaches its deadline loses its Pods | When `activeDeadlineSeconds` (`DEADLINE_SECONDS`) passes, the Job controller deletes the running Pods, and with them their container logs, which hold the records. How long the runs of steps 3 to 5 take is not measured | `run_job` streams the logs into a file while the Job runs, so the records written before the deadline are kept; raise `DEADLINE_SECONDS` or split `--shapes` for long runs |
 | A small kernel can measure the host, not the GPU | When issuing a call (the Python wrapper, allocation, the autotuner's lookup, autograd) takes as long as the kernel runs, the GPU waits and the time is the issue rate; implementations with heavier wrappers then look slower | Records mark this as `timing.launch_bound` and `compare` as `launch-bound`; compare such rows only with that in mind, or use larger shapes |
-| Declared, not tested, GPU support | The "Runs on" column of [Implementations](#implementations) is what each implementation declares here (for example, tutorial 09's TMA needs compute capability 9.0); only the ones named in #167 are planned for verification (cuBLAS, Triton and SDPA on a light-tier GPU; TLX and FlashAttention 4 on `p6-b200`) | An implementation that fails on a GPU gives a record with the error |
+| Declared, not tested, GPU support | The "Runs on" column of [Implementations](#implementations) is what each implementation declares here (for example, tutorial 09's TMA needs compute capability 9.0); only the ones named in #167 are planned for verification (cuBLAS, Triton and SDPA on a light-tier GPU; TLX and FlashAttention 4 on `p6-b200`) | An implementation whose declared requirement the GPU does not meet gives a `skipped` record; one that fails on a GPU it declares gives a record with the error |
 | The float64 reference is slow on GPUs with little float64 throughput | Light-tier GPUs (`g6e`, `g7`) run float64 far slower than data-center GPUs; the reference of a large shape takes much longer than its timing | Use the `smoke` shapes there, or `--accuracy off` |
 | Causal attention with `S_q != S_kv` is refused | The implementations align the causal mask differently (top-left or bottom-right) | Use equal lengths for causal cases |
 | Autotuner timings are not this harness's timings | `config.candidates` are Triton's own `do_bench` timings (cold L2, not interleaved) | Use them to see the ranking of configs, the record's `ms_median` for the chosen one |

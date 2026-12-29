@@ -59,14 +59,16 @@ FIELDS = {
     "warmup": (dict, type(None)),
     "profile": (dict, type(None)),
     "error": (str, type(None)),
+    "skipped": (str, type(None)),
 }
 
 ACCELERATOR_REQUIRED = ("type", "name", "driver")
 TOOLCHAIN_REQUIRED = ("name", "python", "packages")
 INPUT_REQUIRED = ("distribution", "params", "seed")
 TIMING_REQUIRED = ("method", "rounds", "launches_per_round", "ms_rounds")
-# The timing result: set in a record without error, null in one with an
-# error (``timing.ms_rounds`` may keep the rounds measured before the error).
+# The timing result: set in a record that was measured, null in one with an
+# error (``timing.ms_rounds`` may keep the rounds measured before the error)
+# and in one that was skipped.
 TIMING_RESULT = ("ms_median", "ms_p10", "ms_p90", "tflops")
 
 
@@ -134,7 +136,15 @@ def validate(rec):
             problems.append(f"shape.{key} missing")
     if rec["config"].get("source") not in CONFIG_SOURCES:
         problems.append(f"config.source {rec['config'].get('source')!r} is not one of {CONFIG_SOURCES}")
-    if rec["error"] is None:
+    if rec["error"] is not None and rec["skipped"] is not None:
+        problems.append("error and skipped are both set; a record is either measured, failed or skipped")
+    if rec["skipped"] is not None:
+        if rec["skipped"] == "":
+            problems.append("skipped is an empty string; use null for a record that was not skipped")
+        for key in TIMING_RESULT:
+            if rec[key] is not None:
+                problems.append(f"{key} is set in a skipped record; a skipped record has no timing result")
+    elif rec["error"] is None:
         for key in ("ms_median", "ms_p10", "ms_p90", "tflops", "flops"):
             if rec[key] is None:
                 problems.append(f"{key} is null in a record without error")
@@ -156,8 +166,15 @@ def validate(rec):
 
 
 def has_error(rec):
-    """True when the record has no usable result or its accuracy check failed."""
+    """True when the record failed or its accuracy check failed. A skipped
+    record is not an error."""
     return rec.get("error") is not None or bool((rec.get("accuracy") or {}).get("error"))
+
+
+def is_skipped(rec):
+    """True when the implementation was not run for this case because it
+    cannot run here (see ``skipped``), as opposed to having failed."""
+    return rec.get("skipped") is not None
 
 
 class InvalidRecord(ValueError):

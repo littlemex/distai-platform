@@ -118,12 +118,13 @@ def _baseline_for(acc_type, op, baseline):
 def summarize(records, baseline=None, include_profile=False):
     """Compare records. Returns a dict with ``rows`` (one per case,
     toolchain, mode and implementation), ``errors`` (records with an error),
+    ``skipped`` (records of implementations that cannot run there),
     ``accuracy_failures`` (records whose accuracy check failed), ``warnings``
     and ``excluded_profile`` (the number of profile records left out).
     Raises ValueError when an accelerator type has no default baseline and
     none was given."""
     groups = {}
-    errors, accuracy_failures, warnings = [], [], []
+    errors, skipped, accuracy_failures, warnings = [], [], [], []
     excluded = 0
     models = {}
     for rec in records:
@@ -132,6 +133,9 @@ def summarize(records, baseline=None, include_profile=False):
             continue
         if rec.get("error") is not None:
             errors.append(rec)
+            continue
+        if rec.get("skipped") is not None:
+            skipped.append(rec)
             continue
         if accuracy_summary(rec)[2]:
             accuracy_failures.append(rec)
@@ -154,7 +158,7 @@ def summarize(records, baseline=None, include_profile=False):
         base = _baseline_for(acc_type, op, baseline)
         for name in sorted({n for unit in units.values() for n in unit}):
             rows.append(_row(key, base, name, units, warnings))
-    return {"rows": rows, "errors": errors, "accuracy_failures": accuracy_failures,
+    return {"rows": rows, "errors": errors, "skipped": skipped, "accuracy_failures": accuracy_failures,
             "warnings": warnings, "excluded_profile": excluded}
 
 
@@ -275,6 +279,9 @@ def format_notes(summary):
     if summary["errors"]:
         parts.append(f"\n{len(summary['errors'])} record(s) with an error:")
         parts.append(format_errors(summary["errors"]))
+    if summary.get("skipped"):
+        parts.append(f"\n{len(summary['skipped'])} record(s) skipped (not an error):")
+        parts.append("\n".join(f"{_where(r)}: {r['skipped']}" for r in summary["skipped"]))
     if summary["accuracy_failures"]:
         parts.append(f"\n{len(summary['accuracy_failures'])} record(s) whose accuracy check failed:")
         parts.append("\n".join(f"{_where(r)}: {r['accuracy']['error']}" for r in summary["accuracy_failures"]))

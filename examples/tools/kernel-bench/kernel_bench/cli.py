@@ -160,6 +160,25 @@ def _list(op):
     return 0
 
 
+
+# Exit statuses of bench and tune (README "Exit status").
+EXIT_OK, EXIT_ERROR, EXIT_NOTHING_RAN = 0, 1, 3
+
+
+def exit_status(records):
+    """1 when a record failed (an error or a failed accuracy check); else 3
+    when nothing was measured because every implementation was skipped (or
+    none was selected); else 0. A skipped implementation alone is not a
+    failure, but a run that measured nothing is not a success either."""
+    from . import record
+
+    if any(record.has_error(r) for r in records):
+        return EXIT_ERROR
+    if not records or all(record.is_skipped(r) for r in records):
+        return EXIT_NOTHING_RAN
+    return EXIT_OK
+
+
 def main(argv=None):
     p = parser()
     argv = list(sys.argv[1:] if argv is None else argv)
@@ -200,10 +219,8 @@ def main(argv=None):
         from . import profile
 
         status = profile.run(opts, writer)
-        return 1 if status else 0
+        return status if status in (EXIT_OK, EXIT_NOTHING_RAN) else EXIT_ERROR
     from . import runner
 
     runner.run(opts, writer)
-    if not writer.records:
-        return 1
-    return 1 if any(record.has_error(r) for r in writer.records) else 0
+    return exit_status(writer.records)

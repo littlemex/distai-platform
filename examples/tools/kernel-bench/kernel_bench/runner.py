@@ -79,6 +79,13 @@ class Context:
         values["error"] = message
         return record.new_record(**values)
 
+    def skipped(self, impl, shape, layout, reason, dist=None):
+        """A record for an implementation that was not run because it cannot
+        run here: the GPU, the toolchain or the mode does not support it."""
+        values = self.base(impl, shape, layout, dist or self.opts.dists[0])
+        values["skipped"] = reason
+        return record.new_record(**values)
+
 
 class CudaDevice:
     """The device operations the runner needs; a Neuron backend, or a unit
@@ -171,7 +178,7 @@ def warm_up_case(ctx, opts, writer, chosen, case, layout, dist, shape, device):
         if reason is None and opts.mode == "tune" and not impl.tunable:
             reason = "has no autotuner; tune runs implementations that have one"
         if reason is not None:
-            writer.write(ctx.error(impl, shape, layout, reason, dist))
+            writer.write(ctx.skipped(impl, shape, layout, reason, dist))
         else:
             usable.append(impl)
     for impl in usable:

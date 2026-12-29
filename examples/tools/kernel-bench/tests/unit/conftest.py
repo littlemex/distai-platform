@@ -120,7 +120,7 @@ def valid_record():
 
 def make_record(impl, rounds, run_id="run-1", replica=0, uuid="GPU-a", toolchain="upstream", mode="bench",
                 accelerator_type="nvidia-gpu", accelerator_name="fake", op="gemm", accuracy=None,
-                launch_bound=None, error=None):
+                launch_bound=None, error=None, skipped=None):
     """A valid record of a GEMM on GS1 with the given per-round times
     (none for an error record)."""
     record, stats = load("record"), load("stats")
@@ -136,9 +136,9 @@ def make_record(impl, rounds, run_id="run-1", replica=0, uuid="GPU-a", toolchain
         config={"source": "library", "values": None},
         timing={"method": "events", "rounds": len(rounds), "launches_per_round": 10, "ms_rounds": rounds,
                 "launch_bound": launch_bound},
-        flops=2 * 1024 ** 3, flops_convention="2*M*N*K", accuracy=accuracy, error=error,
+        flops=2 * 1024 ** 3, flops_convention="2*M*N*K", accuracy=accuracy, error=error, skipped=skipped,
     )
-    if error is None:
+    if error is None and skipped is None:
         s = stats.summarize(rounds)
         values.update(ms_median=s["ms_median"], ms_p10=s["ms_p10"], ms_p90=s["ms_p90"],
                       tflops=2 * 1024 ** 3 / s["ms_median"] * 1e-9)

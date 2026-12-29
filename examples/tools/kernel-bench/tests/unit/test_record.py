@@ -122,3 +122,36 @@ def test_has_error_counts_a_failed_accuracy_check(valid_record):
     assert record.has_error(valid_record) is False
     valid_record["accuracy"] = {"reference": "float64", "outputs": {}, "error": "reference: OutOfMemoryError"}
     assert record.has_error(valid_record) is True
+
+
+def _skipped(valid_record):
+    rec = dict(valid_record)
+    for key in record.TIMING_RESULT:
+        rec[key] = None
+    rec["skipped"] = "needs compute capability 9.0 or newer, this GPU is 8.9"
+    return rec
+
+
+def test_a_skipped_record_is_valid_and_not_an_error(valid_record):
+    rec = _skipped(valid_record)
+    assert record.validate(rec) == []
+    assert record.is_skipped(rec)
+    assert not record.has_error(rec)
+
+
+def test_a_skipped_record_has_no_timing_result(valid_record):
+    rec = _skipped(valid_record)
+    rec["ms_median"] = 1.0
+    assert any("skipped record" in p for p in record.validate(rec))
+
+
+def test_a_record_is_not_both_failed_and_skipped(valid_record):
+    rec = _skipped(valid_record)
+    rec["error"] = "boom"
+    assert any("both set" in p for p in record.validate(rec))
+
+
+def test_skipped_is_never_an_empty_string(valid_record):
+    rec = _skipped(valid_record)
+    rec["skipped"] = ""
+    assert any("empty string" in p for p in record.validate(rec))
