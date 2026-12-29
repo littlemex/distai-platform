@@ -686,6 +686,11 @@ expect_render_failure=(
   "capacity-pool/placement-group-name-and-id"
   "capacity-pool/placement-group-whitespace-name"
   "capacity-pool/invalid-expire-after"
+  "capacity-queue/empty-flavors"
+  "capacity-queue/duplicate-flavor"
+  "capacity-queue/mismatched-accelerator-resource"
+  "capacity-queue/invalid-flavor-fungibility"
+  "capacity-queue/empty-resource-flavor"
 )
 must_fail() {
   local key="$1" f
