@@ -97,3 +97,50 @@ up, in Kueue.
   a real ODCR/Capacity Block-backed reservation; see this chart's own PR
   for exactly what ran, and the "Confirmed on real hardware" section
   below for what it showed.
+
+## Confirmed on real hardware
+
+**Ordered fallback itself, confirmed on real hardware** (`ap-northeast-1`,
+a pre-existing multi-tenant EKS cluster already running Kueue `v0.20.2`
+(`v1beta2` API, same API version this chart's own templates render),
+2026-12-29): this chart was `helm template`-d with no edits and applied
+as-is -- one `Namespace`, one two-flavor `ClusterQueue`
+(`dp170-small` then `dp170-large`, 1 CPU / 1Gi quota each, most
+preferred first), one `LocalQueue` -- alongside two plain `ResourceFlavor`s
+named by `clusterQueue.flavors`. Two identical `suspend: true` `Job`s
+(1 CPU / 1Gi request each) were submitted to the same `LocalQueue` back to
+back:
+
+- Job 1's `Workload` was admitted with `podSetAssignments[].flavors` ==
+  `dp170-small` (the first flavor, with quota to spare) and its Pod
+  scheduled and ran (`Running`, `1/1 Ready`) on an existing, otherwise-idle
+  node, consuming no new capacity.
+- With `dp170-small`'s 1 CPU of quota now fully reserved by Job 1, Job 2's
+  `Workload` was admitted with `podSetAssignments[].flavors` == `dp170-large`
+  -- Kueue's own admission controller chose the second flavor on its own,
+  exactly matching the "assigns the first flavor ... that has enough unused
+  `nominalQuota`" behavior this README's own first section cites, with no
+  controller code of this chart's own involved.
+- `dp170-large`'s `ResourceFlavor` carried one `nodeLabels` entry matching no
+  real node on that cluster, by design: it kept Job 2's Pod from ever
+  actually landing anywhere, so this check only ever risked the one real
+  node Job 1's Pod used. Job 2's Pod stayed `Pending`
+  (`FailedScheduling`/`Unschedulable`, "label ... does not have known
+  values"), and the cluster's own Karpenter logged the same refusal and
+  started no new node for it -- confirming the safety guard, not a flaw in
+  the fallback.
+- All four objects (`Namespace`, `ClusterQueue`, `LocalQueue`, both
+  `ResourceFlavor`s) and both `Job`s were deleted immediately afterward;
+  the cluster's own node count was unchanged before and after (no scale-up
+  was triggered).
+
+**What this did not cover**: an accelerator-bearing `ResourceFlavor`
+(`acceleratorResource`/`acceleratorQuota` set), a `ResourceFlavor` actually
+backed by a `capacity-pool` release and a real ODCR or Capacity Block
+reservation, `flavorFungibility` set to something other than Kueue's own
+CRD defaults, and a cohort (issue #153, not yet built). `capacity-pool`'s
+own PR [#35](https://github.com/littlemex/distai-platform/pull/35)
+already covers the accelerator/ODCR/Capacity-Block side of a
+`ResourceFlavor` end to end on real hardware; this chart adds no new code
+on that side, only the ordered list `ClusterQueue.spec.resourceGroups[*].flavors`
+renders from.
