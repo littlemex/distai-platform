@@ -1,0 +1,9 @@
+{{- if .Values.namespace.create }}
+# Single-owner Namespace, the same shape gitops/charts/smoke already uses
+# -- see values.yaml's own namespace.create comment for when to set this
+# to false instead (another release already owns this namespace).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ required "namespace.name is required" .Values.namespace.name | quote }}
+{{- end }}

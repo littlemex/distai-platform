@@ -1,0 +1,13 @@
+# Static-check input (0.static.sh): namespace.create: false, the shape to
+# use once another release (today: none; after #153: that chart) already
+# owns this namespace -- see this chart's README "Known limits".
+namespace:
+  name: team-b-training
+  create: false
+clusterQueue:
+  name: team-b-training
+  flavors:
+    - resourceFlavor: trn2-od
+      cpuQuota: "96"
+localQueue:
+  name: team-b-training

@@ -1,0 +1,19 @@
+# Must fail `helm template` (0.static.sh's expect_render_failure):
+# the two flavors disagree on acceleratorResource (one nvidia.com/gpu,
+# one unset) -- Kueue ties coveredResources to the whole resourceGroup,
+# not per flavor, so a resourceGroup cannot cover the accelerator for one
+# entry and not the other.
+namespace:
+  name: mixed-queue
+  create: true
+clusterQueue:
+  name: mixed-queue
+  flavors:
+    - resourceFlavor: gpu-rsv
+      cpuQuota: "32"
+      acceleratorResource: nvidia.com/gpu
+      acceleratorQuota: "8"
+    - resourceFlavor: gpu-flex
+      cpuQuota: "32"
+localQueue:
+  name: mixed-queue

@@ -1,0 +1,22 @@
+# Static-check input (0.static.sh): issue #170's own worked example --
+# a Trainium training queue preferring a Capacity-Block/ODCR-backed pool
+# (trn2-rsv), falling back to a spot/on-demand pool (trn2-flex) once
+# trn2-rsv's own nominalQuota is exhausted.
+namespace:
+  name: team-a-training
+  create: true
+clusterQueue:
+  name: team-a-training
+  flavors:
+    - resourceFlavor: trn2-rsv
+      cpuQuota: "96"
+      memQuota: 384Gi
+      acceleratorResource: aws.amazon.com/neuron
+      acceleratorQuota: "8"
+    - resourceFlavor: trn2-flex
+      cpuQuota: "96"
+      memQuota: 384Gi
+      acceleratorResource: aws.amazon.com/neuron
+      acceleratorQuota: "8"
+localQueue:
+  name: team-a-training

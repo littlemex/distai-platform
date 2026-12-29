@@ -1,0 +1,50 @@
+# Kueue's own kind (not Karpenter's). Issue #170 / RFC #17's own "Workload
+# routes": one resourceGroup whose flavors list is the ORDERED fallback
+# across purchase options -- Kueue's own admission (this chart renders no
+# controller code) assigns the first listed flavor with enough unused
+# nominalQuota, so the order clusterQueue.flavors is written in IS the
+# preference (capacity-queue.validatedFlavors in _helpers.tpl preserves
+# it; nothing here re-sorts or deduplicates).
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: ClusterQueue
+metadata:
+  name: {{ required "clusterQueue.name is required" .Values.clusterQueue.name | quote }}
+spec:
+  # Restricted to this release's own namespace, the same reasoning
+  # gitops/charts/smoke's own clusterqueue.yaml already gives: an empty
+  # selector would let a LocalQueue in any namespace draw on this quota,
+  # which this chart's own multi-tenancy posture (design note 0b) does
+  # not allow by default.
+  namespaceSelector:
+    matchLabels:
+      kubernetes.io/metadata.name: {{ required "namespace.name is required" .Values.namespace.name | quote }}
+{{- $accel := include "capacity-queue.acceleratorResource" . }}
+  resourceGroups:
+    - coveredResources:
+        - "cpu"
+        - "memory"
+{{- if $accel }}
+        - {{ $accel | quote }}
+{{- end }}
+      flavors:
+{{- range (include "capacity-queue.validatedFlavors" . | fromJsonArray) }}
+        - name: {{ .name | quote }}
+          resources:
+            - name: "cpu"
+              nominalQuota: {{ .cpuQuota | quote }}
+            - name: "memory"
+              nominalQuota: {{ .memQuota | quote }}
+{{- if $accel }}
+            - name: {{ $accel | quote }}
+              nominalQuota: {{ .acceleratorQuota | quote }}
+{{- end }}
+{{- end }}
+{{- with include "capacity-queue.flavorFungibility" . | fromJson }}
+  flavorFungibility:
+{{- with .whenCanBorrow }}
+    whenCanBorrow: {{ . }}
+{{- end }}
+{{- with .whenCanPreempt }}
+    whenCanPreempt: {{ . }}
+{{- end }}
+{{- end }}

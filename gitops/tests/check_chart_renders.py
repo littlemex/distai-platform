@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Semantic checks on `helm template` output of gitops/charts/capacity-pool and
-gitops/charts/smoke, one rendered file per values fixture under
-gitops/tests/fixtures/ (issue #27's acceptance criteria that `helm template`
-alone can evidence).
+"""Semantic checks on `helm template` output of gitops/charts/capacity-pool,
+gitops/charts/smoke and gitops/charts/capacity-queue, one rendered file per
+values fixture under gitops/tests/fixtures/ (issue #27's acceptance
+criteria that `helm template` alone can evidence; extended for issue #170's
+own acceptance criteria -- the ordered-flavor list must render in order).
 
 0.static.sh renders every fixture into <rendered_dir> as
 `fixture-<chart>-<fixture-name>.yaml` and calls this script afterwards.
@@ -42,7 +43,12 @@ original (`gitops/tests/README.md`'s own assumptions section says so):
     with its effect, and none would tolerate it under Kubernetes' own
     toleration matching (so a wildcard toleration cannot sneak it in);
   * the smoke chart's `clusterQueue.memQuota` becomes the memory
-    `nominalQuota` of its one flavor, next to `cpuQuota`.
+    `nominalQuota` of its one flavor, next to `cpuQuota`;
+  * the capacity-queue chart's `clusterQueue.flavors` list renders as the
+    ClusterQueue's one `resourceGroups[0].flavors` list in the EXACT same
+    order the values gave (issue #170's own fallback order), each entry's
+    own cpu/memory/accelerator `nominalQuota` attached to the right
+    flavor name -- not merely "the right set of flavor names is present".
 
 Expectations are read from the fixture files themselves (tags, taints,
 labels), so a fixture edit cannot leave this script checking stale values.
@@ -368,6 +374,71 @@ def check_smoke(name: str, values: dict, docs: list[dict]) -> None:
           f"got {quotas!r}")
 
 
+def check_capacity_queue(name: str, values: dict, docs: list[dict]) -> None:
+    label = f"capacity-queue[{name}]"
+    cq_values = values.get("clusterQueue") or {}
+    want_flavors = cq_values.get("flavors") or []
+    want_order = [str(f["resourceFlavor"]) for f in want_flavors]
+    queues = only(docs, "ClusterQueue")
+    check(f"{label} renders exactly one ClusterQueue", len(queues) == 1, f"got {len(queues)}")
+    if not queues:
+        return
+    groups = (queues[0].get("spec") or {}).get("resourceGroups") or []
+    check(f"{label} renders exactly one resourceGroup", len(groups) == 1, f"got {len(groups)}")
+    if not groups:
+        return
+    rendered = groups[0].get("flavors") or []
+    got_order = [f.get("name") for f in rendered]
+    check(
+        f"{label} ClusterQueue flavors render in the EXACT given fallback order {want_order!r}",
+        got_order == want_order,
+        f"got {got_order!r}",
+    )
+    if got_order != want_order:
+        return
+    for want, got in zip(want_flavors, rendered):
+        want_name = str(want["resourceFlavor"])
+        quotas = {r.get("name"): str(r.get("nominalQuota")) for r in (got.get("resources") or [])}
+        want_cpu = str(want.get("cpuQuota"))
+        want_mem = str(want.get("memQuota", "0Gi"))
+        check(f"{label}[{want_name}] cpu nominalQuota == {want_cpu}", quotas.get("cpu") == want_cpu, f"got {quotas!r}")
+        check(f"{label}[{want_name}] memory nominalQuota == {want_mem}", quotas.get("memory") == want_mem,
+              f"got {quotas!r}")
+        want_accel = want.get("acceleratorResource")
+        if want_accel:
+            want_accel_quota = str(want.get("acceleratorQuota", "0"))
+            check(f"{label}[{want_name}] {want_accel} nominalQuota == {want_accel_quota}",
+                  quotas.get(want_accel) == want_accel_quota, f"got {quotas!r}")
+            check(f"{label}[{want_name}] covers no resource other than cpu/memory/{want_accel}",
+                  set(quotas) == {"cpu", "memory", want_accel}, f"got {sorted(quotas)!r}")
+        else:
+            check(f"{label}[{want_name}] covers no resource other than cpu/memory (no acceleratorResource set)",
+                  set(quotas) == {"cpu", "memory"}, f"got {sorted(quotas)!r}")
+
+    want_ff = cq_values.get("flavorFungibility") or {}
+    want_borrow = want_ff.get("whenCanBorrow") or None
+    want_preempt = want_ff.get("whenCanPreempt") or None
+    got_ff = (queues[0].get("spec") or {}).get("flavorFungibility")
+    if want_borrow or want_preempt:
+        check(f"{label} renders flavorFungibility", isinstance(got_ff, dict), f"got {got_ff!r}")
+        got_ff = got_ff or {}
+        check(f"{label} flavorFungibility.whenCanBorrow == {want_borrow!r}", got_ff.get("whenCanBorrow") == want_borrow,
+              f"got {got_ff!r}")
+        check(f"{label} flavorFungibility.whenCanPreempt == {want_preempt!r}", got_ff.get("whenCanPreempt") == want_preempt,
+              f"got {got_ff!r}")
+    else:
+        check(f"{label} renders no flavorFungibility block (unset, Kueue's own CRD defaults apply)",
+              got_ff is None, f"got {got_ff!r}")
+
+    namespaces = only(docs, "Namespace")
+    want_ns_create = (values.get("namespace") or {}).get("create", True)
+    if want_ns_create:
+        check(f"{label} creates its own Namespace", len(namespaces) == 1, f"got {len(namespaces)}")
+    else:
+        check(f"{label} with namespace.create: false renders no Namespace", len(namespaces) == 0,
+              f"got {len(namespaces)}")
+
+
 # The exact fixture files this PR ships, by chart -- not "at least one":
 # deleting a fixture (or a must-fail one silently starting to render) must
 # fail this check, not pass it with a smaller count. Keep in step with
@@ -386,6 +457,11 @@ EXPECTED_FIXTURES = {
         "invalid-expire-after", "reserved-with-placement-group",
     },
     "smoke": {"default", "mem-quota"},
+    "capacity-queue": {
+        "rsv-then-flex", "single-flavor", "flavor-fungibility", "namespace-not-created",
+        "empty-flavors", "duplicate-flavor", "mismatched-accelerator-resource",
+        "invalid-flavor-fungibility", "empty-resource-flavor",
+    },
 }
 # Of those, the ones 0.static.sh expects helm template to refuse (no
 # rendered file is ever produced for these, by design).
@@ -396,12 +472,18 @@ EXPECTED_MUST_FAIL = {
     "invalid-startup-taint-effect", "duplicate-startup-taint",
     "placement-group-name-and-id", "placement-group-whitespace-name",
     "invalid-expire-after",
+    "empty-flavors", "duplicate-flavor", "mismatched-accelerator-resource",
+    "invalid-flavor-fungibility", "empty-resource-flavor",
 }
 
 
 def main(fixtures_dir: str, rendered_dir: str) -> int:
     checked = 0
-    for chart, checker in (("capacity-pool", check_capacity_pool), ("smoke", check_smoke)):
+    for chart, checker in (
+        ("capacity-pool", check_capacity_pool),
+        ("smoke", check_smoke),
+        ("capacity-queue", check_capacity_queue),
+    ):
         chart_fixtures = os.path.join(fixtures_dir, chart)
         on_disk = {
             fname[: -len(".yaml")]

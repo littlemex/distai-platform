@@ -336,7 +336,16 @@ step by hand, as with the smoke chart's `clusterQueue.resourceFlavor`.
 
 - One `NodePool` per release and one capacity type per `NodePool`; a
   fallback from reserved to on-demand capacity is a second release, not a
-  value of this one.
+  value of this one. The admission-side fallback across those releases
+  (try this pool's own `ResourceFlavor` first, fall back to another
+  release's `ResourceFlavor` once this one's quota is exhausted) is
+  [`gitops/charts/capacity-queue`](https://github.com/littlemex/distai-platform/tree/main/gitops/charts/capacity-queue)
+  (issue [#170](https://github.com/littlemex/distai-platform/issues/170)):
+  an ordered, multi-flavor Kueue `ClusterQueue` naming this chart's own
+  `ResourceFlavor`s in a declared preference order. Nothing in this
+  chart's own templates changes for that -- it still renders exactly one
+  `NodePool`/`EC2NodeClass`/`ResourceFlavor` per release, the same as
+  before.
 - `reservation.instanceMatchCriteria: open` renders (Karpenter accepts
   both values), but `gitops/tests/check_gitops_contract.py` rejects it for
   every tracked `cells/*/capacity-pool/*.yaml` file in this repository --

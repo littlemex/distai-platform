@@ -346,7 +346,7 @@ def check_cell_marker_file(path: str, repo_root: str, workdir: str, *, cells_app
                             keep_legacy: bool) -> None:
     """Two different marker-file shapes, both addon.yaml-shaped (addon:/
     dir:/namespace:/values:/valuesFrom:): gitops/cells/<cell>/
-    {capacity-pool,smoke,sharedfs}/*.yaml, rendered by
+    {capacity-pool,smoke,sharedfs,capacity-queue}/*.yaml, rendered by
     cells.ApplicationSet.yaml, whose own releaseName has no
     selectorDerivesFromReleaseName/keepLegacyReleaseNames branch at all;
     and gitops/cells/<cell>/addons/*.yaml, rendered by
@@ -356,8 +356,8 @@ def check_cell_marker_file(path: str, repo_root: str, workdir: str, *, cells_app
     expected_release_name() which shape this file actually is, rather
     than reading selectorDerivesFromReleaseName the same way for both and
     silently disagreeing with cells.ApplicationSet.yaml's own
-    unconditional template if a capacity-pool/smoke/sharedfs marker ever
-    set it."""
+    unconditional template if a capacity-pool/smoke/sharedfs/capacity-queue
+    marker ever set it."""
     if cells_applicationset_sourced:
         addon_doc = load_addon(path)
         if addon_doc.get("selectorDerivesFromReleaseName"):
@@ -382,15 +382,16 @@ def main(repo_root: str) -> int:
         # here; rendering it instead of the real marker file below would
         # check an input Argo CD never actually uses.
         addon_files = sorted(glob.glob(os.path.join(repo_root, "gitops/addons/*/addon.yaml")))
-        # cells.ApplicationSet.yaml's own three Git file generator globs
-        # (#18 added the third, sharedfs, alongside the original
-        # capacity-pool/smoke pair -- see its own header comment) plus
-        # addons-optional.ApplicationSet.yaml's own one -- the real
+        # cells.ApplicationSet.yaml's own four Git file generator globs
+        # (#18 added sharedfs and #170 added capacity-queue, alongside the
+        # original capacity-pool/smoke pair -- see its own header comment)
+        # plus addons-optional.ApplicationSet.yaml's own one -- the real
         # per-cell marker files every platform-optional add-on (jobset,
         # dcgm-exporter, sharedfs) is actually rendered from.
         cells_appset_files = sorted(glob.glob(os.path.join(repo_root, "gitops/cells/*/capacity-pool/*.yaml")))
         cells_appset_files += sorted(glob.glob(os.path.join(repo_root, "gitops/cells/*/smoke/*.yaml")))
         cells_appset_files += sorted(glob.glob(os.path.join(repo_root, "gitops/cells/*/sharedfs/*.yaml")))
+        cells_appset_files += sorted(glob.glob(os.path.join(repo_root, "gitops/cells/*/capacity-queue/*.yaml")))
         addons_optional_files = sorted(glob.glob(os.path.join(repo_root, "gitops/cells/*/addons/*.yaml")))
 
         # Both shapes, every file: keep_legacy=False is every cell's own

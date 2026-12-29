@@ -1,0 +1,11 @@
+# Must fail `helm template` (0.static.sh's expect_render_failure):
+# a flavors entry with no resourceFlavor name at all.
+namespace:
+  name: cpu-queue
+  create: true
+clusterQueue:
+  name: cpu-queue
+  flavors:
+    - cpuQuota: "4"
+localQueue:
+  name: cpu-queue

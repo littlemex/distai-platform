@@ -387,6 +387,7 @@ def main(repo_root: str) -> int:
             "gitops/cells/*/capacity-pool/*.yaml",
             "gitops/cells/*/smoke/*.yaml",
             "gitops/cells/*/sharedfs/*.yaml",
+            "gitops/cells/*/capacity-queue/*.yaml",
             "gitops/cells/*/addons/*.yaml",
         ):
             for path in sorted(glob.glob(os.path.join(repo_root, pattern))):

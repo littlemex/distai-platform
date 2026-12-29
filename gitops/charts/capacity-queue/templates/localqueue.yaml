@@ -1,0 +1,7 @@
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: LocalQueue
+metadata:
+  name: {{ required "localQueue.name is required" .Values.localQueue.name | quote }}
+  namespace: {{ required "namespace.name is required" .Values.namespace.name | quote }}
+spec:
+  clusterQueue: {{ required "clusterQueue.name is required" .Values.clusterQueue.name | quote }}

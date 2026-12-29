@@ -1,0 +1,15 @@
+# Static-check input (0.static.sh): the minimal shape -- exactly one
+# flavor, no accelerator, memQuota left to its own default ("0Gi"). A
+# single-entry list is a degenerate fallback order (nothing to fall back
+# to), still accepted: issue #170 does not require more than one entry,
+# only at least one.
+namespace:
+  name: cpu-queue
+  create: true
+clusterQueue:
+  name: cpu-queue
+  flavors:
+    - resourceFlavor: cpu-od
+      cpuQuota: "8"
+localQueue:
+  name: cpu-queue

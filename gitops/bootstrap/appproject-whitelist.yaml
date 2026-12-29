@@ -29,7 +29,8 @@
 # listed below only when this repository's own addon.yaml/cells/
 # parameter files actually create an *instance* of it through an Argo
 # CD-synced Application (EC2NodeClass/NodePool via capacity-pool and
-# optional-pool; ResourceFlavor/ClusterQueue/LocalQueue via smoke;
+# optional-pool; ResourceFlavor/ClusterQueue/LocalQueue via smoke and,
+# for the same three kinds plus Namespace, via capacity-queue (#170);
 # DeviceClass via accel-device-classes and the DRA add-ons). Sibling CRDs
 # from the same charts with no instance ever created this way (NodeClaim,
 # NodeOverlay, CapacityBuffer, Cohort, AdmissionCheck, MultiKueueCluster,

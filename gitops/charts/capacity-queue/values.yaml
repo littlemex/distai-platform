@@ -1,0 +1,91 @@
+# No default is safe for namespace.name or clusterQueue/localQueue names:
+# every field below is cell- and workload-queue-specific. Set them all in a
+# cells/<cluster-name>/capacity-queue/*.yaml parameter file (RFC #25
+# Decision 2/3/9), the same convention capacity-pool and smoke already use.
+
+namespace:
+  name: ""
+  # When true (the default), this release also creates its own Namespace
+  # -- the same single-owner shape gitops/charts/smoke already uses (see
+  # that chart's own templates/namespace.yaml). This is what makes the
+  # chart usable standalone today, before issue #153's team-allocation
+  # chart (open, not yet built) exists to own a team's own namespace
+  # instead. Set this to false once another release already creates that
+  # namespace: two Argo CD Applications each rendering the same Namespace
+  # object both claim prune ownership of it, and only one of them should
+  # ever create it (see this chart's README "Known limits").
+  create: true
+
+clusterQueue:
+  name: ""
+
+  # The purchase-option fallback itself (issue #170 / RFC #17's "Workload
+  # routes"): an ORDERED list of capacity-pool releases to admit against,
+  # most preferred first -- for example [trn2-rsv, trn2-flex] tries a
+  # Capacity-Block/ODCR-backed pool first, falling back to the
+  # spot/on-demand pool only once the reserved pool's own nominalQuota is
+  # used up. Kueue's own admission (not this chart) does the fallback:
+  # "Kueue assigns the first flavor in the ClusterQueue's
+  # .spec.resourceGroups[*].flavors list that has enough unused
+  # nominalQuota quota in the ClusterQueue or the ClusterQueue's cohort"
+  # (https://kueue.sigs.k8s.io/docs/concepts/cluster_queue/#flavors-and-resources).
+  # This chart only renders the list in the given order into one
+  # resourceGroup and fails the render on the mistakes that order depends
+  # on: fewer than one entry, an empty or duplicate resourceFlavor name,
+  # or entries that disagree on whether/which accelerator resource they
+  # cover. The last one is a Kueue API constraint, not this chart's own
+  # opinion: coveredResources is one list for the whole resourceGroup, so
+  # every flavor inside it is checked against the exact same resource set
+  # (https://kueue.sigs.k8s.io/docs/concepts/cluster_queue/#resource-groups)
+  # -- a list that covers the accelerator for flavor 1 but not flavor 2
+  # would let a CPU-only pod ride onto flavor 2's own tainted accelerator
+  # node for free, the same failure mode capacity-pool's own
+  # acceleratorResource comment (gitops/charts/smoke/values.yaml) already
+  # names for a single flavor.
+  #
+  # Each entry:
+  #   resourceFlavor      - required; must name a ResourceFlavor this
+  #                          cell's own capacity-pool release creates.
+  #   cpuQuota             - required; this flavor's own nominalQuota for
+  #                          "cpu".
+  #   memQuota             - optional; this flavor's own nominalQuota for
+  #                          "memory". Unset (default "0Gi") renders a
+  #                          memory resourceGroup entry that admits
+  #                          nothing on this flavor -- set it whenever a
+  #                          real pod on this queue requests memory.
+  #   acceleratorResource  - optional; the accelerator resource name (for
+  #                          example aws.amazon.com/neuron, nvidia.com/gpu)
+  #                          this flavor's own capacity-pool release
+  #                          advertises. Must be identical (including
+  #                          "unset") across every entry in the list --
+  #                          the render fails otherwise.
+  #   acceleratorQuota     - this flavor's own nominalQuota for
+  #                          acceleratorResource; ignored when
+  #                          acceleratorResource is unset.
+  flavors: []
+
+  # Optional. Both empty (the default) renders no flavorFungibility block
+  # at all, so Kueue's own CRD defaults apply (whenCanBorrow:
+  # MayStopSearch, whenCanPreempt: TryNextFlavor) -- already the right
+  # behavior for this chart's own intended use (one ClusterQueue, no
+  # cohort, every flavor's own nominalQuota sized to its own release):
+  # with no cohort to borrow from and every flavor's own quota real,
+  # "can borrow" and "can preempt" are never true in the first place, so
+  # Kueue's own first, unconditional scan across the ordered list --
+  # "some ResourceFlavor it fits without preemption or borrowing" -- is
+  # what actually walks flavors in the order given
+  # (https://kueue.sigs.k8s.io/docs/concepts/cluster_queue/#flavorfungibility).
+  # Set these explicitly once a future cohort (issue #153, not yet built)
+  # makes borrowing/preemption reachable on this queue and the admin wants
+  # TryNextFlavor's "prefer the next purchase option over
+  # borrowing/preempting the current one" instead of Kueue's own mixed
+  # defaults. Accepted values are exactly Kueue's two non-deprecated names
+  # (MayStopSearch, TryNextFlavor); the render fails on any other value,
+  # including the deprecated Borrow/Preempt aliases Kueue's own API still
+  # accepts.
+  flavorFungibility:
+    whenCanBorrow: ""
+    whenCanPreempt: ""
+
+localQueue:
+  name: ""

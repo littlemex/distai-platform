@@ -1,0 +1,16 @@
+apiVersion: v2
+name: capacity-queue
+description: >-
+  One admin-authored Kueue ClusterQueue + LocalQueue (RFC #25 Decision 9)
+  naming an ORDERED list of capacity-pool-backed ResourceFlavors, most
+  preferred first -- RFC #17's own "Workload routes" fallback across
+  purchase options (for example Capacity Block/ODCR, then spot/on-demand,
+  then plain on-demand). Kueue's own admission order does the fallback;
+  this chart only renders the ordered list and refuses the mistakes that
+  order depends on (issue #170).
+type: application
+version: 0.1.0
+appVersion: "1.0.0"
+home: https://github.com/littlemex/distai-platform
+sources:
+  - https://github.com/littlemex/distai-platform

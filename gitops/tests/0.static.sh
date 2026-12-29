@@ -26,9 +26,10 @@
 #      wedges a real node with no automatic recovery
 #      (check_startup_taint_keys.py; --selftest first, same reason as
 #      check_addon_tiers.py below);
-#   5. `helm lint` and `helm template` of charts/capacity-pool and
-#      charts/smoke, each against one real cells/*/{capacity-pool,smoke}/*.yaml
-#      parameter file's own `values:`; charts/accel-device-classes (#28)
+#   5. `helm lint` and `helm template` of charts/capacity-pool,
+#      charts/smoke and charts/capacity-queue (#170), each against one real
+#      cells/*/{capacity-pool,smoke,capacity-queue}/*.yaml parameter file's
+#      own `values:`; charts/accel-device-classes (#28)
 #      against its own chart defaults, since nothing in it varies per cell;
 #      of charts/optional-pool against addons/optional-pool/addon.yaml's
 #      own `values:`; and of charts/dcgm-exporter (after `helm dependency
@@ -171,6 +172,8 @@ required_files=(
   "charts/capacity-pool/Chart.yaml"
   "charts/accel-device-classes/Chart.yaml"
   "charts/smoke/Chart.yaml"
+  # Issue #170: the ordered, multi-flavor ClusterQueue chart.
+  "charts/capacity-queue/Chart.yaml"
   "appsets/addons-optional.ApplicationSet.yaml"
   "addons/optional-pool/addon.yaml"
   "charts/optional-pool/Chart.yaml"
@@ -210,6 +213,12 @@ mapfile -t cell_smoke_files < <(find "${GITOPS_ROOT}/cells" -path '*/smoke/*.yam
 # #18: cells/*/sharedfs/*.yaml, the new glob cells.ApplicationSet.yaml's own
 # sharedfs wave reads.
 mapfile -t cell_sharedfs_files < <(find "${GITOPS_ROOT}/cells" -path '*/sharedfs/*.yaml' 2>/dev/null | sort)
+# #170: cells/*/capacity-queue/*.yaml, a fourth glob in the same "capacity"
+# wave as capacity-pool/smoke above (no new RollingSync step needed: this
+# chart's own ClusterQueue only needs its named ResourceFlavor(s) to exist
+# eventually, the same converge-by-retry relationship smoke's own
+# ClusterQueue already has with capacity-pool's ResourceFlavor today).
+mapfile -t cell_capacity_queue_files < <(find "${GITOPS_ROOT}/cells" -path '*/capacity-queue/*.yaml' 2>/dev/null | sort)
 if [[ "${#cell_capacity_pool_files[@]}" -ge 1 ]]; then
   echo "PASS at least one cells/*/capacity-pool/*.yaml exists"
 else
@@ -220,6 +229,12 @@ if [[ "${#cell_smoke_files[@]}" -ge 1 ]]; then
   echo "PASS at least one cells/*/smoke/*.yaml exists"
 else
   echo "FAIL no cells/*/smoke/*.yaml found"
+  failures=$((failures + 1))
+fi
+if [[ "${#cell_capacity_queue_files[@]}" -ge 1 ]]; then
+  echo "PASS at least one cells/*/capacity-queue/*.yaml exists"
+else
+  echo "FAIL no cells/*/capacity-queue/*.yaml found"
   failures=$((failures + 1))
 fi
 # Not a FAIL like capacity-pool/smoke above: every cell has those two, but
@@ -254,7 +269,7 @@ mapfile -t literal_yaml_files < <(
   {
     find "${GITOPS_ROOT}/addons" -name 'addon.yaml'
     find "${GITOPS_ROOT}/addon-catalog" -mindepth 2 -maxdepth 2 -name 'addon.yaml'
-    find "${GITOPS_ROOT}/cells" -path '*/capacity-pool/*.yaml' -o -path '*/smoke/*.yaml' -o -path '*/teams/*.yaml' -o -path '*/addons/*.yaml'
+    find "${GITOPS_ROOT}/cells" -path '*/capacity-pool/*.yaml' -o -path '*/smoke/*.yaml' -o -path '*/capacity-queue/*.yaml' -o -path '*/teams/*.yaml' -o -path '*/addons/*.yaml'
     find "${GITOPS_ROOT}/appsets" -name '*.yaml'
     find "${GITOPS_ROOT}/bootstrap" -name '*.yaml'
     find "${GITOPS_ROOT}/charts" -maxdepth 2 -name 'Chart.yaml' -o -maxdepth 2 -name 'values.yaml'
@@ -516,6 +531,16 @@ if [[ "${#cell_smoke_files[@]}" -ge 1 ]]; then
     extract_values "${smoke_file}" "${SMOKE_VALUES}"
     run_check "helm template charts/smoke (values from ${smoke_label}/$(basename "${smoke_file}"))" \
       bash -c "'${HELM}' template smoke-e2e '${GITOPS_ROOT}/charts/smoke' -f '${SMOKE_VALUES}' > '${RENDERED_DIR}/smoke-${smoke_label}.yaml'"
+  done
+fi
+if [[ "${#cell_capacity_queue_files[@]}" -ge 1 ]]; then
+  run_check "helm lint charts/capacity-queue" "${HELM}" lint "${GITOPS_ROOT}/charts/capacity-queue"
+  for cq_file in "${cell_capacity_queue_files[@]}"; do
+    cq_label="$(basename "$(dirname "$(dirname "${cq_file}")")")-$(basename "${cq_file}" .yaml)"
+    CQ_VALUES="${WORK_DIR}/capacity-queue-values-${cq_label}.yaml"
+    extract_values "${cq_file}" "${CQ_VALUES}"
+    run_check "helm template charts/capacity-queue (values from ${cq_label}/$(basename "${cq_file}"))" \
+      bash -c "'${HELM}' template capacity-queue-e2e '${GITOPS_ROOT}/charts/capacity-queue' -f '${CQ_VALUES}' > '${RENDERED_DIR}/capacity-queue-${cq_label}.yaml'"
   done
 fi
 if [[ "${#cell_sharedfs_files[@]}" -ge 1 ]]; then

@@ -1,0 +1,14 @@
+# Must fail `helm template` (0.static.sh's expect_render_failure):
+# the same resourceFlavor named twice in the fallback order.
+namespace:
+  name: cpu-queue
+  create: true
+clusterQueue:
+  name: cpu-queue
+  flavors:
+    - resourceFlavor: cpu-od
+      cpuQuota: "4"
+    - resourceFlavor: cpu-od
+      cpuQuota: "8"
+localQueue:
+  name: cpu-queue
