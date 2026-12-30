@@ -115,6 +115,47 @@ def _baseline_for(acc_type, op, baseline):
     return base
 
 
+# A case counts as measured below the maximum clock when the median SM clock
+# of its rounds was below this fraction of the GPU's maximum SM clock.
+CLOCK_FRACTION = 0.9
+
+
+def clock_below_max(rec):
+    """``(median MHz, max MHz, slowdown reasons)`` when ``rec`` was timed with
+    the SM clock held down (a slowdown reason was active, or the median was
+    below CLOCK_FRACTION of the maximum), otherwise None."""
+    c = (rec.get("timing") or {}).get("sm_clock") or {}
+    median = c.get("sm_mhz_median")
+    if median is None:
+        return None
+    top = (rec.get("accelerator") or {}).get("clocks_max_sm_mhz")
+    slowdown = c.get("slowdown") or []
+    if slowdown or (top and median < CLOCK_FRACTION * top):
+        return median, top, slowdown
+    return None
+
+
+def _clock_warnings(records):
+    by_device = {}
+    for rec in records:
+        low = clock_below_max(rec)
+        if low is None:
+            continue
+        d = by_device.setdefault((str(rec.get("run_id")), str(device_key(rec))),
+                                 {"cases": set(), "lowest": None, "top": low[1], "reasons": set()})
+        d["cases"].add(case_key(rec))
+        d["lowest"] = low[0] if d["lowest"] is None else min(d["lowest"], low[0])
+        d["reasons"].update(low[2])
+    out = []
+    for (run_id, device), d in sorted(by_device.items()):
+        top = f" of {d['top']:.0f} MHz" if d["top"] else ""
+        reasons = f"; slowdown reasons: {', '.join(sorted(d['reasons']))}" if d["reasons"] else ""
+        out.append(f"run {run_id} device {device}: {len(d['cases'])} case(s) were timed with the SM clock "
+                   f"held down (median as low as {d['lowest']:.0f} MHz{top}{reasons}); compare them only "
+                   "with records measured at a similar clock (timing.sm_clock)")
+    return out
+
+
 def summarize(records, baseline=None, include_profile=False):
     """Compare records. Returns a dict with ``rows`` (one per case,
     toolchain, mode and implementation), ``errors`` (records with an error),
@@ -147,6 +188,7 @@ def summarize(records, baseline=None, include_profile=False):
                             f"replica {rec.get('replica')} device {device_key(rec)}; the first one is kept")
             continue
         unit[rec["impl"]] = rec
+    warnings.extend(_clock_warnings(r for unit in groups.values() for u in unit.values() for r in u.values()))
     for run_id, names in sorted(models.items(), key=str):
         if len(names) > 1:
             warnings.append(f"run {run_id} has records from {len(names)} accelerator models "

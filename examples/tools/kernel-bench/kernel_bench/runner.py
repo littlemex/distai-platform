@@ -4,7 +4,7 @@ implementations of a case interleaved round by round."""
 import gc
 import sys
 
-from . import accuracy, envinfo, impls, record, timing, tuned_store
+from . import accuracy, clocks, envinfo, impls, record, timing, tuned_store
 from .inputs import DEFAULT as DEFAULT_DIST
 from .inputs import input_record
 from .shapes import ATTENTION_FLOPS_CONVENTION, GEMM_FLOPS_CONVENTION, shape_record
@@ -110,6 +110,9 @@ class CudaDevice:
         import torch
 
         torch.cuda.profiler.stop()
+
+    def clock_sampler(self, accelerator):
+        return clocks.SmClockSampler(accelerator.get("uuid"))
 
 
 def select(op, names, mode, cc):
@@ -343,19 +346,26 @@ def run_case(ctx, opts, writer, chosen, case, layout, dist, shape, device):
                                    warmup={"calls": opts.warmup, "first_call_error": first_errors.get(name)}))
             del prepared[name]
     calls = {name: p.call for name, p in prepared.items()}
+    sampler = None
+    if (getattr(opts, "clock_samples", False) and not opts.profile_capture and calls
+            and hasattr(device, "clock_sampler")):
+        sampler = device.clock_sampler(ctx.accelerator).start()
     if opts.profile_capture:
         device.profiler_start()
-    ms, cpu_ms, timing_errors = timing.interleaved(calls, opts.rounds, opts.timer, launches,
-                                                   nvtx=opts.profile_capture)
-    if opts.profile_capture:
-        device.profiler_stop()
+    try:
+        ms, cpu_ms, timing_errors = timing.interleaved(calls, opts.rounds, opts.timer, launches,
+                                                       nvtx=opts.profile_capture)
+    finally:
+        if opts.profile_capture:
+            device.profiler_stop()
+        sm_clock = sampler.stop() if sampler is not None else None
 
     for name, p in prepared.items():
         impl = by_name[name]
         impl_layout = dict(layout, outputs=out_layouts[name])
         rec = result_record(ctx, opts, impl, shape, impl_layout, dist, p, configs[name], acc.get(name),
                             first_errors.get(name), launches.get(name), ms[name], cpu_ms[name],
-                            timing_errors.get(name))
+                            timing_errors.get(name), sm_clock)
         writer.write(rec)
         _save_tuned_config(ctx, opts, rec, shape, name, dist)
     del prepared, calls
@@ -398,7 +408,7 @@ def _save_tuned_config(ctx, opts, rec, shape, name, dist):
 
 
 def result_record(ctx, opts, impl, shape, layout, dist, p, config, acc, first_error, launches,
-                  ms_rounds, cpu_rounds, timing_error):
+                  ms_rounds, cpu_rounds, timing_error, sm_clock=None):
     """The record of one implementation of a case after its rounds."""
     values = ctx.base(impl, shape, layout, dist)
     t = {
@@ -412,6 +422,7 @@ def result_record(ctx, opts, impl, shape, layout, dist, p, config, acc, first_er
         "ms_rounds": ms_rounds,
         "cpu_issue_ms_rounds": cpu_rounds if any(c is not None for c in cpu_rounds) else None,
         "launch_bound": timing.launch_bound(ms_rounds, cpu_rounds),
+        "sm_clock": sm_clock,
     }
     values.update(impl_source=p.impl_source, config=config, timing=t, accuracy=acc,
                   warmup={"calls": opts.warmup, "first_call_error": first_error})
