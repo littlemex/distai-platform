@@ -7,7 +7,8 @@ calls ``cudaProfilerStart`` before its timed rounds and ``cudaProfilerStop``
 after them, with an NVTX range ``kernel_bench/IMPL/roundN`` around every
 measurement; the profilers capture only that range. The report is written
 next to the result records as ``RUN_ID-IMPL-SHAPE.nsys-rep`` (or
-``.ncu-rep``), and the child's records get a ``profile`` block that names it
+``.ncu-rep``, or ``.ncu-repz`` from the Nsight Compute releases that write
+a compressed report), and the child's records get a ``profile`` block that names it
 and its SHA-256, under the same ``run_id``.
 """
 
@@ -22,7 +23,18 @@ import sys
 from . import envinfo, impls, record
 
 PROFILERS = ("nsys", "ncu")
-EXTENSIONS = {"nsys": ".nsys-rep", "ncu": ".ncu-rep"}
+# The report names a profiler may write for ``-o``/``--export BASE``, the
+# default first. Nsight Compute 2026.4 writes ``BASE.ncu-repz`` (compressed);
+# 2026.1 writes ``BASE.ncu-rep``.
+EXTENSIONS = {"nsys": (".nsys-rep",), "ncu": (".ncu-rep", ".ncu-repz")}
+
+
+def written_report(base, profiler):
+    """The report the profiler wrote for ``base``, or None."""
+    for ext in EXTENSIONS[profiler]:
+        if os.path.exists(base + ext):
+            return base + ext
+    return None
 
 NCU_PERMISSION = (
     "Nsight Compute needs the GPU performance counters, and this node's NVIDIA driver restricts them to "
@@ -94,7 +106,7 @@ def run(opts, writer):
     impl = impls.by_name(opts.op, opts.impls[0])
     shape = opts.shapes[0]
     base = os.path.join(opts.out_dir, safe_name(f"{opts.run_id}-{impl.name}-{shape.id}"))
-    report = base + EXTENSIONS[opts.profiler]
+    report = base + EXTENSIONS[opts.profiler][0]
     child_out = base + ".child.jsonl"
     exe = tool(opts.profiler)
     info = {
@@ -119,7 +131,7 @@ def run(opts, writer):
     if opts.profiler == "ncu" and envinfo.profiling_admin_only() and os.geteuid() != 0:
         return fail(NCU_PERMISSION)
 
-    for path in (child_out, report):
+    for path in [child_out] + [base + ext for ext in EXTENSIONS[opts.profiler]]:
         if os.path.exists(path):
             os.remove(path)
     command = profiler_args(opts, exe, base) + child_args(opts, child_out)
@@ -145,13 +157,16 @@ def run(opts, writer):
     explained = proc.returncode == 1 and any(record.has_error(r) for r in children)
     if proc.returncode != 0 and not explained:
         problem = f"the profiled process exited with status {proc.returncode}"
-    if not os.path.exists(report):
-        problem = (problem + "; " if problem else "") + f"{opts.profiler} wrote no report {os.path.basename(report)}"
+    written = written_report(base, opts.profiler)
+    if written is None:
+        names = " or ".join(os.path.basename(base + ext) for ext in EXTENSIONS[opts.profiler])
+        problem = (problem + "; " if problem else "") + f"{opts.profiler} wrote no report {names}"
         if opts.profiler == "ncu":
             problem += " (when the output above says ERR_NVGPUCTRPERM: " + NCU_PERMISSION + ")"
     else:
-        info["report_sha256"] = _sha256(report)
-        info["report_bytes"] = os.path.getsize(report)
+        info["report"] = os.path.basename(written)
+        info["report_sha256"] = _sha256(written)
+        info["report_bytes"] = os.path.getsize(written)
     if not children:
         return fail(problem or "the profiled process wrote no record")
     for rec in children:

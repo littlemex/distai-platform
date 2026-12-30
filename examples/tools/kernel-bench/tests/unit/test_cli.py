@@ -170,3 +170,58 @@ def test_profile_of_an_implementation_that_cannot_run_here_is_skipped(tmp_path, 
     assert status == 3
     assert rec["error"] is None and rec["skipped"]
     assert rec["profile"]["returncode"] == 3
+
+
+class FakeNcu:
+    """Nsight Compute that writes its report as ``BASE + ext``."""
+
+    def __init__(self, records, ext):
+        self.records, self.ext = records, ext
+
+    def __call__(self, command, **kwargs):
+        from types import SimpleNamespace
+
+        record = load("record")
+        if "--version" in command:
+            return SimpleNamespace(stdout="NVIDIA (R) Nsight Compute Command Line Profiler\nVersion 2026.4.0.0\n",
+                                   returncode=0)
+        child_out = command[command.index("--out") + 1]
+        base = command[command.index("--export") + 1]
+        with open(child_out, "w", encoding="utf-8") as f:
+            for r in self.records:
+                f.write(record.dumps(r) + "\n")
+        if self.ext:
+            with open(base + self.ext, "wb") as f:
+                f.write(b"report")
+        return SimpleNamespace(returncode=0)
+
+
+@pytest.mark.parametrize("ext", [".ncu-rep", ".ncu-repz"])
+def test_profile_finds_the_ncu_report_under_either_extension(tmp_path, monkeypatch, ext):
+    from conftest import make_record
+
+    runner = load("runner")
+    monkeypatch.setenv("KERNEL_BENCH_NCU", "/opt/ncu/ncu")
+    monkeypatch.setattr(profile.envinfo, "profiling_admin_only", lambda: False)
+    monkeypatch.setattr(profile.subprocess, "run", FakeNcu([make_record("cublas", [1.0, 1.0, 1.0], mode="profile")], ext))
+    opts = finish(PROFILE + ["--profiler", "ncu", "--out-dir", str(tmp_path)])
+    writer = runner.Writer(stdout=False)
+    assert profile.run(opts, writer) == 0
+    (rec,) = writer.records
+    assert rec["error"] is None
+    assert rec["profile"]["report"].endswith(ext)
+    assert rec["profile"]["report_bytes"] == len(b"report")
+
+
+def test_profile_names_every_ncu_report_it_looked_for(tmp_path, monkeypatch):
+    from conftest import make_record
+
+    runner = load("runner")
+    monkeypatch.setenv("KERNEL_BENCH_NCU", "/opt/ncu/ncu")
+    monkeypatch.setattr(profile.envinfo, "profiling_admin_only", lambda: False)
+    monkeypatch.setattr(profile.subprocess, "run", FakeNcu([make_record("cublas", [1.0, 1.0, 1.0], mode="profile")], None))
+    opts = finish(PROFILE + ["--profiler", "ncu", "--out-dir", str(tmp_path)])
+    writer = runner.Writer(stdout=False)
+    assert profile.run(opts, writer) == 1
+    (rec,) = writer.records
+    assert ".ncu-rep or " in rec["error"] and ".ncu-repz" in rec["error"]

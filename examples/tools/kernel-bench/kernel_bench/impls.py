@@ -32,6 +32,7 @@ own with the same interface.
 import json
 import math
 import os
+import re
 
 from . import third_party
 
@@ -418,6 +419,105 @@ class TLXGemm(Impl):
                         lambda w=False: _autotune_config(m.matmul_kernel_tma_ws_blackwell, w), source)
 
 
+class TLXHopperGemm(Impl):
+    name, op, config_source = "tlx-hopper", GEMM, "internal"
+    summary = ("TLX Hopper GEMM tutorial (asynchronous copies into a multi-buffered shared-memory "
+               "pipeline, asynchronous wgmma), its one built-in config; float16 and B stored as K x N only")
+
+    def available(self, cc):
+        return (_try_import("import triton.language.extra.tlx")
+                or _third_party_missing("tlx-hopper-gemm") or _need_cc(cc, majors=(9,)))
+
+    def prepare(self, case):
+        import torch
+
+        if case.b_layout != "kn":
+            raise ValueError("the TLX Hopper GEMM tutorial does not compile with B as a transposed view; "
+                             "run with --layout kn")
+        if case.dtype != torch.float16:
+            # Its C is float16 whatever the inputs are; with bf16 inputs the
+            # accuracy check would compare a float16 result against a bf16
+            # rounding floor and report an error about 8x below the others.
+            raise ValueError("the TLX Hopper GEMM tutorial writes a float16 C; run with --dtype fp16")
+        m, source = third_party.load("tlx-hopper-gemm")
+        a, b = case.a, case.b_kn
+        (cfg,) = m.matmul_kernel_pipelined_hopper.configs
+        recorded = {"kwargs": dict(cfg.kwargs), "num_warps": cfg.num_warps, "num_stages": cfg.num_stages}
+        return Prepared(lambda: m.matmul(a, b), lambda c: {"c": c},
+                        lambda _w=False: {"source": "internal", "values": recorded}, source)
+
+
+TLX_INDUCTOR_REGISTRY = "triton.language.extra.tlx.inductor.registry"
+# The Inductor implementations prepared in this process (Inductor.prepare).
+_INDUCTOR_IMPLS_RUN = set()
+
+
+class Inductor(Impl):
+    """``torch.compile`` of one matmul with Inductor's ``max-autotune``, with
+    TorchTLX off or allowed. Inductor autotunes among its own candidates
+    (the library call, its Triton templates and, when allowed, the TLX
+    templates of the active Triton) while the first call compiles, inside
+    ``prepare``; the record names the kind of kernel it chose."""
+
+    op, config_source = GEMM, "autotune"
+
+    def __init__(self, tlx):
+        self.tlx = tlx
+        self.name = "inductor-tlx" if tlx else "inductor"
+        self.summary = ("torch.compile(mode='max-autotune-no-cudagraphs') of torch.matmul, "
+                        + ("TorchTLX allowed: the TLX templates compete in Inductor's autotuning"
+                           if tlx else "TorchTLX off"))
+
+    def available(self, cc):
+        if self.tlx:
+            return (_try_import("import " + TLX_INDUCTOR_REGISTRY)
+                    or _try_import("from torch._inductor.heuristics.template import tlx")
+                    or _need_cc(cc, majors=(9, 10)))
+        return _try_import("import triton") or _need_cc(cc, minimum=(8, 0))
+
+    def prepare(self, case):
+        # Measured on an H100 (442368 x 448 x 192, B stored K x N): inductor
+        # took 0.216 ms in a run that also had inductor-tlx and 0.282 ms in a
+        # run of its own (0.283 ms with upstream Triton), with the same
+        # generated code. The cause is not known, so one process measures only
+        # one of the two: the first one prepared.
+        other = "inductor" if self.tlx else "inductor-tlx"
+        if other in _INDUCTOR_IMPLS_RUN:
+            raise ValueError(f"{other} already ran in this process, and inductor measures differently when "
+                             "inductor-tlx ran in the same process; run inductor and inductor-tlx in separate runs")
+        _INDUCTOR_IMPLS_RUN.add(self.name)
+
+        import torch
+        from torch._inductor import config
+        from torch._inductor.utils import run_and_get_code
+
+        # A fresh code object per case: Dynamo keys its cache on the code
+        # object, so one shared function would be recompiled for every shape
+        # until its cache limit, and then silently run eagerly.
+        ns = {}
+        exec("def mm(x, y):\n    return torch.matmul(x, y)\n", {"torch": torch}, ns)  # noqa: S102 - fixed source
+        compiled = torch.compile(ns["mm"], mode="max-autotune-no-cudagraphs", fullgraph=True, dynamic=False)
+        mode = "allow" if self.tlx else None
+        a, b = case.a, case.b_kn
+        # No cache may carry a choice from one mode into the other.
+        with config.patch({"triton.tlx_mode": mode, "fx_graph_cache": False,
+                           "autotune_local_cache": False, "autotune_remote_cache": False}):
+            _, codes = run_and_get_code(compiled, a, b)
+        code = "\n".join(codes)
+        if re.search(r"\btlx\.", code):
+            chosen = "tlx-template"
+        elif re.search(r"extern_kernels\.(mm|addmm|bmm)\b", code):
+            chosen = "library"
+        elif "@triton.jit" in code:
+            chosen = "triton-template"
+        else:
+            raise RuntimeError("Inductor generated no kernel for the matmul")
+        values = {"tlx_mode": mode or "off", "chosen": chosen,
+                  "kernels": re.findall(r"def (triton_\w+)\(", code)[:4]}
+        return Prepared(lambda: compiled(a, b), lambda c: {"c": c},
+                        lambda _w=False: {"source": "autotune", "values": values})
+
+
 # ---------------------------------------------------------------- attention
 
 def _attention_prepared(case, forward, config, source=None):
@@ -515,9 +615,37 @@ class TLXAttention(Impl):
         return _attention_prepared(case, forward, lambda _w=False: {"source": "internal", "values": None}, source)
 
 
+class TLXHopperAttention(Impl):
+    name, op = "tlx-hopper", ATTENTION
+    summary = "TLX Hopper attention tutorial (warp-specialized, pipelined, ping-pong between two MMA groups)"
+
+    def available(self, cc):
+        return (_try_import("import triton.language.extra.tlx")
+                or _third_party_missing("tlx-hopper-attention") or _need_cc(cc, majors=(9,)))
+
+    def prepare(self, case):
+        if case.storage != "bhsd":
+            raise ValueError("the TLX Hopper attention tutorial takes contiguous B x H x S x D tensors; "
+                             "run with --attn-layout bhsd")
+        m, source = third_party.load("tlx-hopper-attention")
+        block_n = max(c.kwargs["BLOCK_N"] for c in m.configs)
+        if case.shape.D < block_n:
+            raise ValueError(f"the TLX Hopper attention tutorial's config has BLOCK_N={block_n} and asserts "
+                             f"BLOCK_N <= HEAD_DIM; this case has D={case.shape.D}")
+        if case.shape.phase == "bwd" and case.shape.S_q % 128:
+            raise ValueError("the TLX Hopper attention backward needs a sequence length that is a multiple of 128")
+        causal, scale = case.shape.causal, case.scale
+
+        def forward(q, k, v):
+            return m.attention(q, k, v, scale, causal)
+
+        return _attention_prepared(case, forward, lambda _w=False: {"source": "internal", "values": None}, source)
+
+
 REGISTRY = [
-    CuBLAS(), TritonPlain(), Triton09(False), Triton09(True), TLXGemm(True), TLXGemm(False),
-    SDPA("cudnn"), SDPA("flash"), FA4(), TLXAttention(),
+    CuBLAS(), TritonPlain(), Triton09(False), Triton09(True), TLXGemm(True), TLXGemm(False), TLXHopperGemm(),
+    Inductor(False), Inductor(True),
+    SDPA("cudnn"), SDPA("flash"), FA4(), TLXAttention(), TLXHopperAttention(),
 ]
 
 
