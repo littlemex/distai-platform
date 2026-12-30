@@ -279,6 +279,8 @@ class Impl:
     summary = ""
     # Who chooses the configuration (record.CONFIG_SOURCES).
     config_source = "internal"
+    # Whether a run without --impl includes this implementation.
+    selected_by_default = True
 
     def available(self, cc):
         return None
@@ -460,6 +462,9 @@ class Inductor(Impl):
     ``prepare``; the record names the kind of kernel it chose."""
 
     op, config_source = GEMM, "autotune"
+    # Only one of the two can be measured per process (prepare), so a run
+    # without --impl takes neither; name one with --impl.
+    selected_by_default = False
 
     def __init__(self, tlx):
         self.tlx = tlx
