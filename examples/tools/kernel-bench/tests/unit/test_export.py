@@ -843,6 +843,36 @@ def test_cli_refuses_to_overwrite_a_derived_file_this_export_already_wrote(tmp_p
     with pytest.raises(SystemExit):
         cli.main(["export", "--public", str(record_path), str(derived_path), "--out", str(outfile),
                   "--derived-out-dir", str(derived_out_dir)])
+    # Review round 2 finding 11: the in-batch collision above is caught
+    # before --out is touched at all, so this failed export leaves no
+    # partial --out file behind for a later run to accidentally pick up.
+    assert not outfile.exists()
+
+
+def test_cli_refuses_a_second_export_into_a_derived_out_dir_an_earlier_export_already_populated(tmp_path):
+    # Review round 2 finding 11's own example: export run A (n=0), then
+    # run B (n=1), to different --out files but the same
+    # --derived-out-dir -- both used to land under the same rebuilt path
+    # only *after* the second --out had already been written in full.
+    cli = load("cli")
+    record_a = tmp_path / "a.jsonl"
+    record_a.write_text(record.dumps(_small_record("run-a", 0, "att-1")) + "\n", encoding="utf-8")
+    derived_a = tmp_path / "a-derived.json"
+    derived_a.write_text(json.dumps(_derived(ids.record_id("run-a", 0, "att-1", 0))), encoding="utf-8")
+    derived_out_dir = tmp_path / "derived-out"
+    out_a = tmp_path / "public-a.jsonl"
+    assert cli.main(["export", "--public", str(record_a), str(derived_a), "--out", str(out_a),
+                      "--derived-out-dir", str(derived_out_dir)]) == 0
+
+    record_b = tmp_path / "b.jsonl"
+    record_b.write_text(record.dumps(_small_record("run-b", 0, "att-2")) + "\n", encoding="utf-8")
+    derived_b = tmp_path / "b-derived.json"
+    derived_b.write_text(json.dumps(_derived(ids.record_id("run-b", 0, "att-2", 0))), encoding="utf-8")
+    out_b = tmp_path / "public-b.jsonl"
+    with pytest.raises(SystemExit):
+        cli.main(["export", "--public", str(record_b), str(derived_b), "--out", str(out_b),
+                  "--derived-out-dir", str(derived_out_dir)])
+    assert not out_b.exists()
 
 
 def test_cli_requires_derived_out_dir_when_a_derived_file_is_given(tmp_path):

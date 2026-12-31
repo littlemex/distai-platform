@@ -433,24 +433,49 @@ def main(argv=None):
                             f"derived file (field \"schema\" {schema_field!r})")
         if derived_in and not opts.derived_out_dir:
             p.error("--derived-out-dir is required when a derived/ file is among the inputs")
+        if derived_in and os.path.isdir(opts.derived_out_dir) and os.listdir(opts.derived_out_dir):
+            # Review round 2 finding 11: the same "--out must not already
+            # hold content" reasoning above, for --derived-out-dir -- a
+            # second export into a directory a previous one already
+            # populated could land a derived file at a path review
+            # finding 10's own exclusive-create would not catch (this
+            # run's own records_in is unrelated to what wrote the
+            # existing files), so the directory starts empty instead.
+            p.error(f"--derived-out-dir {opts.derived_out_dir!r} already exists and is not empty; write "
+                    "one export to one new directory")
         try:
             exported_records = [export_mod.export_record(r, state) for r in records_in]
             exported_derived = [export_mod.export_derived(d, state) for d in derived_in]
         except (export_mod.UnknownSchemaVersion, export_mod.PublicExportLeak, export_mod.InvalidDerivedFile,
                 record.InvalidRecord) as e:
             p.error(str(e))
+        # Review round 2 finding 11: every derived file's own output path
+        # is computed and checked for an in-batch collision (two derived
+        # inputs of *this* invocation resolving to the same path) before
+        # --out is touched at all -- the directory-emptiness check above
+        # already rules out a collision with an *earlier* invocation's
+        # files, but not with each other. A partial export (--out written,
+        # then aborted partway through the derived files) is exactly the
+        # failure finding 11 reports.
+        derived_out_paths = [os.path.join(opts.derived_out_dir, export_mod.derived_output_path(rec))
+                              for rec in exported_derived]
+        seen_paths = {}
+        for out_path in derived_out_paths:
+            if out_path in seen_paths:
+                p.error(f"two derived inputs both resolve to {out_path!r} after export; "
+                        "each record_id/extractor/extractor_version combination needs its own output path")
+            seen_paths[out_path] = True
         with open(opts.out, "a", encoding="utf-8") as f:
             for rec in exported_records:
                 f.write(json.dumps(rec, allow_nan=False, separators=(", ", ": ")) + "\n")
-        for rec in exported_derived:
-            out_path = os.path.join(opts.derived_out_dir, export_mod.derived_output_path(rec))
+        for rec, out_path in zip(exported_derived, derived_out_paths):
             os.makedirs(os.path.dirname(out_path), exist_ok=True)
             try:
-                # Exclusive create, not "w" (review finding 10): two
-                # derived files that would otherwise collide at the same
-                # path (now nested under the replaced run_id too) are
-                # caught here as an error, instead of the second one
-                # silently overwriting the first.
+                # Exclusive create, not "w" (review finding 10): still the
+                # race-safety backstop for a collision the pre-checks above
+                # cannot see (a concurrent process, or a symlink) -- the
+                # in-batch and directory-emptiness checks above are what
+                # catch the ordinary case before any file is written.
                 with open(out_path, "x", encoding="utf-8") as f:
                     json.dump(rec, f, allow_nan=False, separators=(", ", ": "))
             except FileExistsError:
