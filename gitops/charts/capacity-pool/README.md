@@ -364,6 +364,35 @@ manual node replacement), and only then syncing
 `accel-nvidia-device-plugin`'s `deviceListStrategy: volume-mounts`
 change -- reversed, in the same order, for a rollback.
 
+#### The Neuron question
+
+Checked, not assumed: no, `accel-neuron-device-plugin` (chart
+`oci://public.ecr.aws/neuron/neuron-helm-chart:1.11.2`, see that add-on's
+own `addon.yaml`) does not have this class of leak. Two things were
+confirmed, the first by reading the chart's own rendered manifest, the
+second on one real `inf2.xlarge` node:
+
+- The device-plugin container (`public.ecr.aws/neuron/neuron-device-plugin`)
+  renders with `allowPrivilegeEscalation: false`, `capabilities: {drop:
+  [ALL]}`, no `privileged: true`, and no `runtimeClassName` -- there is no
+  Neuron equivalent of `nvidia-container-runtime` registered as this
+  cluster's (or any container's) OCI runtime. NVIDIA's leak exists because
+  that runtime's own prestart hook reads `NVIDIA_VISIBLE_DEVICES` off
+  every container it runs, regardless of whether kubelet's device-plugin
+  `Allocate()` RPC was ever called for it. Nothing in this path reads any
+  environment variable for Neuron: device access depends entirely on
+  kubelet's own device-manager calling the plugin's `Allocate()`, which it
+  only ever does for a container that actually requests
+  `aws.amazon.com/neuron` (or `neuroncore`).
+- On one disposable `inf2.xlarge` node (device plugin installed from the
+  same pinned chart/version this add-on ships), a Pod requesting zero
+  `aws.amazon.com/neuron` saw no `/dev/neuron*` or `/dev/infa*` device node
+  at all (`ls -la /dev | grep -i neuron` -> nothing). A second Pod on the
+  same node that correctly requested `aws.amazon.com/neuron: 1` did get
+  `/dev/neuron0` (`crw-rw-rw-. 1 root root 243, 0 ... neuron0`), confirming
+  the first result was correct gating, not a broken plugin. See the PR's
+  own Test Results for the exact commands and output.
+
 ### Quotas
 
 `pool.limits` is the only quota-shaped field this chart renders; the
