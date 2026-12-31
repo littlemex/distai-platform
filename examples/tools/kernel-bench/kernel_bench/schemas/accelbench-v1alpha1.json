@@ -210,9 +210,8 @@
             "B1": "info",
             "B2": "info"
           },
-          "x-public": "keep",
-          "description": "The shape's own label, chosen by whoever wrote the suite row; provenance only, like table and source, not part of the case's identity -- renaming a row's id must not change shape_key/case_id, the same reasoning as table/source. Bounded by a safe-label pattern so export's 'keep' can stay readable in published tables, since an open string with no enum or pattern cannot stay keep.",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._+-]{0,127}$"
+          "x-public": "replace",
+          "description": "The shape's own label, chosen by whoever wrote the suite row; provenance only, like table and source, not part of the case's identity -- renaming a row's id must not change shape_key/case_id, the same reasoning as table/source. A free label a suite author chooses is not bounded by any pattern loose enough to stay readable (review round 2 finding 1: the shared safe-label pattern matches a team name, a host name, a GPU UUID and other internal shapes just as well as a real shape row id), so this is replaced with a per-export opaque token instead of kept raw."
         },
         "table": {
           "type": "string",
@@ -221,14 +220,19 @@
             "B1": "info",
             "B2": "info"
           },
-          "x-public": "keep",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._+-]{0,127}$"
+          "x-public": "replace",
+          "description": "The shape table (suite file) this row came from, chosen by whoever wrote it; same reasoning as id just above (review round 2 finding 1)."
         },
         "dims": {
           "type": "object",
           "additionalProperties": {
             "type": "integer",
             "x-public": "keep"
+          },
+          "propertyNames": {
+            "type": "string",
+            "enum": ["M", "N", "K", "B", "H", "S_q", "S_kv", "D"],
+            "description": "Every dimension name shapes.py's own GemmShape/AttentionShape ever construct a dims dict with (review round 2 finding 2: additionalProperties alone bounds a dict's values, never its keys)."
           },
           "x-compare": {
             "A": "key",
@@ -283,24 +287,24 @@
     "shape_key": {
       "type": "string",
       "pattern": "^[0-9a-f]{64}$",
-      "description": "SHA-256 of a canonical JSON of {op, shape, dtype, layout} (RFC #169 section 4).",
+      "description": "SHA-256 of a canonical JSON of {op, shape, dtype, layout} (RFC #169 section 4), checked against this pattern on input. Review round 2 finding 9: layout is replaced on export, but this hash is computed over the original, unreplaced layout -- an unsalted SHA-256 of a low-entropy input (a candidate layout guess) is a weak commitment, since a reader can recompute the same hash from a guess and compare it character-for-character against the published value. Replaced on export, the same per-export-consistent opaque substitute run_id already gets, so a guessed layout can no longer be confirmed this way; comparisons inside one export still work (two records of the same case still get matching substitutes), the same documented scope run_id's own substitution already has.",
       "x-compare": {
         "A": "key",
         "B1": "key",
         "B2": "key"
       },
-      "x-public": "keep"
+      "x-public": "replace"
     },
     "case_id": {
       "type": "string",
       "pattern": "^[0-9a-f]{64}$",
-      "description": "SHA-256 of a canonical JSON of {op, shape, dtype, layout, input, seed} (RFC #169 section 4).",
+      "description": "SHA-256 of a canonical JSON of {op, shape, dtype, layout, input, seed} (RFC #169 section 4), checked against this pattern on input. Replaced on export, same reasoning as shape_key just above (review round 2 finding 9).",
       "x-compare": {
         "A": "key",
         "B1": "key",
         "B2": "key"
       },
-      "x-public": "keep"
+      "x-public": "replace"
     },
     "dtype": {
       "type": "string",
@@ -364,6 +368,11 @@
             "type": "number",
             "x-public": "keep"
           },
+          "propertyNames": {
+            "type": "string",
+            "enum": ["mean", "std", "low", "high"],
+            "description": "Every parameter name inputs.parse_distribution's own normal/uniform/int branches ever build a params dict with (review round 2 finding 2)."
+          },
           "x-compare": {
             "A": "key",
             "B1": "key",
@@ -407,8 +416,8 @@
             "B1": "info",
             "B2": "info"
           },
-          "x-public": "keep",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._+-]{0,127}$"
+          "x-public": "replace",
+          "description": "The suite file's own name, chosen by whoever wrote it; same reasoning as shape.table (review round 2 finding 1)."
         },
         "sha256": {
           "type": [
@@ -480,6 +489,8 @@
           "x-public": "keep"
         },
         "values": {
+          "type": ["object", "null"],
+          "description": "impls.triton_config/_matmul_flags/the manual 'recorded' dicts of impls.py: always an object or null, never a bare scalar (review round 2 finding 8 -- the generic opaque fallback must know this field's own declared type to wrap its substitute in a type-correct container).",
           "x-compare": {
             "A": "info",
             "B1": "warn",
@@ -574,8 +585,8 @@
                 "B1": "info",
                 "B2": "info"
               },
-              "x-public": "keep",
-              "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._+-]{0,127}$"
+              "x-public": "replace",
+              "description": "The tuned shape's own row id; same reasoning as shape.id just above (review round 2 finding 1)."
             },
             "distribution": {
               "x-compare": {
@@ -623,13 +634,14 @@
           }
         },
         "candidates": {
+          "type": ["array", "null"],
           "x-compare": {
             "A": "info",
             "B1": "info",
             "B2": "info"
           },
           "x-public": "replace",
-          "description": "tune mode only: the autotuner candidates it measured; free-form per implementation."
+          "description": "tune mode only: the autotuner candidates it measured (impls.autotune_candidates: a list of {config, ms} rows, or null); free-form per implementation, but always an array or null, never a bare scalar (review round 2 finding 8)."
         }
       }
     },
@@ -684,8 +696,8 @@
                 "B2": "warn"
               },
               "x-public": "keep",
-              "pattern": "^[0-9a-f]{7,40}$",
-              "description": "A git commit hash."
+              "pattern": "^[0-9a-f]{40}$",
+              "description": "A git commit hash, full length only (review round 2 finding 1: a 7-40-char hex range also matches a bare 12-digit decimal string, for example an account id)."
             },
             "library_sha256": {
               "type": [
@@ -966,6 +978,11 @@
                 },
                 "x-public": "keep"
               },
+              "propertyNames": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._+-]{0,127}$",
+                "description": "schedule.positions keys this dict by implementation name, the same value space impl itself is bounded to (review round 2 finding 2)."
+              },
               "description": "impl name -> its 0-based position per round.",
               "x-compare": {
                 "A": "info",
@@ -987,6 +1004,11 @@
                   "x-public": "keep"
                 },
                 "x-public": "keep"
+              },
+              "propertyNames": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._+-]{0,127}$",
+                "description": "schedule.predecessors keys this dict by implementation name, same as positions above (review round 2 finding 2)."
               },
               "description": "impl name -> its predecessor per round (null for position 0).",
               "x-compare": {
@@ -1090,9 +1112,8 @@
                 "B1": "info",
                 "B2": "info"
               },
-              "x-public": "keep",
-              "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._+-]{0,127}$",
-              "description": "Which clock-sampling backend produced this reading, chosen by the Device implementation that wrote it (runner.py calls device.clock_sampler(), a per-accelerator-family interface the same way accelerator.details is); clocks.py's own nvidia-smi backend is the only one that ships today, but a safe-label pattern leaves room for another backend's own short identifying label the way accelerator.name and toolchain.name do, rather than pinning to today's one value."
+              "x-public": "replace",
+              "description": "Which clock-sampling backend produced this reading; a legacy field read from a #168 record this module never validates field-by-field (review round 2 finding 1: a safe-label pattern alone does not bound a value this package did not itself write from a closed set, so this is replaced rather than kept)."
             },
             "sm_mhz_median": {
               "type": [
@@ -1270,7 +1291,7 @@
           "additionalProperties": {
             "type": "object",
             "additionalProperties": false,
-            "description": "One output tensor's accuracy (review finding 2: this entry's own shape is declared, instead of being free-form, so export can scrub its 'error' the same as the top-level error field; the key itself -- c, o, dq, dk, dv -- stays free per op, only its value is bounded).",
+            "description": "One output tensor's accuracy (review finding 2: this entry's own shape is declared, instead of being free-form, so export can scrub its 'error' the same as the top-level error field).",
             "x-compare": {
               "A": "result",
               "B1": "result",
@@ -1328,6 +1349,11 @@
                 "x-public": "replace"
               }
             }
+          },
+          "propertyNames": {
+            "type": "string",
+            "enum": ["c", "o", "dq", "dk", "dv"],
+            "description": "Every output-tensor key this package's own implementations ever report accuracy for: 'c' (impls.py's gemm outputs, every 'lambda c: {\"c\": c}'), 'o' (attention forward, 'lambda o: {\"o\": o}'), and 'dq'/'dk'/'dv' (attention backward, zip(('dq', 'dk', 'dv'), grads) in impls.py). Review round 2 finding 2: the value's own shape was already declared in round 1, but the key itself -- 'free per op' -- was not bounded at all, so an arbitrary key (for example a path used as a tensor name) survived export raw."
           },
           "description": "Free-form key per op (c, o, or dq/dk/dv); each entry's own value is declared (review finding 2).",
           "x-compare": {
@@ -1468,7 +1494,7 @@
                 "B2": "info"
               },
               "x-public": "keep",
-              "pattern": "^[A-Za-z0-9][A-Za-z0-9_./-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$"
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$"
             },
             "node": {
               "type": [
@@ -1548,6 +1574,15 @@
             "pattern": "^[A-Za-z0-9][A-Za-z0-9_.+-]{0,63}$",
             "x-public": "keep"
           },
+          "propertyNames": {
+            "type": "string",
+            "enum": [
+              "torch", "triton", "flash-attn-4", "nvidia-cutlass-dsl", "nvidia-cutlass-dsl-libs-base",
+              "quack-kernels", "apache-tvm-ffi", "cuda-bindings", "cuda-toolkit", "nvidia-cublas",
+              "nvidia-cudnn-cu13", "numpy", "python", "torch_cuda", "cudnn", "triton_module_version"
+            ],
+            "description": "envinfo.PACKAGES (12 names) plus runner._TOOLCHAIN_VERSION_KEYS (4 names) -- the only two places this package's own writer ever puts a key into toolchain.versions. Review round 2 finding 2: the value was already bounded to a version-token shape, but the key itself was free, so an open key (for example a path used as a fake package name) survived export raw; finding 12's dotted-key false positive ('ruamel.yaml' is not one of these 16 names) is also closed by this, since that key is now rejected before the export's own leak scanner ever sees it."
+          },
           "description": "Package name -> version; the backend chooses the names, the core only tests equality (RFC #169 section 3). Every value is bounded to a version/package-token shape (letters, digits, '.', '_', '+', '-'; no '/', ':' or whitespace), so this stays schema-bounded without declaring each backend's own package names (review: an open object cannot be 'keep' unless its content is bounded some other way).",
           "x-compare": {
             "A": "key",
@@ -1576,7 +1611,7 @@
                 "B2": "info"
               },
               "x-public": "keep",
-              "pattern": "^[A-Za-z0-9][A-Za-z0-9_./-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$"
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$"
             }
           },
           "required": [
@@ -1881,7 +1916,7 @@
                 "B2": "info"
               },
               "x-public": "keep",
-              "pattern": "^[A-Za-z0-9][A-Za-z0-9_./-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$"
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$"
             }
           },
           "required": [
@@ -2237,8 +2272,8 @@
             "B2": "info"
           },
           "x-public": "keep",
-          "pattern": "^[0-9a-f]{7,40}$",
-          "description": "A git commit hash of this harness release."
+          "pattern": "^[0-9a-f]{40}$",
+          "description": "A git commit hash of this harness release, full length only (review round 2 finding 1)."
         },
         "plugins": {
           "type": "array",
@@ -2318,8 +2353,8 @@
             "B2": "info"
           },
           "x-public": "keep",
-          "pattern": "^[a-z0-9]+\\.[a-z0-9]+$",
-          "description": "An AWS-style EC2 instance type ('family.size', for example g6e.xlarge)."
+          "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)?\\.(nano|micro|small|medium|large|[0-9]*xlarge|metal(-[0-9]+xl)?)$",
+          "description": "An AWS-style EC2 instance type ('family.size', for example g6e.xlarge, or this repository's own NodePool-style family name, for example p6-b200.48xlarge -- README.md's own GPU_NODEPOOL examples). Review round 2 finding 6: the previous pattern ('any lowercase token.any lowercase token') rejected a real hyphenated family name while accepting an ordinary hostname ('gpu07.corp'); the size half is now the closed set of AWS's own documented size suffixes instead of an arbitrary token, which a hostname's second label essentially never matches."
         },
         "namespace": {
           "type": [

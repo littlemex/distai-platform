@@ -387,17 +387,24 @@ def main(argv=None):
             except ValueError:
                 obj = None
             if isinstance(obj, dict):
-                schema = obj.get("schema")
-                if schema == export_mod.DERIVED_SCHEMA_ID:
+                # A record's own identifying field is "record" (its value
+                # record.SCHEMA_ID); a derived/ envelope's is "schema" (its
+                # value export_mod.DERIVED_SCHEMA_ID) -- two different key
+                # names on purpose (schema worker: "record", matching RFC
+                # #169 section 4's field table and #168's own legacy key),
+                # so both are checked by their own field, never by assuming
+                # the two envelopes share one key name.
+                if obj.get("schema") == export_mod.DERIVED_SCHEMA_ID:
                     derived_in.append(obj)
-                elif schema == record.SCHEMA_ID:
+                elif obj.get("record") == record.SCHEMA_ID:
                     records_in.append(obj)
                 else:
                     # Review finding 19: this used to fall straight through
                     # to per-line parsing and silently find nothing instead
                     # of naming the file whose shape it does not recognize.
-                    p.error(f"{path}: schema {schema!r} is neither {record.SCHEMA_ID!r} nor "
-                            f"{export_mod.DERIVED_SCHEMA_ID!r}")
+                    p.error(f"{path}: this file is neither a {record.SCHEMA_ID!r} record (field "
+                            f"\"record\" {obj.get('record')!r}) nor a {export_mod.DERIVED_SCHEMA_ID!r} "
+                            f"derived file (field \"schema\" {obj.get('schema')!r})")
                 continue
             for lineno, line in enumerate(text.splitlines(), start=1):
                 line = line.strip()
@@ -407,14 +414,16 @@ def main(argv=None):
                     line_obj = json.loads(line)
                 except ValueError:
                     p.error(f"{path}:{lineno}: not valid JSON")
-                schema = line_obj.get("schema") if isinstance(line_obj, dict) else None
-                if schema == record.SCHEMA_ID:
+                if isinstance(line_obj, dict) and line_obj.get("record") == record.SCHEMA_ID:
                     records_in.append(line_obj)
-                elif schema == export_mod.DERIVED_SCHEMA_ID:
+                elif isinstance(line_obj, dict) and line_obj.get("schema") == export_mod.DERIVED_SCHEMA_ID:
                     derived_in.append(line_obj)
                 else:
-                    p.error(f"{path}:{lineno}: schema {schema!r} is neither {record.SCHEMA_ID!r} nor "
-                            f"{export_mod.DERIVED_SCHEMA_ID!r}")
+                    rec_field = line_obj.get("record") if isinstance(line_obj, dict) else None
+                    schema_field = line_obj.get("schema") if isinstance(line_obj, dict) else None
+                    p.error(f"{path}:{lineno}: this line is neither a {record.SCHEMA_ID!r} record "
+                            f"(field \"record\" {rec_field!r}) nor a {export_mod.DERIVED_SCHEMA_ID!r} "
+                            f"derived file (field \"schema\" {schema_field!r})")
         if derived_in and not opts.derived_out_dir:
             p.error("--derived-out-dir is required when a derived/ file is among the inputs")
         try:

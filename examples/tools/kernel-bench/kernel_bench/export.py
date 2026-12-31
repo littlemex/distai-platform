@@ -200,41 +200,76 @@ def is_bounded(schema_node):
     and, when that child is itself ``"keep"``, itself bounded -- and whose
     own ``additionalProperties``, if it lets an undeclared key through at
     all, does so only through a bounded sub-schema of its own, never a
-    bare ``true`` with no constraint -- or an array whose own ``items``
-    schema is bounded. A free string with neither ``enum`` nor ``pattern``,
-    and an object or array with no declared shape at all, are never
-    bounded, and so are never ``"keep"``; this is the one function the
-    runtime scrubber (``_walk``) and the schema-annotation test both call,
-    so neither can regress on its own."""
+    bare ``true`` with no constraint, and only when the same object also
+    declares a bounded ``propertyNames`` of its own (review round 2
+    finding 2: a dict's *values* being bounded says nothing about its
+    *keys*) -- or an array whose own ``items`` schema is bounded. A free
+    string with neither ``enum`` nor ``pattern``, and an object or array
+    with no declared shape at all, are never bounded, and so are never
+    ``"keep"``; this is the one function the runtime scrubber (``_walk``)
+    and the schema-annotation test both call, so neither can regress on
+    its own.
+
+    A ``type`` written as a list (for example ``["string", "object"]``) is
+    bounded only when *every* non-null member of that list is itself
+    bounded on its own terms (review round 2 finding 5: checking only one
+    branch of a union -- for example "it's an object, and the object
+    branch is bounded" -- says nothing about a value that instead arrives
+    as a free string, which the same schema node just as validly
+    describes)."""
     if "const" in schema_node or "enum" in schema_node:
         return True  # a fixed value or a closed set, whatever "type" says (or omits).
+    types = schema_node.get("type")
+    if types is None:
+        # No declared type at all: only a pattern still bounds this (a
+        # value here must be a string shaped to match it); anything else
+        # with no type and no pattern is a pure, unconstrained extension
+        # point, the same as an object/array with nothing declared.
+        return "pattern" in schema_node
     non_null = _non_null_types(schema_node)
-    if non_null and set(non_null) <= {"number", "integer", "boolean"}:
-        return True
-    if (not non_null or non_null == ["string"]) and "pattern" in schema_node:
-        return True
-    if non_null == ["string"]:
-        return False
-    if "object" in non_null:
-        props = schema_node.get("properties") or {}
-        addl = schema_node.get("additionalProperties")
-        if not props and not isinstance(addl, dict):
-            return False  # a pure extension point: nothing declared at all.
-        for child in props.values():
-            if child.get("x-public") is None:
+    if not non_null:
+        return True  # the type list names only "null" (or is empty): nothing to leak.
+    for one_type in non_null:
+        if one_type in ("number", "integer", "boolean"):
+            continue
+        if one_type == "string":
+            if "pattern" not in schema_node:
                 return False
-            if child.get("x-public") == "keep" and not is_bounded(child):
+        elif one_type == "object":
+            if not _object_bounded(schema_node):
                 return False
-        if isinstance(addl, dict):
-            if addl.get("x-public") is None:
+        elif one_type == "array":
+            items = schema_node.get("items")
+            if not (items and is_bounded(items)):
                 return False
-            if addl.get("x-public") == "keep" and not is_bounded(addl):
-                return False
-        return True
-    if "array" in non_null:
-        items = schema_node.get("items")
-        return bool(items) and is_bounded(items)
-    return False
+        else:
+            return False  # an unknown type name: never assume it is safe.
+    return True
+
+
+def _object_bounded(schema_node):
+    """The "object" half of ``is_bounded``, split out so a type union
+    (``["string", "object"]``) can require it as just one of several
+    conditions that must *all* hold, rather than being the single
+    deciding branch (review round 2 finding 5)."""
+    props = schema_node.get("properties") or {}
+    addl = schema_node.get("additionalProperties")
+    if not props and not isinstance(addl, dict):
+        return False  # a pure extension point: nothing declared at all.
+    for child in props.values():
+        if child.get("x-public") not in ("keep", "drop", "replace"):
+            return False  # missing or misspelled (review round 2 finding 5): never assume safe.
+        if child.get("x-public") == "keep" and not is_bounded(child):
+            return False
+    if isinstance(addl, dict):
+        if addl.get("x-public") not in ("keep", "drop", "replace"):
+            return False
+        if addl.get("x-public") == "keep" and not is_bounded(addl):
+            return False
+        prop_names = schema_node.get("propertyNames")
+        if not (prop_names and is_bounded(prop_names)):
+            return False  # the values are bounded; the keys are not (finding 2).
+    return True
 
 
 def _value_matches(value, schema_node):
@@ -262,7 +297,7 @@ def _value_matches(value, schema_node):
     return True
 
 
-_PREFIX_RE = re.compile(r"^([a-z][a-z_]*): ")
+_KNOWN_PREFIXES = ("reference: ", "case: ")
 _EXCEPTION_SUFFIX_RE = re.compile(r"^([A-Za-z_][\w.]*(?:Error|Exception|Interrupt|Exit))(?::|$)")
 
 
@@ -274,26 +309,42 @@ def exception_type_only(text):
     ``"case: "`` (the top-level ``error`` of ``warm_up_case``) --
     ``kernel_bench.compare`` calls this directly too, for the same
     reason, when publishing (``--format md``/``csv``: "publish only what
-    export would publish"). At most one such prefix is stripped before
-    matching the exception type name itself, anchored at the very start
-    of what remains (review finding 3: the previous implementation split
-    on every ``": "`` in the text and kept whichever parts came before and
-    including the *first* part that merely looked like an identifier
-    starting with a capital letter -- so free prose ahead of a real
-    exception name (``"Pod kb-run-7f8d9 on gpu-b200-07: RuntimeError"``)
-    was kept whole instead of stripped, and a bare capitalised word with
-    no ``Error``/``Exception`` suffix at all (``"TeamShadowOps"``) was
-    mistaken for one). Text with no exception-shaped suffix at the start
-    is replaced outright rather than passed through unexamined."""
+    export would publish").
+
+    Only those two literal prefixes are ever stripped (review round 2
+    finding 4: a loose ``[a-z][a-z_]*: `` pattern also stripped an
+    arbitrary made-up lowercase word in front of a real exception name,
+    for example ``"svc_kernelbench: OSError: x"``, keeping
+    ``"svc_kernelbench: OSError"`` whole as though that prefix were part
+    of the type name); anything else ahead of the match is never treated
+    as a prefix to discard.
+
+    The returned name is only the segment *after* the last ``.`` of
+    whatever the exception-shaped pattern matched, never the whole match
+    (review round 2 finding 4's second half): the pattern still allows
+    embedded dots, the same as before, so that it still recognises a
+    match at all when one is present, but a dotted prefix in front of
+    the real type name -- for example a hostname spliced directly onto
+    it with no separator, ``"gpu07.corp.internal.ConnectError: x"`` --
+    is never kept as though it were part of a legitimately qualified
+    name; ``type(e).__name__`` (``runner._err``'s own source) is always a
+    bare, dot-free identifier, so a genuine type name never loses
+    anything by this truncation, and an adversarial value gains nothing
+    from prepending a dotted-looking prefix to one. Text with no
+    exception-shaped suffix at the start (review finding 3: a bare
+    capitalised word with no ``Error``/``Exception``/``Interrupt``/
+    ``Exit`` suffix, for example ``"TeamShadowOps"``) is replaced outright
+    rather than passed through unexamined."""
     if text is None:
         return None
     prefix, rest = "", text
-    m = _PREFIX_RE.match(text)
-    if m:
-        prefix, rest = m.group(0), text[m.end():]
+    for known in _KNOWN_PREFIXES:
+        if text.startswith(known):
+            prefix, rest = known, text[len(known):]
+            break
     m = _EXCEPTION_SUFFIX_RE.match(rest)
     if m:
-        return prefix + m.group(1)
+        return prefix + m.group(1).rsplit(".", 1)[-1]
     return "(redacted error text)"
 
 
@@ -337,112 +388,160 @@ def _leak_matches(value):
         yield label, m.group(0)
 
 
-def _proven_safe_paths(schema, path=""):
-    """Every dotted path of ``schema`` whose own node already proves it is
-    safe through an ``enum`` or a ``pattern`` (not merely a bare type) --
-    used to narrow ``find_internal_leaks`` to a true second line of
-    defence (review finding 20): a value a bounded schema node already
-    proved safe (a version string that happens to parse like an IPv4
-    address) is not re-scanned and misidentified as a leak. Computed once
-    per schema at import time, from the schema's own annotations -- never
-    a second, hand-maintained list of "fields known to be safe"."""
-    found = set()
-    if not isinstance(schema, dict):
-        return found
-    if "enum" in schema or "pattern" in schema:
-        found.add(path)
-    for key, sub in (schema.get("properties") or {}).items():
-        found |= _proven_safe_paths(sub, f"{path}.{key}" if path else key)
-    addl = schema.get("additionalProperties")
-    if isinstance(addl, dict):
-        found |= _proven_safe_paths(addl, f"{path}.<*>" if path else "<*>")
-    items = schema.get("items")
-    if items:
-        found |= _proven_safe_paths(items, f"{path}[]" if path else "[]")
-    return found
+# The only two field names this scanner ever exempts from the IPv4-address
+# leak category specifically (review round 2 finding 1's own suggested
+# fix: "exempt only enum/const fields, plus version fields for the IPv4
+# rule alone" -- never from the other leak categories, and never merely
+# because the field happens to have a pattern): the driver-reported GPU
+# product name's own companion field and the one profiling-tool version
+# string, both genuine four-part-looking version numbers this package
+# never itself chooses.
+_VERSION_EXEMPT_LEAF_NAMES = frozenset({"driver", "tool_version"})
+
+# The one property name whose own additionalProperties scope holds
+# nothing but version strings keyed by package name (toolchain.versions):
+# every value reached through it is IPv4-exempt the same way, without
+# needing to know any backend's own package names (those are instead
+# bounded as *keys* by that object's own propertyNames, round 2 finding
+# 2 -- the two fixes are independent of each other).
+_VERSION_DICT_NAMES = frozenset({"versions"})
 
 
-def _leak_scan_path(path):
-    """``find_internal_leaks``'s own dotted path, with every list index
-    collapsed to ``[]`` so it compares the same way regardless of which
-    index a particular record happens to use. A dict key that stands in
-    for an ``additionalProperties`` scope's own ``<*>`` template (for
-    example the real package name under ``toolchain.versions``) is *not*
-    collapsed here -- which key names are template wildcards depends on
-    the schema, not on anything a bare path string can tell apart from an
-    ordinary declared property of the same name -- so that half of the
-    comparison is ``_is_exempt_path``'s job, matching the wildcard
-    templates in ``_proven_safe_paths`` against the real key instead."""
-    return re.sub(r"\[\d+\]", "[]", path)
+def _scan_for_leaks(value, schema_node, path, version_scope, found):
+    """``find_internal_leaks``'s own recursion, walking ``value`` and
+    ``schema_node`` together the same way ``_walk`` does (review round 2
+    finding 12: reconstructing a dotted path *string* and comparing it
+    against a reconstructed template broke on a real key containing a
+    literal ``.`` -- ``toolchain.versions``' own package names can --
+    since the path encoding could not tell that dot apart from its own
+    separator; walking the schema alongside sidesteps the whole class of
+    "a key can contain a character the path string assumed it wouldn't"
+    bugs). ``schema_node`` is ``{}`` once the real schema no longer
+    declares anything at this position (an undeclared key, a value past
+    where the schema's own shape ends); scanning continues regardless --
+    review round 2 finding 1's "a pattern never disables it" applies to
+    "no declared shape at all" exactly as much as it does to a loose
+    pattern. ``version_scope`` is only ever used to skip the IPv4-address
+    category specifically, never any other leak category, and only for
+    ``_VERSION_EXEMPT_LEAF_NAMES``/``_VERSION_DICT_NAMES`` by name -- not
+    "this field has a pattern", which is exactly the defect finding 1
+    reports."""
+    schema_node = schema_node if isinstance(schema_node, dict) else {}
+    if isinstance(value, dict):
+        props = schema_node.get("properties") or {}
+        addl = schema_node.get("additionalProperties")
+        for key, sub in value.items():
+            # The key itself, not only the value under it (review finding
+            # 8, sharpened by round 2 finding 1: a pattern on the
+            # *field* must never stop a key from being scanned either).
+            for label, match in _leak_matches(key):
+                found.append(f"{path}: {label} (key): {match}")
+            sub_path = f"{path}.{key}" if path else key
+            if key in props:
+                child_schema = props[key]
+                child_version_scope = key in _VERSION_EXEMPT_LEAF_NAMES or key in _VERSION_DICT_NAMES
+            elif isinstance(addl, dict):
+                child_schema = addl
+                child_version_scope = version_scope
+            else:
+                child_schema = {}
+                child_version_scope = False
+            _scan_for_leaks(sub, child_schema, sub_path, child_version_scope, found)
+    elif isinstance(value, list):
+        items_schema = schema_node.get("items") or {}
+        for i, v in enumerate(value):
+            _scan_for_leaks(v, items_schema, f"{path}[{i}]", version_scope, found)
+    elif isinstance(value, str):
+        for label, match in _leak_matches(value):
+            if label == "IPv4 address" and version_scope:
+                continue
+            found.append(f"{path}: {label}: {match}")
 
 
-def _exempt_template_pattern(template):
-    """``template`` (a dotted path, some of whose segments may be the
-    literal string ``<*>`` from ``_proven_safe_paths``) compiled into a
-    regex that matches exactly the real paths it stands for: ``<*>``
-    matches any one key name with no further ``.`` in it (never crossing
-    into the next segment), everything else is matched literally."""
-    return re.compile("^" + "[^.]+".join(re.escape(part) for part in template.split("<*>")) + "$")
-
-
-def _is_exempt_path(scan_path, exempt):
-    """True when ``scan_path`` (already through ``_leak_scan_path``)
-    matches one of ``exempt``'s own templates -- a plain string compares
-    literally (``split("<*>")`` on a string with no ``<*>`` is a no-op),
-    a template with one or more ``<*>`` segments (an
-    ``additionalProperties`` scope: review finding 8's own
-    ``toolchain.versions`` package-version example, which a bare
-    set-membership check against the literal runtime key never matched,
-    so a perfectly valid four-octet version number there still looked
-    like an IPv4 address and aborted the whole export) matches any real
-    key in that position."""
-    return any(_exempt_template_pattern(template).match(scan_path) for template in exempt)
-
-
-_EXEMPT_LEAK_PATHS = (_proven_safe_paths(record_mod.SCHEMA) | _proven_safe_paths(DERIVED_SCHEMA))
-
-
-def find_internal_leaks(obj, exempt_paths=None):
+def find_internal_leaks(obj, schema=None):
     """Every suspicious value still in ``obj`` (the result of
     ``export_record``/``export_derived``) that looks like one of the
     internal-value shapes RFC #169 section 9 lists -- an account id, an IP
     address, an EC2-style node name, an e-mail address or a filesystem
     path -- as a list of ``"path: label: match"`` strings; empty when
-    nothing matched. ``exempt_paths`` (default ``_EXEMPT_LEAK_PATHS``, the
-    schema's own enum/pattern-bounded paths) is this scanner's "second
-    line of defence, not the first" (review): a value already proved safe
-    by a bounded schema node is not re-examined here at all, so a
-    legitimate bounded value that happens to share a leak pattern's shape
-    is never misidentified as one -- but nothing on an *unbounded* path
-    (``layout``, ``config.values``, free text) is ever exempt."""
-    exempt = _EXEMPT_LEAK_PATHS if exempt_paths is None else exempt_paths
+    nothing matched. ``schema`` (default ``record_mod.SCHEMA``; pass
+    ``DERIVED_SCHEMA`` for a ``derived/`` envelope) drives the one
+    narrow IPv4-only exemption this scanner still grants (review round 2
+    finding 1: a schema *pattern* alone no longer exempts a field from
+    being scanned at all -- a dict key is always scanned, whatever its
+    enclosing field's own annotation says, and every leak category but
+    IPv4 is checked on every string unconditionally; see
+    ``_scan_for_leaks``)."""
+    schema = record_mod.SCHEMA if schema is None else schema
+    found = []
+    _scan_for_leaks(obj, schema, "", False, found)
+    return found
+
+
+def _collect_sensitive_values(value, schema_node, found, min_len=6):
+    """Every string (key or value) anywhere under a field this schema
+    annotates ``"drop"`` or ``"replace"`` in ``value`` -- the "known-value"
+    check review round 2 finding 1 asks for and round 1's own report
+    named but never implemented: a value this module itself decided was
+    internal, collected from the *original* record before scrubbing,
+    should never reappear verbatim in the *exported* result, whether or
+    not it happens to match one of ``_LEAK_PATTERNS``' own shapes (a bare
+    team name like ``"team-shadow-ops"`` matches none of them). Strings
+    shorter than ``min_len`` are skipped -- a one- or two-character
+    dropped value is too common to mean anything found verbatim
+    elsewhere is actually the same information."""
+    schema_node = schema_node if isinstance(schema_node, dict) else {}
+    xpublic = schema_node.get("x-public", "keep")
+    if xpublic in ("drop", "replace"):
+        _collect_all_strings(value, found, min_len)
+        return
+    if isinstance(value, dict):
+        props = schema_node.get("properties") or {}
+        addl = schema_node.get("additionalProperties")
+        for key, sub in value.items():
+            if key in props:
+                _collect_sensitive_values(sub, props[key], found, min_len)
+            elif isinstance(addl, dict):
+                _collect_sensitive_values(sub, addl, found, min_len)
+    elif isinstance(value, list):
+        items_schema = schema_node.get("items") or {}
+        for v in value:
+            _collect_sensitive_values(v, items_schema, found, min_len)
+
+
+def _collect_all_strings(value, found, min_len):
+    if isinstance(value, str):
+        if len(value) >= min_len:
+            found.add(value)
+    elif isinstance(value, dict):
+        for key, v in value.items():
+            if len(key) >= min_len:
+                found.add(key)
+            _collect_all_strings(v, found, min_len)
+    elif isinstance(value, list):
+        for v in value:
+            _collect_all_strings(v, found, min_len)
+
+
+def _find_known_values(exported, known):
     found = []
 
     def _scan(value, path):
-        scan_path = _leak_scan_path(path)
-        if _is_exempt_path(scan_path, exempt):
-            return
         if isinstance(value, dict):
-            for k, v in value.items():
-                # The key itself, not only the value under it (review
-                # finding 8): a "replace" field with no specific mechanics
-                # substitutes the *whole* dict with one opaque token
-                # (ExportState.opaque), so an open object's own keys never
-                # reach here at all; this only matters for a "keep" field
-                # whose additionalProperties lets a key name through
-                # verbatim (config.values before it was reclassified, or
-                # any future field shaped the same way).
-                for label, match in _leak_matches(k):
-                    found.append(f"{path}: {label} (key): {match}")
-                _scan(v, f"{path}.{k}" if path else k)
+            for key, v in value.items():
+                for kv in known:
+                    if kv in key:
+                        found.append(f"{path}.{key} (key): contains a known internal value {kv!r}")
+                _scan(v, f"{path}.{key}" if path else key)
         elif isinstance(value, list):
             for i, v in enumerate(value):
                 _scan(v, f"{path}[{i}]")
         elif isinstance(value, str):
-            for label, match in _leak_matches(value):
-                found.append(f"{path}: {label}: {match}")
+            for kv in known:
+                if kv in value:
+                    found.append(f"{path}: contains a known internal value {kv!r}")
 
-    _scan(obj, "")
+    _scan(exported, "")
     return found
 
 
@@ -481,11 +580,22 @@ def _restore_required_drops(value, schema_node):
     return value
 
 
-def _check_no_leaks(obj):
-    leaks = find_internal_leaks(obj)
+def _check_no_leaks(original, exported, schema):
+    """``exported`` passes both of this module's independent safety nets
+    before ``export_record``/``export_derived`` return it: the pattern
+    scanner (``find_internal_leaks``) and the known-value check (review
+    round 2 finding 1's own suggested fix, never implemented in round 1)
+    -- every string ``original`` held under a ``"drop"``/``"replace"``
+    field, collected before scrubbing, must not reappear verbatim
+    anywhere in ``exported``, whether or not it happens to match one of
+    the pattern scanner's own shapes."""
+    leaks = find_internal_leaks(exported, schema)
+    known = set()
+    _collect_sensitive_values(original, schema, known)
+    leaks += _find_known_values(exported, known)
     if leaks:
         raise PublicExportLeak("; ".join(leaks))
-    return obj
+    return exported
 
 
 class ExportState:
@@ -507,14 +617,23 @@ class ExportState:
         dotted schema path, or any other string a caller uses
         consistently), and differs between two different original values
         under that name. ``value`` need not be hashable (a dict/list
-        "replace" field is keyed by its canonical JSON form instead)."""
+        "replace" field is keyed by its canonical JSON form instead).
+        ``field``'s own array indices (``artifacts[0].tool_version`` vs
+        ``artifacts[1].tool_version``) are collapsed to ``[]`` first
+        (review round 2 finding 10): position inside an array carries no
+        identity of its own, so the exact same real value at a different
+        index must still get the exact same substitute, the same
+        guarantee every other "replace" field already has -- keeping the
+        literal index in the table key, or in the token text built from
+        it, broke that guarantee purely because of array position."""
         if value is None:
             return None
+        field = re.sub(r"\[\d+\]", "[]", field)
         key = value if isinstance(value, (str, int, float, bool)) else json.dumps(value, sort_keys=True,
                                                                                     default=str)
         table = self._opaque.setdefault(field, {})
         if key not in table:
-            table[key] = f"{field.replace('.', '-').replace('[', '').replace(']', '')}-{len(table)}"
+            table[key] = f"{field.replace('.', '-').replace('[]', '')}-{len(table)}"
         return table[key]
 
     def run_local_index(self, scope, kind, identity):
@@ -566,42 +685,52 @@ def _replace_error_text(value, state, path):  # noqa: ARG001 - uniform replacer 
     return exception_type_only(value)
 
 
-def _replace_whole_object(value, state, path):
-    """A "replace" field whose own schema type is "object", not "string"
-    (``layout``): ``ExportState.opaque`` always returns one opaque
-    *string* token, which would make this field fail its own schema's
-    type check in the exported output (a record that does not satisfy
-    the schema it claims is not a safe publication contract, the same
-    problem ``_restore_required_drops`` fixes for a dropped-but-required
-    key). Wrapped in a single-key object instead -- still just the one
-    opaque token underneath, never any part of ``value`` itself."""
-    return {"opaque": state.opaque(path, value)}
-
-
-def _replace_whole_array(value, state, path):
-    """Same idea as ``_replace_whole_object``, for a "replace" field
-    whose own schema type is "array" (``clock_policy.evidence``): the
-    opaque token is wrapped in a one-element list instead of returned
-    bare."""
-    return [state.opaque(path, value)]
-
-
 # Per-field substitution mechanics for a "replace" field this module knows
 # something specific about; every other "replace" field (RFC #169 section
 # 9's "replaced" leaves, minus the ones overridden wholesale below, for
-# example config.cache.store, artifacts[].path's siblings that are not
-# "path" itself) falls back to ExportState.opaque, keyed by its own path,
-# inside _walk. layout and clock_policy.evidence need their own entry
-# here (not the generic fallback) only because their own schema type is
-# not "string" -- replica, accelerator.index and accelerator.details are
-# also "replace" with a non-string type, but each already gets a
-# type-correct substitute through ``overrides`` instead, computed from
-# other fields of the same record, so they never reach this table at all.
+# example config.cache.store, config.values, config.candidates,
+# clock_policy.evidence, artifacts[].path's siblings that are not "path"
+# itself) falls back to ExportState.opaque, keyed by its own path, wrapped
+# to match this field's own declared type by ``_wrap_opaque_token``
+# (review round 2 finding 8 -- a bare opaque *string* substitute for a
+# field whose own schema type is "object" or "array" does not satisfy
+# that field's own schema, the same problem ``_restore_required_drops``
+# fixes for a dropped-but-required key; chosen generically from the
+# field's own declared type here, rather than one hand-picked function
+# per field the way ``layout``/``clock_policy.evidence`` used to need).
+# ``implementation.provenance.source_uri`` still needs its own entry
+# because its substitute depends on the value itself (kept unchanged on
+# an allow-listed host); replica, accelerator.index and
+# accelerator.details are also "replace" with a non-string type, but each
+# already gets a type-correct substitute through ``overrides`` instead,
+# computed from other fields of the same record, so they never reach
+# this table at all.
 _REPLACERS = {
     "implementation.provenance.source_uri": _replace_source_uri,
-    "layout": _replace_whole_object,
-    "clock_policy.evidence": _replace_whole_array,
 }
+
+
+def _wrap_opaque_token(token, schema_node):
+    """The generic "replace" substitute for a field with no specific
+    replacer, shaped to match ``schema_node``'s own declared type (review
+    round 2 finding 8): a bare opaque *string* token fails this field's
+    own schema when its type is "object" (``layout``, ``config.values``)
+    or "array" (``clock_policy.evidence``, ``config.candidates``) --
+    wrapped in a single-key object or a one-element list instead, still
+    just the one opaque token underneath, never any part of the original
+    value. A field with no declared type at all (for example a future
+    schema addition that never says), or whose type is already
+    string/number/boolean/null, gets the bare token unchanged, which is
+    what every field this mechanism already covered before finding 8
+    needed."""
+    if token is None:
+        return None
+    non_null = _non_null_types(schema_node)
+    if "object" in non_null:
+        return {"opaque": token}
+    if "array" in non_null:
+        return [token]
+    return token
 
 
 def _replacer_for(path):
@@ -620,6 +749,46 @@ def _replacer_for(path):
     return None
 
 
+def _walk_declared_object(value, schema_node, path, state, overrides):
+    """``value`` (a dict), each of its keys scrubbed by ``schema_node``'s
+    own declared ``properties``/``additionalProperties`` -- the "keep"
+    dict recursion ``_walk`` itself uses, pulled out so a caller with a
+    whole object annotated something other than "keep" (``accelerator.
+    details`` is "replace" as a whole) can still delegate its *children*'s
+    own individual annotations to this one shared recursion instead of
+    duplicating it (review round 2 finding 5: ``_export_accelerator_
+    details`` used to hand-rewrite this same props/additionalProperties
+    loop, so a future schema edit to that object was not automatically
+    covered by whatever this function changed to)."""
+    props = schema_node.get("properties") or {}
+    addl = schema_node.get("additionalProperties")
+    prop_names = schema_node.get("propertyNames")
+    out = {}
+    for key, sub in value.items():
+        if key in props:
+            sub_schema, sub_path = props[key], f"{path}.{key}" if path else key
+        elif isinstance(addl, dict):
+            # A key this object's own propertyNames does not bound is
+            # never let through, whatever its value looks like (review
+            # round 2 finding 2: bounding the values of an open dict
+            # says nothing about its keys) -- dropped the same way an
+            # undeclared key under additionalProperties: true already
+            # is, just one level more specific than "no schema at all".
+            if prop_names is not None and not (isinstance(key, str) and _value_matches(key, prop_names)):
+                continue
+            sub_schema, sub_path = addl, f"{path}.{key}" if path else key
+        else:
+            # An undeclared key under a declared object is always
+            # dropped now, whether or not additionalProperties says
+            # true (review finding 1: additionalProperties: true used
+            # to pass an undeclared key through raw).
+            continue
+        exported = _walk(sub, sub_schema, sub_path, state, overrides)
+        if exported is not _DROP:
+            out[key] = exported
+    return out
+
+
 def _walk(value, schema_node, path, state, overrides):
     """``value`` scrubbed according to ``schema_node`` (one node of
     ``record.SCHEMA`` or ``DERIVED_SCHEMA``), recursively. ``path`` is a
@@ -636,6 +805,13 @@ def _walk(value, schema_node, path, state, overrides):
     over a schema's own "drop". Returns ``_DROP`` when the caller must
     leave this key out of the enclosing object entirely."""
     xpublic = schema_node.get("x-public", "keep")
+    if xpublic not in ("keep", "drop", "replace"):
+        # An unrecognized x-public -- most often a typo, for example
+        # "dropp" -- silently defaulting to "keep"-shaped handling would
+        # publish a field no one actually reviewed as safe to keep
+        # (review round 2 finding 5): refuse rather than guess, the same
+        # reasoning UnknownSchemaVersion already applies one level up.
+        raise ValueError(f"{path}: x-public is {xpublic!r}, not one of 'keep'/'drop'/'replace'")
     if xpublic == "drop":
         return _DROP
     if path in overrides:
@@ -644,7 +820,9 @@ def _walk(value, schema_node, path, state, overrides):
         return None
     if xpublic == "replace":
         special = _replacer_for(path)
-        return special(value, state, path) if special is not None else state.opaque(path, value)
+        if special is not None:
+            return special(value, state, path)
+        return _wrap_opaque_token(state.opaque(path, value), schema_node)
     # "keep": never trusted raw unless this field is actually bounded
     # (review: "export fails closed" -- free text and an open object are
     # never keep). An object/array recurses structurally, which *is* the
@@ -656,32 +834,24 @@ def _walk(value, schema_node, path, state, overrides):
         props = schema_node.get("properties")
         addl = schema_node.get("additionalProperties")
         if props or isinstance(addl, dict):
-            out = {}
-            for key, sub in value.items():
-                if props and key in props:
-                    sub_schema, sub_path = props[key], f"{path}.{key}" if path else key
-                elif isinstance(addl, dict):
-                    sub_schema, sub_path = addl, f"{path}.{key}" if path else key
-                else:
-                    # An undeclared key under a declared object is always
-                    # dropped now, whether or not additionalProperties
-                    # says true (review finding 1: additionalProperties:
-                    # true used to pass an undeclared key through raw).
-                    continue
-                exported = _walk(sub, sub_schema, sub_path, state, overrides)
-                if exported is not _DROP:
-                    out[key] = exported
-            return out
+            return _walk_declared_object(value, schema_node, path, state, overrides)
         # A pure extension point (layout, config.values, ...) with no
         # declared properties at all and no additionalProperties schema:
         # not bounded, so "keep" degrades to the same opaque substitute a
-        # "replace" field with no specific mechanics gets.
-        return state.opaque(path, value)
+        # "replace" field with no specific mechanics gets, wrapped to
+        # match this field's own declared type (review round 2 finding
+        # 8, the same reasoning as the "replace" branch above).
+        return _wrap_opaque_token(state.opaque(path, value), schema_node)
     if isinstance(value, list):
         items_schema = schema_node.get("items")
         if items_schema:
-            return [_walk(v, items_schema, f"{path}[{i}]", state, overrides) for i, v in enumerate(value)]
-        return state.opaque(path, value)
+            exported = [_walk(v, items_schema, f"{path}[{i}]", state, overrides) for i, v in enumerate(value)]
+            # items' own x-public can be "drop" (review round 2 finding
+            # 5): every element becomes _DROP, which must not land in
+            # the published list -- an array of "drop" is an empty
+            # array, not a list of unserializable sentinels.
+            return [v for v in exported if v is not _DROP]
+        return _wrap_opaque_token(state.opaque(path, value), schema_node)
     # A scalar: crosses raw only when its schema node is bounded and the
     # value itself actually matches that bound (review's "second line of
     # defence" value scanner is find_internal_leaks below, not this check
@@ -689,7 +859,7 @@ def _walk(value, schema_node, path, state, overrides):
     # must never be trusted just because the schema node looks bounded).
     if is_bounded(schema_node) and _value_matches(value, schema_node):
         return value
-    return state.opaque(path, value)
+    return _wrap_opaque_token(state.opaque(path, value), schema_node)
 
 
 def _device_identity(rec):
@@ -709,52 +879,38 @@ def _device_identity(rec):
     return (rec.get("replica"), rec.get("attempt"), acc.get("index"))
 
 
-def _export_accelerator_details(details, new_index):
+def _export_accelerator_details(details, new_index, state):
     """``accelerator.details`` (RFC #169 section 3's CUDA extension point,
-    ``x-public: "replace"`` as a whole): read from the schema's own
-    declared children and their own ``x-public`` (review finding 17 --
-    this used to hard-code the literal key name ``"uuid"`` as the one
-    exception to "drop everything undeclared", so a schema that declared
-    a *different* replaced child here would not actually have been
-    replaced; now any declared ``"keep"`` child crosses as-is, ``uuid``
-    specifically is replaced with the identical run-local device index
-    ``accelerator.index`` itself gets, and every other declared or
-    undeclared child -- ``node``, ``visible_devices``, and anything this
-    module has no backend-specific knowledge of -- is dropped, the same
-    safe default ``_walk`` applies everywhere else)."""
+    ``x-public: "replace"`` as a whole): every declared child gets its
+    own ``x-public`` treatment through ``_walk_declared_object`` -- the
+    same recursion ``_walk`` itself uses for a "keep" object -- rather
+    than a hand-written copy of that same props/additionalProperties loop
+    (review round 2 finding 5: a copy does not pick up a future schema
+    edit to this object the way delegating to the one shared recursion
+    does). ``uuid`` is the one child whose correct substitute needs
+    information ``_walk`` alone does not have (the run-local device
+    index ``accelerator.index`` itself gets, not a generic opaque token,
+    so the two stay the same axis of "which device"); handed in through
+    the same ``overrides`` mechanism every other such field already uses,
+    keyed by ``uuid``'s own full path. Every other declared or undeclared
+    child -- ``node``, ``visible_devices``, and anything this module has
+    no backend-specific knowledge of -- is dropped by that same shared
+    recursion, the safe default ``_walk`` applies everywhere else."""
     details = details or {}
     node = record_mod.SCHEMA["properties"]["accelerator"]["properties"]["details"]
-    declared = node.get("properties", {})
-    out = {}
-    for key, child in declared.items():
-        if key not in details:
-            continue
-        xpublic = child.get("x-public")
-        if xpublic == "keep" and is_bounded(child) and _value_matches(details[key], child):
-            out[key] = details[key]
-        elif xpublic == "replace" and key == "uuid":
-            # The GPU UUID is the one "replace" child this schema
-            # declares here; it gets the identical run-local index as
-            # accelerator.index itself (RFC #169 section 9: "replaced
-            # with a run-local index"), not a generic opaque token, so
-            # the two stay the same axis of "which device". uuid's own
-            # type is string/null, not integer, so the index is written
-            # as its string form -- the same required-schema-type
-            # problem as the missing-required-field and bare-opaque-
-            # string cases elsewhere in this module, just for an integer
-            # substitute where a string was declared.
-            out[key] = None if new_index is None else str(new_index)
-        # "drop" (node, visible_devices) and any other declared "replace"
-        # child this function does not know the mechanics of are left
-        # out; the safe default is still "leave it out", never the raw
-        # value.
-    return out
+    # uuid's own type is string/null, not integer, so the index is
+    # written as its string form -- the same required-schema-type
+    # problem as the missing-required-field and bare-opaque-string
+    # cases elsewhere in this module, just for an integer substitute
+    # where a string was declared.
+    overrides = {"accelerator.details.uuid": None if new_index is None else str(new_index)}
+    return _walk_declared_object(details, node, "accelerator.details", state, overrides)
 
 
 _ARTIFACT_EXTENSIONS = (".nsys-rep", ".ncu-rep", ".ncu-repz", ".sqlite", ".json")
 
 
-def _export_artifacts(artifacts, path="artifacts"):
+def _export_artifacts(artifacts, state, path="artifacts"):
     """``artifacts[]`` (RFC #169 section 9: "path is replaced with a
     generated name (for example artifact-<n>.<ext>), because the path
     holds the attempt and may hold the run_id and a host name"); every
@@ -768,9 +924,23 @@ def _export_artifacts(artifacts, path="artifacts"):
     allow list instead of a generic "looks like a short suffix" character
     class (review finding 5's second half: a fake "extension" built from
     an internal value, such as ``.gpu-b200-07`` or ``.team-shadow-ops``,
-    used to pass that generic check and survive in the generated name)."""
+    used to pass that generic check and survive in the generated name).
+
+    ``state`` is the caller's own ``ExportState``, shared across the
+    whole record, not a fresh instance created here (review round 2
+    finding 10): a fresh ``ExportState`` per call restarted its own
+    opaque numbering at zero every time, so two *different* records'
+    ``artifacts[0].tool_version`` collided into the identical substitute
+    (``artifacts0-tool_version-0``) regardless of whether their real
+    values agreed, while the same real value at a different array index
+    got a different substitute -- opaquing tracked array position, not
+    the actual value, the opposite of what ``ExportState.opaque`` is
+    for. Sharing one ``ExportState`` across every artifact of every
+    record of one export call makes two equal values (whatever record or
+    index they come from) get the same substitute, and two different
+    values never collide, the same guarantee every other "replace" field
+    already has."""
     items_schema = (record_mod.SCHEMA["properties"].get("artifacts") or {}).get("items") or {}
-    state = ExportState()  # artifact entries carry no identity of their own to keep consistent.
     out = []
     for i, art in enumerate(artifacts or []):
         if not isinstance(art, dict):
@@ -875,12 +1045,12 @@ def export_record(rec, state):
         "record_id": ids.record_id(new_run_id, new_replica, new_attempt, _sequence_number(rec.get("record_id"))),
         "accelerator.index": new_index,
         "accelerator.details": _export_accelerator_details((rec.get("accelerator") or {}).get("details"),
-                                                             new_index),
-        "artifacts": _export_artifacts(rec.get("artifacts")),
+                                                             new_index, state),
+        "artifacts": _export_artifacts(rec.get("artifacts"), state),
     }
     exported = _walk(rec, record_mod.SCHEMA, "", state, overrides)
     exported = _restore_required_drops(exported, record_mod.SCHEMA)
-    return _check_no_leaks(exported)
+    return _check_no_leaks(rec, exported, record_mod.SCHEMA)
 
 
 def _check_derived(obj):
@@ -939,7 +1109,7 @@ def export_derived(obj, state):
     overrides = {"record_id": ids.record_id(new_run_id, new_replica, new_attempt, n)}
     exported = _walk(obj, DERIVED_SCHEMA, "", state, overrides)
     exported = _restore_required_drops(exported, DERIVED_SCHEMA)
-    return _check_no_leaks(exported)
+    return _check_no_leaks(obj, exported, DERIVED_SCHEMA)
 
 
 def derived_output_path(exported_derived):

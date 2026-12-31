@@ -120,12 +120,22 @@ def _walk(value, schema, path, problems, root=None):
     steps-v1alpha1.json, which is nothing but a ``oneOf`` of two
     ``$ref``s -- would report no problems at all, valid or not. For
     objects, this also handles ``required``/``properties``/
-    ``additionalProperties: false``, and for arrays ``items``. Anything the
-    schema does not constrain (no ``type``, e.g. ``config.values``) passes.
-    ``root`` is the document a ``$ref`` here resolves against; it defaults
-    to ``schema`` itself, which is correct for every call site in this
-    package (no schema file this subset reads splits ``$ref`` and the
-    ``$defs`` it points into across two different root documents)."""
+    ``additionalProperties`` (``false``, meaning no undeclared key at all,
+    or a schema, meaning every undeclared key's own value is checked
+    against it and, when the object also declares ``propertyNames``, the
+    key string itself is checked against that sub-schema too -- review
+    round 2 finding 2: a dict whose values are bounded by
+    ``additionalProperties`` but whose keys are not is not actually
+    bounded, so a record carrying an unexpected key under an open dict,
+    for example a path used as a fake package name under
+    ``toolchain.versions``, used to validate cleanly here and only be
+    caught, if at all, by export's own later and separate scanner), and
+    for arrays ``items``. Anything the schema does not constrain (no
+    ``type``, e.g. ``config.values``) passes. ``root`` is the document a
+    ``$ref`` here resolves against; it defaults to ``schema`` itself,
+    which is correct for every call site in this package (no schema file
+    this subset reads splits ``$ref`` and the ``$defs`` it points into
+    across two different root documents)."""
     root = schema if root is None else root
     if "$ref" in schema:
         schema = _resolve_ref(schema["$ref"], root)
@@ -158,13 +168,22 @@ def _walk(value, schema, path, problems, root=None):
             if key not in value:
                 problems.append(f"{path}.{key}: missing")
         props = schema.get("properties", {})
-        if schema.get("additionalProperties") is False:
+        addl = schema.get("additionalProperties")
+        prop_names = schema.get("propertyNames")
+        if addl is False:
             for key in value:
                 if key not in props:
                     problems.append(f"{path}.{key}: not a field of this schema")
         for key, sub in props.items():
             if key in value:
                 _walk(value[key], sub, f"{path}.{key}", problems, root)
+        if isinstance(addl, dict):
+            for key, sub_value in value.items():
+                if key in props:
+                    continue
+                if prop_names is not None:
+                    _walk(key, prop_names, f"{path}.<{key}>", problems, root)
+                _walk(sub_value, addl, f"{path}.{key}", problems, root)
     elif isinstance(value, list) and "items" in schema:
         for i, item in enumerate(value):
             _walk(item, schema["items"], f"{path}[{i}]", problems, root)
