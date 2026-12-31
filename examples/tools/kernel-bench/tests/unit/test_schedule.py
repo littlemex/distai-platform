@@ -84,10 +84,10 @@ def test_rotate_by_one_is_balanced_for_two_implementations_on_an_even_round_coun
 
 
 def test_rotate_by_one_is_not_balanced_for_two_implementations_on_an_odd_round_count():
-    # Review finding 5: the previous version of is_balanced returned True
-    # unconditionally for two implementations ("there is only one
-    # possible predecessor"), so it never noticed that an odd round count
-    # splits the two orderings unevenly (15 rounds: 8 versus 7).
+    # A version of is_balanced that returns True unconditionally for two
+    # implementations ("there is only one possible predecessor") would
+    # never notice that an odd round count splits the two orderings
+    # unevenly (15 rounds: 8 versus 7).
     assert schedule.is_balanced(IMPLS[:2], 1) is False
     assert schedule.is_balanced(IMPLS[:2], 15) is False
 

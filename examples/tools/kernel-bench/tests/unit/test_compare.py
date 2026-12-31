@@ -35,14 +35,12 @@ def test_toolchains_pool_into_one_b1_group_with_a_warning_but_rows_of_their_own(
     # RFC #169 section 4's own table marks toolchain.name and
     # toolchain.versions "warn" for (B1), not "key": a run that mixes
     # toolchains is one *group* with a warning naming them, not one group
-    # per toolchain (review finding 17 -- this module used to hand-write
-    # toolchain into the group key itself, disagreeing with the schema's
-    # own annotation; see REPORT.md for why the literal RFC table is
-    # implemented here instead of the previous, hand-written behaviour).
-    # Review finding 8, round 2: one group still becomes one *row* per
-    # toolchain, not one row blending every toolchain's ratio into a
-    # single, meaningless median -- the RFC's own words for (B1) are
-    # "placing per-group ratios side by side", not merging them.
+    # per toolchain -- the schema's own annotation decides the grouping,
+    # not a hand-written key that disagrees with it. One group still
+    # becomes one *row* per toolchain, not one row blending every
+    # toolchain's ratio into a single, meaningless median -- the RFC's
+    # own words for (B1) are "placing per-group ratios side by side",
+    # not merging them.
     records = [
         rec("cublas", [1.0, 1.0, 1.0], toolchain="upstream"),
         rec("triton", [2.0, 2.0, 2.0], toolchain="upstream"),
@@ -62,10 +60,11 @@ def test_toolchains_pool_into_one_b1_group_with_a_warning_but_rows_of_their_own(
 
 
 def test_differing_method_version_are_separate_b1_rows():
-    # RFC #169 section 4: timing.method_version is a (B1) key (review
-    # finding 1 -- a migrated run's method_version "0" and a current run's
-    # "1" used to pool into one row with no warning at all, because
-    # summarize's hand-written key never read method_version).
+    # RFC #169 section 4: timing.method_version is a (B1) key. Without
+    # this, a migrated run's method_version "0" and a current run's "1"
+    # would pool into one row with no warning at all, because a
+    # hand-written key that never reads method_version would not tell
+    # them apart.
     a = rec("cublas", [1.0, 1.0, 1.0])
     b = rec("cublas", [2.0, 2.0, 2.0], run_id="run-2")
     b["timing"]["method_version"] = "0"
@@ -89,12 +88,11 @@ def test_unknown_clock_policy_mode_warns_for_b1():
 
 
 def test_two_replicas_are_both_kept_as_separate_units():
-    # Review finding 18: device identity is unit_key (interleave_group_id),
-    # never a lookup inside accelerator.details -- the finding's own
-    # suggested fix. This package's own Jobs give every replica its own
-    # GPU (README, "Known issues"), so two replicas are two units even
-    # when a test fixture happens to reuse the same "uuid" (a .details
-    # field the core no longer reads for this).
+    # Device identity is unit_key (interleave_group_id), never a lookup
+    # inside accelerator.details. This package's own Jobs give every
+    # replica its own GPU (README, "Known issues"), so two replicas are
+    # two units even when a test fixture happens to reuse the same
+    # "uuid" (a .details field the core no longer reads for this).
     records = [
         rec("cublas", [1.0, 1.0, 1.0], replica=0),
         rec("triton", [2.0, 2.0, 2.0], replica=0),
@@ -122,6 +120,22 @@ def test_duplicate_record_warns_and_keeps_the_first():
     s = compare.summarize(records)
     assert one(s, impl="triton")["ms_median"] == 2.0
     assert any("duplicate" in w for w in s["warnings"])
+
+
+def test_summarize_names_both_ids_of_a_shape_id_collision_not_a_duplicate():
+    # The (B1) side of the same shape.id-collision handling as compare_a's
+    # test above: two shapes with different ids but identical
+    # case-defining fields must not silently lose one id as a plain
+    # "duplicate".
+    base = rec("cublas", [1.0, 1.0, 1.0])
+    first = rec("triton", [2.0, 2.0, 2.0], interleave_group_id=base["interleave_group_id"])
+    second = rec("triton", [8.0, 8.0, 8.0], interleave_group_id=base["interleave_group_id"])
+    second["shape"] = dict(second["shape"], id="GS1-alias")
+    s = compare.summarize([base, first, second])
+    row = one(s, impl="triton")
+    assert row["shape"] == "GS1+GS1-alias"
+    assert not any("duplicate" in w for w in s["warnings"])
+    assert any("GS1" in w and "GS1-alias" in w and "different shape" in w for w in s["warnings"])
 
 
 def test_ratio_pairs_the_rounds():
@@ -191,11 +205,11 @@ def test_error_records_are_listed_not_compared():
 
 
 def test_unit_spread():
-    # Review finding 8, round 2: "devices" was mathematically always equal
-    # to "units" (both count distinct interleave_group_ids seen in the
-    # same loop) and never a count of physical devices, so it is removed
-    # and the spread it fed is "unit_spread" -- the reviewer's own
-    # suggested fix ("rename the metric to unit spread").
+    # "devices" would be mathematically always equal to "units" (both
+    # would count distinct interleave_group_ids seen in the same loop)
+    # and never a count of physical devices, so there is no such field;
+    # the spread it would have fed is named "unit_spread" instead, since
+    # that is what it actually measures.
     records = [rec("cublas", [1.0, 1.0, 1.0], uuid="GPU-a"), rec("cublas", [1.5, 1.5, 1.5], uuid="GPU-b", replica=1)]
     row = one(compare.summarize(records), impl="cublas")
     assert "devices" not in row
@@ -204,9 +218,9 @@ def test_unit_spread():
 
 
 def test_unit_spread_never_reads_accelerator_details():
-    # Review finding 18: device identity for "unit spread" is the same
-    # interleave_group_id comparison (A) already groups by, never a
-    # lookup inside accelerator.details -- a backend that names its
+    # Device identity for "unit spread" is the same interleave_group_id
+    # comparison (A) already groups by, never a lookup inside
+    # accelerator.details -- a backend that names its
     # device id "serial" instead of "uuid" (or carries none at all) must
     # not collapse into one unit.
     a = rec("cublas", [1.0, 1.0, 1.0], interleave_group_id="ig-device-x")
@@ -241,7 +255,10 @@ def test_json_output_keeps_errors_and_warnings_on_stderr(tmp_path, capsys):
     records = [rec("cublas", [1.0, 1.0, 1.0]), rec("cublas", [2.0, 2.0, 2.0]),
                rec("triton", [], error="ValueError: no config")]
     path.write_text("".join(record.dumps(r) + "\n" for r in records), encoding="utf-8")
-    assert cli.main(["compare", "--json", str(path)]) == 0
+    # Exit status 1, not 0: one record has an error (README's own Exit
+    # status table); every comparison reports this the same way,
+    # including the default "ratios".
+    assert cli.main(["compare", "--json", str(path)]) == 1
     out, err = capsys.readouterr()
     rows = [json.loads(line) for line in out.splitlines()]
     assert [r["impl"] for r in rows] == ["cublas"]
@@ -288,11 +305,22 @@ def test_compare_a_warns_on_unknown_clock_policy():
     assert any("clock_policy.mode is unknown" in w for w in row["warnings"])
 
 
+def test_where_names_the_run_and_replica_not_only_the_unit():
+    # "unit ig3f9a..." alone does not say which Pod or
+    # GPU a record came from -- _where() must also carry run_id and
+    # replica. compare_b2 refuses every record (clock_policy.mode is
+    # always "unknown" today), so its left-out-of-comparison warning is a
+    # direct, unmodified use of _where().
+    refused = rec("cublas", [1.0, 1.0, 1.0], run_id="run-9", replica=2)
+    (w,) = [w for w in compare.compare_b2([refused])["warnings"] if "clock_policy.mode is unknown" in w]
+    assert "run-9" in w and "replica 2" in w and "unit" in w
+
+
 def test_compare_a_warns_on_an_actually_unbalanced_order():
-    # Review finding 20: the old version of this test asserted only the
-    # clock_policy warning, against a *balanced* fixture, so deleting the
-    # unbalanced-order check from compare_a still passed it. This one
-    # builds a record whose own timing.order.balanced is really False.
+    # A fixture whose timing.order.balanced is already True would pass
+    # even if compare_a's unbalanced-order check were deleted entirely,
+    # so this one builds a record whose own timing.order.balanced is
+    # really False, to exercise the check for real.
     bad = rec("cublas", [1.0, 1.0, 1.0])
     bad["timing"]["order"]["balanced"] = False
     row = compare.compare_a([bad])["rows"][0]
@@ -306,6 +334,25 @@ def test_compare_a_does_not_mix_different_interleave_groups():
     assert len({r["interleave_group_id"] for r in rows}) == 2
 
 
+def test_format_table_a_tells_two_replicas_on_different_gpus_apart():
+    # Two replicas landing on different GPU models must not print two
+    # identical-looking rows: the run, replica, accelerator and toolchain
+    # columns tell them apart, and every per-round ratio prints with a
+    # median and a "which direction is faster" label, not raw.
+    records = [rec("cublas", [1.0, 1.0, 1.0], run_id="run-1", replica=0, accelerator_name="L40S"),
+              rec("cublas", [1.0, 1.0, 1.0], run_id="run-2", replica=1, accelerator_name="A10G")]
+    rows = compare.compare_a(records)["rows"]
+    assert len(rows) == 2
+    table = compare.format_table_a(rows)
+    header = table.splitlines()[0]
+    for col in ("run", "replica", "accelerator", "toolchain"):
+        assert col in header
+    assert "run-1" in table and "run-2" in table and "L40S" in table and "A10G" in table
+    assert ">1 is faster" in header
+    # A self-paired baseline is 1.000 every round, so its median is 1.000.
+    assert "1.000 (1.000-1.000)" in table
+
+
 def test_compare_a_keeps_the_first_duplicate_and_warns():
     records = [rec("cublas", [1.0, 1.0, 1.0]), rec("cublas", [9.0, 9.0, 9.0])]
     result = compare.compare_a(records)
@@ -313,10 +360,26 @@ def test_compare_a_keeps_the_first_duplicate_and_warns():
     assert any("duplicate" in w for w in result["warnings"])
 
 
+def test_compare_a_names_both_ids_of_a_shape_id_collision_not_a_duplicate():
+    # group_key does not key on shape.id: shape.id never affects
+    # shape_key/case_id, deliberately, since it is the table row's own
+    # display label, not a problem-defining field. Two distinct shape
+    # table rows ("GS1" and "GS1-alias") that happen to share identical
+    # dims then collide in one unit for the same implementation -- that
+    # is not a plain "duplicate": both ids must survive, on the row.
+    first = rec("cublas", [1.0, 1.0, 1.0])
+    second = rec("cublas", [9.0, 9.0, 9.0], interleave_group_id=first["interleave_group_id"])
+    second["shape"] = dict(second["shape"], id="GS1-alias")
+    result = compare.compare_a([first, second])
+    assert len(result["rows"]) == 1
+    assert result["rows"][0]["shape"] == "GS1+GS1-alias"
+    assert not any("duplicate" in w for w in result["warnings"])
+    assert any("GS1" in w and "GS1-alias" in w and "different shape" in w for w in result["warnings"])
+
+
 def test_compare_a_warns_instead_of_silently_dropping_a_group_with_no_baseline():
-    # Review finding 2: a record of an accelerator type with no default
-    # baseline and none given used to vanish from compare_a with no
-    # diagnostic at all (except ValueError: continue).
+    # A record of an accelerator type with no default baseline and none
+    # given must not vanish from compare_a with no diagnostic at all.
     result = compare.compare_a([rec("nki-a", [1.0, 1.0, 1.0], accelerator_type="neuron")])
     assert result["rows"] == []
     assert any("no default baseline" in w for w in result["warnings"])
@@ -370,11 +433,43 @@ def test_compare_b2_separates_rows_whose_toolchain_versions_differ():
     assert {row["ms_median"] for row in result["rows"]} == {1.0, 3.0}
 
 
+def test_format_table_b2_versions_column_shows_only_the_packages_that_differ():
+    # "versions" prints only the packages that actually differ between
+    # the two rows (here, just "torch"), not the whole toolchain.versions
+    # dict repeating every package that agrees (torch, triton, ...).
+    a = rec("cublas", [1.0, 1.0, 1.0], run_id="run-1")
+    b = rec("cublas", [3.0, 3.0, 3.0], run_id="run-2")
+    for r in (a, b):
+        r["clock_policy"] = _known_clock_policy()
+        r["toolchain"]["versions"] = {"torch": "2.16.0", "triton": "3.9.0"}
+    b["toolchain"]["versions"]["torch"] = "2.99.0"
+    result = compare.compare_b2([a, b])
+    table = compare.format_table_b2(result["rows"])
+    assert "triton=3.9.0" not in table
+    assert "torch=2.16.0" in table and "torch=2.99.0" in table
+
+
+def test_compare_b2_rows_carry_accuracy_error_and_nonfinite():
+    # A kernel returning NaNs very fast must not print its TFLOPS like
+    # any correct result in b2 -- the row field must say the accuracy
+    # check failed.
+    failed = {"reference": "float64", "outputs": {"c": {"max_abs": None, "mean_abs": None, "nonfinite": 4}},
+             "error": "reference: all outputs nonfinite"}
+    bad = rec("cublas", [1.0, 1.0, 1.0], accuracy=failed)
+    bad["clock_policy"] = _known_clock_policy()
+    result = compare.compare_b2([bad])
+    assert result["accuracy_failures"] and result["accuracy_failures"][0] is bad
+    row = result["rows"][0]
+    assert "all outputs nonfinite" in row["accuracy_error"]
+    assert row["nonfinite"] == 4
+    table = compare.format_table_b2(result["rows"])
+    assert "all outputs nonfinite" in table
+
+
 def test_compare_b2_needs_no_configured_baseline():
-    # Review finding 2: compare_b2 reports every implementation's own
-    # absolute numbers, including on an accelerator type --baseline was
-    # never given for -- it used to hit "except ValueError: continue" and
-    # vanish with no diagnostic.
+    # compare_b2 reports every implementation's own absolute numbers,
+    # including on an accelerator type --baseline was never given for --
+    # it must not vanish with no diagnostic.
     recs = [rec("nki-a", [1.0, 1.0, 1.0], accelerator_type="neuron"),
             rec("nki-b", [2.0, 2.0, 2.0], accelerator_type="neuron")]
     for r in recs:
@@ -396,8 +491,6 @@ def test_skipped_records_are_listed_apart_from_errors():
     assert "needs compute capability 9.0" in notes
 
 
-# -- review findings, round 2 --
-
 def _ncu(r):
     r["mode"] = "profile"
     r["profile"] = {"tool": "ncu", "tool_version": "2024.1", "capture": "full",
@@ -407,9 +500,9 @@ def _ncu(r):
 
 
 def test_ncu_records_never_enter_b1_even_with_include_profile():
-    # Review finding 17, round 2: RFC #169 section 8 says Nsight Compute's
-    # own times never enter compare, with no --include-profile exception
-    # -- it locks clocks to boost by default.
+    # RFC #169 section 8 says Nsight Compute's own times never enter
+    # compare, with no --include-profile exception -- it locks clocks to
+    # boost by default.
     records = [rec("cublas", [1.0, 1.0, 1.0]), _ncu(rec("cublas", [9.0, 9.0, 9.0]))]
     s = compare.summarize(records, include_profile=True)
     assert s["excluded_profile"] == 1
@@ -425,9 +518,9 @@ def test_ncu_records_never_enter_a_or_b2():
 
 
 def test_interleaved_false_is_refused_everywhere():
-    # Review finding 12, round 2: RFC #169 section 4, timing.interleaved
-    # is "key (true)" -- a record with false must be excluded from every
-    # comparison with a warning, not silently paired.
+    # RFC #169 section 4: timing.interleaved is "key (true)" -- a record
+    # with false must be excluded from every comparison with a warning,
+    # not silently paired.
     bad = rec("cublas", [1.0, 1.0, 1.0])
     bad["timing"]["interleaved"] = False
     s = compare.summarize([bad])
@@ -443,9 +536,8 @@ def test_interleaved_false_is_refused_everywhere():
 
 
 def test_compare_a_warns_when_no_record_of_the_baseline_survives():
-    # Review finding 5, round 2: cuBLAS errored out, Triton alone
-    # survived, and the group used to vanish from compare_a with no
-    # diagnostic at all.
+    # cuBLAS errored out, Triton alone survived -- the group must not
+    # vanish from compare_a with no diagnostic at all.
     records = [rec("cublas", [], error="ValueError: no config"), rec("triton", [2.0, 2.0, 2.0])]
     result = compare.compare_a(records)
     assert result["rows"] == []
@@ -462,9 +554,9 @@ def test_compare_a_tracks_errors_and_skipped_like_summarize():
 
 
 def test_compare_b2_ignores_a_byte_for_byte_duplicate_record():
-    # Review finding 6, round 2: a log and its JSONL re-export of the same
-    # record used to be counted twice (1.0, 1.0 (copy), 3.0 giving median
-    # 1.0 instead of 2.0).
+    # A log and its JSONL re-export of the same record must be counted
+    # once, not twice (1.0, 1.0 (copy), 3.0 must give median 2.0, not
+    # 1.0).
     a = rec("cublas", [1.0, 1.0, 1.0], run_id="run-1")
     b = rec("cublas", [3.0, 3.0, 3.0], run_id="run-2")
     for r in (a, b):
@@ -477,9 +569,8 @@ def test_compare_b2_ignores_a_byte_for_byte_duplicate_record():
 
 
 def test_compare_b2_warns_on_an_actually_unbalanced_order():
-    # Review finding 6, round 2: per_record_warnings (warn_if_false on
-    # timing.order.balanced, among others) used to never be called here
-    # at all.
+    # per_record_warnings (warn_if_false on timing.order.balanced, among
+    # others) must be called here too, the same as in (A) and (B1).
     bad = rec("cublas", [1.0, 1.0, 1.0])
     bad["timing"]["order"]["balanced"] = False
     bad["clock_policy"] = _known_clock_policy()

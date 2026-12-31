@@ -10,6 +10,7 @@ from conftest import load, make_record
 
 clocks = load("clocks")
 compare = load("compare")
+record = load("record")
 runner = load("runner")
 
 from test_measurement import SHAPE, FakeAutotuner, FakeDevice, FakeImpl, _fake_interleaved, make_ctx, make_opts
@@ -141,9 +142,8 @@ def test_the_sampler_is_stopped_when_the_rounds_raise(monkeypatch):
 
 def _with_clock(rec, median, slowdown=(), top=1980.0):
     # compare.clock_below_max reads the maximum SM clock from
-    # clock_policy.limits, a common field, never accelerator.details
-    # (review finding 18) -- the same shape runner.Context._clock_policy
-    # itself writes.
+    # clock_policy.limits, a common field, never accelerator.details --
+    # the same shape runner.Context._clock_policy itself writes.
     rec["clock_policy"]["limits"] = list(rec["clock_policy"].get("limits") or []) + [
         {"name": "clocks_max_sm_mhz", "value": top, "unit": "MHz"}]
     rec["timing"]["sm_clock"] = {"source": "nvidia-smi", "sm_mhz_median": median, "slowdown": list(slowdown)}
@@ -170,3 +170,25 @@ def test_compare_counts_a_low_median_without_a_reason():
     recs = [_with_clock(make_record("cublas", [1.0, 1.1, 0.9]), 1290.0)]
     (w,) = [w for w in compare.summarize(recs)["warnings"] if "SM clock" in w]
     assert "1290 MHz" in w and "slowdown reasons" not in w
+
+
+def _with_distribution(rec, seed):
+    # Same shape, impl and unit (interleave_group_id), a different input
+    # distribution -- so a different case_id, though every one of these
+    # fixtures shares the default run_id/replica/uuid from make_record.
+    rec = dict(rec)
+    rec["input"] = dict(rec["input"], seed=seed)
+    rec["case_id"] = record.compute_case_id(rec["op"], rec["shape"], rec["dtype"], rec["layout"], rec["input"])
+    return rec
+
+
+def test_compare_counts_cases_by_case_id_not_the_deleted_case_key():
+    # Counting by op/shape/dtype/layout alone, without the input
+    # distribution, would undercount three distributions of one shape,
+    # all throttled, in one unit as "1 case(s)" -- rec["case_id"]
+    # (which does hash the input) must report 3.
+    recs = [_with_clock(_with_distribution(make_record("cublas", [1.0, 1.1, 0.9]), seed), 1290.0)
+            for seed in (0, 1, 2)]
+    (w,) = [w for w in compare.summarize(recs)["warnings"] if "SM clock" in w]
+    assert "3 case(s)" in w
+    assert f"replica {recs[0]['replica']}" in w

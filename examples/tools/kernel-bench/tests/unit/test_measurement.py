@@ -108,9 +108,8 @@ def make_opts(**overrides):
 
 
 def test_harness_version_is_recorded():
-    # Review finding 19: "harness, timing.order and provenance are always
-    # recorded" (RFC #169 section 4) -- every bench record used to carry
-    # harness: {version: null, commit: null}.
+    # "harness, timing.order and provenance are always recorded" (RFC
+    # #169 section 4) -- harness.version must not stay null.
     from kernel_bench import __version__
 
     opts = make_opts()
@@ -124,16 +123,30 @@ def make_ctx(opts):
                           toolchain={"name": "upstream", "python": "3.12", "packages": {}}, cc=(10, 0))
 
 
+def test_two_ranks_of_one_pod_do_not_share_a_record_id(monkeypatch):
+    # RANK=0 and RANK=1, both inheriting the same run_id, replica and
+    # ACCELBENCH_ATTEMPT from their shared Pod environment, must not
+    # write the identical record_id "r/0/a1/0": each rank's own n
+    # counter starts at 0 independently and record_id never otherwise
+    # carries rank at all.
+    opts = make_opts(attempt="a1")
+    monkeypatch.setenv("RANK", "0")
+    ctx0 = make_ctx(opts)
+    monkeypatch.setenv("RANK", "1")
+    ctx1 = make_ctx(opts)
+    assert ctx0.attempt != ctx1.attempt
+    assert ctx0.next_record_id() != ctx1.next_record_id()
+
+
 SHAPE = shapes.GemmShape("GS1", 1024, 1024, 1024, "smoke")
 
 
-# -- to_record_accelerator / to_record_toolchain (RFC #169 section 3; review
-# findings 6 and 9) --
+# -- to_record_accelerator / to_record_toolchain (RFC #169 section 3) ---
 
 def test_to_record_toolchain_puts_every_compared_version_in_versions():
-    # Review finding 9: python, torch_cuda, cudnn and triton_module_version
-    # used to stay in .details, where the core's comparisons never see
-    # them, so two runs differing only in cudnn produced the same (B2) key.
+    # python, torch_cuda, cudnn and triton_module_version must not stay
+    # in .details, where the core's comparisons never see them: two runs
+    # differing only in cudnn would otherwise produce the same (B2) key.
     flat = {"name": "upstream", "python": "3.12.3", "packages": {"torch": "2.16.0"},
            "torch_cuda": "12.6", "cudnn": 90300, "triton_module_version": "3.9.0",
            "triton_distributions": {}}
@@ -145,9 +158,9 @@ def test_to_record_toolchain_puts_every_compared_version_in_versions():
 
 
 def test_to_record_accelerator_always_carries_a_details_schema():
-    # Review finding 6: accelerator.details/toolchain.details must each be
-    # tagged with details_schema (RFC #169 section 3); idempotent too, on
-    # a dict already reshaped (a test, or a caller that built its own).
+    # accelerator.details/toolchain.details must each be tagged with
+    # details_schema (RFC #169 section 3); idempotent too, on a dict
+    # already reshaped (a test, or a caller that built its own).
     flat = runner.to_record_accelerator({"type": "nvidia-gpu", "name": "fake", "driver": "0", "uuid": "GPU-a"})
     assert flat["details"]["details_schema"] == runner.CUDA_ACCELERATOR_DETAILS_SCHEMA
     already = runner.to_record_accelerator({"type": "nvidia-gpu", "name": "fake", "driver": "0", "index": 0,
@@ -156,11 +169,10 @@ def test_to_record_accelerator_always_carries_a_details_schema():
 
 
 def test_to_record_accelerator_does_not_tag_a_non_cuda_type_as_cuda():
-    # Review finding 19, round 2: "accelerator.type: 'neuron' is tagged
-    # cuda-accelerator/1 ... choose the tag by type" -- an info dict of
-    # any other accelerator.type, with no details_schema of its own, must
-    # come back without one, so the schema's own required details_schema
-    # rejects it instead of this function silently mislabeling it CUDA.
+    # An info dict of any accelerator.type other than "nvidia-gpu" (e.g.
+    # "neuron"), with no details_schema of its own, must come back
+    # without one, so the schema's own required details_schema rejects
+    # it instead of this function silently mislabeling it CUDA.
     flat = runner.to_record_accelerator({"type": "neuron", "name": "trn2", "driver": "0", "uuid": "neuron-0"})
     assert "details_schema" not in flat["details"]
     already = runner.to_record_accelerator({"type": "neuron", "name": "trn2", "driver": "0", "index": 0,
@@ -175,17 +187,13 @@ def test_to_record_accelerator_keeps_a_non_cuda_types_own_details_schema():
 
 
 def test_to_record_accelerator_keeps_the_index_envinfo_itself_already_writes():
-    # Review finding 18, round 2: "accelerator.index is probably always
-    # null ... write the index passed to accelerator_info(0)". Not
-    # reproducible against the current envinfo.accelerator_info, which
-    # already writes {"index": index} into the flat dict it returns
-    # (envinfo.py line ~140) -- this test is the evidence for REPORT.md
-    # that the reshaping step this finding points at (to_record_accelerator)
-    # reads that field through, unchanged, same as every other common
-    # field; an index of 0 for every replica (one physical GPU each, via
-    # CUDA_VISIBLE_DEVICES, README "Known issues") is the same number
-    # torch itself would report inside that process, not a bug in this
-    # package's own reshaping.
+    # envinfo.accelerator_info already writes {"index": index} into the
+    # flat dict it returns (envinfo.py line ~140); to_record_accelerator
+    # must read that field through, unchanged, same as every other
+    # common field. An index of 0 for every replica (one physical GPU
+    # each, via CUDA_VISIBLE_DEVICES, README "Known issues") is the same
+    # number torch itself would report inside that process, not a bug
+    # in this package's own reshaping.
     flat = runner.to_record_accelerator({"type": "nvidia-gpu", "name": "fake", "driver": "0", "index": 0,
                                          "uuid": "GPU-a"})
     assert flat["index"] == 0
@@ -689,13 +697,13 @@ def _fake_interleaved_with_error(calls, rounds, timer, launches, nvtx=False):
 
 
 def test_a_mid_run_failure_marks_every_record_of_the_case_unbalanced(monkeypatch):
-    # Review finding 5: timing.order was computed from opts.rounds and the
-    # full implementation list alone, never from which implementation
-    # actually failed mid-run, so the surviving record stayed marked
-    # balanced: True even though the failure broke the carry-over balance
-    # the schedule assumed for every implementation. 6 rounds is itself
-    # balanced for two implementations (test_schedule.py), so this failure
-    # is the only thing that should flip it to False here.
+    # timing.order must not be computed from opts.rounds and the full
+    # implementation list alone, ignoring which implementation actually
+    # failed mid-run: that would leave the surviving record marked
+    # balanced: True even though the failure broke the carry-over
+    # balance the schedule assumed for every implementation. 6 rounds is
+    # itself balanced for two implementations (test_schedule.py), so
+    # this failure is the only thing that should flip it to False here.
     monkeypatch.setattr(runner.timing, "interleaved", _fake_interleaved_with_error)
     tuner = FakeAutotuner()
     chosen = [FakeImpl("plain", tuner, False), FakeImpl("ws", tuner, True)]

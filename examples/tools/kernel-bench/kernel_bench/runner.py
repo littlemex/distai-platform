@@ -34,19 +34,19 @@ CUDA_ACCELERATOR_DETAILS_SCHEMA = "cuda-accelerator/1"
 CUDA_TOOLCHAIN_DETAILS_SCHEMA = "cuda-toolchain/1"
 
 # The one accelerator.type to_record_accelerator ever tags cuda-accelerator/1
-# on its own (review finding 19, round 2: "accelerator.type: 'neuron' is
-# tagged cuda-accelerator/1" -- an accelerator info dict of any other type,
-# built by hand or by a future non-CUDA backend reusing this CUDA-specific
-# shaper by mistake, must fail the schema's own required details_schema
-# instead of being silently mislabeled CUDA).
+# on its own: an accelerator info dict of any other type (e.g.
+# accelerator.type: "neuron"), built by hand or by a future non-CUDA
+# backend reusing this CUDA-specific shaper by mistake, must fail the
+# schema's own required details_schema instead of being silently
+# mislabeled CUDA.
 CUDA_ACCELERATOR_TYPE = "nvidia-gpu"
 
-# Review finding 9: every package version the core's comparisons key or
-# warn on (RFC #169 section 4's table) belongs in toolchain.versions, not
-# toolchain.details -- "whatever the core compares, the backend writes into
-# common fields". python/torch_cuda/cudnn/triton_module_version used to be
-# left in details, where two runs that differed only in cudnn produced the
-# same (B2) key and were silently merged.
+# Every package version the core's comparisons key or warn on (RFC #169
+# section 4's table) belongs in toolchain.versions, not toolchain.details
+# -- "whatever the core compares, the backend writes into common fields".
+# Leaving python/torch_cuda/cudnn/triton_module_version in details would
+# mean two runs that differed only in cudnn produced the same (B2) key
+# and were silently merged.
 _TOOLCHAIN_VERSION_KEYS = ("python", "torch_cuda", "cudnn", "triton_module_version")
 
 
@@ -62,9 +62,9 @@ def to_record_accelerator(info):
     added even then, when missing, so a caller that built ``details`` by
     hand -- a test, or a future non-CUDA backend reusing the CUDA shape by
     mistake -- cannot silently skip it). The ``cuda-accelerator/1`` tag is
-    only ever added for ``accelerator.type == "nvidia-gpu"`` (review
-    finding 19, round 2); a record of any other type with no
-    ``details_schema`` of its own is left exactly as it was handed in, so
+    only ever added for ``accelerator.type == "nvidia-gpu"``; a record of
+    any other type with no ``details_schema`` of its own is left exactly
+    as it was handed in, so
     the schema's own ``required: [details_schema]`` rejects it instead of
     this function silently mislabeling it CUDA."""
     if _is_record_accelerator(info):
@@ -87,8 +87,8 @@ def _is_record_toolchain(info):
 def to_record_toolchain(info):
     """``envinfo.toolchain_info()``'s flat dict, reshaped into
     accelbench/v1alpha1's ``toolchain`` (``name``, ``versions`` -- every
-    package version the core's comparisons key or warn on, review finding
-    9 -- and ``details`` for everything else, which always carries
+    package version the core's comparisons key or warn on -- and
+    ``details`` for everything else, which always carries
     ``details_schema``); idempotent on a dict already in that shape, the
     same as ``to_record_accelerator``."""
     if _is_record_toolchain(info):
@@ -153,14 +153,20 @@ class Context:
         self.accelerator = to_record_accelerator(raw_accelerator)
         self.toolchain = to_record_toolchain(raw_toolchain)
         self.cc = cc if cc is not None else envinfo.capability(0)
-        self.attempt = ids.validate_run_id(getattr(opts, "attempt", None) or ids.default_attempt())
+        # Qualified by this process's own distributed rank (RANK), so two
+        # ranks of one Pod that inherited the *same* ACCELBENCH_ATTEMPT
+        # from their shared environment do not end up writing the same
+        # record_id -- a no-op when RANK is not set, which keeps every
+        # single-process run's record_id exactly as before.
+        base_attempt = ids.validate_run_id(getattr(opts, "attempt", None) or ids.default_attempt())
+        self.attempt = ids.rank_qualified_attempt(base_attempt)
         self.interleave_group_id = getattr(opts, "interleave_group_id", None) or ids.new_interleave_group_id()
         self.clock_policy = self._clock_policy()
         self.telemetry = {"sampler": {"enabled": False, "interval_ms": None}, "source": None, "data": None}
         # "harness, timing.order and provenance are always recorded" (RFC
-        # #169 section 4); review finding 19 -- this package's own version
-        # is known at import time even before cluster glue (section 5/7)
-        # can add a commit or plugin list.
+        # #169 section 4) -- this package's own version is known at
+        # import time even before cluster glue (section 5/7) can add a
+        # commit or plugin list.
         from . import __version__
 
         self.harness = {"version": __version__, "commit": None, "plugins": []}
@@ -183,9 +189,9 @@ class Context:
         if details.get("clocks_max_sm_mhz") is not None:
             # A limits entry, not only evidence text, so the core can read
             # the GPU's maximum SM clock through a common field instead of
-            # reaching into accelerator.details (review finding 18;
-            # compare.clock_below_max reads this entry, not the details
-            # dict, which the core never opens).
+            # reaching into accelerator.details: compare.clock_below_max
+            # reads this entry, not the details dict, which the core
+            # never opens.
             limits.append({"name": "clocks_max_sm_mhz", "value": details["clocks_max_sm_mhz"], "unit": "MHz"})
             evidence.append(f"observed clocks.max.sm = {details['clocks_max_sm_mhz']} MHz (nvidia-smi, start of run)")
         return {"mode": "unknown", "set_by": None, "evidence": evidence, "requested": [], "limits": limits}
@@ -516,8 +522,8 @@ def run_case(ctx, opts, writer, chosen, case, layout, dist, shape, device):
     if any(timing_errors.values()):
         # An implementation failing mid-run breaks the balance the
         # schedule assumed for every *other* implementation too (RFC #169
-        # section 6; review finding 5) -- schedule.order_record itself
-        # only sees opts.rounds and the full implementation list, not
+        # section 6) -- schedule.order_record itself only sees
+        # opts.rounds and the full implementation list, not
         # which rounds a failure actually completed, so this case's own
         # records override its "balanced" the same way for all of them.
         order = dict(order, balanced=False)

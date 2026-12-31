@@ -6,13 +6,21 @@ case is one shape with one dtype, layout and input distribution. Each line
 starts with ``{"schema": "accelbench/v1alpha1"`` so that records can be
 picked out of a container log that also holds other output.
 
-The schema itself lives in ``schemas/accelbench-v1alpha1.json`` next to this
-package (RFC #169 section 2: "a JSON Schema file from which the Python
-validator is generated"); ``validate`` walks that file rather than keeping a
-second, hand-written description of the record's shape. ``validate`` also
-checks the handful of cross-field business rules the JSON Schema subset
-implemented here cannot express on its own (percentiles in order, a record
-is either measured, failed or skipped, and so on).
+The schema itself ships inside this package, at ``kernel_bench/schemas/
+accelbench-v1alpha1.json`` (RFC #169 section 2: "a JSON Schema file from
+which the Python validator is generated"); ``validate`` walks that file
+rather than keeping a second, hand-written description of the record's
+shape. ``validate`` also checks the handful of cross-field business rules
+the JSON Schema subset implemented here cannot express on its own
+(percentiles in order, a record is either measured, failed or skipped, and
+so on).
+
+The schema is package data, not a path relative to the repository: it is
+read with ``importlib.resources`` so that a container image built from only
+``kernel_bench/`` (no sibling directory) or a wheel built from this package
+still has it, and ``import kernel_bench.record`` works regardless of the
+current working directory; ``tests/unit/test_schema_packaging.py`` proves
+this from a copy of the package directory alone.
 
 ``record``, ``case_id``, ``shape_key``, ``record_id``, ``attempt`` and
 ``interleave_group_id`` are never absent, also on a record with ``error``
@@ -23,8 +31,8 @@ accuracy check failed (``accuracy.error``).
 
 import hashlib
 import json
-import os
 import re
+from importlib import resources
 
 from . import ids
 
@@ -35,13 +43,16 @@ SCHEMA_VERSION = {"major": 1, "minor": 0}
 # through ``migrate`` (RFC #169 "Impact & Scope", breaking changes).
 LEGACY_SCHEMA_ID = "kernel-bench/v1"
 
-_SCHEMA_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                            "schemas", "accelbench-v1alpha1.json")
+SCHEMA_PACKAGE = "kernel_bench.schemas"
 
 
-def _load_schema(path=_SCHEMA_PATH):
-    with open(path, encoding="utf-8") as f:
-        return json.load(f)
+def _load_schema(name="accelbench-v1alpha1.json", package=SCHEMA_PACKAGE):
+    """Read a schema JSON file as package data (not a filesystem path
+    relative to this file), so it is present wherever ``kernel_bench`` is
+    importable -- a Docker image that copies only ``kernel_bench/``, a
+    wheel, or a different working directory."""
+    data = resources.files(package).joinpath(name).read_text(encoding="utf-8")
+    return json.loads(data)
 
 
 SCHEMA = _load_schema()
@@ -50,9 +61,9 @@ SCHEMA = _load_schema()
 # iteration, and a tuple cannot be mistaken for "the schema" itself.
 FIELDS = tuple(SCHEMA["properties"])
 
-# Closed vocabularies have exactly one definition: the schema's own enums
-# (review finding 17 -- these used to be hand-duplicated here with no test
-# that they still matched the schema).
+# Closed vocabularies have exactly one definition: the schema's own
+# enums, read directly rather than hand-duplicated here, so there is no
+# way for this tuple to drift out of sync with the schema it mirrors.
 MODES = tuple(SCHEMA["properties"]["mode"]["enum"])
 CONFIG_SOURCES = tuple(SCHEMA["properties"]["config"]["properties"]["source"]["enum"])
 CLOCK_MODES = tuple(SCHEMA["properties"]["clock_policy"]["properties"]["mode"]["enum"])
@@ -104,11 +115,11 @@ def _resolve_ref(ref, root):
 def _walk(value, schema, path, problems, root=None):
     """Generic JSON Schema conformance for the subset this schema uses:
     ``type`` (string or list, ``null`` included), ``const``, ``enum``,
-    ``pattern``, ``$ref``/``$defs`` and ``oneOf`` (review finding 20, round
-    2: these two used to be silently skipped, so ``_walk({"x": 1}, STEPS,
-    ...)`` -- the top-level schema of steps-v1alpha1.json, which is
-    nothing but a ``oneOf`` of two ``$ref``s -- reported no problems at
-    all, valid or not), and for objects ``required``/``properties``/
+    ``pattern``, ``$ref``/``$defs`` and ``oneOf``: without handling these
+    two, ``_walk({"x": 1}, STEPS, ...)`` -- the top-level schema of
+    steps-v1alpha1.json, which is nothing but a ``oneOf`` of two
+    ``$ref``s -- would report no problems at all, valid or not. For
+    objects, this also handles ``required``/``properties``/
     ``additionalProperties: false``, and for arrays ``items``. Anything the
     schema does not constrain (no ``type``, e.g. ``config.values``) passes.
     ``root`` is the document a ``$ref`` here resolves against; it defaults
@@ -135,9 +146,9 @@ def _walk(value, schema, path, problems, root=None):
     if "enum" in schema and value is not None and value not in schema["enum"]:
         problems.append(f"{path}: {value!r} is not one of {schema['enum']}")
     if isinstance(value, str) and "pattern" in schema and not re.fullmatch(schema["pattern"], value):
-        # fullmatch, not match (review finding 11): match only anchors the
-        # start, so "$" in a pattern matches right before a trailing
-        # newline and a value like "<64 hex chars>\n" would pass.
+        # fullmatch, not match: match only anchors the start, so "$" in a
+        # pattern would match right before a trailing newline and a
+        # value like "<64 hex chars>\n" would pass.
         problems.append(f"{path}: {value!r} does not match {schema['pattern']!r}")
     if isinstance(value, (int, float)) and not isinstance(value, bool) and "minimum" in schema \
             and value < schema["minimum"]:
@@ -162,19 +173,12 @@ def _walk(value, schema, path, problems, root=None):
 def validate_against_schema(rec):
     """Problems of ``rec`` against ``SCHEMA`` alone (type, required,
     unknown-field and enum/pattern checks); does not check the business
-    rules ``validate`` adds on top."""
+    rules ``validate`` adds on top. ``_walk`` already handles an object's
+    own ``required``/``properties``/``additionalProperties`` generically,
+    including at this top level, so this is the one call that needed --
+    no separate hand-written required/unknown-field loop duplicating it."""
     problems = []
-    if not isinstance(rec, dict):
-        return ["record is not a JSON object"]
-    for key in SCHEMA.get("required", ()):
-        if key not in rec:
-            problems.append(f"missing field {key}")
-    for key in rec:
-        if key not in SCHEMA["properties"]:
-            problems.append(f"unknown field {key}")
-    for key, sub in SCHEMA["properties"].items():
-        if key in rec:
-            _walk(rec[key], sub, key, problems)
+    _walk(rec, SCHEMA, "$", problems)
     return problems
 
 
@@ -196,13 +200,13 @@ def _layout_for_case(layout):
 
 # ``shape``'s own members the schema marks ``x-compare: info`` (provenance
 # only, RFC #169 section 4): hashed out of shape_key/case_id the same way
-# _layout_for_case hashes "outputs" out of layout (review finding 7 --
-# these used to be hashed in, so renaming a shape table changed the
-# identity of every existing case under it). ``id`` joined this list in
-# review finding 14, round 2: it is the shape's own display label inside
-# its table, not one of the dims/phase/causal that actually define the
-# case, and two rows that differ only in id (e.g. a renumbered table) must
-# still produce the same shape_key/case_id.
+# _layout_for_case hashes "outputs" out of layout, so that renaming a
+# shape table or a row's own id does not change the identity of an
+# existing case under it. ``id`` belongs on this list for the same
+# reason: it is the shape's own display label inside its table, not one
+# of the dims/phase/causal that actually define the case, and two rows
+# that differ only in id (e.g. a renumbered table) must still produce
+# the same shape_key/case_id.
 _SHAPE_PROVENANCE_KEYS = ("table", "source", "id")
 
 
@@ -218,8 +222,8 @@ def _shape_for_case(shape):
 def compute_shape_key(op, shape, dtype, layout):
     """SHA-256 of a canonical JSON of {op, shape, dtype, layout}, the same
     without the input distribution and seed (RFC #169 section 4). ``shape``
-    and ``layout`` are each reduced to their problem-defining members first
-    (review finding 7)."""
+    and ``layout`` are each reduced to their problem-defining members
+    first (``_shape_for_case``/``_layout_for_case`` above)."""
     return _sha256_of({"op": op, "shape": _shape_for_case(shape), "dtype": dtype,
                        "layout": _layout_for_case(layout)})
 
@@ -274,10 +278,10 @@ def validate(rec):
         try:
             ids.validate_run_id(rec[name])
         except ids.RunIdentityError as e:
-            # Review finding 11: validate() checked only that run_id and
-            # attempt were non-empty strings, never that they were
-            # Pod-label-safe (section 9) the way ids.validate_run_id itself
-            # requires of every CLI- or environment-supplied value.
+            # run_id and attempt being non-empty strings is not enough:
+            # they must also be Pod-label-safe (section 9), the way
+            # ids.validate_run_id itself requires of every CLI- or
+            # environment-supplied value.
             problems.append(f"{name}: {e}")
     for name, value in (("run_id", rec["run_id"]),
                         ("attempt", rec["attempt"]),
@@ -356,10 +360,10 @@ def _unknown_schema_fields(value, schema, path):
     """Every dotted path under ``value`` whose key is not one of ``schema``'s
     declared ``properties`` where that object's own ``additionalProperties``
     is ``False`` -- the same rule ``_walk`` (``validate_against_schema``)
-    already applies, but walked here purely to collect names, not to fail a
-    strict validation (review finding 16, round 2: ``schema_warnings`` only
-    ever looked at ``rec``'s own top-level keys, so ``timing: {"future": 1}``
-    produced no warning at all)."""
+    already applies, but walked here purely to collect names, not to fail
+    a strict validation. ``schema_warnings`` needs this recursion: looking
+    only at ``rec``'s own top-level keys would mean
+    ``timing: {"future": 1}`` produces no warning at all."""
     found = []
     if isinstance(value, dict) and schema.get("type") in ("object", ["object", "null"], ["object"]):
         props = schema.get("properties", {})
@@ -378,23 +382,25 @@ def schema_major_refusal(rec):
     """Why a reader refuses ``rec`` outright, or ``None``: its own
     ``schema_version`` description is explicit -- "major changes the
     record's meaning (a reader refuses an unknown major)" -- which
-    ``schema_warnings`` alone did not act on (review finding 16, round 2:
-    an unexpected major used to be *warned* about and read anyway, with no
-    reader actually refusing it as the schema's own text promises)."""
+    ``schema_warnings`` alone does not act on: without this, an
+    unexpected major would only be *warned* about and read anyway, with
+    no reader actually refusing it as the schema's own text promises."""
     version = rec.get("schema_version") or {}
     major = version.get("major")
     if major != SCHEMA_VERSION["major"]:
         where = rec.get("record_id") or rec.get("run_id") or "<unknown record>"
         return (f"{where}: schema_version.major is {major!r}, this package reads major "
-                f"{SCHEMA_VERSION['major']!r}; refused, not read")
+                f"{SCHEMA_VERSION['major']!r}; refused and dropped, not merely doubtful -- install a "
+                "kernel-bench release that reads this schema_version.major, or re-export the record "
+                "with one that does")
     return None
 
 
 def schema_warnings(rec):
     """Warnings about ``rec``'s schema version and fields, for a reader
     rather than a writer (RFC #169 section 2: readers "accept unknown
-    fields within the same major version and report them as warnings";
-    review finding 13 -- nothing checked this before). An unexpected major
+    fields within the same major version and report them as warnings").
+    An unexpected major
     version is named here too (``schema_major_refusal`` decides whether the
     record is also excluded from reading -- see ``parse_lines``; this list
     is purely informational). Returns a list of strings naming ``rec``'s
@@ -419,7 +425,7 @@ def schema_warnings(rec):
     return warnings
 
 
-def parse_lines(lines, unreadable=None, warnings=None):
+def parse_lines(lines, unreadable=None, warnings=None, legacy=None):
     """Records among text lines (a JSONL file or a container log); other
     lines are skipped. A line that starts like a record but is not a JSON
     object (for example cut off when a log stream stopped) is skipped too,
@@ -427,49 +433,69 @@ def parse_lines(lines, unreadable=None, warnings=None):
     When ``warnings`` is given, ``schema_warnings`` of every record parsed
     (an unexpected major version, or unknown fields) is appended to it. A
     record whose ``schema_version.major`` this package does not read is
-    named in ``warnings`` the same way, but left out of the returned list
-    entirely (``schema_major_refusal``, RFC #169 section 2's own
-    ``schema_version`` description, "a reader refuses an unknown major";
-    review finding 16, round 2 -- it used to be warned about and read
-    anyway)."""
+    refused outright (``schema_major_refusal``, RFC #169 section 2's own
+    ``schema_version`` description, "a reader refuses an unknown major"):
+    it is left out of the returned list, and ``warnings`` gets only
+    ``schema_major_refusal``'s own message (which says the record was
+    *dropped*), not ``schema_warnings``' softer "fields may be missing"
+    wording, since that would read as doubt about a record this reader
+    does not read at all. When ``legacy`` is given, the 1-based line
+    number of every ``kernel-bench/v1`` line (#168,
+    ``is_legacy_record_line``) is appended to it, so a caller can tell the
+    difference between "no records of any kind" and "records, but of the
+    schema this version of ``migrate`` exists for"."""
     out = []
     for n, line in enumerate(lines, 1):
         line = line.strip()
         if not is_record_line(line):
+            if legacy is not None and is_legacy_record_line(line):
+                legacy.append(n)
             continue
         try:
             rec = json.loads(line)
         except ValueError:
             rec = None
         if isinstance(rec, dict):
+            refusal = schema_major_refusal(rec)
+            if refusal is not None:
+                if warnings is not None:
+                    warnings.append(refusal)
+                continue
             if warnings is not None:
                 warnings.extend(schema_warnings(rec))
-            if schema_major_refusal(rec) is not None:
-                continue
             out.append(rec)
         elif unreadable is not None:
             unreadable.append(n)
     return out
 
 
-def read_jsonl(path, notes=None, warnings=None):
+def read_jsonl(path, notes=None, warnings=None, legacy=None):
     """The records of a file. When ``notes`` is given and record lines could
     not be read, one message naming the file, their count and their line
     numbers is appended to it. When ``warnings`` is given, each record's
-    ``schema_warnings`` are appended to it (review finding 13)."""
+    ``schema_warnings`` are appended to it. When ``legacy`` is given,
+    ``(path, count)`` is appended to it when the file held one or more
+    ``kernel-bench/v1`` lines."""
     unreadable = []
+    legacy_lines = [] if legacy is not None else None
     with open(path, encoding="utf-8") as f:
-        records = parse_lines(f, unreadable, warnings)
+        records = parse_lines(f, unreadable, warnings, legacy_lines)
     if unreadable and notes is not None:
         shown = ", ".join(str(n) for n in unreadable[:10]) + (", ..." if len(unreadable) > 10 else "")
         notes.append(f"{path}: {len(unreadable)} record line(s) could not be read and were skipped "
                      f"(line {shown})")
+    if legacy_lines and legacy is not None:
+        legacy.append((path, len(legacy_lines)))
     return records
 
 
-def parse_legacy_lines(lines, unreadable=None):
+def parse_legacy_lines(lines, unreadable=None, line_numbers=None):
     """Like ``parse_lines``, but for #168's ``kernel-bench/v1`` lines (for
-    ``migrate``)."""
+    ``migrate``). When ``line_numbers`` is given, the 1-based line number
+    of each returned record is appended to it, positionally matching the
+    returned list -- so a caller can later say exactly which line of
+    which file a record came from, for ``migrate``'s own error
+    messages."""
     out = []
     for n, line in enumerate(lines, 1):
         line = line.strip()
@@ -481,18 +507,27 @@ def parse_legacy_lines(lines, unreadable=None):
             rec = None
         if isinstance(rec, dict):
             out.append(rec)
+            if line_numbers is not None:
+                line_numbers.append(n)
         elif unreadable is not None:
             unreadable.append(n)
     return out
 
 
-def read_legacy_jsonl(path, notes=None):
-    """Like ``read_jsonl``, but for #168's ``kernel-bench/v1`` lines."""
+def read_legacy_jsonl(path, notes=None, sources=None):
+    """Like ``read_jsonl``, but for #168's ``kernel-bench/v1`` lines. When
+    ``sources`` is given, one ``"path:line"`` string is appended to it per
+    record returned, positionally matching the returned list -- pass it
+    straight through to ``migrate.migrate_records``, which prefixes every
+    error with the one that names the failing record."""
     unreadable = []
+    line_numbers = [] if sources is not None else None
     with open(path, encoding="utf-8") as f:
-        records = parse_legacy_lines(f, unreadable)
+        records = parse_legacy_lines(f, unreadable, line_numbers)
     if unreadable and notes is not None:
         shown = ", ".join(str(n) for n in unreadable[:10]) + (", ..." if len(unreadable) > 10 else "")
         notes.append(f"{path}: {len(unreadable)} legacy record line(s) could not be read and were skipped "
                      f"(line {shown})")
+    if sources is not None:
+        sources.extend(f"{path}:{n}" for n in line_numbers)
     return records

@@ -1,6 +1,6 @@
 """migrate: #168's kernel-bench/v1 records become accelbench/v1alpha1
-(RFC #169 section 2; see migrate.py's module docstring for the
-PROVISIONAL choices made for fields #168 never recorded)."""
+(RFC #169 section 2; see migrate.py's module docstring for the choices
+made for fields #168 never recorded)."""
 
 import pytest
 
@@ -50,8 +50,8 @@ def test_migrate_one_record():
     assert new["record_id"] == "run-1/0/att-1/0"
     assert new["impl"] == "cublas" and new["ms_median"] == 1.0
     assert new["accelerator"]["details"]["uuid"] == "GPU-a"
-    # Every compared version lands in versions, not just packages (review
-    # finding 9): the legacy record's flat "python" field is one too.
+    # Every compared version lands in versions, not just packages: the
+    # legacy record's flat "python" field is one too.
     assert new["toolchain"]["versions"] == {"torch": "2.10.0", "python": "3.12"}
     assert new["clock_policy"]["mode"] == "unknown"
     assert new["timing"]["order"]["balanced"] is False
@@ -96,7 +96,7 @@ def test_migrate_default_attempt_is_shared_across_the_batch():
     record.check(new2)
 
 
-# -- an unsafe legacy run_id (review finding 11) --
+# -- an unsafe legacy run_id --
 
 def test_migrate_maps_an_unsafe_run_id_to_a_pod_label_safe_one():
     old = legacy_record(run_id="team/run")
@@ -115,7 +115,7 @@ def test_migrate_groups_records_of_one_unsafe_run_id_by_the_mapped_one():
     assert new2["record_id"] == f"{new1['run_id']}/0/att-1/1"
 
 
-# -- clock_policy.limits and profile artifacts (review finding 12) --
+# -- clock_policy.limits and profile artifacts --
 
 def test_migrate_carries_the_power_limit_into_clock_policy_limits():
     old = legacy_record(power_limit_w=700.0)
@@ -143,12 +143,10 @@ def test_migrate_maps_an_old_profile_report_into_artifacts():
     assert artifact["kind"] == "profile-report"
 
 
-# -- review findings, round 2 --
-
 def test_migrate_does_not_merge_two_differently_unsafe_ids_that_sanitise_alike():
-    # Review finding 2, round 2: "a/b" and "a.b" both sanitise to "a-b" --
-    # grouping and numbering by the mapped id used to merge them into one
-    # interleave group and one record_id sequence.
+    # "a/b" and "a.b" both sanitise to "a-b" -- grouping and numbering by
+    # the mapped id would merge them into one interleave group and one
+    # record_id sequence, so migrate groups by the original id instead.
     old1 = legacy_record(run_id="a/b", impl="cublas")
     old2 = legacy_record(run_id="a.b", impl="triton")
     new1, new2 = migrate.migrate_records([old1, old2], attempt="att-1")
@@ -161,9 +159,9 @@ def test_migrate_does_not_merge_two_differently_unsafe_ids_that_sanitise_alike()
 
 
 def test_migrate_does_not_leave_a_trailing_dash_after_truncation():
-    # Review finding 3, round 2: 62 "a"s plus "/b" sanitises to 62 "a"s
-    # plus "-", and truncating to 63 chars before stripping left that
-    # trailing "-" in place, which validate_run_id then rejected.
+    # 62 "a"s plus "/b" sanitises to 62 "a"s plus "-"; truncating to 63
+    # chars before stripping would leave that trailing "-" in place,
+    # which validate_run_id would then reject.
     old = legacy_record(run_id="a" * 62 + "/b")
     [new] = migrate.migrate_records([old], attempt="att-1")
     record.check(new)
@@ -171,10 +169,10 @@ def test_migrate_does_not_leave_a_trailing_dash_after_truncation():
 
 
 def test_migrate_skips_a_report_with_no_sha256_or_bytes_instead_of_crashing():
-    # Review finding 3, round 2: #168 set profile.report before the run
-    # and added report_sha256/report_bytes only once a report was
-    # actually written; an artifact with sha256: null, bytes: null is one
-    # the schema rejects outright.
+    # #168 set profile.report before the run and added
+    # report_sha256/report_bytes only once a report was actually
+    # written; an artifact with sha256: null, bytes: null is one the
+    # schema rejects outright.
     old = legacy_record(profile={"profiler": "nsys", "version": "2026.1", "report": "run-1.nsys-rep"})
     [new] = migrate.migrate_records([old])
     record.check(new)
@@ -187,9 +185,9 @@ def test_migrate_rejects_a_malformed_attempt_as_a_migration_error_not_a_run_iden
 
 
 def test_migrate_treats_a_null_replica_as_zero():
-    # Review finding 13, round 2: a legacy record with replica: null used
-    # to migrate to run/None/<attempt>/0 -- replica is non-null everywhere
-    # in accelbench/v1alpha1 (review finding 15).
+    # A legacy record with replica: null must not migrate to
+    # run/None/<attempt>/0: replica is non-null everywhere in
+    # accelbench/v1alpha1.
     old = legacy_record(replica=None)
     [new] = migrate.migrate_records([old], attempt="att-1")
     record.check(new)
