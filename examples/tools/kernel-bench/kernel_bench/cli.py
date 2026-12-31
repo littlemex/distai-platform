@@ -571,11 +571,8 @@ def main(argv=None):
             # A --derived-out-dir that exists as a regular file (or any
             # other non-directory) is not caught by the directory-
             # emptiness check below: os.path.isdir is simply False for
-            # it, so that check never fires at all. Left unchecked, this
-            # was instead found only by os.makedirs, much later, deep
-            # inside the write phase after --out had already been
-            # written in full -- refused here instead, before anything
-            # is written at all.
+            # it, so that check never fires at all. Refused here instead,
+            # before anything is written.
             p.error(f"--derived-out-dir {opts.derived_out_dir!r} already exists and is not a directory")
         if derived_in and os.path.isdir(opts.derived_out_dir) and os.listdir(opts.derived_out_dir):
             # The same "--out must not already hold content" reasoning
@@ -778,6 +775,7 @@ def main(argv=None):
         # still caught first, and more specifically, at the one point
         # below that treats it as its own distinct outcome.
         written_derived_paths = []
+        created_derived_dirs = []
 
         def _cleanup_failed_write():
             # Called from every failure point in the write phase below (a
@@ -785,16 +783,28 @@ def main(argv=None):
             # file losing a race to its own exclusive create, or any
             # other OSError such as a full disk partway through): removes
             # every piece of output this call has itself already
-            # written -- --out, whatever of it was flushed, and every
-            # derived file this loop had already created -- not only
-            # --map-out's own reservation. Without this, a failed export
-            # could leave a complete-looking --out with no matching
-            # mapping, and a derived file a corrected retry of the same
-            # command would then refuse to overwrite as "already wrote".
+            # written -- --out, whatever of it was flushed, every derived
+            # file this loop had already created (recorded the moment its
+            # own exclusive create succeeds, whether or not the write that
+            # follows it also does), and every directory this loop itself
+            # created to hold one -- not only --map-out's own reservation.
+            # Without this, a failed export could leave a complete-looking
+            # --out with no matching mapping, a derived file a corrected
+            # retry of the same command would then refuse to overwrite as
+            # "already wrote", or a directory it would refuse to write
+            # into as "already exists and is not empty".
             _release_reserved_map_out()
             for written_path in written_derived_paths:
                 try:
                     os.remove(written_path)
+                except OSError:
+                    pass
+            # Deepest first: a directory this loop also created is only
+            # empty, and so only removable, once every file and every
+            # child directory inside it is already gone.
+            for created_dir in sorted(created_derived_dirs, key=lambda d: d.count(os.sep), reverse=True):
+                try:
+                    os.rmdir(created_dir)
                 except OSError:
                     pass
             try:
@@ -814,7 +824,17 @@ def main(argv=None):
                 for line in serialized_records:
                     f.write(line + "\n")
             for out_path, line in zip(derived_out_paths, serialized_derived):
-                os.makedirs(os.path.dirname(out_path), exist_ok=True)
+                out_dir = os.path.dirname(out_path)
+                # Every ancestor directory os.makedirs is about to create,
+                # not only out_dir itself, walked and recorded before the
+                # call so that only a directory this call actually created
+                # (never one that already existed) is ever removed on
+                # cleanup below.
+                probe = out_dir
+                while probe and not os.path.isdir(probe):
+                    created_derived_dirs.append(probe)
+                    probe = os.path.dirname(probe)
+                os.makedirs(out_dir, exist_ok=True)
                 try:
                     # Exclusive create, not "w": still the race-safety
                     # backstop for a collision the pre-checks above cannot
@@ -822,12 +842,19 @@ def main(argv=None):
                     # in-batch and directory-emptiness checks above are what
                     # catch the ordinary case before any file is written.
                     with open(out_path, "x", encoding="utf-8") as f:
+                        # Recorded the instant the exclusive create itself
+                        # succeeds, before the write below -- never when a
+                        # FileExistsError from open() above means this path
+                        # belongs to another process, and never deferred
+                        # until after f.write, which could itself still
+                        # fail and leave a truncated file on disk with no
+                        # cleanup entry for it.
+                        written_derived_paths.append(out_path)
                         f.write(line)
                 except FileExistsError:
                     _cleanup_failed_write()
                     p.error(f"{out_path} already exists; refusing to overwrite a derived file this export "
                             "already wrote")
-                written_derived_paths.append(out_path)
             if opts.map_out:
                 # Its content is written last, after --out and every derived
                 # file are already safely on disk -- if something above had

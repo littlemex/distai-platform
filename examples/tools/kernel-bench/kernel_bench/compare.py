@@ -726,10 +726,10 @@ def _scan_rendered_cells_for_leaks(header, body, version_columns=frozenset(), re
     "pkg=version" pairs built from already-*exported* ``toolchain.
     versions`` maps -- never anything this scanner has not already seen
     through ``export_record``'s own ``_replace_version_local_part``. A
-    four-part version like "nvidia-cudnn-cu13=9.5.1.17" parses exactly
+    four-part version like "nvidia-cudnn-cu13=9.15.1.9" parses exactly
     like an IPv4 address the same way ``export.py``'s own
-    ``_four_part_version_exempt`` already grants that one (package, major
-    version) pair an IPv4-shape exemption inside
+    ``_four_part_version_exempt`` already grants that exact (package,
+    major.minor) pair an IPv4-shape exemption inside
     ``_replace_version_local_part``, and a pre-release or dev-dated one
     ("triton=3.3.0rc1") parses exactly like a three-label hostname the
     same way export's own per-value exemption does for

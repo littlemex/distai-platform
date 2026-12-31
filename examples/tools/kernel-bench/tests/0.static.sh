@@ -559,6 +559,11 @@ review_patterns = {
     # untouched.
     "item N/finding N": r"\b(?:item|finding)\s+[0-9]+\b",
     "round N's / round N of/review": r"\bround\s+[0-9]+'s\b|\bround\s+[0-9]+\s+(?:of|review)\b",
+    # The same round-numbering language, spelled out instead of digits
+    # ("the ninth round's own ..."), which the digit-only pattern above
+    # never matches.
+    "spelled-out ordinal round": r"\b(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|"
+                                  r"tenth|eleventh|twelfth)\s+round\b",
     "review's/(review)": r"review['\u2019]s\b|\(review\)",
     "previous version/used to": r"\bprevious\s+version\b|\bused to\b",
     "was removed/that removal": r"\bwas\s+removed\b|\bthat\s+removal\b",

@@ -1,6 +1,7 @@
 """export --public (RFC #169 section 9): internal information never
 survives, driven only by the record schema's own x-public annotations."""
 
+import builtins
 import copy
 import json
 import os
@@ -2244,9 +2245,8 @@ def test_cli_refuses_a_second_export_into_a_derived_out_dir_an_earlier_export_al
 def test_cli_refuses_a_derived_out_dir_that_exists_and_is_not_a_directory(tmp_path):
     # os.path.isdir(opts.derived_out_dir) is simply False for a regular
     # file at that path, so the directory-emptiness check just above
-    # this one in cli.py never fires for it at all. Left unchecked,
-    # this was instead found only deep inside the write phase, by
-    # os.makedirs, after --out had already been written in full.
+    # this one in cli.py never fires for it at all. Refused here
+    # instead, before anything is written.
     cli = load("cli")
     record_path = tmp_path / "records.jsonl"
     record_path.write_text(record.dumps(_small_record("run-a", 0, "att-1")) + "\n", encoding="utf-8")
@@ -2265,15 +2265,20 @@ def test_cli_refuses_a_derived_out_dir_that_exists_and_is_not_a_directory(tmp_pa
 def test_cli_write_failure_partway_through_derived_files_removes_out_and_already_written_derived_files(
         tmp_path, monkeypatch):
     # A write failure partway through the derived-files loop (a full
-    # disk, a permissions change racing this process, a parent
-    # directory disappearing out from under os.makedirs) must not leave
-    # a complete-looking --out with no matching derived files, nor a
-    # derived file this same call already wrote -- both are removed on
-    # the way out, not only --map-out's own reservation. Two separate
-    # records (and so two separate rebuilt run_id subdirectories under
-    # --derived-out-dir) let the first derived file's own os.makedirs
-    # succeed while the second one is made to fail, exercising the
-    # cleanup after at least one derived file already landed on disk.
+    # disk, a permissions change racing this process, a symlink losing a
+    # race to the exclusive create) must not leave a complete-looking
+    # --out with no matching derived files, nor a derived file this same
+    # call already wrote -- both are removed on the way out, not only
+    # --map-out's own reservation. Two separate records (and so two
+    # separate derived outputs) let the first derived file's own
+    # exclusive create succeed while the second one is made to fail,
+    # exercising the cleanup after at least one derived file already
+    # landed on disk. Patching builtins.open itself (not os.makedirs) to
+    # fail on the second distinct mode="x" call is what actually reaches
+    # this scenario: os.makedirs calls itself recursively through the
+    # module global to create a missing parent, so a second call to a
+    # patched os.makedirs is that recursive parent call for the *first*
+    # derived file, not the second derived file's own create at all.
     cli = load("cli")
     record_a = _small_record("run-a", 0, "att-1")
     record_b = _small_record("run-b", 0, "att-2")
@@ -2285,24 +2290,100 @@ def test_cli_write_failure_partway_through_derived_files_removes_out_and_already
     derived_path.write_text(json.dumps(derived_a) + "\n" + json.dumps(derived_b) + "\n", encoding="utf-8")
     derived_out_dir = tmp_path / "derived-out"
     out_path = tmp_path / "public.jsonl"
+    args = ["export", "--public", str(record_path), str(derived_path), "--out", str(out_path),
+            "--derived-out-dir", str(derived_out_dir)]
 
-    real_makedirs = os.makedirs
-    calls = []
+    real_open = builtins.open
+    exclusive_creates = []
 
-    def flaky_makedirs(path, *args, **kwargs):
-        calls.append(path)
-        if len(calls) == 2:
-            raise OSError("simulated failure partway through the derived-files loop")
-        return real_makedirs(path, *args, **kwargs)
+    def flaky_open(path, mode="r", *args_, **kwargs):
+        if mode == "x":
+            exclusive_creates.append(path)
+            if len(exclusive_creates) == 2:
+                # The first derived file's own exclusive create already
+                # landed on disk by the time this second one fails --
+                # proof that the cleanup below removes a file that
+                # genuinely existed, not asserting against a loop that
+                # never reached this far at all.
+                assert os.path.exists(exclusive_creates[0])
+                raise OSError("simulated failure opening the second derived file")
+        return real_open(path, mode, *args_, **kwargs)
 
-    monkeypatch.setattr(cli.os, "makedirs", flaky_makedirs)
+    monkeypatch.setattr(builtins, "open", flaky_open)
     with pytest.raises(SystemExit):
-        cli.main(["export", "--public", str(record_path), str(derived_path), "--out", str(out_path),
-                  "--derived-out-dir", str(derived_out_dir)])
-    assert len(calls) == 2  # the first derived file's own makedirs succeeded; the second failed.
+        cli.main(args)
+    assert len(exclusive_creates) == 2  # the first derived file's own exclusive create succeeded; the second failed.
     assert not out_path.exists()  # --out, already written in full before this loop ran, is removed too.
     leftover_files = [p for p in derived_out_dir.rglob("*") if p.is_file()] if derived_out_dir.exists() else []
-    assert leftover_files == []  # the first derived file, already written, is removed too.
+    assert leftover_files == []  # the first derived file, already created on disk, is removed too.
+    leftover_dirs = [p for p in derived_out_dir.rglob("*") if p.is_dir()] if derived_out_dir.exists() else []
+    assert leftover_dirs == []  # the directory this loop created to hold the first derived file is removed too.
+
+    monkeypatch.undo()  # restore the real builtins.open before the retry below.
+    assert cli.main(args) == 0  # the same arguments, unpatched, now succeed: nothing was left behind to refuse them.
+
+
+def test_cli_write_failure_in_write_after_a_successful_derived_file_create_still_removes_it(tmp_path, monkeypatch):
+    # written_derived_paths is appended the moment the exclusive create
+    # itself succeeds, inside the "with open(out_path, 'x')" block,
+    # before f.write -- not only once that whole block finishes, which
+    # would leave a failure in f.write itself (not open) with a
+    # truncated file on disk and no corresponding cleanup entry for it.
+    # Proven here directly: a write failure after a successful create is
+    # still cleaned up, and a retry with the same arguments still
+    # succeeds.
+    cli = load("cli")
+    rec = _small_record("run-a", 0, "att-1")
+    record_path = tmp_path / "records.jsonl"
+    record_path.write_text(record.dumps(rec) + "\n", encoding="utf-8")
+    derived = _derived(ids.record_id("run-a", 0, "att-1", 0))
+    derived_path = tmp_path / "derived.jsonl"
+    derived_path.write_text(json.dumps(derived) + "\n", encoding="utf-8")
+    derived_out_dir = tmp_path / "derived-out"
+    out_path = tmp_path / "public.jsonl"
+    args = ["export", "--public", str(record_path), str(derived_path), "--out", str(out_path),
+            "--derived-out-dir", str(derived_out_dir)]
+
+    real_open = builtins.open
+
+    class _CreatedThenWriteFails:
+        # Wraps the real, already-created file handle: __enter__ hands
+        # back this wrapper (not the real file), so the "with" block's
+        # own f.write call reaches this object's write() instead of the
+        # real one, while __exit__ still closes the real file exactly as
+        # the unpatched code would.
+        def __init__(self, real_file):
+            self._real_file = real_file
+
+        def write(self, _data):
+            raise OSError("simulated failure writing a derived file after its own exclusive create succeeded")
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc_info):
+            return self._real_file.__exit__(*exc_info)
+
+    def flaky_open(path, mode="r", *args_, **kwargs):
+        real_file = real_open(path, mode, *args_, **kwargs)
+        if mode == "x":
+            return _CreatedThenWriteFails(real_file)
+        return real_file
+
+    monkeypatch.setattr(builtins, "open", flaky_open)
+    with pytest.raises(SystemExit):
+        cli.main(args)
+    assert not out_path.exists()
+    leftover_files = [p for p in derived_out_dir.rglob("*") if p.is_file()] if derived_out_dir.exists() else []
+    # The file open() already created on disk is still removed, even
+    # though open() itself never raised -- only the write that followed
+    # it did.
+    assert leftover_files == []
+    leftover_dirs = [p for p in derived_out_dir.rglob("*") if p.is_dir()] if derived_out_dir.exists() else []
+    assert leftover_dirs == []
+
+    monkeypatch.undo()
+    assert cli.main(args) == 0  # the same arguments, unpatched, now succeed.
 
 
 def test_collect_sensitive_values_subtracts_this_schemas_own_vocabulary():
@@ -2662,8 +2743,8 @@ _T1_CASES = [
     # only lists "8"/"9") is exactly as plausible a private address as any
     # other four-part value -- the name-only check this class test would
     # otherwise never distinguish from the legitimate T2 case
-    # ("nvidia-cudnn-cu13": "9.5.1.17") unless the major version is also
-    # checked.
+    # ("nvidia-cudnn-cu13": "9.15.1.9") unless the exact major.minor pair
+    # is also checked.
     ("toolchain.versions (nvidia-cudnn-cu13), private-IPv4-shaped version with a fabricated major",
      (_CANARY_IPV4,),
      lambda rec, c: rec["toolchain"].__setitem__("versions", {"nvidia-cudnn-cu13": c})),
@@ -2763,10 +2844,9 @@ def test_toolchain_versions_ordinary_values_export_without_refusal(valid_record,
 _FOUR_PART_VERSION_INPUTS_REQUIRING_REPLACEMENT = [
     # The major.minor pair itself is fabricated: nvidia-cudnn-cu13 only
     # ever starts at minor 12 (PyPI's own release history) and has never
-    # reached minor 200. The ninth round's own None-based exemption
-    # accepted any minor under major 9 and let this cross raw; decision
-    # (c) requires the exact major.minor pair to be one this package has
-    # actually released.
+    # reached minor 200. The exemption requires the exact major.minor
+    # pair to be one this package has actually released, not merely a
+    # recognised major version.
     ("nvidia-cudnn-cu13", "9.200.1.1"),
     # Same class of bug, a different package: cuBLAS 12 has never
     # shipped a 12.34 (minors 0-6, 8 and 9 only; 12.7 and everything

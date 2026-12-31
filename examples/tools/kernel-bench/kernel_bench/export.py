@@ -635,6 +635,17 @@ _KNOWN_NON_BUILTIN_EXCEPTION_NAMES = frozenset({
 })
 _ALLOWED_EXCEPTION_TYPE_NAMES = _BUILTIN_EXCEPTION_NAMES | _KNOWN_NON_BUILTIN_EXCEPTION_NAMES
 
+# exception_type_only's own fixed fallback text for an error it could not
+# reduce to one of _ALLOWED_EXCEPTION_TYPE_NAMES -- a named module
+# constant, not an inline literal repeated at each return site, so
+# _governed_safe can recognise it by exact equality as this module's own
+# generated text (never derived from any part of the record's real
+# content) and treat it as governed for the auto-collected known-value
+# bucket only. An operator's own --deny-file term is never exempted by
+# this or any other code-level governance, so a deny term that happens to
+# match text inside this constant (for example "redacted") still matches.
+_REDACTED_ERROR_TEXT = "(redacted error text)"
+
 
 def exception_type_only(text):
     """RFC #169 section 9: "error keeps only the exception type name."
@@ -684,7 +695,7 @@ def exception_type_only(text):
         # with no schema check of its own in front of it, so this is
         # still its own, independent safety net: redacted the same way
         # an unrecognised exception name is, never a crash.
-        return "(redacted error text)"
+        return _REDACTED_ERROR_TEXT
     prefix, rest = "", text
     for known in _KNOWN_PREFIXES:
         if text.startswith(known):
@@ -695,7 +706,7 @@ def exception_type_only(text):
         name = m.group(1).rsplit(".", 1)[-1]
         if name in _ALLOWED_EXCEPTION_TYPE_NAMES:
             return prefix + name
-    return "(redacted error text)"
+    return _REDACTED_ERROR_TEXT
 
 
 def _ipv4_octets_ok(text):
@@ -921,8 +932,8 @@ def _scan_for_leaks(value, schema_node, path, exempt, found, reveal=False):
     one for this independent scan to need to look past. The one
     exception is ``toolchain.versions``' own children, exempt from the
     "IPv4 address" category by ``_four_part_version_exempt`` (by package
-    name and major version together, scoped to ``_VERSION_DICT_PATHS``)
-    -- a genuine four-part release such as cuDNN's own ``"9.5.1.17"``
+    name and exact major.minor pair, scoped to ``_VERSION_DICT_PATHS``)
+    -- a genuine four-part release such as cuDNN's own ``"9.15.1.9"``
     really is dotted-quad shaped, by design, and crosses raw on purpose.
     A field whose own schema names a strict ``"x-public-allow"``
     ``"format"`` (``instance-type``, ``version``) is exempt from the
@@ -977,11 +988,11 @@ def _scan_for_leaks(value, schema_node, path, exempt, found, reveal=False):
             elif path in _VERSION_DICT_PATHS:
                 # An undeclared key under toolchain.versions' own open
                 # dictionary. The IPv4 exemption is granted per *package
-                # name and major version together* here
+                # name and exact major.minor pair together* here
                 # (``_four_part_version_exempt``), not inherited from the
                 # enclosing "versions" field itself and not granted to a
-                # real package name paired with a major version it has
-                # never actually shipped as four parts. The "internal
+                # real package name paired with a major.minor pair it has
+                # never shipped as four parts. The "internal
                 # hostname" exemption, unlike IPv4, is granted per
                 # *value*: a pre-release or dev-dated version
                 # ("3.3.0rc1", "2.7.0.dev20250101") is exactly as
@@ -1649,6 +1660,17 @@ def _find_known_values(exported, auto_known, deny_known=(), schema=None, reveal=
                         stripped = stripped[len(known):]
                         break
                 if stripped in _ALLOWED_EXCEPTION_TYPE_NAMES:
+                    return True
+                if value == _REDACTED_ERROR_TEXT:
+                    # exception_type_only's own fixed fallback text for an
+                    # error it could not reduce to a known exception type
+                    # -- never derived from any part of the record's real
+                    # content, only ever this one literal module constant,
+                    # so an unrelated field's own, genuinely sensitive
+                    # value happening to contain the substring "redacted"
+                    # must not abort the export merely because this
+                    # module's own fixed placeholder text also contains
+                    # it.
                     return True
             # An already-rebuilt, already-approved source_uri (never the
             # original free-text path -- see _replace_source_uri) is
