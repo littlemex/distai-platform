@@ -330,7 +330,11 @@ def validate(rec, reveal=True):
     if problems:
         return problems
     if rec["record"] != SCHEMA_ID:
-        problems.append(f"record is {rec['record']!r}, expected {SCHEMA_ID!r}")
+        if reveal:
+            problems.append(f"record is {rec['record']!r}, expected {SCHEMA_ID!r}")
+        else:
+            problems.append("record does not match the expected schema identifier "
+                            "(pass --show-secrets to see it)")
     for name in ("run_id", "attempt"):
         try:
             ids.validate_run_id(rec[name])
@@ -338,8 +342,18 @@ def validate(rec, reveal=True):
             # run_id and attempt being non-empty strings is not enough:
             # they must also be Pod-label-safe (section 9), the way
             # ids.validate_run_id itself requires of every CLI- or
-            # environment-supplied value.
-            problems.append(f"{name}: {e}")
+            # environment-supplied value. ids.RunIdentityError's own
+            # message embeds the raw value unconditionally (ids.py has
+            # no reveal gate of its own); every other business-rule
+            # message below that could otherwise print a real value is
+            # gated by reveal the same way validate_against_schema's
+            # own const/enum/pattern/minimum messages already are, so
+            # this one -- coming from a different module -- must not
+            # quietly bypass that gate.
+            if reveal:
+                problems.append(f"{name}: {e}")
+            else:
+                problems.append(f"{name} is not a valid accelbench id (pass --show-secrets to see it)")
     for name, value in (("run_id", rec["run_id"]),
                         ("attempt", rec["attempt"]),
                         ("interleave_group_id", rec["interleave_group_id"]),

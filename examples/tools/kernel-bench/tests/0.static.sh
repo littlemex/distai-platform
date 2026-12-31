@@ -578,6 +578,10 @@ review_patterns = {
     "a fix that only/stopped <verb>ing>": r"\ba\s+fix\s+that\s+(?:only\b|stopped\s+\w+ing\b)",
     "<subject> now <verb>s, describing a behaviour change": r"\b\w+\s+now\s+(?:serializes|validates|collects|reduces?|parses)\b",
     "are/is now both/also reduced": r"\b(?:are|is)\s+now\s+(?:both\s+|also\s+)?reduced\b",
+    "not a new behaviour this round changes": r"\bnot\s+a\s+new\s+behaviou?r\b|\bthis\s+round\s+changes\b",
+    "<thing> added for exactly this <noun>": r"\badded\s+for\s+exactly\s+this\b",
+    "moved out of the early <block>": r"\bmoved\s+out\s+of\s+the\s+early\b",
+    "reveal gate added for <format>": r"\breveal\s+gate\s+added\s+for\b",
 }
 review_files = [p for p in files if "/third_party/" not in p.replace(os.sep, "/")
                 and not p.replace(os.sep, "/").endswith("tests/0.static.sh")]

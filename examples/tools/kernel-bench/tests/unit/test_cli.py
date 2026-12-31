@@ -610,9 +610,9 @@ def test_compare_cli_format_md_csv_show_secrets_reveals_the_comparison_fn_valuee
 
 
 def test_compare_cli_format_text_never_redacts_a_comparison_fn_valueerror(tmp_path, capsys):
-    # --format text already shows every other raw value in this mode, so
-    # the reveal gate added for md/csv (above) must not change its
-    # existing, already-raw behaviour.
+    # --format text already shows every other raw value in this mode;
+    # --format md/csv's own reveal gate (tested above) must not change
+    # this format's existing, already-raw behaviour.
     from conftest import make_record
 
     rec = make_record("cublas", [1.0, 1.0, 1.0], accelerator_type="acme-internal-npu")

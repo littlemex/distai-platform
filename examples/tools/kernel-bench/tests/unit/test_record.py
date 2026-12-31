@@ -251,6 +251,29 @@ def test_validate_rejects_an_attempt_that_is_not_pod_label_safe(valid_record):
     assert any("attempt" in p for p in record.validate(valid_record))
 
 
+def test_run_id_identity_error_is_withheld_unless_reveal_is_true(valid_record):
+    # ids.validate_run_id's own RunIdentityError message embeds the raw
+    # value unconditionally (ids.py has no reveal gate of its own, and
+    # no reason to grow one just for this one caller) -- record.validate
+    # must still withhold it by default, the same gate every other
+    # business-rule message in this function already observes.
+    valid_record["run_id"] = "attacker-controlled-run-id/with-a-slash"
+    revealed = record.validate(valid_record, reveal=True)
+    assert any("attacker-controlled-run-id/with-a-slash" in p for p in revealed)
+    redacted = record.validate(valid_record, reveal=False)
+    assert not any("attacker-controlled-run-id/with-a-slash" in p for p in redacted)
+    assert any("--show-secrets" in p for p in redacted)
+
+
+def test_attempt_identity_error_is_withheld_unless_reveal_is_true(valid_record):
+    valid_record["attempt"] = "attacker-controlled attempt"
+    revealed = record.validate(valid_record, reveal=True)
+    assert any("attacker-controlled attempt" in p for p in revealed)
+    redacted = record.validate(valid_record, reveal=False)
+    assert not any("attacker-controlled attempt" in p for p in redacted)
+    assert any("--show-secrets" in p for p in redacted)
+
+
 # -- schema minimum --
 
 def test_timing_rounds_below_the_minimum_is_rejected(valid_record):

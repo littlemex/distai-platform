@@ -567,6 +567,16 @@ def main(argv=None):
                                 "--show-secrets to see its \"record\"/\"schema\" field)")
         if derived_in and not opts.derived_out_dir:
             p.error("--derived-out-dir is required when a derived/ file is among the inputs")
+        if derived_in and os.path.exists(opts.derived_out_dir) and not os.path.isdir(opts.derived_out_dir):
+            # A --derived-out-dir that exists as a regular file (or any
+            # other non-directory) is not caught by the directory-
+            # emptiness check below: os.path.isdir is simply False for
+            # it, so that check never fires at all. Left unchecked, this
+            # was instead found only by os.makedirs, much later, deep
+            # inside the write phase after --out had already been
+            # written in full -- refused here instead, before anything
+            # is written at all.
+            p.error(f"--derived-out-dir {opts.derived_out_dir!r} already exists and is not a directory")
         if derived_in and os.path.isdir(opts.derived_out_dir) and os.listdir(opts.derived_out_dir):
             # The same "--out must not already hold content" reasoning
             # above, for --derived-out-dir -- a second export into a
@@ -689,14 +699,15 @@ def main(argv=None):
         # prevent (that check and this open are two separate syscalls,
         # with a window between them).
         # --map-out's own reservation is made here, right before --out is
-        # opened, now that every input has been read, validated,
-        # exported and serialized to its final JSON text (the comment at
-        # the top of this function, above, explains why this moved out
-        # of the early --map-out block). Exclusive create (O_CREAT |
-        # O_EXCL), mode 0600 -- the same race-safety guarantee --out's
-        # own open just below has, and the private mapping's own file is
-        # never group/world-readable even for the brief window before
-        # its content is written.
+        # opened, only now that every input has been read, validated,
+        # exported and serialized to its final JSON text -- never any
+        # earlier (see the early, non-reserving existence check near the
+        # top of this function, and its own comment on why reserving
+        # before that point would leave a window with no cleanup of its
+        # own). Exclusive create (O_CREAT | O_EXCL), mode 0600 -- the
+        # same race-safety guarantee --out's own open just below has, and
+        # the private mapping's own file is never group/world-readable
+        # even for the brief window before its content is written.
         if opts.map_out:
             try:
                 map_out_fd = os.open(opts.map_out, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
@@ -766,12 +777,36 @@ def main(argv=None):
         # uncaught traceback. FileExistsError (a subclass of OSError) is
         # still caught first, and more specifically, at the one point
         # below that treats it as its own distinct outcome.
+        written_derived_paths = []
+
+        def _cleanup_failed_write():
+            # Called from every failure point in the write phase below (a
+            # same-file collision between --out and --map-out, a derived
+            # file losing a race to its own exclusive create, or any
+            # other OSError such as a full disk partway through): removes
+            # every piece of output this call has itself already
+            # written -- --out, whatever of it was flushed, and every
+            # derived file this loop had already created -- not only
+            # --map-out's own reservation. Without this, a failed export
+            # could leave a complete-looking --out with no matching
+            # mapping, and a derived file a corrected retry of the same
+            # command would then refuse to overwrite as "already wrote".
+            _release_reserved_map_out()
+            for written_path in written_derived_paths:
+                try:
+                    os.remove(written_path)
+                except OSError:
+                    pass
+            try:
+                os.remove(opts.out)
+            except OSError:
+                pass
+
         try:
             with os.fdopen(out_fd, "a", encoding="utf-8") as f:
                 if opts.map_out and os.path.exists(opts.map_out) and os.path.samefile(opts.out, opts.map_out):
                     f.close()
-                    os.remove(opts.out)
-                    _release_reserved_map_out()
+                    _cleanup_failed_write()
                     p.error(f"--out {opts.out!r} and --map-out {opts.map_out!r} resolve to the same file on "
                             "this filesystem (likely a case-only difference on a case-insensitive "
                             "filesystem); the public export and its own private mapping must never be the "
@@ -789,9 +824,10 @@ def main(argv=None):
                     with open(out_path, "x", encoding="utf-8") as f:
                         f.write(line)
                 except FileExistsError:
-                    _release_reserved_map_out()
+                    _cleanup_failed_write()
                     p.error(f"{out_path} already exists; refusing to overwrite a derived file this export "
                             "already wrote")
+                written_derived_paths.append(out_path)
             if opts.map_out:
                 # Its content is written last, after --out and every derived
                 # file are already safely on disk -- if something above had
@@ -814,7 +850,7 @@ def main(argv=None):
                 with os.fdopen(map_out_fd, "w", encoding="utf-8") as f:
                     f.write(serialized_mapping)
         except OSError as e:
-            _release_reserved_map_out()
+            _cleanup_failed_write()
             p.error(f"writing the export failed: {e}")
         print(f"kernel-bench: exported {len(exported_records)} record(s) to {opts.out}"
               + (f" and {len(exported_derived)} derived file(s) to {opts.derived_out_dir}" if derived_in else "")

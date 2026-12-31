@@ -139,23 +139,28 @@ def test_format_table_b2_csv_opaques_every_pooled_run_id():
 
 
 def test_format_table_b2_md_does_not_abort_on_a_real_four_part_library_version():
-    # A real cuDNN version ("9.5.1.17") has exactly four
-    # dot-separated numeric parts, each 0-255, so it parses exactly like
-    # an IPv4 address to a scanner with no column context -- export
-    # itself already exempts this exact package/major-version pair from
-    # this same false positive (export._four_part_version_exempt,
-    # keyed by export._FOUR_PART_VERSION_MAJOR_VERSIONS); the rendered
+    # "9.15.1.9" is a real nvidia-cudnn-cu13 release (PyPI's own release
+    # history starts this package at minor 12); it has exactly four
+    # dot-separated numeric parts, each 0-255, so it parses exactly
+    # like an IPv4 address to a scanner with no column context -- export
+    # itself already exempts this exact package and major.minor pair
+    # from this same false positive (export._four_part_version_exempt,
+    # keyed by export._FOUR_PART_VERSION_MAJOR_MINORS); the rendered
     # "versions (differing only)" column needs the identical exemption,
     # or the whole table aborts on an ordinary record export itself
-    # would accept without complaint.
+    # would accept without complaint. The second record's own version
+    # ("9.20.0.1") is a different, also-exempt minor -- "9.5.1.17" (the
+    # minor this test used before) never shipped under this package
+    # name at all, so it must not be used as the "real version" example
+    # here either.
     one = _known_clock(rec("cublas", [1.0], run_id="run-one"))
-    one["toolchain"] = dict(one["toolchain"], versions={"nvidia-cudnn-cu13": "9.5.1.17"})
+    one["toolchain"] = dict(one["toolchain"], versions={"nvidia-cudnn-cu13": "9.15.1.9"})
     two = _known_clock(rec("cublas", [1.0], run_id="run-two"))
-    two["toolchain"] = dict(two["toolchain"], versions={"nvidia-cudnn-cu13": "9.6.0.1"})
+    two["toolchain"] = dict(two["toolchain"], versions={"nvidia-cudnn-cu13": "9.20.0.1"})
     result = compare.compare_b2([one, two])
     assert result["rows"]
     table = compare.format_table_b2(result["rows"], "md")  # must not raise PublicExportLeak
-    assert "9.5.1.17" in table and "9.6.0.1" in table
+    assert "9.15.1.9" in table and "9.20.0.1" in table
 
 
 def test_format_table_b2_md_does_not_abort_on_a_prerelease_or_dev_dated_version():

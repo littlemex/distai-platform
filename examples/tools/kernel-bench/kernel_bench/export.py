@@ -293,11 +293,19 @@ def _has_unbounded_digit_or_ipv4_shape(value):
     account id or a private address ride along inside an otherwise
     well-formed string). It does not apply to ``shape_key``/``case_id``,
     which this module replaces with a hash-shaped opaque token instead
-    of ever publishing their own original text at all, or to
-    ``library_sha256``, which is already a hex digest computed outside
-    this module and crosses raw once it matches its own fixed,
-    unrelated 64-hex-character ``x-public-allow`` pattern -- never
-    hashed again here, and never run through this check either.
+    of ever publishing their own original text at all, or to every
+    field whose own ``x-public-allow`` is a fixed, unrelated
+    64-hex-character pattern instead of one of this check's four named
+    formats -- ``implementation.provenance.library_sha256``,
+    ``artifacts[].sha256``, ``suite.sha256`` and a ``derived/`` file's
+    own ``sha256`` -- each already a hex digest computed outside this
+    module, crossing raw once it matches that pattern, never hashed
+    again and never run through this check either: replacing a real
+    digest would be actively harmful (it is the one thing a reader
+    checks a file against), and a real SHA-256 contains a run of ten or
+    more hex digits often enough, by chance alone, that this check
+    would otherwise misfire on an ordinary digest far more often than it
+    would ever catch a real account id or address hiding inside one.
     ``value`` is first normalised with Unicode NFKC, which rewrites a
     full-width digit (``"\uff11\uff12\uff13"``) to its ordinary ASCII
     form, so the ASCII-only digit classes below still find it; both
@@ -804,25 +812,55 @@ def scan_text_for_leaks(text, exempt=frozenset(), reveal=False):
 # package names (by key, not by parent) whose own real upstream
 # versioning genuinely uses four dot-separated numeric parts -- and, for
 # each of those packages, only to the exact major.minor pairs that
-# package itself has actually shipped as four parts, not to the major
-# version alone. Checking the package name alone let a real package name
-# with a *fabricated* major version exempt itself ("nvidia-cudnn-cu13":
-# "192.0.2.1" is not a cuDNN release that has ever existed, but the
-# name-only check let it cross raw as though it were); checking the
-# major version alone still let a real package name with a genuine major
-# but a fabricated minor exempt itself ("nvidia-cublas": "13.52.10.20"
-# -- cuBLAS has so far only ever shipped major 13 as 13.0.x.x, never
-# 13.52 -- and "cudnn": "8.1.0.1" -- cuDNN has so far only ever shipped
-# major 8 as 8.9.x.x, never 8.1). A minor-version set of ``None`` below
-# means every minor that major version has shipped is accepted (cuDNN/
-# nvidia-cudnn-cu13 major 9, cuBLAS major 12), since each of those has
-# shipped more than one minor as four parts and no single minor stands
-# in for all of them the way 8.9 and 13.0 each do for their own major.
+# package has actually released as four parts, listed explicitly rather
+# than accepted by major version alone. Checking the package name alone
+# let a real package name with a *fabricated* major version exempt
+# itself ("nvidia-cudnn-cu13": "192.0.2.1" is not a cuDNN release that
+# has ever existed, but the name-only check let it cross raw as though
+# it were); checking the major version alone still let a real package
+# name with a genuine major but a fabricated minor exempt itself
+# ("nvidia-cublas": "13.52.10.20" -- there is no cuBLAS 13.52 release;
+# cuBLAS 13 has shipped minors 0-8, 10 and 11, never 9 or 12-and-up --
+# and "cudnn": "8.1.0.1" -- cuDNN has only ever shipped major 8 as 8.8.x
+# or 8.9.x, never 8.1). Every minor set below was read off PyPI's own
+# published release history for each package (ignoring any 0.0.x
+# placeholder and any ``.devNNNNNNNN`` build with no corresponding
+# stable release at that same major.minor), not derived from a
+# contiguous-range assumption: a gap in a real package's own minor
+# sequence (cuBLAS never shipped a 12.7 or a 13.9) is exactly as real a
+# boundary as the top or bottom of the range, and guessing a
+# range() over it would silently re-open the same hole this exemption
+# exists to close. This list needs extending by hand whenever a package
+# in it ships a new minor as four parts; it is not kept in sync
+# automatically.
 _VERSION_DICT_PATHS = frozenset({"toolchain.versions"})
 _FOUR_PART_VERSION_MAJOR_MINORS = {
-    "cudnn": {"8": frozenset({"9"}), "9": None},
-    "nvidia-cudnn-cu13": {"8": frozenset({"9"}), "9": None},
-    "nvidia-cublas": {"12": None, "13": frozenset({"0"})},
+    # cudnn: envinfo/runner's own "cudnn" key (torch.backends.cudnn.
+    # version(), decoded by _cudnn_int_version_as_dotted) -- PyPI
+    # "nvidia-cudnn-cu12" has shipped 8.8, 8.9, and every minor 9.0
+    # through 9.29 (no gap) as four parts; nothing at major 8 below 8.8.
+    "cudnn": {
+        "8": frozenset({"8", "9"}),
+        "9": frozenset({"0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14",
+                         "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27",
+                         "28", "29"}),
+    },
+    # nvidia-cudnn-cu13: PyPI "nvidia-cudnn-cu13" started at 9.12 and has
+    # shipped every minor 9.12 through 9.29 since (no gap); no major 8
+    # release exists under this package name at all.
+    "nvidia-cudnn-cu13": {
+        "9": frozenset({"12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24",
+                         "25", "26", "27", "28", "29"}),
+    },
+    # nvidia-cublas: this one schema key records either of two PyPI
+    # packages depending on which CUDA toolkit the run used -- "nvidia-
+    # cublas-cu12" (major 12: minors 0-6, 8, 9; no 12.7) or "nvidia-
+    # cublas" itself, unsuffixed, for CUDA 13 (major 13: minors 0-8, 10,
+    # 11; no 13.9).
+    "nvidia-cublas": {
+        "12": frozenset({"0", "1", "2", "3", "4", "5", "6", "8", "9"}),
+        "13": frozenset({"0", "1", "2", "3", "4", "5", "6", "7", "8", "10", "11"}),
+    },
 }
 
 
@@ -831,21 +869,19 @@ def _four_part_version_exempt(key, release):
     before any ``+``) is a genuine four-part version of package ``key``:
     shaped like a dotted quad (``_ipv4_shaped_release``), for a package
     name ``_FOUR_PART_VERSION_MAJOR_MINORS`` lists, *and* its own leading
-    major.minor pair is one that package has actually shipped as four
-    parts (or, for a major version that dict maps to ``None``, any minor
-    at all under that major). A real package name paired with a major or
-    major.minor it has never shipped (a fabricated ``"nvidia-cublas":
-    "99.0.0.1"`` or ``"nvidia-cublas": "13.52.10.20"``) is exactly as
-    plausible a private address as any other four-part value, and is not
+    major.minor pair is explicitly in that package's own listed set of
+    minors for that major -- never by major alone, since every package
+    this dict covers has at least one minor it has never shipped as four
+    parts. A real package name paired with a major or major.minor it has
+    never shipped (a fabricated ``"nvidia-cublas": "99.0.0.1"`` or
+    ``"nvidia-cublas": "13.52.10.20"``) is exactly as plausible a private
+    address as any other four-part value, and is not
     exempted."""
     pairs = _FOUR_PART_VERSION_MAJOR_MINORS.get(key)
     if not pairs or not _ipv4_shaped_release(release):
         return False
     major, minor = release.split(".", 2)[:2]
-    if major not in pairs:
-        return False
-    allowed_minors = pairs[major]
-    return allowed_minors is None or minor in allowed_minors
+    return major in pairs and minor in pairs[major]
 
 # flops and bytes are real measurement fields whose own magnitude is
 # unbounded by design (a large GEMM's own FLOP count, a large profile's
@@ -1596,8 +1632,24 @@ def _find_known_values(exported, auto_known, deny_known=(), schema=None, reveal=
                 return True
             if "enum" in schema_node and value in schema_node["enum"]:
                 return True
-            if isinstance(value, str) and value in _ALLOWED_EXCEPTION_TYPE_NAMES:
-                return True
+            if isinstance(value, str):
+                # A record error this package's own exception_type_only
+                # itself can publish, behind one of its own two known
+                # prefixes ("reference: "/"case: ", _KNOWN_PREFIXES) --
+                # stripped the same way exception_type_only strips them
+                # before matching, never only the bare name: a value
+                # published as "case: RuntimeError" is exactly as
+                # governed as a bare "RuntimeError" is, and must not
+                # abort an export merely because some unrelated dropped
+                # field of the same batch happens to equal the bare
+                # exception name it ends in.
+                stripped = value
+                for known in _KNOWN_PREFIXES:
+                    if stripped.startswith(known):
+                        stripped = stripped[len(known):]
+                        break
+                if stripped in _ALLOWED_EXCEPTION_TYPE_NAMES:
+                    return True
             # An already-rebuilt, already-approved source_uri (never the
             # original free-text path -- see _replace_source_uri) is
             # governed the same way: the field's own path, not its
@@ -2623,8 +2675,20 @@ def _export_accelerator_details(details, new_index, state, scope=None):
     keyed by ``uuid``'s own full path. Every other declared or undeclared
     child -- ``node``, ``visible_devices``, and anything this module has
     no backend-specific knowledge of -- is dropped by that same shared
-    recursion, the safe default ``_walk`` applies everywhere else."""
-    details = details or {}
+    recursion, the safe default ``_walk`` applies everywhere else.
+
+    ``None`` stays ``None``, the same as every other field in this
+    module (``ExportState.opaque`` included): "not recorded" is not a
+    value with anything to hide. The schema shipped today types
+    ``accelerator.details`` strictly ``"object"`` (never ``"object"``/
+    ``"null"``) and requires it, so ``record_mod.check`` already refuses
+    a null value here before ``export_record`` ever reaches this
+    function -- this guard is only for a future schema that loosens the
+    type to allow null, or for a caller (a unit test among them) that
+    calls this function directly, bypassing ``record_mod.check``
+    entirely."""
+    if details is None:
+        return None
     node = record_mod.SCHEMA["properties"]["accelerator"]["properties"]["details"]
     # uuid's own type is string/null, not integer, so the index is
     # written as its string form -- the same required-schema-type
@@ -2923,6 +2987,18 @@ def export_record(rec, state, batch_known=(), extra_known=(), reveal=False):
     new_index = state.run_local_index(new_run_id, "device", _device_identity(rec))
     new_replica = state.run_local_index(new_run_id, "replica", rec.get("replica"))
     new_record_id = ids.record_id(new_run_id, new_replica, new_attempt, _sequence_number(rec.get("record_id")))
+    # record_id itself is never substituted on its own (it is rebuilt
+    # from the already-replaced run_id/replica/attempt, RFC #169 section
+    # 9), so it never goes through state.opaque and would otherwise never
+    # be registered as this export's own generated text at all -- the
+    # known-value check would then find "run_id"/"attempt" (both real
+    # words inside new_record_id's own rebuilt text) sitting there
+    # whenever a dropped "data" dict elsewhere in the batch happens to
+    # hold a key literally named "run_id" or "attempt", and wrongly
+    # refuse the whole export. Registering it here, the same way opaque()
+    # registers its own tokens, makes _check_no_leaks treat this exact
+    # value as self-generated instead.
+    state.record_published("record_id", rec.get("record_id"), new_record_id)
     # new_record_id is itself the record's own already-published
     # identity -- using it (rather than the raw run_id/replica pair) as
     # record_published's own scope keeps mapping()'s own keys traceable
@@ -2999,6 +3075,13 @@ def export_derived(obj, state, batch_known=(), extra_known=(), reveal=False):
     new_attempt = state.opaque("attempt", attempt)
     new_replica = state.run_local_index(new_run_id, "replica", replica)
     new_record_id = ids.record_id(new_run_id, new_replica, new_attempt, n)
+    # Registered as generated text for the same reason export_record's
+    # own call is: record_id never goes through state.opaque, so without
+    # this it would never be recognised as self-generated, and a
+    # derived/ envelope's own dropped "data" dict holding a key literally
+    # named "run_id" or "attempt" would make the known-value check wrongly
+    # refuse this record_id for containing those same words.
+    state.record_published("record_id", obj.get("record_id"), new_record_id)
     state.record_published("replica", replica, new_replica, scope=new_record_id)
     overrides = {"record_id": new_record_id}
     exported = _walk(obj, DERIVED_SCHEMA, "", state, overrides)

@@ -872,12 +872,15 @@ def test_compiler_version_and_driver_are_both_ipv4_checked_not_exempt():
     ("12.4.1.2") are exactly as plausible a shape for a genuine
     private address as any other four-part value would be, and the
     field name alone cannot tell them apart, so exempting it by name
-    only ever hid a real address someone wrote into that field instead
-    -- unlike ``harness.version``, whose own pattern fixes the part
-    count at three and so never collides with the four-part IPv4 shape
-    in the first place. ``_FAKE_PRIVATE_IP`` (a real private address,
-    every octet in range) is the exact shape of input a field-name
-    exemption would let through silently."""
+    only ever hid a real address someone wrote into that field instead.
+    Every other "version"-format scalar this schema declares --
+    ``harness.version`` included -- is checked exactly the same way: the
+    digit-run/IPv4-shape rule has no per-field exemption at all, only
+    the package-specific major.minor exemption a ``toolchain.versions``
+    entry can get (``_FOUR_PART_VERSION_MAJOR_MINORS``), which none of
+    these scalar fields are ever routed through. ``_FAKE_PRIVATE_IP``
+    (a real private address, every octet in range) is the exact shape
+    of input a field-name exemption would let through silently."""
     assert export.find_internal_leaks(
         {"implementation": {"provenance": {"compiler_version": "12.4.1.2"}}}) != []
     assert export.find_internal_leaks(
@@ -904,18 +907,21 @@ def test_a_four_part_package_version_under_an_additional_properties_scope_is_not
     # the value and the schema together and recognises this exact path
     # ("toolchain.versions", in _VERSION_DICT_PATHS) rather than a path
     # built only from the dict's own key name, and grants the IPv4
-    # exemption only to the specific packages, and the specific major
-    # versions those packages have actually shipped as four parts
-    # (_FOUR_PART_VERSION_MAJOR_VERSIONS, checked by
+    # exemption only to the specific packages, and the specific major.minor
+    # pairs those packages have actually shipped as four parts
+    # (_FOUR_PART_VERSION_MAJOR_MINORS, checked by
     # _four_part_version_exempt) -- "nvidia-cudnn-cu13" is one of
     # envinfo.PACKAGES's own 12 names and one of this module's own two,
     # which is also why export's own x-public-allow-keys enum keeps this
-    # exact key.
-    assert export.find_internal_leaks({"toolchain": {"versions": {"nvidia-cudnn-cu13": "9.5.1.17"}}}) == []
+    # exact key. "9.15.1.9" is a real nvidia-cudnn-cu13 release (PyPI's own
+    # release history starts that package at minor 12); "9.5.1.17" never
+    # shipped under this package name and must not be used as the "real
+    # version" example here.
+    assert export.find_internal_leaks({"toolchain": {"versions": {"nvidia-cudnn-cu13": "9.15.1.9"}}}) == []
     rec = _small_record("run-a", 0, "att-1")
-    rec["toolchain"]["versions"]["nvidia-cudnn-cu13"] = "9.5.1.17"
+    rec["toolchain"]["versions"]["nvidia-cudnn-cu13"] = "9.15.1.9"
     out = export.export_record(rec, export.ExportState())
-    assert out["toolchain"]["versions"]["nvidia-cudnn-cu13"] == "9.5.1.17"
+    assert out["toolchain"]["versions"]["nvidia-cudnn-cu13"] == "9.15.1.9"
 
 
 def test_an_ipv4_shaped_version_is_a_leak_for_a_package_with_no_four_part_convention():
@@ -1297,6 +1303,26 @@ def test_record_id_is_rebuilt_from_the_replaced_values():
     assert out["record_id"] == expected
 
 
+@pytest.mark.parametrize("key", ["run_id", "attempt"])
+def test_record_config_values_containing_the_key_run_id_or_attempt_does_not_cause_a_false_refusal(key):
+    # config.values is x-public: replace, free-form (no declared shape);
+    # every key or string value under it is collected as a known-
+    # sensitive value the same way a derived/ file's own "data" is --
+    # "run_id" and "attempt" are both real words inside the rebuilt
+    # record_id this export publishes ("<run_id-token>/<replica>/
+    # <attempt-token>/<n>", each token built by ExportState.opaque as
+    # "run_id-<nonce>-0"/"attempt-<nonce>-0") -- without record_id
+    # itself registered as this export's own generated text, the
+    # known-value check would wrongly refuse the whole export merely
+    # because an unrelated free-form field happened to use the field
+    # name "run_id"/"attempt" as a key.
+    rec = _small_record("run-a", 0, "att-1")
+    rec["config"] = dict(rec["config"], values={key: "x"})
+    record.check(rec)  # must not raise: config.values has no type to reject this shape.
+    out = export.export_record(rec, export.ExportState(), reveal=True)  # must not raise either.
+    assert isinstance(out["config"]["values"], str)
+
+
 def test_replica_is_a_run_local_index_scoped_per_run():
     state = export.ExportState()
     a0 = export.export_record(_small_record("run-a", 5, "att-1", uuid="GPU-x"), state)
@@ -1317,6 +1343,18 @@ def test_accelerator_index_and_gpu_uuid_share_one_run_local_index():
     assert str(out["accelerator"]["index"]) == out["accelerator"]["details"]["uuid"]
     assert isinstance(out["accelerator"]["index"], int)
     assert isinstance(out["accelerator"]["details"]["uuid"], str)
+
+
+def test_export_accelerator_details_returns_none_for_a_null_value():
+    # Every other field in this module passes None through unchanged
+    # (ExportState.opaque included); accelerator.details must too, even
+    # though record_mod.check already refuses a null value there before
+    # export_record ever reaches this function under today's schema
+    # (accelerator.details is typed strictly "object", never "object"/
+    # "null") -- this is the direct, unit-level proof for a caller that
+    # bypasses record_mod.check entirely.
+    state = export.ExportState()
+    assert export._export_accelerator_details(None, 0, state) is None  # noqa: SLF001
 
 
 def test_accelerator_details_drops_everything_undeclared_except_uuid():
@@ -1457,6 +1495,25 @@ def test_error_fields_are_reduced_to_the_exception_type_in_a_real_record():
                 ms_median=None, ms_p10=None, ms_p90=None, tflops=None)
     out = export.export_record(rec, export.ExportState())
     assert out["error"] == "ValueError"
+
+
+def test_known_value_check_strips_the_known_prefix_before_the_exception_name_exemption():
+    # exception_type_only can publish an error behind one of its own two
+    # known prefixes ("reference: "/"case: ", _KNOWN_PREFIXES) -- a
+    # value published as "case: RuntimeError" must be exempted from the
+    # known-value check the same way a bare "RuntimeError" already is
+    # (test_known_value_check_also_exempts_enum_values_and_allowed_
+    # exception_names), not only when the exact bare name matches. "RuntimeError"
+    # is put into batch_known directly here -- a dropped field of some
+    # other record in the same batch really can hold that exact text --
+    # so the exemption is actually exercised: without a known value that
+    # collides, this test would pass whether or not the prefix-stripping
+    # worked at all.
+    rec = _small_record("run-a", 0, "att-1")
+    rec.update(error="case: RuntimeError: CUDA OOM",
+               ms_median=None, ms_p10=None, ms_p90=None, tflops=None)
+    out = export.export_record(rec, export.ExportState(), batch_known={"RuntimeError"}, reveal=True)
+    assert out["error"] == "case: RuntimeError"
 
 
 def test_a_per_output_accuracy_error_is_reduced_to_its_exception_type():
@@ -1601,6 +1658,25 @@ def test_derived_data_is_always_dropped():
     # none of the extractor's own original content either way.
     assert out["data"] == {}
     assert out["extractor"] == "nsys-step-attribution"
+
+
+@pytest.mark.parametrize("key,value", [("run_id", "run-a"), ("attempt", 1)])
+def test_derived_data_keys_run_id_and_attempt_do_not_cause_a_false_refusal(key, value):
+    # data is x-public: drop wholesale, so its own keys are collected as
+    # known-sensitive values the same way any other dropped field's keys
+    # are (_collect_all_strings); "run_id" and "attempt" are both real
+    # words inside the rebuilt record_id this export publishes
+    # ("<run_id-token>/<replica>/<attempt-token>/<n>", each token built
+    # by ExportState.opaque as "run_id-<nonce>-0"/"attempt-<nonce>-0") --
+    # without record_id itself registered as this export's own generated
+    # text, the known-value check would wrongly refuse the whole derived
+    # file merely because its own "data" dict happened to use the field
+    # names "run_id"/"attempt" as keys, the same names this export's own
+    # rebuilt identity contains as substrings.
+    obj = _derived("run-a/0/att-1/0")
+    obj["data"] = {key: value, "samples": [1]}
+    out = export.export_derived(obj, export.ExportState(), reveal=True)  # must not raise.
+    assert out["data"] == {}
 
 
 def test_derived_extractor_version_rejects_a_full_width_digit_account_id():
@@ -1811,6 +1887,51 @@ def test_cli_refuses_a_map_out_file_that_already_exists_even_if_empty(tmp_path):
     assert not (tmp_path / "public.jsonl").exists()  # refused before --out itself is ever written
 
 
+def test_cli_bad_input_path_does_not_leave_an_orphaned_map_out(tmp_path):
+    # --map-out's own exclusive reservation is made only once every
+    # input has been read, validated, exported and serialized to its
+    # final JSON text -- a failure reading an input file at all must be
+    # found well before that point is ever reached, not merely cleaned
+    # up afterward.
+    cli = load("cli")
+    missing = tmp_path / "does-not-exist.jsonl"
+    mapfile = tmp_path / "map.json"
+    with pytest.raises(SystemExit):
+        cli.main(["export", "--public", str(missing), "--out", str(tmp_path / "public.jsonl"),
+                  "--map-out", str(mapfile)])
+    assert not mapfile.exists()
+
+
+def test_cli_invalid_json_input_does_not_leave_an_orphaned_map_out(tmp_path):
+    cli = load("cli")
+    bad = tmp_path / "bad.jsonl"
+    bad.write_text("this is not valid json at all {{{\n", encoding="utf-8")
+    mapfile = tmp_path / "map.json"
+    with pytest.raises(SystemExit):
+        cli.main(["export", "--public", str(bad), "--out", str(tmp_path / "public.jsonl"),
+                  "--map-out", str(mapfile)])
+    assert not mapfile.exists()
+
+
+def test_cli_unreadable_deny_file_does_not_leave_an_orphaned_map_out(tmp_path):
+    # A directory in place of --deny-file is as unreadable as a file
+    # with its permission bits stripped, without depending on the
+    # platform or the privilege level the test itself runs under
+    # (stripped permission bits are simply ignored when running as
+    # root) -- open() raises IsADirectoryError, still an OSError,
+    # either way.
+    cli = load("cli")
+    infile = tmp_path / "records.jsonl"
+    infile.write_text(record.dumps(_small_record("run-a", 0, "att-1")) + "\n", encoding="utf-8")
+    deny_dir = tmp_path / "deny-is-a-directory"
+    deny_dir.mkdir()
+    mapfile = tmp_path / "map.json"
+    with pytest.raises(SystemExit):
+        cli.main(["export", "--public", str(infile), "--out", str(tmp_path / "public.jsonl"),
+                  "--deny-file", str(deny_dir), "--map-out", str(mapfile)])
+    assert not mapfile.exists()
+
+
 def test_cli_map_out_reservation_is_released_when_out_is_a_typo_d_path(tmp_path):
     # --map-out's own exclusive reservation is made only once every
     # input has been read, validated, exported and serialized to its
@@ -1821,9 +1942,9 @@ def test_cli_map_out_reservation_is_released_when_out_is_a_typo_d_path(tmp_path)
     # missing too (no exception, just "no"), so this reaches --out's own
     # os.open only after --map-out is already reserved. FileNotFoundError
     # (raised by that open, not FileExistsError) must still release
-    # --map-out's own reservation through the OSError handler added for
-    # exactly this failure, rather than leave an orphaned, still-empty
-    # file in the way of a retry, or an uncaught traceback.
+    # --map-out's own reservation through the generic OSError handler,
+    # rather than leave an orphaned, still-empty file in the way of a
+    # retry, or an uncaught traceback.
     cli = load("cli")
     infile = tmp_path / "records.jsonl"
     infile.write_text(record.dumps(_small_record("run-a", 0, "att-1")) + "\n", encoding="utf-8")
@@ -2118,6 +2239,70 @@ def test_cli_refuses_a_second_export_into_a_derived_out_dir_an_earlier_export_al
         cli.main(["export", "--public", str(record_b), str(derived_b), "--out", str(out_b),
                   "--derived-out-dir", str(derived_out_dir)])
     assert not out_b.exists()
+
+
+def test_cli_refuses_a_derived_out_dir_that_exists_and_is_not_a_directory(tmp_path):
+    # os.path.isdir(opts.derived_out_dir) is simply False for a regular
+    # file at that path, so the directory-emptiness check just above
+    # this one in cli.py never fires for it at all. Left unchecked,
+    # this was instead found only deep inside the write phase, by
+    # os.makedirs, after --out had already been written in full.
+    cli = load("cli")
+    record_path = tmp_path / "records.jsonl"
+    record_path.write_text(record.dumps(_small_record("run-a", 0, "att-1")) + "\n", encoding="utf-8")
+    derived_path = tmp_path / "derived.json"
+    derived_path.write_text(json.dumps(_derived(ids.record_id("run-a", 0, "att-1", 0))), encoding="utf-8")
+    derived_out_dir = tmp_path / "derived-out"
+    derived_out_dir.write_text("this is a plain file, not a directory", encoding="utf-8")
+    out_path = tmp_path / "public.jsonl"
+    with pytest.raises(SystemExit):
+        cli.main(["export", "--public", str(record_path), str(derived_path), "--out", str(out_path),
+                  "--derived-out-dir", str(derived_out_dir)])
+    assert not out_path.exists()  # refused before anything is written at all.
+    assert derived_out_dir.read_text(encoding="utf-8") == "this is a plain file, not a directory"
+
+
+def test_cli_write_failure_partway_through_derived_files_removes_out_and_already_written_derived_files(
+        tmp_path, monkeypatch):
+    # A write failure partway through the derived-files loop (a full
+    # disk, a permissions change racing this process, a parent
+    # directory disappearing out from under os.makedirs) must not leave
+    # a complete-looking --out with no matching derived files, nor a
+    # derived file this same call already wrote -- both are removed on
+    # the way out, not only --map-out's own reservation. Two separate
+    # records (and so two separate rebuilt run_id subdirectories under
+    # --derived-out-dir) let the first derived file's own os.makedirs
+    # succeed while the second one is made to fail, exercising the
+    # cleanup after at least one derived file already landed on disk.
+    cli = load("cli")
+    record_a = _small_record("run-a", 0, "att-1")
+    record_b = _small_record("run-b", 0, "att-2")
+    record_path = tmp_path / "records.jsonl"
+    record_path.write_text(record.dumps(record_a) + "\n" + record.dumps(record_b) + "\n", encoding="utf-8")
+    derived_a = _derived(ids.record_id("run-a", 0, "att-1", 0))
+    derived_b = _derived(ids.record_id("run-b", 0, "att-2", 0))
+    derived_path = tmp_path / "derived.jsonl"
+    derived_path.write_text(json.dumps(derived_a) + "\n" + json.dumps(derived_b) + "\n", encoding="utf-8")
+    derived_out_dir = tmp_path / "derived-out"
+    out_path = tmp_path / "public.jsonl"
+
+    real_makedirs = os.makedirs
+    calls = []
+
+    def flaky_makedirs(path, *args, **kwargs):
+        calls.append(path)
+        if len(calls) == 2:
+            raise OSError("simulated failure partway through the derived-files loop")
+        return real_makedirs(path, *args, **kwargs)
+
+    monkeypatch.setattr(cli.os, "makedirs", flaky_makedirs)
+    with pytest.raises(SystemExit):
+        cli.main(["export", "--public", str(record_path), str(derived_path), "--out", str(out_path),
+                  "--derived-out-dir", str(derived_out_dir)])
+    assert len(calls) == 2  # the first derived file's own makedirs succeeded; the second failed.
+    assert not out_path.exists()  # --out, already written in full before this loop ran, is removed too.
+    leftover_files = [p for p in derived_out_dir.rglob("*") if p.is_file()] if derived_out_dir.exists() else []
+    assert leftover_files == []  # the first derived file, already written, is removed too.
 
 
 def test_collect_sensitive_values_subtracts_this_schemas_own_vocabulary():
@@ -2495,19 +2680,20 @@ def test_a_canary_never_crosses_raw_in_any_strict_format(valid_record, label, ca
     strict export-only format this schema declares (version, driver,
     compiler_version, instance_type, target_architecture, time_utc,
     source_uri, a cache key, and a representative "any other" hex-pattern
-    field): the published record never contains the canary. A clean
-    opaque substitute and an outright refusal (PublicExportLeak -- the
-    pattern scanner's own defence in depth, when a format's own allow
-    check alone was fooled by a coincidentally version-/pattern-shaped
-    value) are both acceptable outcomes; the raw canary surviving into
-    the published text is the one outcome this test exists to catch."""
+    field): the published record never contains the canary, and export
+    must reach that outcome by replacing the value with a generic opaque
+    substitute, not by refusing the whole record. Every field exercised
+    here has its own "x-public-allow" format check whose one job is to
+    quietly degrade a value it does not recognize -- an outright
+    PublicExportLeak at this per-field granularity is not a safer version
+    of the same outcome, it is that check failing to do its job and the
+    record-level leak scanner catching the fallout instead, which this
+    test must fail on rather than silently accept as "a refusal is also
+    fine"."""
     rec = copy.deepcopy(valid_record)
     build(rec, canary)
     record.check(rec)  # the mutated record must still be a valid *input* to export.
-    try:
-        exported = export.export_record(rec, export.ExportState(), reveal=True)
-    except (export.PublicExportLeak, export.UnknownSchemaVersion, record.InvalidRecord, ValueError):
-        return  # a refusal is an acceptable outcome -- see the docstring above.
+    exported = export.export_record(rec, export.ExportState(), reveal=True)  # must not raise; see docstring.
     # ensure_ascii=False: the default escapes every non-ASCII character to a
     # \uXXXX sequence, which would make a full-width canary (_FULLWIDTH_
     # CANARIES, above) structurally unable to appear in this string even if
@@ -2554,7 +2740,9 @@ def test_iso_time_with_a_nine_digit_nanosecond_fraction_exports_without_refusal(
 
 _T2_CASES = [
     ("CUDA 13 cuBLAS, a real four-part version", "nvidia-cublas", "13.0.0.19"),
-    ("cuDNN 9.x, a real four-part version", "nvidia-cudnn-cu13", "9.5.1.17"),
+    # nvidia-cudnn-cu13 only started shipping at 9.12 (PyPI's own release
+    # history); 9.15.1.9 is a real release there, 9.5.1.x never was.
+    ("cuDNN 9.x, a real four-part version", "nvidia-cudnn-cu13", "9.15.1.9"),
     ("rc version", "torch", "2.7.0rc1"),
     ("dev-dated version (an 8-digit YYYYMMDD date, below the 10-digit threshold)",
      "torch", "2.7.0.dev20250101"),
@@ -2570,6 +2758,78 @@ def test_toolchain_versions_ordinary_values_export_without_refusal(valid_record,
     record.check(rec)
     exported = export.export_record(rec, export.ExportState(), reveal=True)  # must not raise.
     assert exported["toolchain"]["versions"][package] == version, label
+
+
+_FOUR_PART_VERSION_INPUTS_REQUIRING_REPLACEMENT = [
+    # The major.minor pair itself is fabricated: nvidia-cudnn-cu13 only
+    # ever starts at minor 12 (PyPI's own release history) and has never
+    # reached minor 200. The ninth round's own None-based exemption
+    # accepted any minor under major 9 and let this cross raw; decision
+    # (c) requires the exact major.minor pair to be one this package has
+    # actually released.
+    ("nvidia-cudnn-cu13", "9.200.1.1"),
+    # Same class of bug, a different package: cuBLAS 12 has never
+    # shipped a 12.34 (minors 0-6, 8 and 9 only; 12.7 and everything
+    # from 12.10 up are both real gaps in PyPI's own release history,
+    # not an oversight this test should treat as contiguous).
+    ("nvidia-cublas", "12.34.56.78"),
+]
+
+
+@pytest.mark.parametrize("package,version", _FOUR_PART_VERSION_INPUTS_REQUIRING_REPLACEMENT)
+def test_four_part_versions_with_a_fabricated_minor_require_replacement(valid_record, package, version):
+    rec = copy.deepcopy(valid_record)
+    rec["toolchain"] = dict(rec["toolchain"], versions={package: version})
+    record.check(rec)  # must not raise: record.check does not narrow this field's value shape.
+    exported = export.export_record(rec, export.ExportState(), reveal=True)  # must not raise either.
+    assert exported["toolchain"]["versions"][package] != version
+    assert export.find_internal_leaks({"toolchain": {"versions": {package: version}}}) != []
+
+
+def test_a_four_part_version_with_a_real_minor_still_crosses_raw_despite_a_fabricated_build_number(valid_record):
+    # "cudnn": "9.20.30.40" -- 9.20 is a real nvidia-cudnn-cu12 release
+    # (PyPI's own "9.20.0.48"), so this crosses raw by design even
+    # though its own third/fourth parts ("30.40") do not match that
+    # exact release: the exemption is granted by major.minor only,
+    # never by the full four-part shape, since a real cuDNN build's own
+    # patch/build numbers are not enumerated anywhere this module could
+    # check them against -- only the major.minor pair is.
+    rec = copy.deepcopy(valid_record)
+    rec["toolchain"] = dict(rec["toolchain"], versions={"cudnn": "9.20.30.40"})
+    record.check(rec)  # must not raise.
+    exported = export.export_record(rec, export.ExportState(), reveal=True)  # must not raise either.
+    assert exported["toolchain"]["versions"]["cudnn"] == "9.20.30.40"
+    assert export.find_internal_leaks({"toolchain": {"versions": {"cudnn": "9.20.30.40"}}}) == []
+
+
+def test_toolchain_versions_local_part_false_positive_from_a_plugin_sharing_the_same_release(valid_record):
+    # harness.plugins[].version is x-public: "replace" with no declared
+    # shape of its own at all, so _collect_sensitive_values collects its
+    # own raw text wholesale (the generic "drop"/"replace", no-declared-
+    # shape branch): a plugin whose own real version happens to equal
+    # torch's own release number -- here, the exact text "2.16.0", six
+    # characters, the shortest length _collect_sensitive_values' own
+    # min_len still collects -- must not make the known-value check
+    # abort torch's own export merely because an unrelated field of the
+    # same record used the identical digits. torch's own local part
+    # ("+acme", unrecognised) is still replaced with an opaque
+    # substitute either way; this is specifically about the release
+    # segment ("2.16.0") that stays raw by design, and about
+    # _governed_safe's own toolchain.versions branch, whose "local in
+    # self_generated" check must still recognise the exported value as
+    # governed once the local part becomes this export's own opaque
+    # text, not the original "acme".
+    rec = copy.deepcopy(valid_record)
+    rec["toolchain"] = dict(rec["toolchain"], versions={"torch": "2.16.0+acme"})
+    rec["harness"] = {"version": None, "commit": None,
+                       "plugins": [{"name": "a-plugin", "version": "2.16.0"}]}
+    record.check(rec)  # must not raise.
+    known = export.collect_sensitive_values(rec, record.SCHEMA)
+    assert "2.16.0" in known  # the coincidence this test is built on.
+    out = export.export_record(rec, export.ExportState(), batch_known=known, reveal=True)  # must not raise.
+    assert out["toolchain"]["versions"]["torch"].startswith("2.16.0+")
+    assert out["toolchain"]["versions"]["torch"] != "2.16.0+acme"  # the local part is still replaced.
+    assert export.find_internal_leaks(out) == []
 
 
 def test_compiler_version_12_4_1_2_exports_without_refusal(valid_record):
@@ -2695,20 +2955,43 @@ def test_impl_tlx_hopper_crosses_raw_and_is_not_a_false_leak():
     # by any looser shape or substring test, so a name that happens to
     # contain an ordinary English word for the GPU architecture it
     # targets is exempted for being this exact, listed implementation
-    # name, not merely for looking like one. Used here as a regression
-    # case for the allow-listed impl names this schema's own "x-public-
-    # allow" enum carries (timing.order.positions/predecessors keep the
-    # same exemption for the identical reason), not a new behaviour this
-    # round changes.
+    # name, not merely for looking like one (timing.order.positions/
+    # predecessors keep the same exemption for the identical reason).
+    # "hopper" is put into batch_known directly here -- an unrelated
+    # record's own dropped field really can hold that exact word -- so
+    # the known-value check's own substring match against "tlx-hopper"
+    # is actually exercised: without a known value that collides,
+    # _find_known_values never even calls _governed_safe for this
+    # field, and this test would pass whether or not the exemption
+    # worked at all.
     rec = _small_record("run-a", 0, "att-1")
     rec["impl"] = "tlx-hopper"
     rec["timing"]["order"] = {"design": "rotate-one", "seed": None, "sets": None, "balanced": False,
                                "positions": {"tlx-hopper": 0}, "predecessors": {"tlx-hopper": [None]}}
     record.check(rec)  # must not raise.
-    out = export.export_record(rec, export.ExportState())
+    out = export.export_record(rec, export.ExportState(), batch_known={"hopper"}, reveal=True)
     assert out["impl"] == "tlx-hopper"
     assert out["timing"]["order"]["positions"] == {"tlx-hopper": 0}
     assert out["timing"]["order"]["predecessors"] == {"tlx-hopper": [None]}
+    assert export.find_internal_leaks(out) == []
+
+
+def test_accuracy_outputs_elements_key_crosses_raw_and_is_not_a_false_leak():
+    # "elements" is one of this module's own fixed accuracy.outputs key
+    # names (_ACCURACY_NUMERIC_KEYS), exempted by _governed_safe's own
+    # accuracy.outputs branch regardless of the auto-collected
+    # known-value set. "elements" is put into batch_known directly
+    # here -- an unrelated record's own dropped field really can hold
+    # that exact word -- so the known-value check's own exact match
+    # against this key is actually exercised: without a known value
+    # that collides, _find_known_values never even calls _governed_safe
+    # for this key, and a test with no collision at all would pass
+    # whether or not the exemption worked.
+    rec = _small_record("run-a", 0, "att-1")
+    rec["accuracy"]["outputs"]["c"]["elements"] = 100
+    record.check(rec)  # must not raise.
+    out = export.export_record(rec, export.ExportState(), batch_known={"elements"}, reveal=True)
+    assert out["accuracy"]["outputs"]["c"]["elements"] == 100
     assert export.find_internal_leaks(out) == []
 
 
