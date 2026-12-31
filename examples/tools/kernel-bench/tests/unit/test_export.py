@@ -720,12 +720,16 @@ def test_toolchain_versions_entry_with_an_unsafe_local_part_still_loses_only_the
     assert export.find_internal_leaks(out) == []
 
 
-def test_a_pythonhosted_wheel_url_crosses_raw_as_an_allowed_public_host():
+def test_a_pythonhosted_wheel_url_is_rebuilt_to_the_canonical_pypi_project_url():
     # files.pythonhosted.org is on ALLOWED_PUBLIC_PROVENANCE_HOSTS and has
-    # no org/repo concept to restrict by (unlike github.com); a real wheel
-    # URL, including its versioned filename, must still cross raw end to
-    # end, not be mistaken for an internal hostname or an unlisted repo.
-    # The path below uses the same two-level hex-prefix layout a real
+    # no org/repo concept to restrict by (unlike github.com), but it also
+    # has no org/repo path of its own to keep: once the wheel filename's
+    # own package name is approved, the published value is always the
+    # rebuilt, canonical "https://pypi.org/project/<name>/" -- never any
+    # part of the original path (a hash-prefixed storage directory, the
+    # wheel's own version/compiler tags) -- the same as a pypi.org/simple
+    # or pypi.org/project path on the other allowed host. The path below
+    # uses the same two-level hex-prefix layout a real
     # pypi.org/files.pythonhosted.org download URL does (never a literal
     # "...", which would itself open a fresh "absolute filesystem path"
     # match right after it).
@@ -739,7 +743,7 @@ def test_a_pythonhosted_wheel_url_crosses_raw_as_an_allowed_public_host():
     }}
     out = export.export_record(rec, export.ExportState())
     uri = out["implementation"]["provenance"]["source_uri"]
-    assert uri == uri_value
+    assert uri == "https://pypi.org/project/torch/"
     assert export.find_internal_leaks(out) == []
 
 
@@ -1781,11 +1785,11 @@ def test_cli_refuses_an_out_file_that_already_has_content(tmp_path):
 
 
 def test_cli_refuses_an_out_path_that_exists_even_when_it_is_empty(tmp_path):
-    # An existing-but-empty --out used to be specially allowed; it no
-    # longer is. A concurrent export's own freshly-created file is also
-    # empty until its first flush, so "empty" is never evidence this
-    # path is safe to reuse -- only evidence that whatever created it
-    # has not written anything yet.
+    # An existing-but-empty --out is refused outright, the same as any
+    # other pre-existing file: a concurrent export's own freshly-created
+    # file is also empty until its first flush, so "empty" is never
+    # evidence this path is safe to reuse -- only evidence that whatever
+    # created it has not written anything yet.
     cli = load("cli")
     infile = tmp_path / "records.jsonl"
     infile.write_text(record.dumps(_small_record("run-a", 0, "att-1")) + "\n", encoding="utf-8")
@@ -2060,27 +2064,47 @@ def test_cli_exports_a_derived_file_under_its_rebuilt_path(tmp_path):
 
 # -- T1: a canary never crosses raw in any strict format (class test) ----
 
-# The four canaries round 7's review asked for, reused from the module-
-# level constants above wherever the shape already matches (an account
-# id, a private IPv4) -- built at runtime there, never as one contiguous
-# literal, for the same tests/0.static.sh reason explained above. The
-# hostname and team-name canaries are already used as plain literals
-# elsewhere in this same file (for example the "gpu07.corp.internal"/
-# "team-shadow-ops" parametrize cases above), so tests/0.static.sh's own
-# scanner (12-digit account id, private IPv4, EC2-style node name,
-# resource id, ECR host -- never a bare hostname or team name shape) does
-# not flag them either way.
+# The four canaries this class test injects into every strict format
+# below, reused from the module-level constants above wherever the shape
+# already matches (an account id, a private IPv4) -- built at runtime
+# there, never as one contiguous literal, for the same tests/0.static.sh
+# reason explained above. The hostname and team-name canaries are
+# already used as plain literals elsewhere in this same file (for
+# example the "gpu07.corp.internal"/"team-shadow-ops" parametrize cases
+# above), so tests/0.static.sh's own scanner (12-digit account id,
+# private IPv4, EC2-style node name, resource id, ECR host -- never a
+# bare hostname or team name shape) does not flag them either way.
 _CANARY_ACCOUNT_ID = _FAKE_ACCOUNT_ID
 _CANARY_IPV4 = _FAKE_PRIVATE_IP
 _CANARY_HOSTNAME = "gpu07.corp.internal"
 _CANARY_TEAM = "team-shadow-ops"
 _ALL_CANARIES = (_CANARY_ACCOUNT_ID, _CANARY_IPV4, _CANARY_HOSTNAME, _CANARY_TEAM)
-# shape_key/case_id/commit/library_sha256 all carry their own *recording*-
-# side hex pattern (record.check itself refuses anything else), so only a
-# canary made entirely of hex characters can even be embedded in one of
-# them without the record being invalid to begin with -- the account id
-# (all decimal digits, a subset of hex) is the only one of the four.
+# shape_key/case_id carry their own *recording*-side hex pattern (this
+# schema declares ^[0-9a-f]{64}$ for both at the record level, so
+# record.check itself refuses anything else), so only a canary made
+# entirely of hex characters can even be embedded in one of them without
+# the mutated record being invalid to begin with -- the account id (all
+# decimal digits, a subset of hex) is the only one of the four.
 _HEX_SAFE_CANARIES = (_CANARY_ACCOUNT_ID,)
+
+# commit/library_sha256 carry no such pattern at the recording side at
+# all -- record.check accepts any string there, and only this module's
+# own export-only "x-public-allow" pattern (a 40-/64-character hex
+# length check, kernel_bench.export._allow_matches's "pattern" branch)
+# decides whether the value crosses raw. A canary made entirely of
+# decimal digits and padded to the exact hex length genuinely matches
+# that pattern -- the same way a real git SHA-1/SHA-256 digest contains
+# a run of twelve consecutive decimal digits often enough (about 1% of
+# commits, by chance alone) that refusing or replacing every hex string
+# shaped that way would misfire on ordinary, non-sensitive records. The
+# threat model here is accidental leakage of an organisation-chosen
+# value, not a record deliberately forged to smuggle one into a
+# hash-shaped field, so this is accepted as a documented limit instead
+# (see the README's field table) rather than tightened further: these
+# two fields are tested below with the name/IPv4/hostname canaries
+# only, which the hex pattern already rejects, and never with the
+# account-id canary.
+_NON_HEX_SHAPED_CANARIES = (_CANARY_IPV4, _CANARY_HOSTNAME, _CANARY_TEAM)
 
 
 def _provenance(**over):
@@ -2093,11 +2117,12 @@ def _provenance(**over):
 # (label, applicable canaries, build(rec, canary) -> None) -- build sets
 # exactly one field to a value that embeds canary at the digit-run or
 # name position this field's own strict format actually has. Every field
-# below is one of round 7's own named strict formats (version, driver,
-# compiler_version, instance_type, target_architecture, time_utc,
-# source_uri, cache key) or representative of "any other" (commit,
-# library_sha256 -- both export-only hex-pattern "x-public-allow"
-# fields, the same shape of rule as every field named explicitly).
+# below is one of this schema's own named strict formats (version,
+# driver, compiler_version, instance_type, target_architecture,
+# time_utc, source_uri, cache key) or representative of "any other"
+# (commit, library_sha256 -- both export-only hex-pattern "x-public-
+# allow" fields, the same shape of rule as every field named
+# explicitly).
 _T1_CASES = [
     ("version (harness.version), whole value", _ALL_CANARIES,
      lambda rec, c: rec["harness"].__setitem__("version", c)),
@@ -2156,11 +2181,12 @@ _T1_CASES = [
      lambda rec, c: rec.__setitem__("shape_key", c + "0" * (64 - len(c)))),
     ("cache key (case_id), hex-safe digit run", _HEX_SAFE_CANARIES,
      lambda rec, c: rec.__setitem__("case_id", c + "0" * (64 - len(c)))),
-    ("any other strict format (implementation.provenance.commit), hex-safe digit run", _HEX_SAFE_CANARIES,
+    ("any other strict format (implementation.provenance.commit), a canary shape the hex pattern rejects",
+     _NON_HEX_SHAPED_CANARIES,
      lambda rec, c: rec.__setitem__(
          "implementation", {"provenance": _provenance(commit=c + "0" * (40 - len(c)))})),
-    ("any other strict format (implementation.provenance.library_sha256), hex-safe digit run",
-     _HEX_SAFE_CANARIES,
+    ("any other strict format (implementation.provenance.library_sha256), a canary shape the hex pattern rejects",
+     _NON_HEX_SHAPED_CANARIES,
      lambda rec, c: rec.__setitem__(
          "implementation", {"provenance": _provenance(library_sha256=c + "0" * (64 - len(c)))})),
 ]

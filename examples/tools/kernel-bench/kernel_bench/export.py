@@ -736,7 +736,7 @@ _VERSION_EXEMPT_LEAF_NAMES = frozenset({"tool_version", "version", "extractor_ve
 # each of those packages, only to the handful of major versions that
 # package itself has actually shipped as four parts. Checking the
 # package name alone let a real package name with a *fabricated* major
-# version exempt itself ("nvidia-cudnn-cu13": "10.20.30.40" is not a
+# version exempt itself ("nvidia-cudnn-cu13": "192.0.2.1" is not a
 # cuDNN release that has ever existed, but the name-only check let it
 # cross raw as though it were); checking name and major version together
 # closes that without re-refusing a genuine release.
@@ -1983,7 +1983,7 @@ def _replace_version_local_part(value, state, path, key):
 
     ``key`` is ``value``'s own dict key, the real package name
     (``"nvidia-cublas"``, ``"cudnn"``) -- needed here because a release
-    segment shaped like a dotted-quad IPv4 address (``"10.20.30.40"``) is
+    segment shaped like a dotted-quad IPv4 address (``"192.0.2.1"``) is
     exactly as plausible a private address as it is a real four-part
     package version, and only this function has the package name in
     scope to tell the two apart (``_four_part_version_exempt``). A

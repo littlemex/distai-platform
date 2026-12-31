@@ -856,11 +856,11 @@ def format_report(summary):
     redacted``), so the CLI builds an md/csv table through ``format_table``
     directly and sends its own notes to standard error separately,
     rather than ever calling this function with anything but the
-    implicit "text" (RFC #169 section 4, finding F4). There used to be an
-    ``fmt`` parameter here for a caller to request md/csv directly; it is
-    removed rather than kept, since a caller who did pass it would get a
-    published table with raw, unredacted notes appended -- exactly the
-    leak this module's own CLI path takes two separate steps to avoid."""
+    implicit "text" (RFC #169 section 4, finding F4). This function takes
+    no ``fmt`` parameter for a caller to request md/csv directly: accepting
+    one here would let a caller get a published table with raw,
+    unredacted notes appended -- exactly the leak this module's own CLI
+    path takes two separate steps to avoid."""
     notes = format_notes(summary)
     return format_table(summary["rows"], "text") + ("\n" + notes if notes else "")
 
