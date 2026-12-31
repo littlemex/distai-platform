@@ -494,13 +494,22 @@ def test_toolchain_versions_a_non_string_value_is_opaqued_not_crossed_raw(valid_
     # must never treat a non-string value as if it had already failed
     # only the release-grammar check (which returns it opaqued wholesale,
     # not unchanged): a non-string value has no release segment or local
-    # part to even ask that question about.
+    # part to even ask that question about. None is a separate case from
+    # the other three: every field in this module passes None through
+    # unchanged (ExportState.opaque included), the same as "not installed"
+    # or "not recorded" rather than a value with anything to hide, and the
+    # schema's additionalProperties: true places no type restriction that
+    # would make null disallowed here. 12345, a list and a dict carry no
+    # such meaning and must come out opaqued, non-equal, and a string.
     rec = copy.deepcopy(valid_record)
     rec["toolchain"] = dict(rec["toolchain"], versions={"torch": bad_value})
     record.check(rec)  # must not raise: recording never refuses a value shape
     out = export.export_record(rec, export.ExportState())  # must not raise either
-    assert out["toolchain"]["versions"]["torch"] != bad_value
-    assert isinstance(out["toolchain"]["versions"]["torch"], str)
+    if bad_value is None:
+        assert out["toolchain"]["versions"]["torch"] is None
+    else:
+        assert out["toolchain"]["versions"]["torch"] != bad_value
+        assert isinstance(out["toolchain"]["versions"]["torch"], str)
     assert export.find_internal_leaks(out) == []
 
 
@@ -1912,46 +1921,56 @@ def test_cli_export_batch_collects_known_values_across_separate_input_files(tmp_
     # one record's own "drop"/"replace" field must also be checked
     # against a *different* record of the same export batch, even one
     # that is otherwise completely legitimate to publish on its own.
-    # "RuntimeError" is a real, allow-listed builtin exception type name
-    # (_ALLOWED_EXCEPTION_TYPE_NAMES): record B's own "error" field
-    # legitimately crosses raw as "RuntimeError" through
-    # exception_type_only's own closed vocabulary -- the known-value
-    # check is a wholly separate, second layer of defence that must
-    # still catch it the moment the exact same text also turns up, for
-    # an unrelated reason, buried inside a *different* record's own
-    # free-form "layout" (wholesale "replace") field of the same batch.
+    # "RuntimeError" no longer demonstrates this: it is a real, allowed
+    # exception type name, and an allowed exception name is now governed
+    # (_governed_safe) wherever it turns up, so it can never collide
+    # with a batch-collected value at all -- by design, the same as a
+    # schema const or enum member. implementation.provenance.source_uri
+    # has no such exemption: it carries no "x-public-allow" annotation
+    # of its own (its own allow list lives in code, _replace_source_uri,
+    # never in a schema annotation _governed_safe's checks could ever
+    # match), and an allowed host's own URL is not a schema const/enum
+    # or an allowed exception name either -- so record B's own
+    # source_uri crossing raw this way is not governed by any exemption,
+    # and the known-value check is a wholly separate, second layer of
+    # defence that must still catch it the moment the exact same text
+    # also turns up, for an unrelated reason, buried inside a
+    # *different* record's own free-form "layout" (wholesale "replace")
+    # field of the same batch.
     cli = load("cli")
+    url = "https://github.com/facebookexperimental/triton"
     rec_a = _small_record("run-a", 0, "att-1")
-    rec_a["layout"] = {"b": {"note": "RuntimeError"}}
+    rec_a["layout"] = {"b": {"note": url}}
     rec_b = _small_record("run-b", 0, "att-2")
-    rec_b["error"] = "RuntimeError: node drained"
-    for key in record.TIMING_RESULT:
-        rec_b[key] = None
+    rec_b["implementation"] = {"provenance": {
+        "source_uri": url,
+        "commit": "deadbeefcafefeed0011223344556677889900aa", "library_sha256": "b" * 64,
+        "compiler_version": "12.4", "target_architecture": "sm_90",
+    }}
     file_a, file_b = tmp_path / "a.jsonl", tmp_path / "b.jsonl"
     file_a.write_text(record.dumps(rec_a) + "\n", encoding="utf-8")
     file_b.write_text(record.dumps(rec_b) + "\n", encoding="utf-8")
 
-    # record B alone: "RuntimeError" is an allowed exception type name,
-    # so it crosses raw and nothing in this one record's own fields
-    # marks it sensitive -- it only becomes known because of record A,
-    # which is not part of this export call.
+    # record B alone: the allowed host/org/repo crosses raw and nothing
+    # in this one record's own fields marks it sensitive -- it only
+    # becomes known because of record A, which is not part of this
+    # export call.
     assert cli.main(["export", "--public", str(file_b), "--out", str(tmp_path / "b-alone.jsonl")]) == 0
 
     # record A and B together: A's own "layout" (wholesale "replace")
-    # puts "RuntimeError" into the batch-wide known set, which must
-    # then also catch it surfacing raw in B's own, otherwise entirely
-    # legitimate, exported error text. Checking the message, not only
-    # SystemExit, matters here: an unrecognized-argument error raises
-    # SystemExit too, and would make this test pass for the wrong
-    # reason if the batch-wide check were never wired in at all.
-    # --show-secrets names the actual value caught, proving it is
-    # really "RuntimeError" and not some other field flagged for an
-    # unrelated reason.
+    # puts the URL into the batch-wide known set, which must then also
+    # catch it surfacing raw in B's own, otherwise entirely legitimate,
+    # exported source_uri. Checking the message, not only SystemExit,
+    # matters here: an unrecognized-argument error raises SystemExit
+    # too, and would make this test pass for the wrong reason if the
+    # batch-wide check were never wired in at all. --show-secrets names
+    # the actual value caught, proving it is really this URL and not
+    # some other field flagged for an unrelated reason.
     with pytest.raises(SystemExit):
         cli.main(["export", "--public", str(file_a), str(file_b), "--out", str(tmp_path / "together.jsonl"),
                   "--show-secrets"])
     _out, err = capsys.readouterr()
-    assert "RuntimeError" in err
+    assert url in err
 
 
 def test_cli_deny_file_checks_every_field_even_an_allow_listed_one(tmp_path, capsys):
