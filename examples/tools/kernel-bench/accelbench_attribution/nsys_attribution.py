@@ -255,14 +255,21 @@ def load_step_phase_intervals(conn):
             continue
         resolved_text = strings.get(text_id) if text_id is not None else text
         step_n = _step_number(resolved_text, int64_value)
-        bucket = intervals_by_pid.setdefault(pid, [])
+        # ``intervals_by_pid.setdefault(pid, [])`` must not run for a
+        # range in some other, unrelated NVTX domain: an empty list is
+        # still a key, and the "no accelbench ranges at all" check below
+        # tests the dict's emptiness, not whether any of its lists has
+        # anything in it. Create (or touch) the bucket only inside the
+        # two branches that actually append to it.
         if name == STEP_DOMAIN:
             if step_n is None:
                 continue
-            bucket.append({"step": step_n, "phase": None, "start_ns": start, "end_ns": end})
+            intervals_by_pid.setdefault(pid, []).append(
+                {"step": step_n, "phase": None, "start_ns": start, "end_ns": end})
         elif name.startswith(PHASE_DOMAIN_PREFIX):
             phase_name = phase_name_from_domain(name)
-            bucket.append({"step": step_n, "phase": phase_name, "start_ns": start, "end_ns": end})
+            intervals_by_pid.setdefault(pid, []).append(
+                {"step": step_n, "phase": phase_name, "start_ns": start, "end_ns": end})
     if not intervals_by_pid:
         raise NsysAttributionError(
             "NVTX tracing is present but no accelbench.step/accelbench.phase.* ranges were "
