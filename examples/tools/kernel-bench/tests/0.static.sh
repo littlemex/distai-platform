@@ -550,7 +550,8 @@ history_patterns = {
     "review round|finding": r"review (?:round|finding)",
     "previous version / used to": r"previous version|used to ",
 }
-history_files = [p for p in files if "/third_party/" not in p.replace(os.sep, "/")]
+history_files = [p for p in files if "/third_party/" not in p.replace(os.sep, "/")
+                  and not p.replace(os.sep, "/").endswith("tests/0.static.sh")]
 for path in sorted(history_files):
     text = open(path, encoding="utf-8", errors="replace").read()
     rel = os.path.relpath(path, base)
