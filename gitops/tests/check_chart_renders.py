@@ -212,9 +212,12 @@ def check_capacity_pool(name: str, values: dict, docs: list[dict]) -> None:
 
     # --- issue #162: a device-plugin pool renders two EC2NodeClass
     # objects -- pool_name (never has userData) and pool_name + "-nvfixed"
-    # (always has userData) -- unconditionally, regardless of which one
-    # is currently referenced. Everyone else renders exactly one, named
-    # pool_name, exactly as before issue #162 existed.
+    # (always has userData, when it renders at all) -- whenever
+    # want_fixed_nc_rendered holds (amiFamily supported, or the pool
+    # stays on "fixed"), regardless of which one is currently referenced;
+    # a legacy pool on an amiFamily this chart has not verified renders
+    # only pool_name. Everyone else renders exactly one, named pool_name,
+    # exactly as before issue #162 existed.
     fixed_name = f"{pool_name}-nvfixed"
     nc_by_name = {(d.get("metadata") or {}).get("name"): d for d in nodeclasses}
     if want_fixed_nc_rendered:

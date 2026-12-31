@@ -527,17 +527,59 @@ if [[ "${#cell_capacity_pool_files[@]}" -ge 1 ]]; then
   # setting some flag: it demands the "-fixed"/"-nvfixed" resolution for
   # EVERY device-plugin cell unless that cell explicitly spells
   # nvidiaVisibility: legacy, checked per cell, not only "at least one
-  # cell still opts in". A device-plugin cell's render must always
-  # contain both set_bool lines (the "-nvfixed" EC2NodeClass is
-  # unconditional) and exactly two EC2NodeClass documents; its
-  # NodePool's nodeClassRef must end in "-nvfixed" unless that cell
+  # cell still opts in". Whether a device-plugin cell's render gets two
+  # EC2NodeClass documents (the "-nvfixed" one included) or one depends
+  # on cp_want_two_nc() just below, the same condition
+  # templates/ec2nodeclass.yaml and check_chart_renders.py's own
+  # want_fixed_nc_rendered apply: the "-nvfixed" object (and its own
+  # set_bool lines) renders when amiFamily is supported, or regardless of
+  # amiFamily when the pool does not opt out -- a legacy pool on an
+  # amiFamily the toolkit script is not verified for renders only the
+  # plain object, with no userData at all. When two documents are wanted,
+  # the NodePool's nodeClassRef must end in "-nvfixed" unless that cell
   # explicitly opted out. A non-device-plugin cell is unaffected, exactly
   # as before issue #162 existed: one EC2NodeClass, no userData.
+  #
+  # cp_want_two_nc is exercised directly below, against every input
+  # combination, before the real per-cell loop ever calls it: no
+  # committed cell today is both legacy and on an unsupported amiFamily,
+  # so that combination would otherwise go untested by this loop.
+  cp_want_two_nc() {
+    local dp="$1" ami_supported="$2" vis="$3"
+    if [[ "${dp}" -eq 1 ]] && { [[ "${ami_supported}" -eq 1 ]] || [[ "${vis}" == "fixed" ]]; }; then
+      echo 1
+    else
+      echo 0
+    fi
+  }
+  cp_want_two_nc_failures=0
+  while read -r cp_case_dp cp_case_ami cp_case_vis cp_case_want; do
+    cp_case_got="$(cp_want_two_nc "${cp_case_dp}" "${cp_case_ami}" "${cp_case_vis}")"
+    if [[ "${cp_case_got}" == "${cp_case_want}" ]]; then
+      echo "PASS cp_want_two_nc(is_device_plugin=${cp_case_dp}, ami_family_supported=${cp_case_ami}, resolved_visibility=${cp_case_vis}) == ${cp_case_want}"
+    else
+      echo "FAIL cp_want_two_nc(is_device_plugin=${cp_case_dp}, ami_family_supported=${cp_case_ami}, resolved_visibility=${cp_case_vis}): want ${cp_case_want}, got ${cp_case_got}"
+      cp_want_two_nc_failures=$((cp_want_two_nc_failures + 1))
+    fi
+  done <<'CP_WANT_TWO_NC_CASES'
+1 1 fixed 1
+1 1 legacy 1
+1 0 fixed 1
+1 0 legacy 0
+0 1 fixed 0
+0 0 legacy 0
+CP_WANT_TWO_NC_CASES
+  if [[ "${cp_want_two_nc_failures}" -eq 0 ]]; then
+    echo "PASS cp_want_two_nc() matches templates/ec2nodeclass.yaml's own condition on every input combination"
+  else
+    echo "FAIL cp_want_two_nc() diverges from templates/ec2nodeclass.yaml's own condition on ${cp_want_two_nc_failures} input combination(s)"
+    failures=$((failures + cp_want_two_nc_failures))
+  fi
   #
   # cp_device_plugin_labels collects every device-plugin cell's own
   # rendered nvidia.com/device-plugin.config label value, so it can be
   # checked below (Half 2) against the actual keys in
-  # accel-nvidia-device-plugin/addon.yaml's own config.map -- a cell
+  # accel-nvidia-device-plugin's own config.map -- a cell
   # whose label resolves to a name config.map no longer has must fail
   # there, not only pass this per-cell structural check.
   cp_userdata_mismatch=0
@@ -557,26 +599,50 @@ if [[ "${#cell_capacity_pool_files[@]}" -ge 1 ]]; then
       cp_is_device_plugin=0
     fi
     if [[ "${cp_is_device_plugin}" -eq 1 ]]; then
+      # Mirrors check_chart_renders.py's own ami_family_supported: the
+      # chart's values.yaml defaults amiFamily to AL2023, so a cell that
+      # omits the field entirely still renders against that default, not
+      # against an empty string that would never match.
+      cp_ami_family="$(grep -E '^\s*amiFamily:' "${cp_file}" | head -1 | sed -E 's/^[[:space:]]*amiFamily:[[:space:]]*//; s/[[:space:]]*$//; s/^"//; s/"$//')"
+      if [[ -z "${cp_ami_family}" || "${cp_ami_family}" == "AL2023" ]]; then
+        cp_ami_supported=1
+      else
+        cp_ami_supported=0
+      fi
+      if grep -qE '^\s*nvidiaVisibility:\s*legacy\s*$' "${cp_file}"; then
+        cp_resolved_visibility="legacy"
+        cp_want_suffix=""
+      else
+        cp_resolved_visibility="fixed"
+        cp_want_suffix="-nvfixed"
+      fi
+      if [[ "$(cp_want_two_nc "${cp_is_device_plugin}" "${cp_ami_supported}" "${cp_resolved_visibility}")" -eq 1 ]]; then
+        cp_want_nc_count=2
+      else
+        cp_want_nc_count=1
+      fi
       if [[ -f "${cp_rendered}" ]]; then
         cp_nc_count="$(grep -c '^kind: EC2NodeClass' "${cp_rendered}" || true)"
       else
         cp_nc_count=0
       fi
-      if [[ "${cp_nc_count}" -ne 2 ]]; then
-        echo "FAIL ${cp_label} is a device-plugin pool but its render has ${cp_nc_count} EC2NodeClass document(s), want 2 (issue #162)"
+      if [[ "${cp_nc_count}" -ne "${cp_want_nc_count}" ]]; then
+        echo "FAIL ${cp_label} is a device-plugin pool but its render has ${cp_nc_count} EC2NodeClass document(s), want ${cp_want_nc_count} (is_device_plugin=1, ami_family_supported=${cp_ami_supported}, resolved_visibility=${cp_resolved_visibility})"
         cp_userdata_mismatch=$((cp_userdata_mismatch + 1))
       fi
-      if [[ -f "${cp_rendered}" ]] && grep -q 'set_bool accept-nvidia-visible-devices-envvar-when-unprivileged false' "${cp_rendered}" \
-          && grep -q 'set_bool accept-nvidia-visible-devices-as-volume-mounts true' "${cp_rendered}"; then
-        :
+      if [[ "${cp_want_nc_count}" -eq 2 ]]; then
+        if [[ -f "${cp_rendered}" ]] && grep -q 'set_bool accept-nvidia-visible-devices-envvar-when-unprivileged false' "${cp_rendered}" \
+            && grep -q 'set_bool accept-nvidia-visible-devices-as-volume-mounts true' "${cp_rendered}"; then
+          :
+        else
+          echo "FAIL ${cp_label} is a device-plugin pool but its render is missing issue #162's config.toml edits"
+          cp_userdata_mismatch=$((cp_userdata_mismatch + 1))
+        fi
       else
-        echo "FAIL ${cp_label} is a device-plugin pool but its render is missing issue #162's config.toml edits"
-        cp_userdata_mismatch=$((cp_userdata_mismatch + 1))
-      fi
-      if grep -qE '^\s*nvidiaVisibility:\s*legacy\s*$' "${cp_file}"; then
-        cp_want_suffix=""
-      else
-        cp_want_suffix="-nvfixed"
+        if [[ -f "${cp_rendered}" ]] && grep -q '^\s*userData:' "${cp_rendered}"; then
+          echo "FAIL ${cp_label} is a legacy pool on an amiFamily the toolkit script is not verified for, but its render still has a spec.userData"
+          cp_userdata_mismatch=$((cp_userdata_mismatch + 1))
+        fi
       fi
       cp_nodeclassref_name="$( [[ -f "${cp_rendered}" ]] && awk '
         /nodeClassRef:/ { f=1; next }
