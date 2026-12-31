@@ -15,7 +15,6 @@ testing ``kernel_bench.ids`` itself).
 
 import json
 import os
-import pathlib
 import re
 import types
 
@@ -25,11 +24,10 @@ import accelbench_step
 from accelbench_step import nvtx_compat
 from accelbench_step.writer import StepFileWriter, read_clock_pair
 from kernel_bench import ids as kb_ids
+from kernel_bench import record as kb_record
 
 ENV = {"ACCELBENCH_RUN_ID": "run-1", "ACCELBENCH_RUN_KIND": "workload",
        "ACCELBENCH_REPLICA": "7", "ACCELBENCH_ATTEMPT": "attempt-a", "RANK": "3"}
-
-_SCHEMA_PATH = pathlib.Path(__file__).resolve().parents[2] / "schemas" / "steps-v1alpha1.json"
 
 
 def _schema_type_ok(value, type_spec):
@@ -226,7 +224,12 @@ def test_real_writer_output_validates_against_the_steps_schema(tmp_path):
     # test right above this one writes. Exercise the clock_pair line, a
     # whole-step line, a phase nested inside a step, and a phase with no
     # enclosing step (the null case) against the schema file itself.
-    schema = json.loads(_SCHEMA_PATH.read_text(encoding="utf-8"))
+    # Read the same way kernel_bench.record._load_schema does (package
+    # data, not a filesystem path built from __file__): the schema files
+    # moved under kernel_bench/schemas/ precisely so they travel with the
+    # package into a Docker image that copies only kernel_bench/, a
+    # wheel, or a different working directory.
+    schema = kb_record._load_schema("steps-v1alpha1.json")
     with accelbench_step.step(1, environ=ENV):
         with accelbench_step.phase("forward", environ=ENV):
             pass

@@ -30,7 +30,17 @@ class _FakeEngineCore:
     """Stands in for vllm.v1.engine.core.EngineCore: a ``step`` method
     that takes no arguments beyond ``self`` and returns a sentinel, and
     an optional ``scheduler.waiting`` attribute, exactly the shape
-    ``patch_engine_core_step``/``_stage_for`` read."""
+    ``patch_engine_core_step``/``_stage_for`` read.
+
+    Used directly (unpatched) only by the ``_stage_for`` tests below. Any
+    test that calls ``patch_engine_core_step`` on an ``EngineCore``-shaped
+    class must use ``_make_fake_engine_core_class()`` instead, for a
+    class ``patch_engine_core_step`` has never seen before -- patching is
+    in-place on the class object itself (``_accelbench_wrapped`` marks
+    *the class*, not an instance), so sharing this one module-level class
+    across more than one patching test would make the second test's call
+    silently see an already-wrapped method from a previous test and skip
+    re-wrapping it, rather than testing the wrap it meant to exercise."""
 
     def __init__(self, waiting=()):
         self.scheduler = _FakeScheduler(waiting)
@@ -39,6 +49,23 @@ class _FakeEngineCore:
     def step(self):
         self.calls += 1
         return f"step-{self.calls}"
+
+
+def _make_fake_engine_core_class():
+    """A fresh class with the same shape as ``_FakeEngineCore``, for a
+    test that patches it in place (see ``_FakeEngineCore``'s own
+    docstring for why sharing one class across such tests is wrong)."""
+
+    class _EngineCore:
+        def __init__(self, waiting=()):
+            self.scheduler = _FakeScheduler(waiting)
+            self.calls = 0
+
+        def step(self):
+            self.calls += 1
+            return f"step-{self.calls}"
+
+    return _EngineCore
 
 
 class _RecordingCm:
@@ -83,8 +110,9 @@ def test_stage_for_is_decode_when_the_engine_has_no_scheduler_at_all():
 
 def test_patch_engine_core_step_wraps_step_with_an_increasing_step_number():
     log = []
-    patch_engine_core_step(_FakeEngineCore, _recorder(log, "step"), _recorder(log, "phase"))
-    engine = _FakeEngineCore(waiting=[])
+    cls = _make_fake_engine_core_class()
+    patch_engine_core_step(cls, _recorder(log, "step"), _recorder(log, "phase"))
+    engine = cls(waiting=[])
     assert engine.step() == "step-1"
     assert engine.step() == "step-2"
     # One (step, phase) pair per call, numbered 0 then 1 -- not the
@@ -94,10 +122,11 @@ def test_patch_engine_core_step_wraps_step_with_an_increasing_step_number():
 
 def test_patch_engine_core_step_opens_the_phase_matching_the_scheduler_queue():
     log = []
-    patch_engine_core_step(_FakeEngineCore, _recorder(log, "step"), _recorder(log, "phase"))
-    prefill_engine = _FakeEngineCore(waiting=["req-1"])
+    cls = _make_fake_engine_core_class()
+    patch_engine_core_step(cls, _recorder(log, "step"), _recorder(log, "phase"))
+    prefill_engine = cls(waiting=["req-1"])
     prefill_engine.step()
-    decode_engine = _FakeEngineCore(waiting=[])
+    decode_engine = cls(waiting=[])
     decode_engine.step()
     phases = [entry[1] for entry in log if entry[0] == "phase"]
     assert phases == ["prefill", "decode"]
@@ -105,11 +134,12 @@ def test_patch_engine_core_step_opens_the_phase_matching_the_scheduler_queue():
 
 def test_patch_engine_core_step_is_idempotent():
     log = []
-    first = patch_engine_core_step(_FakeEngineCore, _recorder(log, "step"), _recorder(log, "phase"))
-    second = patch_engine_core_step(_FakeEngineCore, _recorder(log, "step"), _recorder(log, "phase"))
+    cls = _make_fake_engine_core_class()
+    first = patch_engine_core_step(cls, _recorder(log, "step"), _recorder(log, "phase"))
+    second = patch_engine_core_step(cls, _recorder(log, "step"), _recorder(log, "phase"))
     assert first is True
     assert second is False  # already wrapped; a second call must not wrap the wrapper itself
-    engine = _FakeEngineCore(waiting=[])
+    engine = cls(waiting=[])
     engine.step()
     assert len([e for e in log if e[0] == "step"]) == 1
 
@@ -148,7 +178,7 @@ def test_install_patches_a_checked_vllm_version(monkeypatch, tmp_path):
     checked_version = CHECKED_VLLM_VERSIONS[0]
     monkeypatch.setitem(sys.modules, "vllm", _fake_vllm_module(checked_version))
     core_mod = types.ModuleType("vllm.v1.engine.core")
-    core_mod.EngineCore = _FakeEngineCore
+    core_mod.EngineCore = _make_fake_engine_core_class()
     monkeypatch.setitem(sys.modules, "vllm.v1.engine.core", core_mod)
     monkeypatch.setitem(sys.modules, "vllm.v1", types.ModuleType("vllm.v1"))
     monkeypatch.setitem(sys.modules, "vllm.v1.engine", types.ModuleType("vllm.v1.engine"))
