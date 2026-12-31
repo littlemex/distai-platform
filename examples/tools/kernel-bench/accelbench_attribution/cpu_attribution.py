@@ -286,10 +286,9 @@ def parse_pyspy_chrometrace(obj, capture_start_ns):
 
     ``obj`` is either a bare list of trace events, or a dict with a
     ``"traceEvents"`` list -- a real ``py-spy record --format
-    chrometrace`` capture (checked against one real EngineCore capture
-    from issue #180's e2e run, ``tests/unit/fixtures/
-    real-vllm-pyspy.sample.json`` -- see its README) writes the bare
-    list; the Trace Event Format spec's
+    chrometrace`` capture (checked against one real EngineCore capture,
+    ``tests/unit/fixtures/real-vllm-pyspy.sample.json`` -- see its
+    README) writes the bare list; the Trace Event Format spec's
     own JSON Object Format (``{"traceEvents": [...], ...}``) is accepted
     too, since nothing rules out some other py-spy version, or another
     tool producing the same documented input shape, writing that instead.

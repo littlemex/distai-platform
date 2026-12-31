@@ -1,4 +1,4 @@
--- Real-capture regression fixture (second-round review, finding 1): a cut of a real
+-- Real-capture regression fixture: a cut of a real
 -- Nsight Systems 2025.6.3 SQLite export of a short real training run on an EKS GPU node.
 -- See tests/unit/fixtures/README.md for full provenance.
 
