@@ -2,11 +2,10 @@
 # that opts OUT (accelerator.nvidiaVisibility: legacy) on an amiFamily
 # files/nvidia-toolkit-config.sh is not confirmed valid userData for
 # (Custom, same family nvidia162-custom-ami-rejected.yaml uses to prove
-# the opposite case fails). Before this fixture's own fix, the
-# "-nvfixed" EC2NodeClass rendered unconditionally for every
-# device-plugin pool regardless of its resolved visibility, so a legacy
-# pool had no way to avoid the amiFamily check at all; it now renders
-# no "-nvfixed" object for a legacy pool on an unsupported family, so
+# the opposite case fails). The "-nvfixed" EC2NodeClass renders only
+# when amiFamily is supported or the pool stays on the fixed strategy
+# (templates/ec2nodeclass.yaml's own want_fixed_nc_rendered), so a
+# legacy pool on an unsupported family renders no "-nvfixed" object:
 # this amiFamily check never fires for it and the render must succeed
 # with exactly one, plain EC2NodeClass.
 clusterName: static-check-cluster

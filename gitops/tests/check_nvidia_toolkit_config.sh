@@ -7,9 +7,11 @@
 # key's own name appears only inside a later [table] (never at the top
 # level), a missing config file while the node is not NVIDIA-capable
 # (no-op), a missing config file while the node IS NVIDIA-capable via
-# nvidia-ctk alone, the same via a PCI device alone, three injected
-# command failures (mktemp, awk, the final mv), and a second run of the
-# commented fixture (idempotency). Exits non-zero if any scenario's
+# nvidia-ctk alone, the same via a PCI device alone, a systemctl mask
+# escalation (mask itself fails, forcing fail_closed() to still reach
+# shutdown/poweroff), four injected command failures (mktemp, awk, the
+# final mv, and set_bool()'s own HEAD_FILE.new rename), and a second run
+# of the commented fixture (idempotency). Exits non-zero if any scenario's
 # result is wrong, run standalone via `bash
 # gitops/tests/check_nvidia_toolkit_config.sh` (0.static.sh's own
 # run_check wraps this and only reads the exit code).
@@ -297,15 +299,15 @@ fi
 # empty one, so the PCI branch cannot also be contributing; 5b forces an
 # NVIDIA PCI device present while nvidia-ctk is pointed at a path
 # guaranteed not to exist, so the nvidia-ctk branch cannot also be
-# contributing. Combining both into one scenario (as a single prior
-# version of this suite did) cannot tell which branch actually made
-# nvidia_capable() return true, since nvidia-ctk's own check always runs
-# first and short-circuits -- splitting them is the only way to prove the
-# PCI-only branch is reachable and correct at all. Each is the only
-# scenario in this suite that is supposed to shut the node down, and the
-# one a no-op fail_closed() (or a fail_closed() that forgot to mask
-# kubelet first, or masked it only after attempting shutdown) would
-# silently pass through undetected if nothing exercised it.
+# contributing. Combining both into one scenario cannot tell which
+# branch actually made nvidia_capable() return true, since nvidia-ctk's
+# own check always runs first and short-circuits -- splitting them is
+# the only way to prove the PCI-only branch is reachable and correct at
+# all. Scenarios 5a/5b are two of several scenarios in this suite that
+# are supposed to shut the node down (5c and Scenarios 7-10 also are),
+# and each is one a no-op fail_closed() (or a fail_closed() that forgot
+# to mask kubelet first, or masked it only after attempting shutdown)
+# would silently pass through undetected if nothing exercised it.
 run_missing_but_capable() {
   local label="$1" ctk_cmd="$2" pci_dir="$3"
   local cfg="${WORK_DIR}/missing-but-capable-${label}.toml"

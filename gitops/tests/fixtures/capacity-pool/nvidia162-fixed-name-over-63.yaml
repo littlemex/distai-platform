@@ -1,4 +1,4 @@
-# Static-check input (0.static.sh), issue #162 non-blocking: pool.name
+# Static-check input (0.static.sh), issue #162: pool.name
 # chosen so pool.name + "-nvfixed" is 64 characters, one over the
 # Kubernetes label-value cap templates/_helpers.tpl's own
 # "capacity-pool.nvidia162" enforces. Must fail the render; paired with
