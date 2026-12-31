@@ -115,7 +115,7 @@ def test_the_checker_catches_an_invalid_x_compare_token():
 
 def test_schema_id_matches_the_module_constant():
     assert record.SCHEMA["title"] == record.SCHEMA_ID
-    assert record.SCHEMA["properties"]["schema"]["const"] == record.SCHEMA_ID
+    assert record.SCHEMA["properties"]["record"]["const"] == record.SCHEMA_ID
 
 
 def test_every_top_level_required_field_is_declared():

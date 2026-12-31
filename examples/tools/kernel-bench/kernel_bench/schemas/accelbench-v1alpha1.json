@@ -6,7 +6,7 @@
   "type": "object",
   "additionalProperties": false,
   "required": [
-    "schema",
+    "record",
     "schema_version",
     "record_id",
     "run_id",
@@ -50,9 +50,9 @@
     "skipped"
   ],
   "properties": {
-    "schema": {
+    "record": {
       "const": "accelbench/v1alpha1",
-      "description": "The record schema identifier. Renamed from #168's 'record' key for consistency with the steps and derived envelopes, which both call their own identifying field 'schema'.",
+      "description": "The record schema identifier (RFC #169 section 4's table names this field 'record'; #168's legacy records already used this same key with the value 'kernel-bench/v1').",
       "x-compare": {
         "A": "key",
         "B1": "key",
@@ -1329,7 +1329,7 @@
                 "array",
                 "null"
               ],
-              "description": "The ordinals or UUIDs CUDA_VISIBLE_DEVICES restricted this process to; dropped on export, not merely replaced, since the list itself (not just one UUID) is internal.",
+              "description": "The tokens CUDA_VISIBLE_DEVICES (or, when that is unset, NVIDIA_VISIBLE_DEVICES) restricted this process to, split on ',': one or more ordinals or GPU-/MIG-prefixed UUIDs, or the literal word 'all', 'none' or 'void' as its own one-element list (envinfo._visible_devices; see https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/docker-specialized.html#gpu-enumeration for the documented values, including 'void', which a real Kubernetes NVIDIA device plugin sets). null only when neither variable is set at all; [] when the variable is set to the empty string. Dropped on export, not merely replaced, since the list itself (not just one UUID) is internal.",
               "x-compare": {
                 "A": "info",
                 "B1": "info",
