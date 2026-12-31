@@ -83,26 +83,24 @@ def _as_int(value):
 
 def env_run_identity(environ):
     """What the environment declares about run identity (section 14), read
-    without judging whether it is a *valid* combination: ``run_id``,
+    without judging whether any of it is even well-formed: ``run_id``,
     ``run_kind``, ``replica``, ``attempt`` and ``rank`` (``RANK``, falling
-    back to 0). Raises ``RunIdentityError`` only when a *set* id (``run_id``
-    or ``attempt``) is not Pod-label safe; a missing or mismatched
-    ``ACCELBENCH_RUN_KIND`` is left for a caller that knows whether
-    ``--run-id`` was also given (see ``resolve_run_id``), because the
-    workload side sets these same variables on itself and an unpaired
-    ``run_kind`` there is not necessarily an error."""
-    run_id = environ.get(ENV_RUN_ID) or None
-    if run_id is not None:
-        validate_run_id(run_id)
-    run_kind = environ.get(ENV_RUN_KIND) or None
-    attempt = environ.get(ENV_ATTEMPT) or None
-    if attempt is not None:
-        validate_run_id(attempt)
+    back to 0), exactly as the environment spelled them. This function never
+    raises -- not even for a malformed ``run_id``/``attempt`` -- because a
+    caller may end up never using the value it read (``--run-id``/
+    ``--origin`` can outrank it, and a single-case ``resolve_origin`` call
+    may not need ``run_id`` at all). Review finding 1, round 2: validating
+    here unconditionally meant a malformed ``ACCELBENCH_RUN_ID`` could make
+    ``resolve_origin`` fail even when a valid ``--run-id`` had already won
+    the run_id question through ``resolve_run_id`` -- two separate calls to
+    this same function, each eagerly validating fields neither one was
+    about to use. Each caller below validates the one field it is about to
+    return, at the point it decides to return it, and only then."""
     return {
-        "run_id": run_id,
-        "run_kind": run_kind,
+        "run_id": environ.get(ENV_RUN_ID) or None,
+        "run_kind": environ.get(ENV_RUN_KIND) or None,
         "replica": _as_int(environ.get(ENV_REPLICA)),
-        "attempt": attempt,
+        "attempt": environ.get(ENV_ATTEMPT) or None,
         "rank": _as_int(environ.get(ENV_RANK)) or 0,
     }
 
@@ -138,12 +136,15 @@ def resolve_run_id(cli_run_id=None, environ=None, multi_rank=False):
                 f"{ENV_RUN_ID} is set but {ENV_RUN_KIND} is {env['run_kind']!r}, not one of "
                 f"{RUN_KINDS}; pass --run-id to use {env['run_id']!r} anyway")
         if env["run_kind"] == "bench":
-            return env["run_id"], None
+            # Validated here, at the point this value is actually about to
+            # be returned and used -- not inside env_run_identity, which a
+            # --run-id caller never even reaches (review finding 1, round 2).
+            return validate_run_id(env["run_id"]), None
         if multi_rank:
             raise RunIdentityError(
                 "a multi-rank benchmark must receive its own shared run_id through --run-id or "
                 f"{ENV_RUN_KIND}=bench; an inherited workload run_id does not count as one")
-        return make_run_id(), env["run_id"]
+        return make_run_id(), validate_run_id(env["run_id"])
     if multi_rank:
         raise RunIdentityError(
             "a multi-rank benchmark must receive its own shared run_id through --run-id or "
@@ -188,7 +189,10 @@ def resolve_origin(cli_origin=None, suite_origin=None, environ=None, case_count=
             return None, (f"the inherited {ENV_RUN_ID} (workload) names an origin run_id, but this run "
                            f"has {case_count} cases; origin is accepted only for a single-case run and "
                            "was ignored")
-        return env["run_id"], None
+        # Validated here, not inside env_run_identity: a malformed
+        # ACCELBENCH_RUN_ID must not fail this call when it was never
+        # going to be used as the origin anyway (review finding 1, round 2).
+        return validate_run_id(env["run_id"]), None
     return None, None
 
 

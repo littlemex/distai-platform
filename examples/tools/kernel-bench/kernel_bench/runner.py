@@ -33,6 +33,14 @@ _TOOLCHAIN_COMMON = ("name", "versions")
 CUDA_ACCELERATOR_DETAILS_SCHEMA = "cuda-accelerator/1"
 CUDA_TOOLCHAIN_DETAILS_SCHEMA = "cuda-toolchain/1"
 
+# The one accelerator.type to_record_accelerator ever tags cuda-accelerator/1
+# on its own (review finding 19, round 2: "accelerator.type: 'neuron' is
+# tagged cuda-accelerator/1" -- an accelerator info dict of any other type,
+# built by hand or by a future non-CUDA backend reusing this CUDA-specific
+# shaper by mistake, must fail the schema's own required details_schema
+# instead of being silently mislabeled CUDA).
+CUDA_ACCELERATOR_TYPE = "nvidia-gpu"
+
 # Review finding 9: every package version the core's comparisons key or
 # warn on (RFC #169 section 4's table) belongs in toolchain.versions, not
 # toolchain.details -- "whatever the core compares, the backend writes into
@@ -53,14 +61,21 @@ def to_record_accelerator(info):
     idempotent on a dict already in that shape (``details_schema`` is
     added even then, when missing, so a caller that built ``details`` by
     hand -- a test, or a future non-CUDA backend reusing the CUDA shape by
-    mistake -- cannot silently skip it)."""
+    mistake -- cannot silently skip it). The ``cuda-accelerator/1`` tag is
+    only ever added for ``accelerator.type == "nvidia-gpu"`` (review
+    finding 19, round 2); a record of any other type with no
+    ``details_schema`` of its own is left exactly as it was handed in, so
+    the schema's own ``required: [details_schema]`` rejects it instead of
+    this function silently mislabeling it CUDA."""
     if _is_record_accelerator(info):
         details = dict(info.get("details") or {})
-        details.setdefault("details_schema", CUDA_ACCELERATOR_DETAILS_SCHEMA)
+        if info.get("type") == CUDA_ACCELERATOR_TYPE:
+            details.setdefault("details_schema", CUDA_ACCELERATOR_DETAILS_SCHEMA)
         return {**info, "details": details}
     common = {k: info.get(k) for k in _ACCELERATOR_COMMON}
     details = {k: v for k, v in info.items() if k not in _ACCELERATOR_COMMON}
-    details.setdefault("details_schema", CUDA_ACCELERATOR_DETAILS_SCHEMA)
+    if common.get("type") == CUDA_ACCELERATOR_TYPE:
+        details.setdefault("details_schema", CUDA_ACCELERATOR_DETAILS_SCHEMA)
     common["details"] = details
     return common
 

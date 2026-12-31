@@ -31,24 +31,33 @@ def test_ratio_is_taken_only_inside_one_run():
     assert row["speedup_unit_min"] == row["speedup_unit_max"] == 0.5
 
 
-def test_toolchains_pool_into_one_b1_row_with_a_warning():
+def test_toolchains_pool_into_one_b1_group_with_a_warning_but_rows_of_their_own():
     # RFC #169 section 4's own table marks toolchain.name and
     # toolchain.versions "warn" for (B1), not "key": a run that mixes
-    # toolchains is one row with a warning naming them, not one row per
-    # toolchain (review finding 17 -- this module used to hand-write
+    # toolchains is one *group* with a warning naming them, not one group
+    # per toolchain (review finding 17 -- this module used to hand-write
     # toolchain into the group key itself, disagreeing with the schema's
     # own annotation; see REPORT.md for why the literal RFC table is
     # implemented here instead of the previous, hand-written behaviour).
+    # Review finding 8, round 2: one group still becomes one *row* per
+    # toolchain, not one row blending every toolchain's ratio into a
+    # single, meaningless median -- the RFC's own words for (B1) are
+    # "placing per-group ratios side by side", not merging them.
     records = [
         rec("cublas", [1.0, 1.0, 1.0], toolchain="upstream"),
         rec("triton", [2.0, 2.0, 2.0], toolchain="upstream"),
         rec("cublas", [2.0, 2.0, 2.0], toolchain="tlx"),
-        rec("triton", [2.0, 2.0, 2.0], toolchain="tlx"),
+        rec("triton", [1.0, 1.0, 1.0], toolchain="tlx"),
     ]
     s = compare.summarize(records)
-    row = one(s, impl="triton")
-    assert row["units"] == 2
-    assert sorted(row["toolchain"].split("/")) == ["tlx", "upstream"]
+    rows = rows_by(s, impl="triton")
+    assert len(rows) == 2
+    assert {r["toolchain"] for r in rows} == {"tlx", "upstream"}
+    upstream_row = next(r for r in rows if r["toolchain"] == "upstream")
+    tlx_row = next(r for r in rows if r["toolchain"] == "tlx")
+    assert upstream_row["units"] == 1 and tlx_row["units"] == 1
+    assert upstream_row["speedup_median"] == 0.5
+    assert tlx_row["speedup_median"] == 2.0
     assert any("toolchain.name differs" in w for w in s["warnings"])
 
 
@@ -79,13 +88,13 @@ def test_unknown_clock_policy_mode_warns_for_b1():
     assert any("clock_policy.mode is unknown" in w for w in s["warnings"])
 
 
-def test_two_replicas_are_both_kept_as_separate_units_and_devices():
+def test_two_replicas_are_both_kept_as_separate_units():
     # Review finding 18: device identity is unit_key (interleave_group_id),
     # never a lookup inside accelerator.details -- the finding's own
     # suggested fix. This package's own Jobs give every replica its own
-    # GPU (README, "Known issues"), so two replicas are two units and two
-    # devices even when a test fixture happens to reuse the same "uuid"
-    # (a .details field the core no longer reads for this).
+    # GPU (README, "Known issues"), so two replicas are two units even
+    # when a test fixture happens to reuse the same "uuid" (a .details
+    # field the core no longer reads for this).
     records = [
         rec("cublas", [1.0, 1.0, 1.0], replica=0),
         rec("triton", [2.0, 2.0, 2.0], replica=0),
@@ -93,7 +102,7 @@ def test_two_replicas_are_both_kept_as_separate_units_and_devices():
         rec("triton", [4.0, 4.0, 4.0], replica=1),
     ]
     row = one(compare.summarize(records), impl="triton")
-    assert row["units"] == 2 and row["devices"] == 2
+    assert row["units"] == 2
     assert (row["speedup_unit_min"], row["speedup_unit_max"]) == (0.25, 0.5)
 
 
@@ -147,7 +156,7 @@ def test_other_accelerator_type_needs_a_baseline():
         compare.summarize(records)
     row = one(compare.summarize(records, baseline="nki-a"), impl="nki-b")
     assert row["speedup_median"] == 0.5
-    assert "devices" in row and "device_spread" in row
+    assert "units" in row and "unit_spread" in row
 
 
 def test_nonfinite_output_is_marked_not_reported_as_exact():
@@ -181,27 +190,33 @@ def test_error_records_are_listed_not_compared():
     assert rows_by(s, impl="triton") == []
 
 
-def test_device_spread():
+def test_unit_spread():
+    # Review finding 8, round 2: "devices" was mathematically always equal
+    # to "units" (both count distinct interleave_group_ids seen in the
+    # same loop) and never a count of physical devices, so it is removed
+    # and the spread it fed is "unit_spread" -- the reviewer's own
+    # suggested fix ("rename the metric to unit spread").
     records = [rec("cublas", [1.0, 1.0, 1.0], uuid="GPU-a"), rec("cublas", [1.5, 1.5, 1.5], uuid="GPU-b", replica=1)]
     row = one(compare.summarize(records), impl="cublas")
-    assert row["devices"] == 2
-    assert row["device_spread"] == pytest.approx(0.5)
+    assert "devices" not in row
+    assert row["units"] == 2
+    assert row["unit_spread"] == pytest.approx(0.5)
 
 
-def test_device_spread_never_reads_accelerator_details():
-    # Review finding 18: device identity for "device spread" is the same
+def test_unit_spread_never_reads_accelerator_details():
+    # Review finding 18: device identity for "unit spread" is the same
     # interleave_group_id comparison (A) already groups by, never a
     # lookup inside accelerator.details -- a backend that names its
     # device id "serial" instead of "uuid" (or carries none at all) must
-    # not collapse into one device.
+    # not collapse into one unit.
     a = rec("cublas", [1.0, 1.0, 1.0], interleave_group_id="ig-device-x")
     b = rec("cublas", [1.5, 1.5, 1.5], interleave_group_id="ig-device-y")
     for r in (a, b):
         r["accelerator"]["details"] = {"serial": "whatever-this-backend-calls-it",
                                        "details_schema": "some-other-accelerator/1"}
     row = one(compare.summarize([a, b]), impl="cublas")
-    assert row["devices"] == 2
-    assert row["device_spread"] == pytest.approx(0.5)
+    assert row["units"] == 2
+    assert row["unit_spread"] == pytest.approx(0.5)
 
 
 def test_two_gpu_models_get_rows_of_their_own():
@@ -212,7 +227,7 @@ def test_two_gpu_models_get_rows_of_their_own():
     s = compare.summarize(records)
     assert one(s, accelerator="NVIDIA L40S")["ms_median"] == 1.0
     assert one(s, accelerator="NVIDIA A10G")["ms_median"] == 3.0
-    assert all(r["device_spread"] == 0.0 for r in s["rows"])
+    assert all(r["unit_spread"] == 0.0 for r in s["rows"])
     assert any("accelerator models" in w for w in s["warnings"])
     assert "NVIDIA A10G" in compare.format_table(s["rows"])
 
@@ -379,3 +394,94 @@ def test_skipped_records_are_listed_apart_from_errors():
     notes = compare.format_notes(s)
     assert "1 record(s) skipped (not an error)" in notes
     assert "needs compute capability 9.0" in notes
+
+
+# -- review findings, round 2 --
+
+def _ncu(r):
+    r["mode"] = "profile"
+    r["profile"] = {"tool": "ncu", "tool_version": "2024.1", "capture": "full",
+                    "clock_control": "none", "command": [], "returncode": 0, "coexistence": None,
+                    "ncu_set": "basic", "ncu_launch_count": 1}
+    return r
+
+
+def test_ncu_records_never_enter_b1_even_with_include_profile():
+    # Review finding 17, round 2: RFC #169 section 8 says Nsight Compute's
+    # own times never enter compare, with no --include-profile exception
+    # -- it locks clocks to boost by default.
+    records = [rec("cublas", [1.0, 1.0, 1.0]), _ncu(rec("cublas", [9.0, 9.0, 9.0]))]
+    s = compare.summarize(records, include_profile=True)
+    assert s["excluded_profile"] == 1
+    assert one(s, impl="cublas")["ms_median"] == 1.0
+
+
+def test_ncu_records_never_enter_a_or_b2():
+    a_records = [rec("cublas", [1.0, 1.0, 1.0]), _ncu(rec("cublas", [9.0, 9.0, 9.0]))]
+    assert len(compare.compare_a(a_records)["rows"]) == 1
+    for r in a_records:
+        r["clock_policy"] = _known_clock_policy()
+    assert len(compare.compare_b2(a_records)["rows"]) == 1
+
+
+def test_interleaved_false_is_refused_everywhere():
+    # Review finding 12, round 2: RFC #169 section 4, timing.interleaved
+    # is "key (true)" -- a record with false must be excluded from every
+    # comparison with a warning, not silently paired.
+    bad = rec("cublas", [1.0, 1.0, 1.0])
+    bad["timing"]["interleaved"] = False
+    s = compare.summarize([bad])
+    assert s["rows"] == []
+    assert any("not true" in w for w in s["warnings"])
+    a_result = compare.compare_a([bad])
+    assert a_result["rows"] == []
+    assert any("not true" in w for w in a_result["warnings"])
+    bad["clock_policy"] = _known_clock_policy()
+    b2_result = compare.compare_b2([bad])
+    assert b2_result["rows"] == []
+    assert any("not true" in w for w in b2_result["warnings"])
+
+
+def test_compare_a_warns_when_no_record_of_the_baseline_survives():
+    # Review finding 5, round 2: cuBLAS errored out, Triton alone
+    # survived, and the group used to vanish from compare_a with no
+    # diagnostic at all.
+    records = [rec("cublas", [], error="ValueError: no config"), rec("triton", [2.0, 2.0, 2.0])]
+    result = compare.compare_a(records)
+    assert result["rows"] == []
+    assert result["errors"] and result["errors"][0]["impl"] == "cublas"
+    assert any("baseline" in w and "survived" in w for w in result["warnings"])
+
+
+def test_compare_a_tracks_errors_and_skipped_like_summarize():
+    records = [rec("cublas", [1.0, 1.0, 1.0]), rec("triton", [], error="ValueError: no config"),
+               rec("triton-09-tma-persistent-ws", [], skipped="needs compute capability 9.0 or newer")]
+    result = compare.compare_a(records)
+    assert [r["impl"] for r in result["errors"]] == ["triton"]
+    assert [r["impl"] for r in result["skipped"]] == ["triton-09-tma-persistent-ws"]
+
+
+def test_compare_b2_ignores_a_byte_for_byte_duplicate_record():
+    # Review finding 6, round 2: a log and its JSONL re-export of the same
+    # record used to be counted twice (1.0, 1.0 (copy), 3.0 giving median
+    # 1.0 instead of 2.0).
+    a = rec("cublas", [1.0, 1.0, 1.0], run_id="run-1")
+    b = rec("cublas", [3.0, 3.0, 3.0], run_id="run-2")
+    for r in (a, b):
+        r["clock_policy"] = _known_clock_policy()
+    result = compare.compare_b2([a, dict(a), b])
+    assert len(result["rows"]) == 1
+    assert result["rows"][0]["n"] == 2
+    assert result["rows"][0]["ms_median"] == 2.0
+    assert any("duplicate" in w for w in result["warnings"])
+
+
+def test_compare_b2_warns_on_an_actually_unbalanced_order():
+    # Review finding 6, round 2: per_record_warnings (warn_if_false on
+    # timing.order.balanced, among others) used to never be called here
+    # at all.
+    bad = rec("cublas", [1.0, 1.0, 1.0])
+    bad["timing"]["order"]["balanced"] = False
+    bad["clock_policy"] = _known_clock_policy()
+    result = compare.compare_b2([bad])
+    assert any("timing.order.balanced is false" in w for w in result["warnings"])

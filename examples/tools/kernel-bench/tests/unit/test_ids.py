@@ -71,9 +71,16 @@ def test_env_run_identity_does_not_judge_a_mismatched_run_kind_alone():
     assert identity["run_id"] == "run-1" and identity["run_kind"] is None
 
 
-def test_env_run_identity_rejects_a_malformed_run_id():
-    with pytest.raises(ids.RunIdentityError):
-        ids.env_run_identity({"ACCELBENCH_RUN_ID": "not/valid"})
+def test_env_run_identity_never_raises_even_on_a_malformed_run_id():
+    # Review finding 1, round 2: this function used to validate run_id and
+    # attempt unconditionally, so a caller that was never even going to use
+    # the value (resolve_origin, when the inherited kind is not "workload")
+    # still failed because of it. It now only *reads*; each caller
+    # validates the one field it is about to return, at the point it
+    # decides to return it (see resolve_run_id/resolve_origin below).
+    identity = ids.env_run_identity({"ACCELBENCH_RUN_ID": "not/valid", "ACCELBENCH_ATTEMPT": "also/bad"})
+    assert identity["run_id"] == "not/valid"
+    assert identity["attempt"] == "also/bad"
 
 
 # -- resolve_run_id: "Which run_id a benchmark uses" ------------------------
@@ -192,6 +199,15 @@ def test_bench_run_kind_does_not_supply_an_origin():
     # not an origin; resolve_origin only looks at a workload-kind one.
     assert ids.resolve_origin(environ={"ACCELBENCH_RUN_ID": "bench-run",
                                        "ACCELBENCH_RUN_KIND": "bench"}) == (None, None)
+
+
+def test_resolve_origin_does_not_fail_on_a_malformed_run_id_it_will_never_use():
+    # Review finding 1, round 2: resolve_origin used to call
+    # env_run_identity unconditionally, which validated ACCELBENCH_RUN_ID
+    # whether or not this call was ever going to return it as the origin.
+    # Here the inherited kind is not "workload" (it is unset), so the
+    # malformed id is never the origin and must not raise either.
+    assert ids.resolve_origin(environ={"ACCELBENCH_RUN_ID": "bad/id"}) == (None, None)
 
 
 # -- record_id / derived_record_id --------------------------------------
