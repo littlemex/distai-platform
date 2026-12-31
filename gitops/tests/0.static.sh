@@ -603,7 +603,7 @@ CP_WANT_TWO_NC_CASES
       # chart's values.yaml defaults amiFamily to AL2023, so a cell that
       # omits the field entirely still renders against that default, not
       # against an empty string that would never match.
-      cp_ami_family="$(grep -E '^\s*amiFamily:' "${cp_file}" | head -1 | sed -E 's/^[[:space:]]*amiFamily:[[:space:]]*//; s/[[:space:]]*$//; s/^"//; s/"$//')"
+      cp_ami_family="$(grep -E '^\s*amiFamily:' "${cp_file}" | head -1 | sed -E 's/^[[:space:]]*amiFamily:[[:space:]]*//; s/[[:space:]]*$//; s/^"//; s/"$//' || true)"
       if [[ -z "${cp_ami_family}" || "${cp_ami_family}" == "AL2023" ]]; then
         cp_ami_supported=1
       else
