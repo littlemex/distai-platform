@@ -1,12 +1,16 @@
 """compare --format md/csv publishes only what export would (RFC #169
 section 4, finding F4; adversarial review of the export branch, findings
-6/12/13/14/15): a published table carries a run-local ``source_run_ids``
-column, opaqued the same way ``kernel_bench.export`` would on export, not
-the raw table-footer line the earlier implementation used, and every
-cell -- in every format -- is safe against CSV formula injection and
-markdown cell/row injection. ``--format text`` and ``--json`` are not
-"published" the same way and keep every value raw, the same as before
-this file existed."""
+6/12/13/14/15): every run_id a published table carries -- its own
+"run"/"replica" columns in (A), its own "run_ids" column in (B2), a new
+"source_run_ids" column in (B1), which has no run_id column of its own at
+all -- is opaqued the same way ``kernel_bench.export`` would on export,
+not the raw table-footer line the earlier implementation used; the open,
+unbounded ``layout`` field and a free-text accuracy error or warning are
+reduced the same way ``export`` reduces them. Every cell -- in every
+format -- is also safe against CSV formula injection and markdown
+cell/row injection. ``--format text`` and ``--json`` are not "published"
+the same way and keep every value raw, the same as before this file
+existed."""
 
 import csv
 import io
@@ -53,12 +57,14 @@ def test_md_safe_cell(cell, expected):
 
 # -- source_run_ids: a column, not a footer (review findings 6/12/13) -----
 
-def test_format_table_a_md_has_a_source_run_ids_column_with_opaqued_ids():
+def test_format_table_a_md_opaques_the_run_and_replica_columns_in_place():
+    # (A)'s table already has its own "run"/"replica" columns (round 3
+    # finding 5); a published table redacts them in place -- the same
+    # substitute export.ExportState would produce -- rather than adding a
+    # second, redundant column next to the one that already exists.
     records = [rec("cublas", [1.0, 1.0, 1.0], run_id="run-alpha")]
     result = compare.compare_a(records)
     table = compare.format_table_a(result["rows"], "md")
-    header = table.splitlines()[0]
-    assert "source_run_ids" in header
     assert "run-alpha" not in table
     # Exactly a header, a separator and one body row -- no trailing
     # footer line of any kind (review finding 12: a two-line gap used to
@@ -71,8 +77,7 @@ def test_format_table_a_text_keeps_the_raw_run_id():
     records = [rec("cublas", [1.0, 1.0, 1.0], run_id="run-alpha")]
     result = compare.compare_a(records)
     table = compare.format_table_a(result["rows"])  # fmt="text" default
-    assert "source_run_ids" not in table
-    assert "run-alpha" not in table  # (A)'s text table never printed run_id either; unchanged.
+    assert "run-alpha" in table  # --format text is for this run's own operator, not for publishing.
 
 
 def test_format_table_b2_csv_opaques_every_pooled_run_id():
@@ -118,17 +123,20 @@ def test_format_table_a_md_never_shows_the_raw_layout_object():
     result = compare.compare_a(records)
     assert result["rows"][0]["layout"]  # the fixture's own layout is non-empty.
     table = compare.format_table_a(result["rows"], "md")
-    # layout (schemas/accelbench-v1alpha1.json) has no declared children at
-    # all (RFC #169 section 3, PROVISIONAL): export.is_bounded never keeps
-    # an unbounded field raw, and neither does a published table.
+    # layout (kernel_bench/schemas/accelbench-v1alpha1.json) has no
+    # declared children at all (RFC #169 section 3, PROVISIONAL):
+    # export.is_bounded never keeps an unbounded field raw, and neither
+    # does a published table.
     assert str(result["rows"][0]["layout"]) not in table
 
 
 def test_format_table_a_md_reduces_accuracy_error_to_the_exception_type():
+    # comparability.accuracy_error reads accuracy.error (the case's own
+    # reference computation failing), not a per-output error -- the one
+    # way compare_a's own "accuracy_error" field is ever set.
     records = [rec("cublas", [1.0, 1.0, 1.0], run_id="run-epsilon",
-                   accuracy={"reference": "float64",
-                             "outputs": {"c": {"max_abs": 1.0, "mean_abs": 1.0,
-                                                "error": "ValueError: /home/alice/ref.npy not found"}}})]
+                   accuracy={"reference": "float64", "outputs": {},
+                             "error": "reference: ValueError: /home/alice/ref.npy not found"})]
     result = compare.compare_a(records)
     assert result["rows"][0]["accuracy_error"]
     table = compare.format_table_a(result["rows"], "md")

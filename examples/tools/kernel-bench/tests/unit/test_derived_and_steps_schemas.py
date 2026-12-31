@@ -1,25 +1,20 @@
-"""schemas/derived-v1alpha1.json and schemas/steps-v1alpha1.json are never
-loaded or validated against anywhere else (review finding 22: "No test
-loads either file, so invalid JSON or a missing required field would
-pass"). Reuses record.py's own generic JSON-Schema-subset walker
+"""kernel_bench.schemas' derived-v1alpha1.json and steps-v1alpha1.json are
+never loaded or validated against anywhere else in production, so invalid
+JSON or a missing required field in either file would otherwise pass
+unnoticed. Reuses record.py's own generic JSON-Schema-subset walker
 (``_walk``) against each file directly, instead of a third, hand-written
 validator -- the same rule as ``record.validate_against_schema`` itself."""
-
-import json
-import os
 
 from conftest import load
 
 record = load("record")
 
 
-def _schema_dir():
-    return os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(record.__file__))), "schemas")
-
-
 def _load_schema(name):
-    with open(os.path.join(_schema_dir(), name), encoding="utf-8") as f:
-        return json.load(f)
+    """The same package-data read ``record._load_schema`` itself uses: the
+    schema files are not a path relative to this repository, they are
+    ``kernel_bench.schemas`` package data."""
+    return record._load_schema(name)
 
 
 def _problems(instance, schema):

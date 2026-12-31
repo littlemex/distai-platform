@@ -11,22 +11,27 @@ already disagree").
 ``minor`` carry different annotations, and ``profile.ncu_set``/
 ``timing.l2`` were never listed at all because nothing kept the hand-typed
 list in step with a schema that grows). A node with declared ``properties``
-contributes its *children*'s paths, not its own, since a child's own
-annotation can differ from its container's (``shape`` is a whole-object
-``key``, but its own ``table``/``source`` children are ``info`` -- RFC
-#169 section 4, review finding 7); a node with no declared ``properties``
-(a true leaf, or an extension point such as ``layout``/``accelerator.details``
-whose content is not individually declared) contributes its own path. A
-container is *also* added in its own right when one of its "which" columns
-carries a per-record token (``warn_if_*``, ``refuse_if_unknown``,
-``refuse_unless_true``, ``compared_item``) that is not itself a
-placement token (``key``/``warn``/``info``/``result``) -- ``accuracy``'s own
-``warn_if_error`` for (A) would otherwise be lost to recursion into its
-children, none of which carry it.
+recurses into each *child*'s own path, since a child's own annotation can
+differ from its container's (``shape`` is a whole-object ``key``, but its
+own ``table``/``source`` children are ``info`` -- RFC #169 section 4) --
+*unless* every one of those children is ``info``/``result``-only (no
+token the engine reads at all), in which case recursing would lose the
+container's own signal for no gain, so the container's own path is used
+instead and the container, hashed or warned on as a whole, becomes the
+comparability unit (``accuracy`` is one: its own ``warn_if_error`` for (A)
+would otherwise be lost to recursing into children -- ``reference``,
+``outputs``, ... -- that are all ``info``/``result``-only). A node with no
+declared ``properties`` at all (a true leaf, or an extension point such as
+``layout``/``accelerator.details`` whose content is not individually
+declared) always contributes its own path.
 
-Token vocabulary (shared across every field; no field name is special-cased
-in the comparison engine itself, only in the schema's own annotation
-values):
+Token vocabulary, read from the schema's own annotation values and shared
+across every field, with two named exceptions: ``impl`` is excluded from
+``group_key`` by name (its "key" annotation for B1/B2 instead scopes
+``differing_warnings``, below, not the group itself), and ``layout`` is
+read through ``record._layout_for_case`` (``_CANONICAL_PATHS``) rather
+than its raw value, since its own children are an extension point the
+schema does not declare and so cannot exclude from hashing on its own:
 
 - ``key``: the record is grouped with others only when this field's value
   (JSON-canonicalised for a list or object) is equal.
@@ -189,34 +194,61 @@ def differing_warnings(records_in_group, which):
 
 
 def accuracy_error(acc):
-    acc = acc or {}
-    if acc.get("error"):
-        return acc["error"]
-    for out in (acc.get("outputs") or {}).values():
-        if isinstance(out, dict) and out.get("error"):
-            return out["error"]
-    return None
+    """The one way a record's ``accuracy`` ever reports a failure:
+    ``accuracy.error``, set by ``accuracy.py``'s own measurement code.
+    ``accuracy.outputs`` is free-form (RFC #169 section 3's extension-point
+    convention, ``additionalProperties: true``, no ``error`` key of its
+    own declared anywhere), so there is nothing else to check here; this
+    is the single place both ``per_record_warnings`` below and
+    ``compare.accuracy_summary`` read a failure from."""
+    return (acc or {}).get("error")
 
 
 def per_record_warnings(rec, which):
     """Warnings about ``rec`` on its own (not a disagreement with another
     record): ``warn_if_false``, ``warn_if_true``, ``warn_if_unknown`` and
-    ``warn_if_error``."""
+    ``warn_if_error``.
+
+    ``warn_if_false``, ``warn_if_true`` and ``warn_if_error`` name the case
+    (shape id and implementation, the same style ``differing_warnings``
+    uses), so once ``dedupe_counted`` collapses repeats of the identical
+    text into one line with a count, the cases are still named, not lost
+    (round 3 review finding 10: "timing.order.balanced is false (60
+    records)" named no case and gave no action). ``timing.order.balanced``
+    also gets one actionable suggestion when the case ran exactly two
+    implementations, since the current rotate-by-one schedule can only be
+    balanced for two with an even ``--rounds`` (never for three or more).
+
+    ``warn_if_unknown`` is the opposite: it stays one fixed sentence that
+    does not name the case, because every record says the same thing for
+    the same reason (``clock_policy.mode`` is ``unknown`` on every record
+    this version writes, RFC #169 section 5 step 8a). Naming the case
+    would stop ``dedupe_counted`` from collapsing an always-identical
+    warning into one line (round 3 finding 10: "appears on every run" and
+    drowns out the warnings that actually differ)."""
     warnings = []
+    shape_id = (rec.get("shape") or {}).get("id")
+    impl = rec.get("impl")
+    where = f"{shape_id} impl {impl}" if shape_id is not None else f"impl {impl}"
     for path in ROW_PATHS:
         tokens = annotation(path, which)
         value = get(rec, path)
         name = ".".join(path)
         if "warn_if_false" in tokens and value is False:
-            warnings.append(f"{name} is false")
+            msg = f"{where}: {name} is false"
+            if path == ("timing", "order", "balanced"):
+                positions = ((rec.get("timing") or {}).get("order") or {}).get("positions") or {}
+                if len(positions) == 2:
+                    msg += " (use an even --rounds)"
+            warnings.append(msg)
         if "warn_if_true" in tokens and value is True:
-            warnings.append(f"{name} is true")
+            warnings.append(f"{where}: {name} is true")
         if "warn_if_unknown" in tokens and value == "unknown":
-            warnings.append(f"{name} is unknown")
+            warnings.append(f"{name} is unknown: not recorded by this version; nothing to do")
         if "warn_if_error" in tokens:
             err = accuracy_error(value)
             if err:
-                warnings.append(f"{name}: {err}")
+                warnings.append(f"{where}: {name}: {err}")
     return warnings
 
 

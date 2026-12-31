@@ -1,8 +1,9 @@
 """Public export (RFC #169 section 9): scrub a record or a ``derived/``
 file of internal information before it leaves this repository, driven only
 by the ``x-public`` annotation every field of
-``schemas/accelbench-v1alpha1.json`` and ``schemas/derived-v1alpha1.json``
-already carries -- never from a second, hand-maintained list of "sensitive
+``kernel_bench/schemas/accelbench-v1alpha1.json`` and
+``kernel_bench/schemas/derived-v1alpha1.json`` already carries -- never
+from a second, hand-maintained list of "sensitive
 fields" (RFC #169 section 9; COMMON.md, "No hard-coded vocabularies spread
 across files: one definition per closed list").
 
@@ -116,16 +117,11 @@ import urllib.parse
 from . import ids
 from . import record as record_mod
 
-_DERIVED_SCHEMA_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                                     "schemas", "derived-v1alpha1.json")
-
-
-def _load_schema(path):
-    with open(path, encoding="utf-8") as f:
-        return json.load(f)
-
-
-DERIVED_SCHEMA = _load_schema(_DERIVED_SCHEMA_PATH)
+# The derived/ schema ships as package data next to the record schema
+# (``record_mod.SCHEMA_PACKAGE``); reuse record.py's own loader rather than
+# defining a second way to find it (COMMON.md, "one definition per closed
+# list" -- here, one definition of where a schema file lives).
+DERIVED_SCHEMA = record_mod._load_schema(name="derived-v1alpha1.json")  # noqa: SLF001
 DERIVED_SCHEMA_ID = DERIVED_SCHEMA["properties"]["schema"]["const"]
 
 

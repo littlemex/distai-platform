@@ -4,7 +4,7 @@ Modes:
   bench    time implementations of one op, interleaved on one GPU
   tune     run each implementation's own autotuner and record its choice
   profile  one (implementation, shape) under Nsight Systems or Nsight Compute
-  compare  compare the records of one or more runs, inside each process and device
+  compare  compare the records of one or more runs (--comparison ratios/per-group/absolute)
   list     shape tables and implementations
   migrate  convert kernel-bench/v1 (#168) records to accelbench/v1alpha1
   export   scrub internal information from records/derived files before publishing (RFC #169 section 9)
@@ -16,6 +16,7 @@ unknown implementation name).
 """
 
 import argparse
+import json
 import os
 import sys
 
@@ -100,16 +101,28 @@ def parser():
                        ("tune", "run each implementation's autotuner and record the chosen config"),
                        ("profile", "one implementation and shape under nsys or ncu")):
         _add_case_args(sub.add_parser(mode, help=text), mode)
-    c = sub.add_parser("compare", help="compare records inside each process and device")
+    c = sub.add_parser("compare", help="compare records of one or more runs")
     c.add_argument("files", nargs="+", help="JSONL files or saved container logs")
-    c.add_argument("--comparison", choices=("b1", "a", "b2"), default="b1",
-                   help="which of RFC #169 section 4's comparisons to run: b1 (default; per-group ratios "
-                        "placed side by side, including other replicas, GPUs and runs), a (one interleave "
-                        "group's own per-round ratios, not yet pooled), b2 (absolute times and TFLOPS "
-                        "across groups, the strictest)")
+    # Round 3 review finding 12: "b1"/"a"/"b2" (RFC #169 section 4's own
+    # names for these three comparisons) mean nothing without the RFC
+    # open next to the terminal. These are still exactly the RFC's (B1),
+    # (A) and (B2) underneath (``kernel_bench.compare.summarize``,
+    # ``compare_a``, ``compare_b2``); only the CLI's own spelling of them
+    # changed.
+    c.add_argument("--comparison", choices=("ratios", "per-group", "absolute"), default="ratios",
+                   help="ratios (default; RFC (B1): per-group ratios placed side by side, including other "
+                        "replicas, GPUs and runs), per-group (RFC (A): one interleave group's own "
+                        "per-round ratios, not yet pooled across replicas/runs), absolute (RFC (B2): "
+                        "absolute times and TFLOPS across groups, needs no baseline, the strictest)")
     c.add_argument("--baseline", default=None,
-                   help="default per accelerator type (nvidia-gpu: cublas for gemm, sdpa-cudnn for attention); "
-                        "required for other accelerator types with --comparison b1 or a")
+                   help="default per accelerator type (nvidia-gpu: cublas for gemm, sdpa-cudnn for "
+                        "attention). With --comparison ratios, another accelerator type with no default "
+                        "and no --baseline given is a hard error. With per-group, the same case is only "
+                        "a warning -- that one group is left out of the table, every other group is "
+                        "still compared. With absolute, --baseline is never required; it is only "
+                        "informational display, since every implementation's own number is reported "
+                        "either way (round 3 review finding 11: the previous text implied --baseline was "
+                        "required the same way for both ratios and per-group, which it is not)")
     c.add_argument("--include-profile", action="store_true",
                    help="also compare records of profile mode (timed under a profiler; left out by default)")
     c.add_argument("--json", action="store_true",
@@ -123,7 +136,10 @@ def parser():
     ls.add_argument("--op", choices=shapes.OPS, default=None)
     m = sub.add_parser("migrate", help="convert kernel-bench/v1 (#168) records to accelbench/v1alpha1")
     m.add_argument("files", nargs="+", help="kernel-bench/v1 JSONL files or saved container logs")
-    m.add_argument("--out", required=True, help="accelbench/v1alpha1 JSONL file to write (created or appended)")
+    m.add_argument("--out", required=True,
+                  help="accelbench/v1alpha1 JSONL file to create (fails if it already exists -- migrate "
+                       "never appends, since a second run would assign new, unrelated interleave group "
+                       "ids; pass every input file to one run instead)")
     m.add_argument("--attempt", default=None,
                    help="default: one random attempt id shared by every record of this migration run")
     e = sub.add_parser("export", help="scrub internal information before publishing (RFC #169 section 9)")
@@ -220,10 +236,20 @@ def _finish_case_opts(p, opts):
         # its own lowest-priority path below; opts.run_id is all this call
         # needs to keep.
         opts.run_id, _ = ids.resolve_run_id(opts.run_id, multi_rank=multi_rank)
-        opts.attempt = opts.attempt or os.environ.get(ids.ENV_ATTEMPT) or ids.default_attempt()
-        ids.validate_run_id(opts.attempt)
     except ids.RunIdentityError as e:
         p.error(str(e))
+    # Round 3 review finding 10: the source of a bad attempt (--attempt,
+    # the ACCELBENCH_ATTEMPT environment variable, or neither -- the
+    # generated default, which is always valid) is named in the error,
+    # not only the value itself, so "ACCELBENCH_ATTEMPT=a/b is not a
+    # valid accelbench id" says which input to fix.
+    attempt_source = ("--attempt" if opts.attempt
+                      else ids.ENV_ATTEMPT if os.environ.get(ids.ENV_ATTEMPT) else None)
+    opts.attempt = opts.attempt or os.environ.get(ids.ENV_ATTEMPT) or ids.default_attempt()
+    try:
+        ids.validate_run_id(opts.attempt)
+    except ids.RunIdentityError as e:
+        p.error(f"{attempt_source}={e}" if attempt_source else str(e))
     opts.interleave_group_id = ids.new_interleave_group_id()
     case_count = len(opts.shapes) * len(opts.dists)
     try:
@@ -295,6 +321,17 @@ def exit_status(records):
     return EXIT_OK
 
 
+def _compare_exit_status(result):
+    """1 when ``compare``'s result (``summarize``, ``compare_a`` or
+    ``compare_b2`` -- they share this shape since round 3 review finding
+    6) has any record with an error or a failed accuracy check; else 0.
+    ``a`` and ``b2`` used to always ``return 0`` regardless, the same bug
+    ``exit_status`` above was written to avoid for bench and tune."""
+    if result["errors"] or result["accuracy_failures"]:
+        return EXIT_ERROR
+    return EXIT_OK
+
+
 def main(argv=None):
     p = parser()
     argv = list(sys.argv[1:] if argv is None else argv)
@@ -304,24 +341,38 @@ def main(argv=None):
     if opts.mode == "migrate":
         from . import migrate
 
-        unreadable = []
+        unreadable, sources = [], []
         old_records = []
         for path in opts.files:
-            old_records.extend(record.read_legacy_jsonl(path, unreadable))
+            old_records.extend(record.read_legacy_jsonl(path, unreadable, sources))
         try:
-            new_records = migrate.migrate_records(old_records, attempt=opts.attempt)
+            new_records = migrate.migrate_records(old_records, attempt=opts.attempt, sources=sources)
         except migrate.MigrationError as e:
             p.error(str(e))
-        with open(opts.out, "a", encoding="utf-8") as f:
+        try:
+            # "x": exclusive create, never append -- appending would let a
+            # second migrate run against the same --out add a *second*
+            # set of records with new, unrelated interleave group ids, so
+            # compare would count one GPU as two units. Pick a new --out,
+            # or migrate every input file in one run instead of running
+            # migrate more than once against it.
+            f = open(opts.out, "x", encoding="utf-8")
+        except FileExistsError:
+            p.error(f"{opts.out} already exists; migrate never appends to an existing file (it would "
+                    "create a second, unrelated set of interleave group ids) -- pick a new --out, or "
+                    "pass every input file to one migrate run")
+        with f:
             for rec in new_records:
                 f.write(record.dumps(rec) + "\n")
         for note in unreadable:
             print(f"kernel-bench: {note}", file=sys.stderr)
         print(f"kernel-bench: migrated {len(new_records)} record(s) to {opts.out}", file=sys.stderr)
-        return 0
+        if not new_records:
+            print(f"kernel-bench: no kernel-bench/v1 records found in {', '.join(opts.files)}; nothing "
+                 "migrated", file=sys.stderr)
+            return EXIT_NOTHING_RAN
+        return EXIT_OK
     if opts.mode == "export":
-        import json
-
         from . import export as export_mod
 
         if os.path.exists(opts.out) and os.path.getsize(opts.out) > 0:
@@ -398,77 +449,73 @@ def main(argv=None):
         print(f"kernel-bench: exported {len(exported_records)} record(s) to {opts.out}"
               + (f" and {len(exported_derived)} derived file(s) to {opts.derived_out_dir}" if derived_in else ""),
               file=sys.stderr)
-        return 0
+        return EXIT_OK
     if opts.mode == "compare":
         from . import compare
 
-        records, unreadable, schema_warnings = [], [], []
+        # Round 3 review finding 6: --include-profile only ever applied
+        # to b1 (ratios); a (per-group) and b2 (absolute) silently
+        # ignored it instead of saying it does not apply to them.
+        if opts.comparison != "ratios" and opts.include_profile:
+            p.error("--include-profile only applies to --comparison ratios; --comparison "
+                    f"{opts.comparison} always leaves profile records out")
+        records, unreadable, schema_warnings, legacy = [], [], [], []
         for path in opts.files:
-            records.extend(record.read_jsonl(path, unreadable, schema_warnings))
-        if opts.comparison != "b1":
-            # (A) and (B2) (review finding 2 -- the task asked for both to
-            # be reachable through this CLI, not only through the Python
-            # API); each returns {"rows": [...], "warnings": [...],
-            # "errors": [...], "skipped": [...]} -- a record left out
-            # because of an error or a skip is named below, the same as
-            # summarize()'s own report (review finding 5, round 2: these
-            # used to be simply left out with no diagnostic at all).
-            comparison_fn = compare.compare_a if opts.comparison == "a" else compare.compare_b2
-            try:
-                result = comparison_fn(records, opts.baseline)
-            except ValueError as e:
-                p.error(str(e))
-            all_warnings = unreadable + schema_warnings + result["warnings"]
-            notes = []
-            if result["errors"]:
-                notes.append(f"{len(result['errors'])} record(s) with an error:")
-                notes.append(compare.format_errors(result["errors"]))
-            if result["skipped"]:
-                notes.append(f"{len(result['skipped'])} record(s) skipped (not an error):")
-                notes.append("\n".join(f"{compare._where(r)}: {r['skipped']}" for r in result["skipped"]))
-            if opts.json:
-                import json
-
-                for row in result["rows"]:
-                    print(json.dumps(row))
-                for note in notes:
-                    print(note, file=sys.stderr)
-                if all_warnings:
-                    print(f"\n{len(all_warnings)} warning(s):\n" + "\n".join(all_warnings), file=sys.stderr)
-            else:
-                print(compare.format_table_a(result["rows"], opts.format) if opts.comparison == "a"
-                      else compare.format_table_b2(result["rows"], opts.format))
-                # md and csv are meant to be published (RFC #169 section 4,
-                # finding F4); notes and warnings are not table data, so
-                # for those two formats they go to standard error (same as
-                # --json) instead of after the table on standard out,
-                # where a publishing pipeline would otherwise capture them
-                # as if they were part of the published artifact.
-                publishing = opts.format in ("md", "csv")
-                for note in notes:
-                    print(note if publishing else "\n" + note, file=sys.stderr if publishing else sys.stdout)
-                if all_warnings:
-                    msg = f"{len(all_warnings)} warning(s):\n" + "\n".join(all_warnings)
-                    print(msg, file=sys.stderr) if publishing else print("\n" + msg)
-            return 0
+            records.extend(record.read_jsonl(path, unreadable, schema_warnings, legacy))
+        # Round 3 review finding 7: a file of only kernel-bench/v1 (#168)
+        # lines used to be skipped with no word at all -- an empty table
+        # and no reason. Name the count and the fix, and refuse to run a
+        # comparison with nothing to compare rather than print an empty
+        # table silently.
+        legacy_total = sum(n for _, n in legacy)
+        legacy_note = ([f"{legacy_total} kernel-bench/v1 (#168) record(s) in {len(legacy)} file(s) were "
+                        "not read (this schema is accelbench/v1alpha1 only): run 'kernel-bench migrate "
+                        "FILE --out NEW.jsonl' first, then compare NEW.jsonl"] if legacy_total else [])
+        if not records:
+            reason = " (every record line found was kernel-bench/v1; migrate it first)" if legacy_total \
+                else " (no accelbench/v1alpha1 record line was found)"
+            p.error(f"no record to compare in {', '.join(opts.files)}{reason}")
+        # (A) and (B2) (review finding 2, round 2 -- the task asked for
+        # both to be reachable through this CLI, not only through the
+        # Python API) now return the same four extra keys ``summarize``
+        # does (``errors``, ``skipped``, ``accuracy_failures``,
+        # ``excluded_profile``, round 3 finding 6), so one dispatch table
+        # reports and exits the same way for all three instead of a and
+        # b2 only ever returning 0 and looking only at ``rows``.
+        comparison_fn = {"ratios": compare.summarize, "per-group": compare.compare_a,
+                        "absolute": compare.compare_b2}[opts.comparison]
+        fn_kwargs = {"include_profile": opts.include_profile} if opts.comparison == "ratios" else {}
         try:
-            summary = compare.summarize(records, opts.baseline, include_profile=opts.include_profile)
+            result = comparison_fn(records, opts.baseline, **fn_kwargs)
         except ValueError as e:
             p.error(str(e))
-        summary["warnings"] = unreadable + schema_warnings + summary["warnings"]
+        result["warnings"] = legacy_note + unreadable + schema_warnings + result["warnings"]
+        report_fn = {"ratios": compare.format_report, "per-group": compare.format_report_a,
+                    "absolute": compare.format_report_b2}[opts.comparison]
+        table_fn = {"ratios": compare.format_table, "per-group": compare.format_table_a,
+                    "absolute": compare.format_table_b2}[opts.comparison]
         if opts.json:
-            import json
-
-            for row in summary["rows"]:
+            for row in result["rows"]:
                 print(json.dumps(row))
             # Standard output holds only the rows; the errors, accuracy
             # failures and warnings go to standard error.
-            notes = compare.format_notes(summary)
+            notes = compare.format_notes(result)
+            if notes:
+                print(notes.lstrip("\n"), file=sys.stderr)
+        elif opts.format in ("md", "csv"):
+            # md and csv are meant to be published (RFC #169 section 4,
+            # finding F4); notes and warnings are not table data, so for
+            # those two formats they go to standard error (same as
+            # --json) instead of after the table on standard out, where a
+            # publishing pipeline would otherwise capture them as if they
+            # were part of the published artifact.
+            print(table_fn(result["rows"], opts.format))
+            notes = compare.format_notes(result)
             if notes:
                 print(notes.lstrip("\n"), file=sys.stderr)
         else:
-            print(compare.format_report(summary, opts.format))
-        return 0
+            print(report_fn(result, opts.format))
+        return _compare_exit_status(result)
     opts.shapes_arg = opts.shapes
     _finish_case_opts(p, opts)
 

@@ -124,6 +124,21 @@ def make_ctx(opts):
                           toolchain={"name": "upstream", "python": "3.12", "packages": {}}, cc=(10, 0))
 
 
+def test_two_ranks_of_one_pod_do_not_share_a_record_id(monkeypatch):
+    # Round 3 review finding 13: RANK=0 and RANK=1, both inheriting the
+    # same run_id, replica and ACCELBENCH_ATTEMPT from their shared Pod
+    # environment, used to write the identical record_id "r/0/a1/0" --
+    # each rank's own n counter starts at 0 independently and record_id
+    # never otherwise carried rank at all.
+    opts = make_opts(attempt="a1")
+    monkeypatch.setenv("RANK", "0")
+    ctx0 = make_ctx(opts)
+    monkeypatch.setenv("RANK", "1")
+    ctx1 = make_ctx(opts)
+    assert ctx0.attempt != ctx1.attempt
+    assert ctx0.next_record_id() != ctx1.next_record_id()
+
+
 SHAPE = shapes.GemmShape("GS1", 1024, 1024, 1024, "smoke")
 
 

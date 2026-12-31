@@ -124,6 +124,21 @@ def test_duplicate_record_warns_and_keeps_the_first():
     assert any("duplicate" in w for w in s["warnings"])
 
 
+def test_summarize_names_both_ids_of_a_shape_id_collision_not_a_duplicate():
+    # Round 3 finding 13, the (B1) side of the same bug as compare_a's
+    # test above: two shapes with different ids but identical
+    # case-defining fields silently lost one id as a plain "duplicate".
+    base = rec("cublas", [1.0, 1.0, 1.0])
+    first = rec("triton", [2.0, 2.0, 2.0], interleave_group_id=base["interleave_group_id"])
+    second = rec("triton", [8.0, 8.0, 8.0], interleave_group_id=base["interleave_group_id"])
+    second["shape"] = dict(second["shape"], id="GS1-alias")
+    s = compare.summarize([base, first, second])
+    row = one(s, impl="triton")
+    assert row["shape"] == "GS1+GS1-alias"
+    assert not any("duplicate" in w for w in s["warnings"])
+    assert any("GS1" in w and "GS1-alias" in w and "different shape" in w for w in s["warnings"])
+
+
 def test_ratio_pairs_the_rounds():
     records = [rec("cublas", [1.0, 2.0, 3.0]), rec("triton", [2.0, 2.0, 6.0])]
     row = one(compare.summarize(records), impl="triton")
@@ -288,6 +303,17 @@ def test_compare_a_warns_on_unknown_clock_policy():
     assert any("clock_policy.mode is unknown" in w for w in row["warnings"])
 
 
+def test_where_names_the_run_and_replica_not_only_the_unit():
+    # Round 3 finding 10: "unit ig3f9a..." alone does not say which Pod or
+    # GPU a record came from -- _where() must also carry run_id and
+    # replica. compare_b2 refuses every record (clock_policy.mode is
+    # always "unknown" today), so its left-out-of-comparison warning is a
+    # direct, unmodified use of _where().
+    refused = rec("cublas", [1.0, 1.0, 1.0], run_id="run-9", replica=2)
+    (w,) = [w for w in compare.compare_b2([refused])["warnings"] if "clock_policy.mode is unknown" in w]
+    assert "run-9" in w and "replica 2" in w and "unit" in w
+
+
 def test_compare_a_warns_on_an_actually_unbalanced_order():
     # Review finding 20: the old version of this test asserted only the
     # clock_policy warning, against a *balanced* fixture, so deleting the
@@ -306,11 +332,47 @@ def test_compare_a_does_not_mix_different_interleave_groups():
     assert len({r["interleave_group_id"] for r in rows}) == 2
 
 
+def test_format_table_a_tells_two_replicas_on_different_gpus_apart():
+    # Round 3 finding 5: two replicas landing on different GPU models used
+    # to print two identical-looking rows -- no run, replica, accelerator
+    # or toolchain column told them apart, and every per-round ratio was
+    # printed raw with no median or "which direction is faster" label.
+    records = [rec("cublas", [1.0, 1.0, 1.0], run_id="run-1", replica=0, accelerator_name="L40S"),
+              rec("cublas", [1.0, 1.0, 1.0], run_id="run-2", replica=1, accelerator_name="A10G")]
+    rows = compare.compare_a(records)["rows"]
+    assert len(rows) == 2
+    table = compare.format_table_a(rows)
+    header = table.splitlines()[0]
+    for col in ("run", "replica", "accelerator", "toolchain"):
+        assert col in header
+    assert "run-1" in table and "run-2" in table and "L40S" in table and "A10G" in table
+    assert ">1 is faster" in header
+    # A self-paired baseline is 1.000 every round, so its median is 1.000.
+    assert "1.000 (1.000-1.000)" in table
+
+
 def test_compare_a_keeps_the_first_duplicate_and_warns():
     records = [rec("cublas", [1.0, 1.0, 1.0]), rec("cublas", [9.0, 9.0, 9.0])]
     result = compare.compare_a(records)
     assert result["rows"][0]["ratios"] == [1.0, 1.0, 1.0]
     assert any("duplicate" in w for w in result["warnings"])
+
+
+def test_compare_a_names_both_ids_of_a_shape_id_collision_not_a_duplicate():
+    # Round 3 finding 13: group_key does not key on shape.id (deliberately
+    # -- review finding 14, round 2, so shape.id never affects
+    # shape_key/case_id). Two distinct shape table rows ("GS1" and
+    # "GS1-alias") that happen to share identical dims then collide in
+    # one unit for the same implementation, and used to vanish as a plain
+    # "duplicate" -- it is not: both ids must survive, on the row.
+    first = rec("cublas", [1.0, 1.0, 1.0])
+    second = rec("cublas", [9.0, 9.0, 9.0], interleave_group_id=first["interleave_group_id"])
+    second["shape"] = dict(second["shape"], id="GS1-alias")
+    result = compare.compare_a([first, second])
+    assert len(result["rows"]) == 1
+    assert result["rows"][0]["shape"] == "GS1+GS1-alias"
+    assert not any("duplicate" in w for w in result["warnings"])
+    assert any("GS1" in w and "GS1-alias" in w and "different shape" in w for w in result["warnings"])
 
 
 def test_compare_a_warns_instead_of_silently_dropping_a_group_with_no_baseline():
@@ -368,6 +430,40 @@ def test_compare_b2_separates_rows_whose_toolchain_versions_differ():
     result = compare.compare_b2([a, b])
     assert len(result["rows"]) == 2
     assert {row["ms_median"] for row in result["rows"]} == {1.0, 3.0}
+
+
+def test_format_table_b2_versions_column_shows_only_the_packages_that_differ():
+    # Round 3 finding 12: "versions" used to print the whole
+    # toolchain.versions dict on every row, repeating every package that
+    # agrees between the two rows (torch, triton, ...); only the ones
+    # that actually differ (here, just "torch") should show.
+    a = rec("cublas", [1.0, 1.0, 1.0], run_id="run-1")
+    b = rec("cublas", [3.0, 3.0, 3.0], run_id="run-2")
+    for r in (a, b):
+        r["clock_policy"] = _known_clock_policy()
+        r["toolchain"]["versions"] = {"torch": "2.16.0", "triton": "3.9.0"}
+    b["toolchain"]["versions"]["torch"] = "2.99.0"
+    result = compare.compare_b2([a, b])
+    table = compare.format_table_b2(result["rows"])
+    assert "triton=3.9.0" not in table
+    assert "torch=2.16.0" in table and "torch=2.99.0" in table
+
+
+def test_compare_b2_rows_carry_accuracy_error_and_nonfinite():
+    # Round 3 finding 3: a kernel returning NaNs very fast used to print
+    # its TFLOPS like any correct result in b2, with no warning, column or
+    # row field saying the accuracy check failed.
+    failed = {"reference": "float64", "outputs": {"c": {"max_abs": None, "mean_abs": None, "nonfinite": 4}},
+             "error": "reference: all outputs nonfinite"}
+    bad = rec("cublas", [1.0, 1.0, 1.0], accuracy=failed)
+    bad["clock_policy"] = _known_clock_policy()
+    result = compare.compare_b2([bad])
+    assert result["accuracy_failures"] and result["accuracy_failures"][0] is bad
+    row = result["rows"][0]
+    assert "all outputs nonfinite" in row["accuracy_error"]
+    assert row["nonfinite"] == 4
+    table = compare.format_table_b2(result["rows"])
+    assert "all outputs nonfinite" in table
 
 
 def test_compare_b2_needs_no_configured_baseline():
