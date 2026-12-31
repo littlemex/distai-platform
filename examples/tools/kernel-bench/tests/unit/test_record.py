@@ -31,6 +31,43 @@ def test_valid_record_passes(valid_record):
     record.check(valid_record)
 
 
+def test_a_nullable_field_accepts_null_even_when_its_own_enum_does_not_list_it():
+    """item 12: a standard JSON Schema validator would refuse ``null``
+    against ``{"type": ["string", "null"], "enum": ["a", "b"]}``, since
+    "enum" and "type" are both independent constraints a value must
+    satisfy -- listing "null" in the type alone is not enough. Neither
+    schema file in this package declares a validation-level "enum" (as
+    opposed to an export-only "x-public-allow"/"x-public-allow-keys"
+    annotation, which a standard validator ignores entirely) on a
+    nullable field today, but ``_walk``'s own enum check
+    (``"enum" in schema and value is not None and value not in
+    schema["enum"]``) is written to accept null unconditionally whenever
+    "enum" is present, regardless of whether "null" is itself one of the
+    listed values -- so a future nullable+enum field added to either
+    schema is safe by construction, not only by the current absence of
+    one. Checked directly against a synthetic schema node, independent
+    of any real field, so this stays true even if every real field's own
+    shape changes."""
+    schema = {"type": ["string", "null"], "enum": ["a", "b"]}
+    none_problems, a_problems, c_problems = [], [], []
+    record._walk(None, schema, "$", none_problems)  # noqa: SLF001 - the function under test
+    record._walk("a", schema, "$", a_problems)  # noqa: SLF001
+    record._walk("c", schema, "$", c_problems)  # noqa: SLF001
+    assert none_problems == []
+    assert a_problems == []
+    assert c_problems != []
+
+
+def test_a_non_nullable_field_still_refuses_null():
+    # The other half of the same guarantee: "null" must still be refused
+    # by "type" alone when a field's own schema does not list it, enum
+    # or not -- the exemption above is for "enum", never for "type".
+    schema = {"type": "string", "enum": ["a", "b"]}
+    problems = []
+    record._walk(None, schema, "$", problems)  # noqa: SLF001 - the function under test
+    assert problems != []
+
+
 def test_dumps_is_one_jsonl_line_that_round_trips(valid_record):
     line = record.dumps(valid_record)
     assert isinstance(line, str)
