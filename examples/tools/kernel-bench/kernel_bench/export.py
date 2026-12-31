@@ -520,7 +520,10 @@ def _collect_sensitive_values(value, schema_node, found, min_len=6, path=""):
     behaviour and abort an export whose correctly-reduced output happens
     to equal its input."""
     schema_node = schema_node if isinstance(schema_node, dict) else {}
-    xpublic = _xpublic(schema_node, path or "<record>")
+    # path == "" is the top-level record/derived-envelope document itself
+    # -- a structural container, not a field with its own x-public, the
+    # same exception _walk's own root call makes.
+    xpublic = "keep" if path == "" else _xpublic(schema_node, path)
     props = schema_node.get("properties") or {}
     addl = schema_node.get("additionalProperties")
     items_schema = schema_node.get("items")
