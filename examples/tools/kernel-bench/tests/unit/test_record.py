@@ -177,6 +177,20 @@ def test_case_id_ignores_the_suite_source_hash():
            == record.compute_case_id("gemm", shape_b, "bf16", layout, dist))
 
 
+def test_shape_key_ignores_the_row_id_too():
+    # Review finding 14, round 2: shape_key/case_id still hashed shape.id
+    # in, so renumbering a table's rows (GB1 -> GX9, same dims/phase/causal)
+    # changed the identity of an otherwise-identical case.
+    shape_a = {"id": "GB1", "table": "paper", "dims": {"M": 8192, "N": 8192, "K": 1024}}
+    shape_b = {"id": "GX9", "table": "paper", "dims": {"M": 8192, "N": 8192, "K": 1024}}
+    layout = {"a": {"stored": "MK"}, "b": {"stored": "NK"}}
+    assert (record.compute_shape_key("gemm", shape_a, "bf16", layout)
+           == record.compute_shape_key("gemm", shape_b, "bf16", layout))
+    dist = {"distribution": "normal", "params": {"mean": 0.0, "std": 1.0}, "seed": 0}
+    assert (record.compute_case_id("gemm", shape_a, "bf16", layout, dist)
+           == record.compute_case_id("gemm", shape_b, "bf16", layout, dist))
+
+
 def test_shape_key_still_distinguishes_different_dims():
     shape_a = {"id": "GB1", "table": "paper", "dims": {"M": 8192, "N": 8192, "K": 1024}}
     shape_b = {"id": "GB1", "table": "paper", "dims": {"M": 4096, "N": 8192, "K": 1024}}
@@ -244,3 +258,34 @@ def test_schema_warnings_names_an_unknown_field():
 
 def test_schema_warnings_is_empty_for_a_valid_record(valid_record):
     assert record.schema_warnings(valid_record) == []
+
+
+def test_schema_warnings_names_a_nested_unknown_field(valid_record):
+    # Review finding 16, round 2: only rec's own top-level keys were
+    # checked, so an unknown field inside a nested object (e.g. a future
+    # "timing.future_field") produced no warning at all.
+    valid_record["timing"]["future_field"] = 1
+    warnings = record.schema_warnings(valid_record)
+    assert any("timing.future_field" in w for w in warnings)
+
+
+def test_schema_major_refusal_names_the_mismatch(valid_record):
+    valid_record["schema_version"] = {"major": 2, "minor": 0}
+    reason = record.schema_major_refusal(valid_record)
+    assert reason is not None and "major" in reason
+
+
+def test_schema_major_refusal_is_none_for_a_valid_record(valid_record):
+    assert record.schema_major_refusal(valid_record) is None
+
+
+def test_parse_lines_excludes_a_record_of_an_unexpected_major_version(valid_record):
+    # Review finding 16, round 2: schema_version's own description says "a
+    # reader refuses an unknown major" -- it used to be warned about and
+    # read anyway.
+    valid_record["schema_version"] = {"major": 2, "minor": 0}
+    line = record.dumps(valid_record)
+    warnings = []
+    out = record.parse_lines([line], warnings=warnings)
+    assert out == []
+    assert any("major" in w for w in warnings)
