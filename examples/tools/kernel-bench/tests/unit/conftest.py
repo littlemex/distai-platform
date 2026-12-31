@@ -46,7 +46,7 @@ for p in reversed(SEARCH_PATH):
 # measurement logic can be tested here with fakes.
 CPU_MODULES = ("record", "schedule", "shapes", "stats", "inputs", "compare", "third_party",
                "timing", "accuracy", "impls", "runner", "envinfo", "profile", "cli", "tuned_store", "clocks",
-               "ids", "migrate")
+               "ids", "migrate", "export")
 
 # The record fields RFC #169 (accelbench/v1alpha1) requires for every
 # result, by their names in the record: top-level fields, and (field, key)

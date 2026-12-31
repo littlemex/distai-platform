@@ -6,6 +6,8 @@ Modes:
   profile  one (implementation, shape) under Nsight Systems or Nsight Compute
   compare  compare the records of one or more runs, inside each process and device
   list     shape tables and implementations
+  migrate  convert kernel-bench/v1 (#168) records to accelbench/v1alpha1
+  export   scrub internal information from records/derived files before publishing (RFC #169 section 9)
 
 Exit status: 0 when every record of the run has no error, 1 when at least
 one has an error or a failed accuracy check (the records say which and
@@ -111,7 +113,12 @@ def parser():
     c.add_argument("--include-profile", action="store_true",
                    help="also compare records of profile mode (timed under a profiler; left out by default)")
     c.add_argument("--json", action="store_true",
-                   help="print the rows as JSON lines (errors and warnings go to standard error)")
+                   help="print the rows as JSON lines (errors and warnings go to standard error); "
+                        "takes priority over --format")
+    c.add_argument("--format", choices=("text", "md", "csv"), default="text",
+                   help="text (default, fixed-width columns), md (GitHub-flavoured markdown table) or csv "
+                        "(RFC 4180); md and csv carry the source run_id(s) of every row under the table "
+                        "(RFC #169 section 4, finding F4); ignored when --json is given")
     ls = sub.add_parser("list", help="shape tables and implementations")
     ls.add_argument("--op", choices=shapes.OPS, default=None)
     m = sub.add_parser("migrate", help="convert kernel-bench/v1 (#168) records to accelbench/v1alpha1")
@@ -119,6 +126,19 @@ def parser():
     m.add_argument("--out", required=True, help="accelbench/v1alpha1 JSONL file to write (created or appended)")
     m.add_argument("--attempt", default=None,
                    help="default: one random attempt id shared by every record of this migration run")
+    e = sub.add_parser("export", help="scrub internal information before publishing (RFC #169 section 9)")
+    e.add_argument("files", nargs="+",
+                   help="accelbench/v1alpha1 JSONL files (records) and/or accelbench/derived/v1alpha1 JSON "
+                        "files (derived/ files); each file's own 'schema' decides which it is")
+    e.add_argument("--public", action="store_true", required=True,
+                   help="the only export this implements (RFC #169 section 9); required so a future, less "
+                        "strict export mode is never reached just by omitting a flag")
+    e.add_argument("--out", required=True,
+                   help="scrubbed accelbench/v1alpha1 JSONL file to write the records to (created or appended)")
+    e.add_argument("--derived-out-dir", default=None, metavar="DIR",
+                   help="directory to write each scrubbed derived/ file under, at its own rebuilt "
+                        "derived/<replica>-<attempt>/<n>/<extractor>-<version>.json path; required when a "
+                        "derived/ file is among the inputs")
     return p
 
 
@@ -286,6 +306,46 @@ def main(argv=None):
             print(f"kernel-bench: {note}", file=sys.stderr)
         print(f"kernel-bench: migrated {len(new_records)} record(s) to {opts.out}", file=sys.stderr)
         return 0
+    if opts.mode == "export":
+        import json
+
+        from . import export as export_mod
+
+        state = export_mod.ExportState()
+        records_in, derived_in = [], []
+        for path in opts.files:
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+            try:
+                obj = json.loads(text)
+            except ValueError:
+                obj = None
+            if isinstance(obj, dict) and obj.get("schema") == export_mod.DERIVED_SCHEMA_ID:
+                derived_in.append(obj)
+                continue
+            for line in text.splitlines():
+                line = line.strip()
+                if record.is_record_line(line):
+                    records_in.append(json.loads(line))
+        if derived_in and not opts.derived_out_dir:
+            p.error("--derived-out-dir is required when a derived/ file is among the inputs")
+        try:
+            exported_records = [export_mod.export_record(r, state) for r in records_in]
+            exported_derived = [export_mod.export_derived(d, state) for d in derived_in]
+        except (export_mod.UnknownSchemaVersion, export_mod.PublicExportLeak) as e:
+            p.error(str(e))
+        with open(opts.out, "a", encoding="utf-8") as f:
+            for rec in exported_records:
+                f.write(json.dumps(rec, allow_nan=False, separators=(", ", ": ")) + "\n")
+        for rec in exported_derived:
+            out_path = os.path.join(opts.derived_out_dir, export_mod.derived_output_path(rec))
+            os.makedirs(os.path.dirname(out_path), exist_ok=True)
+            with open(out_path, "w", encoding="utf-8") as f:
+                json.dump(rec, f, allow_nan=False, separators=(", ", ": "))
+        print(f"kernel-bench: exported {len(exported_records)} record(s) to {opts.out}"
+              + (f" and {len(exported_derived)} derived file(s) to {opts.derived_out_dir}" if derived_in else ""),
+              file=sys.stderr)
+        return 0
     if opts.mode == "compare":
         from . import compare
 
@@ -313,8 +373,8 @@ def main(argv=None):
                 if all_warnings:
                     print(f"\n{len(all_warnings)} warning(s):\n" + "\n".join(all_warnings), file=sys.stderr)
             else:
-                print(compare.format_table_a(result["rows"]) if opts.comparison == "a"
-                      else compare.format_table_b2(result["rows"]))
+                print(compare.format_table_a(result["rows"], opts.format) if opts.comparison == "a"
+                      else compare.format_table_b2(result["rows"], opts.format))
                 if all_warnings:
                     print(f"\n{len(all_warnings)} warning(s):\n" + "\n".join(all_warnings))
             return 0
@@ -334,7 +394,7 @@ def main(argv=None):
             if notes:
                 print(notes.lstrip("\n"), file=sys.stderr)
         else:
-            print(compare.format_report(summary))
+            print(compare.format_report(summary, opts.format))
         return 0
     opts.shapes_arg = opts.shapes
     _finish_case_opts(p, opts)

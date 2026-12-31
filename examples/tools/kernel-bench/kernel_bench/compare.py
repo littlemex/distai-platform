@@ -52,6 +52,9 @@ on an accelerator type ``--baseline`` was never given for (review finding
 Imports nothing beyond the standard library.
 """
 
+import csv
+import io
+
 from . import comparability
 from .stats import percentile
 
@@ -247,13 +250,19 @@ def _row(sample, base, name, units, warnings):
     medians_by_device, pooled, unit_ratios, tflops = {}, [], [], []
     p10s, p90s, errs = [], [], []
     nonfinite, acc_failed, launch_bound, n_units = 0, False, False, 0
-    toolchains = set()
+    toolchains, run_ids = set(), set()
     for ukey, unit in units.items():
         rec = unit.get(name)
         if rec is None:
             continue
         n_units += 1
         toolchains.add(toolchain_name(rec))
+        # RFC #169 section 4, finding F4 ("published tables were
+        # assembled by hand ... with no way back to a run"): every row
+        # keeps the run_id(s) of the records behind it, so
+        # format_table(..., fmt="md"/"csv") can print them under the
+        # table instead of a table a reader cannot trace back.
+        run_ids.add(str(rec.get("run_id")))
         # ``ukey`` is the same interleave-group-based unit identity
         # comparison (A) groups by (review finding 18): "device spread"
         # is "unit spread", never a lookup inside accelerator.details.
@@ -306,6 +315,7 @@ def _row(sample, base, name, units, warnings):
         "nonfinite": nonfinite,
         "accuracy_failed": acc_failed,
         "launch_bound": launch_bound,
+        "run_ids": sorted(run_ids),
     }
 
 
@@ -322,11 +332,63 @@ def _error_cell(r):
     return text
 
 
-def format_table(rows):
+def _run_ids_of(rows, key):
+    """Every distinct run_id behind any of ``rows`` (``key`` is ``"run_ids"``
+    for a (B1)/(B2) row, which pools several records, or ``"run_id"`` for a
+    (A) row, which is always one unit and so one run), sorted for a
+    deterministic footer (RFC #169 section 4, finding F4)."""
+    out = set()
+    for r in rows:
+        value = r.get(key)
+        if value is None:
+            continue
+        if isinstance(value, (list, tuple, set)):
+            out.update(str(v) for v in value)
+        else:
+            out.add(str(value))
+    return sorted(out)
+
+
+def _source_run_ids_footer(run_ids, fmt):
+    """Finding F4 ("published tables were assembled by hand ... with no
+    way back to a run"): every table ``compare`` renders as ``md`` or
+    ``csv`` carries, right under it, the run_id(s) of every record it
+    pooled, so a number in a published table can always be traced back to
+    the run that produced it. Left out of the plain ``text`` format
+    (unchanged from before this finding) and of ``--json``, whose rows
+    already carry ``run_id``/``run_ids`` themselves."""
+    text = ", ".join(run_ids) if run_ids else "(none)"
+    if fmt == "csv":
+        return f"\n# source run_ids: {text}"
+    return f"\n**Source run_ids:** {text}"  # fmt == "md"
+
+
+def _render_rows(header, body, fmt):
+    """``body`` (a list of lists of already-formatted cell strings) as a
+    GitHub-flavoured markdown table (``fmt="md"``) or as RFC 4180 CSV
+    (``fmt="csv"``, via the standard library's own writer -- quoting is
+    its job, not a hand-rolled join); ``fmt="text"`` is the pre-existing,
+    fixed-width-column rendering (unchanged, so every caller that already
+    checked its exact text keeps passing)."""
+    if fmt == "md":
+        esc = lambda c: c.replace("|", "\\|")  # noqa: E731
+        lines = ["| " + " | ".join(header) + " |", "| " + " | ".join("---" for _ in header) + " |"]
+        lines += ["| " + " | ".join(esc(c) for c in row) + " |" for row in body]
+        return "\n".join(lines)
+    if fmt == "csv":
+        buf = io.StringIO()
+        writer = csv.writer(buf, lineterminator="\n")
+        writer.writerow(header)
+        writer.writerows(body)
+        return buf.getvalue().rstrip("\n")
+    return _table(header, body)
+
+
+def format_table(rows, fmt="text"):
     header = ["accelerator", "shape", "phase", "mask", "dtype", "layout", "input", "toolchain", "impl",
               "devices", "ms (p10-p90)", "TFLOPS", "x base med (round p10-p90) [unit min-max]", "device spread",
               "mean abs err"]
-    lines = [header]
+    body = []
     for r in rows:
         inp = r["input"]
         params = ",".join(f"{v}" for v in inp.get("params", {}).values())
@@ -335,7 +397,7 @@ def format_table(rows):
                  f"{_fmt(r['speedup_unit_max'], '.3f')}]")
         impl = r["impl"] + (" (base)" if r["impl"] == r["baseline"] else "") + (
             " launch-bound" if r["launch_bound"] else "")
-        lines.append([
+        body.append([
             str(r["accelerator"]), r["shape"], r["phase"] or "-",
             "-" if r["causal"] is None else ("causal" if r["causal"] else "full"),
             r["dtype"], r["layout"] or "-", inp["distribution"] + (f"({params})" if params else ""),
@@ -344,8 +406,10 @@ def format_table(rows):
             _fmt(r["tflops_median"], ".0f"), speed,
             _fmt(r["device_spread"] * 100, ".1f") + "%", _error_cell(r),
         ])
-    widths = [max(len(row[i]) for row in lines) for i in range(len(header))]
-    return "\n".join("  ".join(c.ljust(w) for c, w in zip(row, widths)).rstrip() for row in lines)
+    table = _render_rows(header, body, fmt)
+    if fmt in ("md", "csv"):
+        table += _source_run_ids_footer(_run_ids_of(rows, "run_ids"), fmt)
+    return table
 
 
 def _where(rec):
@@ -356,10 +420,10 @@ def format_errors(errors):
     return "\n".join(f"{_where(e)}: {e['error']}" for e in errors)
 
 
-def format_report(summary):
+def format_report(summary, fmt="text"):
     """The table followed by the errors, accuracy failures and warnings."""
     notes = format_notes(summary)
-    return format_table(summary["rows"]) + ("\n" + notes if notes else "")
+    return format_table(summary["rows"], fmt) + ("\n" + notes if notes else "")
 
 
 def format_notes(summary):
@@ -389,24 +453,30 @@ def _table(header, body_rows):
     return "\n".join("  ".join(c.ljust(w) for c, w in zip(row, widths)).rstrip() for row in lines)
 
 
-def format_table_a(rows):
-    """``compare_a``'s rows as text (``kernel-bench compare --comparison a``,
-    review finding 2)."""
+def format_table_a(rows, fmt="text"):
+    """``compare_a``'s rows as text, markdown or CSV (``kernel-bench
+    compare --comparison a``, review finding 2; ``--format``, finding F4)."""
     header = ["shape", "impl", "ratios (round by round)", "launch-bound", "accuracy error"]
     body = [[r["shape"], r["impl"] + (" (base)" if r["impl"] == r["baseline"] else ""),
             "-" if r["ratios"] is None else ", ".join(f"{x:.3f}" for x in r["ratios"]),
             "yes" if r["launch_bound"] else "-", r["accuracy_error"] or "-"] for r in rows]
-    return _table(header, body)
+    table = _render_rows(header, body, fmt)
+    if fmt in ("md", "csv"):
+        table += _source_run_ids_footer(_run_ids_of(rows, "run_id"), fmt)
+    return table
 
 
-def format_table_b2(rows):
-    """``compare_b2``'s rows as text (``kernel-bench compare --comparison
-    b2``, review finding 2)."""
+def format_table_b2(rows, fmt="text"):
+    """``compare_b2``'s rows as text, markdown or CSV (``kernel-bench
+    compare --comparison b2``, review finding 2; ``--format``, finding F4)."""
     header = ["accelerator", "shape", "toolchain", "impl", "n", "ms (median)", "TFLOPS (median)"]
     body = [[str(r["accelerator"]), r["shape"], str(r["toolchain"]),
             r["impl"] + (" (base)" if r["impl"] == r["baseline"] else ""), str(r["n"]),
             _fmt(r["ms_median"], ".4f"), _fmt(r["tflops_median"], ".0f")] for r in rows]
-    return _table(header, body)
+    table = _render_rows(header, body, fmt)
+    if fmt in ("md", "csv"):
+        table += _source_run_ids_footer(_run_ids_of(rows, "run_ids"), fmt)
+    return table
 
 
 def compare_a(records, baseline=None):
@@ -468,6 +538,9 @@ def compare_a(records, baseline=None):
                 "launch_bound": (rec.get("timing") or {}).get("launch_bound"),
                 "accuracy_error": comparability.accuracy_error(rec.get("accuracy")),
                 "warnings": row_warnings,
+                # Finding F4: one unit is one run_id, so each (A) row names
+                # its own, for format_table_a(..., fmt="md"/"csv").
+                "run_id": str(rec.get("run_id")),
             })
     return {"rows": rows, "warnings": warnings}
 
@@ -513,5 +586,8 @@ def compare_b2(records, baseline=None):
                 "impl": name, "baseline": base, "n": len(items),
                 "ms_median": percentile(medians, 50) if medians else None,
                 "tflops_median": percentile(tflops, 50) if tflops else None,
+                # Finding F4: every record this row pooled, named, for
+                # format_table_b2(..., fmt="md"/"csv").
+                "run_ids": sorted({str(r.get("run_id")) for r in items}),
             })
     return {"rows": rows, "warnings": warnings}
