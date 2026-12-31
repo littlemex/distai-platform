@@ -388,15 +388,25 @@ def _leak_matches(value):
         yield label, m.group(0)
 
 
-# The only two field names this scanner ever exempts from the IPv4-address
+# The only field names this scanner ever exempts from the IPv4-address
 # leak category specifically (review round 2 finding 1's own suggested
 # fix: "exempt only enum/const fields, plus version fields for the IPv4
 # rule alone" -- never from the other leak categories, and never merely
-# because the field happens to have a pattern): the driver-reported GPU
-# product name's own companion field and the one profiling-tool version
-# string, both genuine four-part-looking version numbers this package
-# never itself chooses.
-_VERSION_EXEMPT_LEAF_NAMES = frozenset({"driver", "tool_version"})
+# because the field happens to have a pattern): every genuinely
+# version-shaped free-text "keep" field this schema declares --
+# accelerator.driver, profile.tool_version/artifacts[].tool_version
+# (free text, though both are x-public: replace and so never reach this
+# scanner raw in practice), implementation.provenance.compiler_version,
+# harness.plugins[].version and the derived/ envelope's own
+# extractor_version -- each bounded only by a version/package-token
+# pattern with no fixed number of dot-separated parts, so a real value
+# with exactly four numeric parts (for example a compiler_version of
+# "12.4.1.2") parses exactly like an IPv4 address. harness.version is
+# not in this set: its own pattern (^\d+\.\d+\.\d+$) fixes the part
+# count at three, so it can never structurally match the four-part IPv4
+# shape in the first place, exempt or not.
+_VERSION_EXEMPT_LEAF_NAMES = frozenset(
+    {"driver", "tool_version", "version", "compiler_version", "extractor_version"})
 
 # The one property name whose own additionalProperties scope holds
 # nothing but version strings keyed by package name (toolchain.versions):
