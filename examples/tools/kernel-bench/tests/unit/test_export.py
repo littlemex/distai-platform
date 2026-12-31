@@ -841,14 +841,16 @@ def test_error_fields_are_reduced_to_the_exception_type_in_a_real_record():
     assert out["error"] == "ValueError"
 
 
-def test_a_per_output_accuracy_error_is_opaqued_along_with_the_rest_of_outputs():
-    """accuracy.outputs is x-public: "replace" as a whole; a per-output
-    error nested inside it is not individually reduced to its exception
-    type the way the top-level error is -- it is opaqued along with
-    everything else in the field, which is at least as safe."""
+def test_a_per_output_accuracy_error_is_reduced_to_its_exception_type():
+    """A per-output error nested inside accuracy.outputs is reduced to
+    its exception type name through exception_type_only, the same
+    shared convention every other error-shaped field in this schema
+    goes through -- not wholesale-opaqued along with the rest of that
+    output's numeric fields."""
     rec = _small_record("run-a", 0, "att-1")
-    rec["accuracy"]["outputs"]["c"]["error"] = f"RuntimeError: worker {_FAKE_EC2_NODE} in team-shadow-ops died"
+    rec["accuracy"]["outputs"]["c"]["error"] = f"RuntimeError: node {_FAKE_EC2_NODE} in team-shadow-ops died"
     out = export.export_record(rec, export.ExportState())
+    assert out["accuracy"]["outputs"]["c"]["error"] == "RuntimeError"
     assert "team-shadow-ops" not in json.dumps(out["accuracy"]["outputs"])
     assert export.find_internal_leaks(out) == []
 
