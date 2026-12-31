@@ -12,7 +12,11 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SCRIPT="${HERE}/../charts/capacity-pool/files/nvidia-toolkit-config.sh"
-FIXTURES="${HERE}/fixtures/nvidia-toolkit-config"
+# Nested under fixtures/capacity-pool/ (not a sibling top-level
+# fixtures/<name>/ directory) so 0.static.sh's own "every directory
+# under tests/fixtures/ is a chart's own *.yaml helm-template fixture
+# set" loop does not sweep these .toml fixtures in as if they were one.
+FIXTURES="${HERE}/fixtures/capacity-pool/nvidia-toolkit-config"
 WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "${WORK_DIR}"' EXIT
 
@@ -81,25 +85,30 @@ fi
 # --- Scenario 3: neither form present, trailing [table] headers ---------
 CFG3="${WORK_DIR}/missing-key-with-trailing-table.toml"
 cp "${FIXTURES}/missing-key-with-trailing-table.toml" "${CFG3}"
-FIRST_TABLE_LINE_BEFORE="$(grep -n '^\[' "${CFG3}" | head -1 | cut -d: -f1)"
 run_one "missing-key-with-trailing-table" "${CFG3}"
-# The insert must land BEFORE the file's first [table] header, never
-# inside the LAST table (what a naive end-of-file append would do) --
-# this is the one scenario built specifically to catch that bug.
-INSERTED_LINE="$(grep -n '^accept-nvidia-visible-devices-envvar-when-unprivileged' "${CFG3}" | head -1 | cut -d: -f1)"
-if [[ "${INSERTED_LINE}" -lt "${FIRST_TABLE_LINE_BEFORE}" ]]; then
-  echo "PASS missing-key-with-trailing-table: inserted key (line ${INSERTED_LINE}) is before the original first [table] header (was line ${FIRST_TABLE_LINE_BEFORE})"
+# The insert must land BEFORE the file's (post-edit) first [table]
+# header, never inside the LAST table (what a naive end-of-file append
+# would do) -- this is the one scenario built specifically to catch that
+# bug. Compared against the header's position AFTER both keys were
+# inserted (not its original position): each insertion is its own line
+# printed immediately above the matched header, so inserting two keys
+# pushes the header down by two lines from where it started.
+FIRST_TABLE_LINE_AFTER="$(grep -n '^\[' "${CFG3}" | head -1 | cut -d: -f1)"
+INSERTED_LINE_1="$(grep -n '^accept-nvidia-visible-devices-envvar-when-unprivileged' "${CFG3}" | head -1 | cut -d: -f1)"
+INSERTED_LINE_2="$(grep -n '^accept-nvidia-visible-devices-as-volume-mounts' "${CFG3}" | head -1 | cut -d: -f1)"
+if [[ "${INSERTED_LINE_1}" -lt "${FIRST_TABLE_LINE_AFTER}" && "${INSERTED_LINE_2}" -lt "${FIRST_TABLE_LINE_AFTER}" ]]; then
+  echo "PASS missing-key-with-trailing-table: both inserted keys (lines ${INSERTED_LINE_1}, ${INSERTED_LINE_2}) are before the first [table] header (line ${FIRST_TABLE_LINE_AFTER})"
 else
-  echo "FAIL missing-key-with-trailing-table: inserted key (line ${INSERTED_LINE}) landed at or after the original first [table] header (was line ${FIRST_TABLE_LINE_BEFORE}) -- it was appended into a table instead of inserted at the top level"
+  echo "FAIL missing-key-with-trailing-table: an inserted key (lines ${INSERTED_LINE_1}, ${INSERTED_LINE_2}) landed at or after the first [table] header (line ${FIRST_TABLE_LINE_AFTER}) -- it was appended into a table instead of inserted at the top level"
   failures=$((failures + 1))
 fi
 # [nvidia-ctk] (the LAST table in this fixture) must not have gained the
 # inserted keys as its own members.
 LAST_TABLE_LINE="$(grep -n '^\[nvidia-ctk\]' "${CFG3}" | head -1 | cut -d: -f1)"
-if [[ "${INSERTED_LINE}" -lt "${LAST_TABLE_LINE}" ]]; then
-  echo "PASS missing-key-with-trailing-table: inserted key is not inside [nvidia-ctk] (the last table)"
+if [[ "${INSERTED_LINE_1}" -lt "${LAST_TABLE_LINE}" && "${INSERTED_LINE_2}" -lt "${LAST_TABLE_LINE}" ]]; then
+  echo "PASS missing-key-with-trailing-table: neither inserted key is inside [nvidia-ctk] (the last table)"
 else
-  echo "FAIL missing-key-with-trailing-table: inserted key landed inside or after [nvidia-ctk], the last table"
+  echo "FAIL missing-key-with-trailing-table: an inserted key landed inside or after [nvidia-ctk], the last table"
   failures=$((failures + 1))
 fi
 

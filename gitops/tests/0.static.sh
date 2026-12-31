@@ -654,7 +654,8 @@ fi
 # Half 1b: the edit logic itself is exercised against five real fixtures
 # (active key, commented key, missing key with a trailing table, missing
 # file, and a second run / idempotency check) -- see
-# tests/fixtures/nvidia-toolkit-config/ and tests/check_nvidia_toolkit_config.sh.
+# tests/fixtures/capacity-pool/nvidia-toolkit-config/ and
+# tests/check_nvidia_toolkit_config.sh.
 TOOLKIT_CONFIG_FIXTURE_TEST="${GITOPS_ROOT}/tests/check_nvidia_toolkit_config.sh"
 if [[ -f "${TOOLKIT_CONFIG_FIXTURE_TEST}" ]]; then
   run_check "tests/check_nvidia_toolkit_config.sh (issue #162 fixtures)" bash "${TOOLKIT_CONFIG_FIXTURE_TEST}"
