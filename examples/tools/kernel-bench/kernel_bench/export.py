@@ -610,6 +610,18 @@ def _collect_sensitive_values(value, schema_node, found, min_len=6, path=""):
     behaviour and abort an export whose correctly-reduced output happens
     to equal its input.
 
+    ``accuracy.outputs`` is skipped the same way, for a different
+    reason: its own schema annotation is a wholesale ``"replace"`` with
+    no declared shape, which would make this function collect every
+    string anywhere under it -- including the few fixed metric key names
+    (``max_abs``, ``mean_abs``, ...) ``_export_accuracy_outputs`` always
+    keeps raw -- as though they were sensitive, and then the known-value
+    check would refuse the very output ``export_record`` itself produces.
+    ``_export_accuracy_outputs`` is its own override, not the generic
+    wholesale-opaque path this schema annotation alone would suggest; an
+    output name it substitutes never crosses raw either way, so there is
+    nothing under this field left to collect.
+
     A "keep" scalar with its own ``"x-public-allow"`` that fails that
     allow check, and a "keep" open dict's own key or value that
     ``_collect_open_dict_entry`` finds would not cross raw, are collected
@@ -626,7 +638,7 @@ def _collect_sensitive_values(value, schema_node, found, min_len=6, path=""):
     addl = schema_node.get("additionalProperties")
     items_schema = schema_node.get("items")
     has_declared_shape = bool(props) or isinstance(addl, dict) or bool(items_schema)
-    if path in _REPLACERS or _replacer_for(path) is _replace_error_text:
+    if path in _REPLACERS or _replacer_for(path) is _replace_error_text or path == "accuracy.outputs":
         return
     if xpublic in ("drop", "replace") and not has_declared_shape:
         _collect_all_strings(value, found, min_len)

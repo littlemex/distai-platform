@@ -965,7 +965,7 @@ def _differing_version_keys(case_versions):
     return {k for k in keys if len({repr(versions.get(k)) for versions in case_versions}) > 1}
 
 
-def format_table_b2(rows, fmt="text"):
+def format_table_b2(rows, fmt="text", extra_known=(), reveal=False):
     """``compare_b2``'s rows as text (``kernel-bench compare --comparison
     absolute``). Each row also names its case, since otherwise two rows
     with the same impl/accelerator/toolchain but different cases would be
