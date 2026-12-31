@@ -92,7 +92,7 @@ def test_resolve_rejects_unknown(spec):
         shapes.resolve("gemm", spec)
 
 
-# -- origin never reaches shape_key/case_id (review finding 5, round 2) --
+# -- origin never reaches shape_key/case_id --
 
 def test_shape_record_never_carries_origin():
     # shape_record() builds the record's "shape" field by naming exactly

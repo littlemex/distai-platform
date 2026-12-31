@@ -1,4 +1,4 @@
-"""``fill`` (review finding 9): builds the actual input tensor on the GPU
+"""``fill`` builds the actual input tensor on the GPU
 from a distribution spec the core already parsed (``kernel_bench.inputs.
 parse_distribution``). This needs PyTorch, which is why it is here and not
 next to ``parse_distribution``/``input_record`` in the core module."""

@@ -20,10 +20,10 @@ from the directory named by ``KERNEL_BENCH_PYTHONPATH``):
   - ``gemm_flops(M, N, K)``, ``attention_flops(B, H, S_q, S_kv, D, causal, phase)``.
 - The modules listed in ``CPU_MODULES`` import neither torch nor triton.
   ``impls``/``triton_kernels``/``envinfo``/``clocks``/``accuracy``/
-  ``profile``/``backends.cuda.inputs`` now live under
-  ``kernel_bench.backends.cuda`` (review finding 2 and 9, round 2 -- the
-  core/backend split moved the files, not just the import graph), named
-  here by their dotted path under that package.
+  ``profile``/``backends.cuda.inputs`` live under
+  ``kernel_bench.backends.cuda`` (the core/backend split moved the files,
+  not just the import graph), named here by their dotted path under that
+  package.
 - The measurement logic, tested with fakes (``test_measurement.py``,
   ``test_accuracy.py``, ``test_compare.py``, ``test_cli.py``):
   ``runner.warm_up_case``, ``ctx.backend.tuning`` (a stub ``Backend``, not
@@ -52,9 +52,9 @@ for p in reversed(SEARCH_PATH):
 # of the others is imported inside the functions that need it, so that the
 # measurement logic can be tested here with fakes. Dotted relative to
 # "kernel_bench." (test_cpu_only.py does the importlib.import_module
-# itself): the cuda-only ones moved under "backends.cuda" (review finding
-# 2 and 9, round 2), including the package's own __init__ ("backends.cuda"
-# itself), which still imports none of torch/triton/pynvml at module level
+# itself): the cuda-only ones live under "backends.cuda", including the
+# package's own __init__ ("backends.cuda" itself), which imports none of
+# torch/triton/pynvml at module level
 # even though it assembles the whole CUDA Backend. "backends.cuda.
 # triton_kernels" is deliberately not listed: it imports torch at module
 # level (its @triton.jit kernels need both eagerly), same as before the
@@ -212,13 +212,13 @@ def make_record(impl, rounds, run_id="run-1", replica=0, uuid="GPU-a", toolchain
             # (runner.py always sets both "rounds_requested" and "rounds"
             # to >= 1 by construction, even when an error or skip meant 0
             # rounds completed -- "rounds_completed" is the one that can
-            # be 0, schema minimum 0). Review finding 14 made the schema's
-            # own "minimum" on "rounds" enforced, which this fixture's
-            # error/skipped records (len(rounds) == 0) would otherwise
-            # fail. Review finding 15, round 2 split "rounds" into the
-            # originally requested count and the rounded one that ran;
-            # this fixture has no rounding of its own to show, so both
-            # fields share the same value.
+            # be 0, schema minimum 0). The schema's own "minimum" on
+            # "rounds" is enforced, so this fixture must keep it >= 1 even
+            # for an error/skipped record (len(rounds) == 0). "rounds" and
+            # "rounds_requested" are separate fields (the originally
+            # requested count and the rounded one that ran); this fixture
+            # has no rounding of its own to show, so both fields share the
+            # same value.
             "method": "events", "method_version": "1", "interleaved": True,
             "rounds_requested": max(len(rounds), 1), "rounds": max(len(rounds), 1),
             "rounds_completed": len(rounds), "launches_per_round": 10, "warmup_calls": 10,

@@ -39,16 +39,23 @@ class GemmShape:
     # This row's own origin (RFC #169 sections 4, 14 and 13 step 4): the
     # same shape as a result record's own origin field ({run_id, replica,
     # attempt, rank, step, phase, kernel_name, profile_sha256}, unknown
-    # members omitted -- review finding 5, round 2: this used to be a
-    # bare run_id string, which could not name a step or a kernel_name at
-    # all). None for every row built outside a suite file (--shapes
-    # MxNxK). ``compare=False`` (review finding 1, round 2): this field
-    # must never gate equality or membership in ``resolve()``'s own
+    # members omitted) -- a full object, so a step or a kernel_name within
+    # one run can be named, not only the run itself. None for every row
+    # built outside a suite file (--shapes MxNxK). ``compare=False``: this
+    # field must never gate equality or membership in ``resolve()``'s own
     # duplicate-removal set -- a dict is unhashable to begin with, and
-    # finding 5 (round 1) already settled that origin never affects a
-    # shape's identity (``shape_key``/``case_id``), so two rows that
-    # differ only in where they came from are still the same row.
+    # origin never affects a shape's identity (``shape_key``/``case_id``)
+    # either, so two rows that differ only in where they came from are
+    # still the same row.
     origin: Optional[dict] = field(default=None, compare=False)
+    # The suite file's own citation for this table (its "source" field,
+    # e.g. an arXiv id), or None for a table that does not have one (an
+    # explicit --shapes MxNxK token builds a GemmShape directly, with no
+    # suite file at all, so this stays None there too). Not compared/
+    # hashed, for the same reason as origin: two otherwise-identical rows
+    # are still the same row regardless of which file's citation they
+    # happened to carry.
+    source: Optional[str] = field(default=None, compare=False)
 
     op = "gemm"
 
@@ -71,9 +78,10 @@ class AttentionShape:
     # None for rows that take the phase and the mask from the command line.
     phase: Optional[str] = None
     causal: Optional[bool] = None
-    # Not compared/hashed -- see ``GemmShape.origin`` (review finding 1,
-    # round 2).
+    # Not compared/hashed -- see ``GemmShape.origin``.
     origin: Optional[dict] = field(default=None, compare=False)
+    # The suite file's own citation for this table -- see ``GemmShape.source``.
+    source: Optional[str] = field(default=None, compare=False)
 
     op = "attention"
 
@@ -84,15 +92,14 @@ class AttentionShape:
         return attention_flops(self.B, self.H, self.S_q, self.S_kv, self.D, self.causal, self.phase)
 
 
-# Lazy, not built at import time any more (review finding 14, round 2,
-# second strict round): these used to be plain module-level assignments,
-# so a bad or missing suite file raised the moment anything imported
-# kernel_bench.shapes at all -- which cli.py does unconditionally, so
-# `compare`/`migrate` (neither of which ever selects a shape) crashed on
-# a suite-file problem that had nothing to do with either mode. Built,
-# and cached, on first actual use instead -- `GEMM_TABLES`/`ATTENTION_
-# TABLES` stay directly indexable module attributes (module `__getattr__`,
-# PEP 562) for every existing caller that reads them that way.
+# Lazy, not built at import time: a plain module-level assignment would
+# raise the moment anything imported kernel_bench.shapes at all -- which
+# cli.py does unconditionally, so `compare`/`migrate` (neither of which
+# ever selects a shape) would crash on a suite-file problem that has
+# nothing to do with either mode. Built, and cached, on first actual use
+# instead -- `GEMM_TABLES`/`ATTENTION_TABLES` stay directly indexable
+# module attributes (module `__getattr__`, PEP 562) for every existing
+# caller that reads them that way.
 _GEMM_TABLES_CACHE = None
 _ATTENTION_TABLES_CACHE = None
 
@@ -128,12 +135,10 @@ def tables(op):
 
 
 def table_names(op):
-    """Every table name a suite file defines for ``op`` (review finding
-    12, round 2: this used to be one module-level tuple, ``TABLE_NAMES``,
-    shared by both ops and never updated when a new suite file added a
-    table; a new file is now selectable by its own table name with no
-    code change here, because this just asks ``suites.py`` what it
-    loaded)."""
+    """Every table name a suite file defines for ``op``: a new suite file
+    is selectable by its own table name with no code change here, because
+    this just asks ``suites.py`` what it loaded, rather than keeping a
+    second, hand-maintained list of table names here too."""
     return suites.table_names(op)
 
 
@@ -224,11 +229,19 @@ def attention_flops(b, h, s_q, s_kv, d, causal, phase):
 
 
 def shape_record(shape):
-    """The ``shape`` fields of a result record."""
+    """The ``shape`` fields of a result record. ``source`` is the suite
+    file's own citation for this table (its own ``source`` field,
+    threaded through by ``suites.gemm_tables``/``attention_tables``), not
+    a constant keyed off the table name -- an external suite's citation
+    used to never reach the record at all, since this used to hardcode
+    ``shapes.PAPER`` for ``table == "paper"`` only and ignore every suite
+    file's own ``source`` field otherwise, including the paper table's
+    own (which already carries the identical value, ``PAPER``, making the
+    constant redundant with the data it was meant to summarize)."""
     rec = {"id": shape.id, "table": shape.table, "dims": shape.dims()}
     if shape.op == "attention":
         rec["phase"] = shape.phase
         rec["causal"] = shape.causal
-    if shape.table == "paper":
-        rec["source"] = PAPER
+    if shape.source is not None:
+        rec["source"] = shape.source
     return rec

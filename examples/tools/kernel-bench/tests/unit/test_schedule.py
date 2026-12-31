@@ -101,9 +101,9 @@ def test_two_implementations_are_balanced_on_a_whole_number_of_sets():
 
 
 def test_two_implementations_are_not_balanced_on_a_partial_set():
-    # Review finding 5: the previous version of is_balanced returned True
-    # unconditionally for two implementations ("there is only one
-    # possible predecessor"), so it never noticed that a round count that
+    # is_balanced must not return True unconditionally for two
+    # implementations just because there is only one possible
+    # predecessor -- a round count that
     # is not a whole number of sets splits the two orderings unevenly (15
     # rounds: 8 versus 7).
     assert schedule.is_balanced(IMPLS[:2], 1) is False
@@ -152,7 +152,7 @@ def test_order_record_honors_design_and_seed_arguments():
     assert rec["sets"] == 2
 
 
-# -- order_record's "executed" parameter (review finding 10, round 2: what
+# -- order_record's "executed" parameter (what
 # actually ran, not the plan, after an implementation failed mid-run) --
 
 def test_order_record_with_executed_describes_what_ran_not_the_plan():

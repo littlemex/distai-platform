@@ -759,7 +759,7 @@
         "rounds_requested": {
           "type": "integer",
           "minimum": 1,
-          "description": "What --rounds asked for, before schedule.rounded_rounds rounded it up to a whole number of carry-over-balanced sets for however many implementations survived warm-up; ``rounds`` below is the rounded, actually-run count (review finding 15, round 2 -- these used to share one field, so the originally requested count could not be recovered from the record). ``info``, not ``warn`` (review finding 15, round 2, second strict round): two runs that asked for 15 and 18 rounds but both actually ran 18 (the set size for that implementation count rounds both up the same way) used to differ on this field alone and raise a warning that named nothing actionable -- the field every comparison already warns on, for the same underlying difference, is ``rounds`` below.",
+          "description": "What --rounds asked for, before schedule.rounded_rounds rounded it up to a whole number of carry-over-balanced sets for however many implementations survived warm-up; ``rounds`` below is the rounded, actually-run count, kept separately so the originally requested count can still be recovered from the record. ``info``, not ``warn``: two runs that asked for 15 and 18 rounds but both actually ran 18 (the set size for that implementation count rounds both up the same way) would otherwise differ on this field alone and raise a warning that names nothing actionable -- the field every comparison already warns on, for the same underlying difference, is ``rounds`` below.",
           "x-compare": {
             "A": "info",
             "B1": "info",
@@ -813,7 +813,7 @@
         "discarded_calls": {
           "type": "integer",
           "minimum": 0,
-          "description": "Measurements discarded at a round-to-round switch (RFC #169 section 6). timing.interleaved now actually discards one measurement of each round's first (still-live) implementation before timing that round for real, so the uncontrolled switch from the end of one round to the start of the next (schedule.py's own docstring) cannot make one implementation's numbers drift relative to the others; this field is the number of rounds that ran (one discard per round), not always 0 (review finding 1, round 2 -- this used to say the writer always reports 0 because no discard was actually implemented).",
+          "description": "Measurements discarded at a round-to-round switch (RFC #169 section 6). timing.interleaved discards one measurement of each round's first (still-live) implementation before timing that round for real, whenever the case started with more than one implementation (even once only one implementation remains live), so the uncontrolled switch from the end of one round to the start of the next (schedule.py's own docstring) cannot make one implementation's numbers drift relative to the others; this field is the number of rounds that made a discard (one per round run, for a case that started with more than one implementation; always 0 for a case with only one implementation to begin with).",
           "x-compare": {
             "A": "info",
             "B1": "warn",
@@ -1172,6 +1172,19 @@
             "B2": "result"
           },
           "x-public": "replace"
+        },
+        "unsupported": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why this backend has no accuracy check for this op at all (kernel_bench.backend.Backend.accuracy_check returned None), kept separate from error: a missing check is not a failed one, so it must not make record.has_error true, make the run exit non-zero, or stop a tuned config from being saved.",
+          "x-compare": {
+            "A": "info",
+            "B1": "info",
+            "B2": "info"
+          },
+          "x-public": "keep"
         }
       }
     },

@@ -119,9 +119,9 @@ def test_harness_version_is_recorded():
 
 
 def make_ctx(opts, **backend_overrides):
-    """A ``Context`` built on a stub ``Backend`` (review finding 2, round 2:
-    ``Context`` no longer takes ``accelerator=``/``toolchain=``/``cc=``
-    overrides, only a real ``backend.Backend``) wired with the genuine
+    """A ``Context`` built on a stub ``Backend`` (``Context`` takes only a
+    real ``backend.Backend``, never ``accelerator=``/``toolchain=``/``cc=``
+    overrides) wired with the genuine
     ``backends.cuda.CudaTuning`` for tuned-configuration reuse -- these
     tests exercise that reuse against ``FakeAutotuner`` below, which
     behaves like ``triton.Autotuner`` (the same duck typing the real
@@ -162,16 +162,16 @@ def test_two_ranks_of_one_pod_do_not_share_a_record_id(monkeypatch):
 
 SHAPE = shapes.GemmShape("GS1", 1024, 1024, 1024, "smoke")
 
-# to_record_accelerator/to_record_toolchain no longer exist (review finding
-# 11, round 2): every backend shapes its own accelerator/toolchain record
-# by calling backend.shape_accelerator/shape_toolchain with its own schema
-# tag; those two generic functions are tested in test_backend.py, and
+# to_record_accelerator/to_record_toolchain do not exist: every backend
+# shapes its own accelerator/toolchain record by calling
+# backend.shape_accelerator/shape_toolchain with its own schema tag;
+# those two generic functions are tested in test_backend.py, and
 # backends.cuda's own wiring of them (its schema constants and version
 # keys) is exercised by importing backends.cuda at all (test_backend.py's
 # test_get_backend_resolves_the_built_in_cuda_backend) plus the CUDA-
 # specific constants asserted in test_backend.py's shape_* tests using the
-# same tags. The old "does not tag a non-CUDA type as CUDA" finding no
-# longer has anything to test: shape_accelerator/shape_toolchain never
+# same tags. "Does not tag a non-CUDA type as CUDA" has nothing to test
+# here: shape_accelerator/shape_toolchain never
 # infer a schema from accelerator.type at all any more, every caller
 # passes its own, so there is no by-type branch left that could mislabel
 # anything.
@@ -278,10 +278,11 @@ def test_interleaved_follows_the_schedule_and_drops_a_failing_implementation():
 
     def make(name, fail_from_round=None):
         """Fails every call from the implementation's own ``fail_from_round``
-        occurrence onward (not only its exact Nth), so that review finding
-        1's per-round discard call -- itself one more call() than before,
-        and silently swallowed when it raises -- can never "use up" the
-        one failure a test meant for the real, counted measurement: once a
+        occurrence onward (not only its exact Nth), so that the per-round
+        discard call -- itself one more call() than the real, counted
+        measurement, and silently swallowed when it raises -- can never
+        "use up" the one failure a test meant for the real, counted
+        measurement: once a
         name is due to fail, it fails on every further call, discard or
         not, until something adds it to ``errors`` for real."""
         def call():
@@ -302,11 +303,11 @@ def test_interleaved_follows_the_schedule_and_drops_a_failing_implementation():
     assert cpu_ms["a"] == [0.1, 0.1, 0.1]
     assert "round 1" in errors["b"] and "kernel failed" in errors["b"]
     assert set(errors) == {"b"}
-    # Review finding 1, round 2: one discard per round that still had a
-    # live implementation to start it -- here, all 3.
+    # One discard per round that still had a live implementation to
+    # start it -- here, all 3.
     assert discarded_calls == 3
-    # Review finding 10, round 2: the actually-attempted order, not the
-    # plan -- "b" drops out of round 2 after failing in round 1.
+    # The actually-attempted order, not the plan -- "b" drops out of
+    # round 2 after failing in round 1.
     assert executed == [["a", "c", "b"], ["b", "a", "c"], ["c", "a"]]
     # Every call() the fakes logged is accounted for: one discard per
     # round plus every name in that round's executed row.
@@ -321,12 +322,10 @@ def test_interleaved_follows_the_schedule_and_drops_a_failing_implementation():
 
 
 def test_interleaved_discards_one_measurement_at_the_start_of_every_round():
-    # Review finding 1, round 2: schedule.py's own module docstring says
-    # every round starts with one discarded measurement of its first
-    # (still-live) implementation, so the uncontrolled round-to-round
-    # switch cannot bias whichever implementation happens to lead a
-    # round; this used to not happen at all (timing.rounds.discarded_calls
-    # was hardcoded 0 everywhere).
+    # schedule.py's own module docstring says every round starts with one
+    # discarded measurement of its first (still-live) implementation, so
+    # the uncontrolled round-to-round switch cannot bias whichever
+    # implementation happens to lead a round.
     calls_made = {"a": 0, "b": 0}
 
     def make(name):
@@ -355,7 +354,7 @@ def test_a_discarded_measurements_own_exception_is_swallowed_not_recorded():
     # The discard's result and any exception it raises are both thrown
     # away; only a failure in the real, counted measurement later in the
     # same round may remove an implementation from the run. Two
-    # implementations, not one (review finding 16, round 2: with only one
+    # implementations, not one (with only one
     # implementation there is nothing for the discard to protect against
     # at all, so it is skipped -- this test is specifically about the
     # discard itself, so it needs a second implementation present for the
@@ -383,8 +382,8 @@ def test_a_discarded_measurements_own_exception_is_swallowed_not_recorded():
 
 
 def test_interleaved_skips_the_discard_with_only_one_implementation(monkeypatch):
-    # Review finding 16, round 2 (second strict round): with only one
-    # implementation left, the discard protects against nothing (there is
+    # With only one implementation left, the discard protects against
+    # nothing (there is
     # no *other* implementation's residual state to guard against), so it
     # must not make an extra, unreported call at all -- the case profile
     # mode (always exactly one implementation) cares about: every call
@@ -542,16 +541,15 @@ def test_an_implementation_that_cannot_run_here_is_skipped_not_failed():
     assert rec["error"] is None
     assert rec["skipped"].startswith("needs compute capability 11.0")
     assert not record_mod.has_error(rec) and record_mod.validate(rec) == []
-    # Review finding 17, round 2: a skipped (or failed-in-warm-up)
-    # implementation never reaches a single timed round, so it must not
-    # default to claiming its schedule was balanced.
+    # A skipped (or failed-in-warm-up) implementation never reaches a
+    # single timed round, so it must not default to claiming its
+    # schedule was balanced.
     assert rec["timing"]["order"]["balanced"] is False
 
 
 def test_a_warmup_failure_also_keeps_balanced_false():
     # Same as above, by way of an implementation that errors in warm-up
-    # rather than being skipped (ctx.error, not ctx.skipped -- review
-    # finding 17, round 2).
+    # rather than being skipped (ctx.error, not ctx.skipped).
     opts = make_opts()
     writer = runner.Writer(stdout=False)
     impl = FailingImpl([RuntimeError("boom"), RuntimeError("boom again")])
@@ -564,11 +562,11 @@ def test_a_warmup_failure_also_keeps_balanced_false():
 
 
 def test_rounds_requested_survives_rounding_up_to_a_whole_set(monkeypatch):
-    # Review finding 15, round 2: --rounds is rounded up to a whole number
-    # of carry-over-balanced sets for however many implementations
-    # survived warm-up (schedule.rounded_rounds); the record used to keep
-    # only that rounded value, so the number actually requested on the
-    # command line could never be recovered from it afterwards.
+    # --rounds is rounded up to a whole number of carry-over-balanced
+    # sets for however many implementations survived warm-up
+    # (schedule.rounded_rounds); the record must keep both that rounded
+    # value and the number actually requested on the command line, so
+    # neither is lost.
     monkeypatch.setattr(runner.timing, "interleaved", _fake_interleaved)
     tuner = FakeAutotuner()
     chosen = [FakeImpl("plain", tuner, False), FakeImpl("ws", tuner, True)]
@@ -584,24 +582,24 @@ def test_rounds_requested_survives_rounding_up_to_a_whole_set(monkeypatch):
 
 
 def test_rounds_requested_is_x_compare_info_not_warn():
-    # Review finding 15, round 2 (second strict round): two runs that
-    # asked for 15 and 18 rounds but both actually ran 18 (set_size
-    # rounds both up the same way) used to warn on rounds_requested
-    # alone -- a difference with nothing actionable in it, since the
-    # field that difference is really about, "rounds", already warns.
+    # Two runs that asked for 15 and 18 rounds but both actually ran 18
+    # (set_size rounds both up the same way) must not warn on
+    # rounds_requested alone -- a difference with nothing actionable in
+    # it, since the field that difference is really about, "rounds",
+    # already warns.
     schema = record_mod.SCHEMA
     node = schema["properties"]["timing"]["properties"]["rounds_requested"]
     assert node["x-compare"] == {"A": "info", "B1": "info", "B2": "info"}
 
 
 def test_accuracy_not_supported_by_the_backend_is_recorded_not_silent(monkeypatch):
-    # Review finding 18, round 2: ctx.backend.accuracy_check(op) returning
-    # None (this backend has no fp64 reference for this op) used to leave
-    # every implementation's accuracy silently at {}, indistinguishable
-    # from "not checked because --accuracy was never requested".
+    # ctx.backend.accuracy_check(op) returning None (this backend has no
+    # fp64 reference for this op) must not leave every implementation's
+    # accuracy silently at {}, indistinguishable from "not checked
+    # because --accuracy was never requested".
     #
-    # Review finding 6, round 2 (second strict round): "not supported" is
-    # recorded without using accuracy.error -- that field means "the
+    # "Not supported" is recorded without using accuracy.error -- that
+    # field means "the
     # check ran and failed" (record.has_error, the README's own exit
     # status 1 rule, and _save_tuned_config's own has_error skip all key
     # off it), and a case the backend simply cannot check at all is not a
@@ -735,21 +733,19 @@ def test_a_tuned_store_entry_from_a_different_triton_is_a_miss(tmp_path):
     _, _, _, configs, _ = warm_up(ctx, opts, chosen, "normal")
     cfg = configs["plain"]
     assert cfg["source"] == "autotune"
-    # Review finding 2, round 2: the reason is generic now (ctx.backend.
-    # tuning.compatibility_key's own value, not a CUDA/Triton-specific
-    # message the engine used to word itself).
+    # The reason is generic (ctx.backend.tuning.compatibility_key's own
+    # value), never a CUDA/Triton-specific message the engine words itself.
     assert cfg["cache"]["hit"] is False and "'3.8.0'" in cfg["cache"]["reason"] and "'3.9.0'" in cfg["cache"]["reason"]
 
 
 def test_an_entry_with_no_compat_key_at_all_is_a_miss_not_an_automatic_hit(tmp_path):
-    """review finding 3, round 2: an entry written before the store
-    tracked a compatibility key at all used the legacy name
-    (``triton_module_version``, pre-RFC #169 section 13), not ``compat``.
-    ``entry.get("compat")`` on such an entry is ``None``, which used to
-    read as "nothing to disagree with" and replay the entry as a hit even
-    though the backend genuinely has a different Triton today -- the
-    entry's own real compatibility was simply never recorded, not
-    actually compatible."""
+    """An entry written before the store tracked a compatibility key at
+    all uses the legacy name (``triton_module_version``, pre-RFC #169
+    section 13), not ``compat``. ``entry.get("compat")`` on such an entry
+    is ``None``, which must not read as "nothing to disagree with" and
+    replay the entry as a hit even though the backend genuinely has a
+    different Triton today -- the entry's own real compatibility was
+    simply never recorded, not actually compatible."""
     tuner = FakeAutotuner()
     winner = FakeConfig("stored", 1)
     tuner.configs = [winner, FakeConfig("stored", 2)]
@@ -771,10 +767,10 @@ def test_an_entry_with_no_compat_key_at_all_is_a_miss_not_an_automatic_hit(tmp_p
 
 class _NonTritonAutotuner:
     """Shaped nothing like ``backends.cuda.impls``' own ``FakeAutotuner``
-    above (review finding 5, round 2): its chosen value lives in
-    ``.choice``, never Triton's ``.best_config``, so a ``pin`` that still
-    read the engine-supplied ``getattr(at, "best_config", None)`` would
-    get ``None`` every time and silently pin nothing."""
+    above: its chosen value lives in ``.choice``, never Triton's
+    ``.best_config``, so a ``pin`` that read an engine-supplied
+    ``getattr(at, "best_config", None)`` would get ``None`` every time
+    and silently pin nothing."""
 
     def __init__(self):
         self.choice = None
@@ -811,10 +807,9 @@ class _NonTritonImpl(impls.Impl):
 
 
 def test_two_fake_implementations_sharing_one_non_triton_tuner_each_keep_their_own_choice():
-    """review finding 5, round 2: ``pin(autotuner, call)`` -- two
-    arguments, as ``backend.py`` has always documented -- proven against
-    an autotuner shaped nothing like Triton's own (``FakeNonTritonTuning``,
-    until now unused by any test in this package's diff). A backend
+    """``pin(autotuner, call)`` -- two arguments, as ``backend.py``
+    documents -- proven against an autotuner shaped nothing like Triton's
+    own (``FakeNonTritonTuning``). A backend
     written exactly to the documented two-argument contract must not
     raise ``TypeError`` when the engine calls it, and pinning must
     actually use *this* implementation's own chosen value even though two
@@ -932,9 +927,8 @@ def test_triton_disk_cache_hit_and_miss_are_recorded_on_the_config():
 
 def _fake_interleaved(calls, rounds, timer, launches, nvtx_push=None, nvtx_pop=None):
     """Stands for timing.interleaved without needing torch: every call
-    "succeeds" with the same per-round times, and (review finding 1/10,
-    round 2) the full planned order ran exactly as given, with one
-    discard per round."""
+    "succeeds" with the same per-round times, and the full planned order
+    ran exactly as given, with one discard per round."""
     names = list(calls)
     ms = {name: [1.0] * rounds for name in names}
     cpu_ms = {name: [0.1] * rounds for name in names}
@@ -945,8 +939,8 @@ def _fake_interleaved(calls, rounds, timer, launches, nvtx_push=None, nvtx_pop=N
 def _fake_interleaved_with_error(calls, rounds, timer, launches, nvtx_push=None, nvtx_pop=None):
     """Like ``_fake_interleaved``, but ``"ws"`` fails in round 0 and is
     excluded from every round after -- the shape a real mid-run failure
-    gives ``executed`` (review finding 10, round 2), not every round
-    claiming the full, planned set regardless of who actually failed."""
+    gives ``executed``, not every round claiming the full, planned set
+    regardless of who actually failed."""
     names = list(calls)
     ms = {name: ([1.0] if name == "ws" else [1.0] * rounds) for name in names}
     cpu_ms = {name: ([0.1] if name == "ws" else [0.1] * rounds) for name in names}
@@ -957,12 +951,12 @@ def _fake_interleaved_with_error(calls, rounds, timer, launches, nvtx_push=None,
 
 
 def test_a_mid_run_failure_marks_every_record_of_the_case_unbalanced(monkeypatch):
-    # Review finding 10, round 2 (finding 5, round 1): timing.order used to
-    # be computed from opts.rounds and the full implementation list alone,
-    # never from which implementation actually failed mid-run or which
-    # rounds it was actually attempted in, so the surviving record stayed
-    # marked balanced: True even though the failure broke the carry-over
-    # balance the schedule assumed for every implementation. 6 rounds is
+    # timing.order must be computed from which implementation actually
+    # failed mid-run and which rounds it was actually attempted in, not
+    # from opts.rounds and the full implementation list alone -- otherwise
+    # the surviving record stays marked balanced: True even though the
+    # failure broke the carry-over balance the schedule assumed for every
+    # implementation. 6 rounds is
     # itself balanced for two implementations (test_schedule.py) when both
     # run every round, so "ws" dropping out after round 0 is the only
     # thing that should flip this to False here.
@@ -983,8 +977,7 @@ def _fake_interleaved_with_last_round_error(calls, rounds, timer, launches, nvtx
     """Like ``_fake_interleaved_with_error``, but ``"ws"`` fails in the
     *last* round instead of the first: there is no later, shorter round
     left to make ``executed`` differ from the full plan, so every row
-    still lists both implementations (review finding 4, round 2, second
-    strict round) -- "attempted" is not "succeeded"."""
+    still lists both implementations -- "attempted" is not "succeeded"."""
     names = list(calls)
     ms = {name: [1.0] * rounds for name in names}
     cpu_ms = {name: [0.1] * rounds for name in names}
@@ -994,11 +987,11 @@ def _fake_interleaved_with_last_round_error(calls, rounds, timer, launches, nvtx
 
 
 def test_a_last_round_failure_is_also_marked_unbalanced(monkeypatch):
-    # Review finding 4, round 2 (second strict round): executed rows that
-    # still list every implementation, because the failure happened in
-    # the final round and there is no shorter later row to reveal it,
-    # used to leave balanced: True -- the schedule's own shape was
-    # unbroken, but the measurement was not. Any timing error anywhere in
+    # Executed rows that still list every implementation, because the
+    # failure happened in the final round and there is no shorter later
+    # row to reveal it, must not leave balanced: True -- the schedule's
+    # own shape was unbroken, but the measurement was not. Any timing
+    # error anywhere in
     # the case must force balanced: False, not only one visible in the
     # shape of ``executed``.
     monkeypatch.setattr(runner.timing, "interleaved", _fake_interleaved_with_last_round_error)
@@ -1017,8 +1010,8 @@ def test_a_last_round_failure_is_also_marked_unbalanced(monkeypatch):
 def _fake_interleaved_single_impl_error(calls, rounds, timer, launches, nvtx_push=None, nvtx_pop=None):
     """One implementation, failing in its own last round: ``_is_balanced_
     over`` is trivially ``True`` for a single implementation (no pair to
-    balance, review finding 4's own second example), so only the explicit
-    ``any(timing_errors.values())`` override catches this one."""
+    balance), so only the explicit ``any(timing_errors.values())``
+    override catches this one."""
     names = list(calls)
     ms = {name: [1.0] * rounds for name in names}
     cpu_ms = {name: [0.1] * rounds for name in names}
@@ -1028,9 +1021,9 @@ def _fake_interleaved_single_impl_error(calls, rounds, timer, launches, nvtx_pus
 
 
 def test_a_single_failing_implementation_is_also_marked_unbalanced(monkeypatch):
-    # Review finding 4, round 2: "a single implementation that fails is
-    # also 'balanced'" under the old logic, since a lone implementation
-    # has no partner to be out of balance with.
+    # A single implementation that fails must not stay "balanced" just
+    # because a lone implementation has no partner to be out of balance
+    # with.
     monkeypatch.setattr(runner.timing, "interleaved", _fake_interleaved_single_impl_error)
     tuner = FakeAutotuner()
     chosen = [FakeImpl("plain", tuner, False)]

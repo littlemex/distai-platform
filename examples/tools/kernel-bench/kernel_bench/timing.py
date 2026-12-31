@@ -123,18 +123,27 @@ def interleaved(calls, rounds, timer, launches=None, nvtx_push=None, nvtx_pop=No
     backend has none or profiling is not requested.
 
     Every round, before it is timed for real, discards one measurement of
-    that round's first still-live implementation (review finding 1, round
-    2; ``schedule.py``'s own module docstring): the switch from the end of
-    one round to the start of the next is not part of the carry-over
-    balance the schedule gives every *other* transition, so without this,
-    whichever implementation a round happens to start with would carry an
-    uncontrolled, position-dependent bias (a slow clock-speed drift, a
-    cache left warm or cold by whatever ran last in the previous round)
-    that the balanced design was supposed to rule out for everyone. The
-    discarded call's own result and any exception it raises are both
-    thrown away; a discard is never what removes an implementation from
-    the run, only its real, counted measurement later in the same round
-    can do that.
+    that round's first still-live implementation, whenever this case
+    started with more than one implementation (``schedule.py``'s own
+    module docstring): the switch from the end of one round to the start
+    of the next is not part of the carry-over balance the schedule gives
+    every *other* transition, so without this, whichever implementation a
+    round happens to start with would carry an uncontrolled,
+    position-dependent bias (a slow clock-speed drift, a cache left warm
+    or cold by whatever ran last in the previous round) that the balanced
+    design was supposed to rule out for everyone. With only one
+    implementation to begin with, there is no *other* implementation's
+    residual state to guard against, so the discard is skipped entirely
+    rather than making an extra, never-reported call (this matters most
+    in profile mode, the one mode that always runs exactly one
+    implementation while something -- Nsight Systems/Compute -- is
+    watching every kernel launch); note that this is keyed on how many
+    implementations the case started with, not how many are still live,
+    so a sole survivor among several that failed earlier is still
+    discarded each round. The discarded call's own result and any
+    exception it raises are both thrown away; a discard is never what
+    removes an implementation from the run, only its real, counted
+    measurement later in the same round can do that.
 
     Returns ``(ms, cpu_ms, errors, discarded_calls, executed)``: name ->
     list of per-round milliseconds, name -> list of per-round host issue
@@ -156,15 +165,8 @@ def interleaved(calls, rounds, timer, launches=None, nvtx_push=None, nvtx_pop=No
     for r, order in enumerate(schedule(names, rounds)):
         live = [name for name in order if name not in errors]
         executed.append(live)
-        # Review finding 16, round 2 (second strict round): the discard's
-        # whole point is protecting against the *other* implementation's
-        # residual state at a round-to-round switch (RFC #169 section 6);
-        # with only one implementation left there is no other one to have
-        # left anything behind, so the discard protects nothing. This
-        # matters most in profile mode -- the one mode that always runs
-        # exactly one implementation while something (Nsight Systems/
-        # Compute) is watching every kernel launch -- where the extra,
-        # never-reported call used to still show up in the capture.
+        # Skipped when this case has only one implementation at all --
+        # see this function's own docstring above.
         if live and len(names) > 1:
             first = live[0]
             if nvtx_push:

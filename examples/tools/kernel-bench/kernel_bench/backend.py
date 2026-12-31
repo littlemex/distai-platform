@@ -9,10 +9,10 @@ method, an accuracy check, a case factory, a clock-policy reading and
 below; it never imports an accelerator package itself, nor an
 implementation module such as ``impls``/``triton_kernels``
 (``tests/unit/test_core_imports.py`` checks this statically for every
-module listed there -- review finding 2, round 2: the engine used to call
-``impls``/``tuned_store`` directly for tuned-configuration reuse, which
-made a second backend's own autotuner get CUDA-shaped cache operations
-applied to it). A backend that needs no accelerator at all -- a test's
+module listed there -- the engine never calls ``impls``/``tuned_store``
+directly for tuned-configuration reuse either, so a second backend's own
+autotuner never gets CUDA-shaped cache operations applied to it). A
+backend that needs no accelerator at all -- a test's
 fake CPU backend -- can stand in for ``cuda`` without the rest of the
 package noticing.
 
@@ -44,8 +44,8 @@ _ACCELERATOR_COMMON = ("type", "name", "driver", "index")
 class BackendNotFound(ValueError):
     """No backend of this name is built in or registered through
     ``accelbench.backends`` (section 3), the thing registered under that
-    name is not a ``Backend``, or loading it raised (review finding 19:
-    a broken plug-in must not crash the CLI with a traceback)."""
+    name is not a ``Backend``, or loading it raised -- a broken plug-in
+    must not crash the CLI with a traceback."""
 
 
 def _is_already_shaped_accelerator(info):
@@ -57,7 +57,7 @@ def shape_accelerator(flat, details_schema):
     accelbench/v1alpha1's ``accelerator`` (common fields only, everything
     else under ``details``, which always carries ``details_schema``);
     idempotent on a dict already in that shape. ``details_schema`` is
-    required and must be a non-empty string (review finding 11: a backend
+    required and must be a non-empty string (a backend
     that forgot to set one used to get the tag ``""`` instead of a clear
     error, because ``"" is not None``) -- every backend calls this with
     its own schema string, so the engine itself never has a CUDA (or any
@@ -86,7 +86,7 @@ def shape_toolchain(flat, details_schema, version_keys=()):
     named by ``version_keys`` -- and ``details`` for everything else,
     which always carries ``details_schema``); idempotent, the same as
     ``shape_accelerator``. ``details_schema`` is required and non-empty,
-    for the same reason (review finding 11)."""
+    for the same reason."""
     if not details_schema:
         raise ValueError(f"details_schema must be a non-empty string, got {details_schema!r}")
     if _is_already_shaped_toolchain(flat):
@@ -101,8 +101,8 @@ def shape_toolchain(flat, details_schema, version_keys=()):
 
 
 def default_clock_policy(accelerator):  # noqa: ARG001 - the signature every backend's own override matches
-    """The neutral ``clock_policy`` every backend starts from (review
-    finding 3): ``mode`` stays ``unknown`` until RFC #169 step 8a reads a
+    """The neutral ``clock_policy`` every backend starts from: ``mode``
+    stays ``unknown`` until RFC #169 step 8a reads a
     real clock-lock observation; a backend that has something to say about
     its own clock limits returns its own dict built from this shape
     instead of calling this function, as ``backends.cuda`` does."""
@@ -128,8 +128,8 @@ class Backend:
     device: Callable[[], object]
     # (index) -> the record's accelerator dict, already shaped (common
     # fields plus details, details_schema already set and non-empty --
-    # RFC #169 section 3, review finding 11: the engine does not reshape
-    # this itself, so it has no CUDA default to silently fall back on).
+    # RFC #169 section 3: the engine does not reshape this itself, so it
+    # has no CUDA default to silently fall back on).
     accelerator_record: Callable[[int], dict]
     # () -> the record's toolchain dict, same shape.
     toolchain_record: Callable[[], dict]
@@ -154,11 +154,11 @@ class Backend:
     # method name.
     timer: Callable[[str], Callable]
     # The method names ``timer`` accepts, and which of them the engine
-    # must calibrate a launch count for first (review finding 7: the
-    # engine used to special-case the literal name ``"events"`` for this;
-    # a backend with a timer named anything else could never be
-    # calibrated through the CLI without an engine edit). Every name in
-    # ``calibrated_timers`` must also be in ``timer_methods``.
+    # must calibrate a launch count for first (never a literal name such
+    # as ``"events"`` special-cased in the engine, which would make a
+    # backend with a timer named anything else uncalibratable through the
+    # CLI without an engine edit). Every name in ``calibrated_timers``
+    # must also be in ``timer_methods``.
     timer_methods: Tuple[str, ...]
     calibrated_timers: Tuple[str, ...] = ()
     # The default ``--timer`` method when the CLI was given none; must be
@@ -167,7 +167,7 @@ class Backend:
     # (op) -> a callable(case, outputs) -> accuracy dict, or None when
     # this backend has no accuracy check for the op.
     accuracy_check: Callable[[str], Optional[Callable]] = None
-    # Tuned-configuration reuse (review finding 2, round 2): an object
+    # Tuned-configuration reuse: an object
     # with ``reset(autotuner)``, ``use_cached_config(autotuner, config) ->
     # bool``, ``enable_disk_cache(autotuner)``,
     # ``last_disk_cache_hit(autotuner) -> bool | None``,
@@ -193,10 +193,9 @@ class Backend:
     extra: dict = field(default_factory=dict)
 
     def __post_init__(self):
-        """Review finding 7, round 2 (second strict round): a backend that
-        simply omits an optional field used to fail later, confusingly,
-        deep inside the engine rather than clearly at construction --
-        ``accuracy_check`` left at its bare ``None`` default made the
+        """A backend that simply omits an optional field must fail here,
+        at construction, not later and confusingly deep inside the engine:
+        ``accuracy_check`` left at its bare ``None`` default would make the
         engine call ``None(op)`` the first time anything asked for an
         accuracy check (a backend with genuinely no check for any op must
         still name a callable that says so, ``lambda op: None``, not an
@@ -214,16 +213,35 @@ class Backend:
             raise TypeError(
                 f"Backend {self.name!r}.accuracy_check must be a callable (op) -> Optional[Callable], "
                 "never bare None -- a backend with no accuracy check for any op still names one "
-                "that returns None for every op (review finding 7, round 2)")
+                "that returns None for every op")
+        if isinstance(self.timer_methods, str):
+            # ("events") with no trailing comma is the plain string
+            # "events", not a one-element tuple -- every check below that
+            # does ``x not in self.timer_methods`` would then be a
+            # substring test, not a membership test, so a bogus method
+            # name that happens to be a substring of the real one (e.g.
+            # "event") would wrongly pass.
+            raise TypeError(
+                f"Backend {self.name!r}.timer_methods is the string {self.timer_methods!r}, not a tuple "
+                f"of method names -- did you mean ({self.timer_methods!r},) with a trailing comma?")
         if self.timer_methods and self.default_timer not in self.timer_methods:
             raise ValueError(
                 f"Backend {self.name!r}.default_timer {self.default_timer!r} is not one of its own "
-                f"timer_methods {self.timer_methods!r} (review finding 7, round 2)")
+                f"timer_methods {self.timer_methods!r}")
         unknown_calibrated = [t for t in self.calibrated_timers if t not in self.timer_methods]
         if unknown_calibrated:
             raise ValueError(
                 f"Backend {self.name!r}.calibrated_timers {unknown_calibrated!r} not in its own "
-                f"timer_methods {self.timer_methods!r} (review finding 7, round 2)")
+                f"timer_methods {self.timer_methods!r}")
+        if self.supports_profiling and self.profile_run is None:
+            raise ValueError(
+                f"Backend {self.name!r}.supports_profiling is True but profile_run is None -- "
+                "the engine's profile mode would call None(opts, writer) the first time anything ran it")
+        if (self.nvtx_push is None) != (self.nvtx_pop is None):
+            raise ValueError(
+                f"Backend {self.name!r} has nvtx_push={self.nvtx_push!r} but nvtx_pop={self.nvtx_pop!r} -- "
+                "both must be given together or both left None; one without the other leaves an NVTX "
+                "range pushed with nothing to ever pop it, or tries to pop a range nothing ever pushed")
 
 
 def get_backend(name):

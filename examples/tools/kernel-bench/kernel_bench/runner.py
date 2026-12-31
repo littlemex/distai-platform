@@ -3,9 +3,9 @@ case interleaved round by round (RFC #169 section 12, "Method ... Common").
 Every device-, timer- and implementation-specific thing it needs comes from
 a ``backend.Backend`` (RFC #169 sections 1 and 3) -- including the shaped
 accelerator/toolchain records, the clock policy, the timer and whether it
-needs launch calibration, and tuned-configuration reuse (review finding 2,
-round 2: these last two used to be read/called directly from the CUDA-only
-``impls`` module). This module itself still never writes an
+needs launch calibration, and tuned-configuration reuse -- neither is ever
+read/called directly from the CUDA-only ``impls`` module. This module
+itself never writes an
 accelerator-package import of its own, nor an implementation-module import
 (``impls``, ``triton_kernels``, ...); ``tests/unit/test_core_imports.py``
 checks both statically.
@@ -22,9 +22,10 @@ from .stats import summarize
 
 # accelbench/v1alpha1's timing.method_version (RFC #169 section 4): the
 # measurement method's own version, separate from harness.version so the
-# method can be fixed without a harness release. Review finding 1: bumped
-# because the discarded measurement at the start of every round after the
-# first is new behaviour a reader comparing two runs needs to know about.
+# method can be fixed without a harness release. Bumped because the
+# discarded measurement at the start of a round, when there is more than
+# one implementation, is new behaviour a reader comparing two runs needs
+# to know about.
 TIMING_METHOD_VERSION = "2"
 
 # The longest error a record keeps; long enough for both errors of a
@@ -39,7 +40,7 @@ def _err(e):
 class Context:
     """What every record of a process shares. ``accelerator``, ``toolchain``,
     ``cc`` and ``clock_policy`` all come from ``backend`` -- a ``Backend``
-    is required (review finding 2, round 2: a ``Context`` built with no
+    is required (a ``Context`` built with no
     backend at all used to fall back on this module's own CUDA-shaped
     reshaping defaults; every test that wants one now builds a small stub
     ``Backend``, in ``tests/unit/backend_stub.py``, instead). ``attempt``
@@ -95,14 +96,13 @@ class Context:
         before any case ran, section 14's one-case rule); otherwise a
         suite entry's own origin (``shape.origin``, section 13 step 4;
         the same ``{run_id, replica, attempt, rank, step, phase,
-        kernel_name, profile_sha256}`` shape the record itself uses --
-        review finding 5, round 2: this used to be a bare run_id string)
+        kernel_name, profile_sha256}`` shape the record itself uses)
         outranks the environment-sourced value already resolved into
         ``self.origin``, because a suite entry is per case already and the
         environment is not. ``shape.origin`` is already known valid: the
         suite loader checks every row's ``origin.run_id`` when the file is
-        read (review finding 4, round 2), not here, so a bad one can
-        never make a case spend GPU time before failing."""
+        read, not here, so a bad one can never make a case spend GPU time
+        before failing."""
         if getattr(self.opts, "origin", None) is not None:
             return self.origin
         shape_origin = getattr(shape, "origin", None)
@@ -131,13 +131,12 @@ class Context:
                 "rounds_requested": o.rounds, "rounds": o.rounds, "rounds_completed": 0,
                 "launches_per_round": None,
                 "warmup_calls": o.warmup, "discarded_calls": 0, "l2": self._l2_note(),
-                # Review finding 17, round 2: an implementation that fails
-                # before result_record ever computes a real
-                # schedule.order_record for the case (warm-up, the
-                # launches_for probe) keeps this default, never reaching
-                # a single timed round -- "balanced" used to default to
-                # True here, which is backwards: nothing was measured, so
-                # nothing was balanced either.
+                # An implementation that fails before result_record ever
+                # computes a real schedule.order_record for the case
+                # (warm-up, the launches_for probe) keeps this default,
+                # never reaching a single timed round -- "balanced"
+                # defaults to False here, not True, because nothing was
+                # measured, so nothing was balanced either.
                 "order": {"design": "carry-over-balanced", "seed": None, "sets": None, "balanced": False,
                           "positions": {}, "predecessors": {}},
                 "ms_rounds": [], "ms_min": None, "ms_max": None, "cpu_issue_ms_rounds": None,
@@ -227,12 +226,11 @@ def _entry_compatible(entry, ctx):
     reason)``; ``reason`` is only set when not ``ok``.
 
     An entry with no ``compat`` at all is a miss, not an automatic hit,
-    whenever the backend has a compatibility key to check (review finding
-    3, round 2): the key used to be named ``triton_module_version``
-    (pre-RFC #169 section 13), so an old entry still on disk under that
-    name gives ``entry.get("compat") is None`` -- treating that as
-    "nothing to disagree with" replayed an old, possibly-incompatible
-    config as a silent hit. Only when the backend itself has no
+    whenever the backend has a compatibility key to check: an entry
+    written under an older key name (such as ``triton_module_version``)
+    gives ``entry.get("compat") is None`` -- treating that as "nothing
+    to disagree with" would replay an old, possibly-incompatible config
+    as a silent hit. Only when the backend itself has no
     compatibility key at all (``current is None``, e.g. a backend that
     does not version its compiler this way) does a missing ``compat``
     stay a non-issue."""
@@ -249,7 +247,7 @@ def _entry_compatible(entry, ctx):
 
 def _setup_autotuner(ctx, opts, at, impl, shape, dist, layout_token):
     """Reset ``impl``'s autotuner (``at``, already fetched by the caller)
-    through ``ctx.backend.tuning`` (review finding 2, round 2: the engine
+    through ``ctx.backend.tuning`` (the engine
     used to call the CUDA-only ``impls`` module directly here, so a second
     backend's own autotuner would have a Triton-shaped cache operation
     applied to it), then (bench mode only) try the tuned-config store or
@@ -401,11 +399,11 @@ def warm_up_case(ctx, opts, writer, chosen, case, layout, dist, shape, device):
             configs[impl.name], outputs[impl.name], prepared[impl.name] = cfg, outs, p
             out_layouts[impl.name] = {k: _tensor_layout(v) for k, v in outs.items()}
             if impl.tunable and at is not None and ctx.backend.tuning is not None:
-                # review finding 5, round 2: ``pin(autotuner, call)``, not
-                # three arguments -- the engine never reads inside the
-                # autotuner itself (``implementation.py``'s own contract);
-                # each backend's own ``pin`` reads its own autotuner's
-                # choice under whatever attribute name it actually uses.
+                # ``pin(autotuner, call)``, not three arguments -- the
+                # engine never reads inside the autotuner itself
+                # (``implementation.py``'s own contract); each backend's
+                # own ``pin`` reads its own autotuner's choice under
+                # whatever attribute name it actually uses.
                 p.call = ctx.backend.tuning.pin(at, p.call)
             del result
         except Exception as e:  # noqa: BLE001
@@ -431,21 +429,19 @@ def run_case(ctx, opts, writer, chosen, case, layout, dist, shape, device):
     if opts.accuracy == "fp64" and outputs:
         check = ctx.backend.accuracy_check(opts.op)
         if check is None:
-            # Review finding 18, round 2: a backend with no fp64 reference
-            # for this op (``accuracy_check`` returns None) used to leave
-            # every implementation's ``accuracy`` silently at ``{}``,
+            # A backend with no fp64 reference for this op
+            # (``accuracy_check`` returns None) must not leave every
+            # implementation's ``accuracy`` silently at ``{}``,
             # indistinguishable from "not checked because --accuracy was
-            # never passed". ``error`` stays ``None`` here (review finding
-            # 6, round 2, second strict round): "not supported" is not a
-            # failed check -- ``record.has_error``/``comparability.
-            # accuracy_error`` read only ``accuracy.error`` to decide
-            # that, and a truthy value there used to make an otherwise
-            # clean run exit non-zero (the README's own rule for a
-            # genuinely *failed* check) and made ``_save_tuned_config``
-            # skip a record that autotuned perfectly well. ``unsupported``
-            # is the separate, non-error marker that carries the reason
-            # (``additionalProperties: true`` on this object, RFC #169
-            # section 3's extension-point convention).
+            # never passed", and must not put the reason in ``error``
+            # either: ``record.has_error``/``comparability.accuracy_error``
+            # read only ``accuracy.error`` to decide that, and a truthy
+            # value there would make an otherwise clean run exit non-zero
+            # (the README's own rule for a genuinely *failed* check) and
+            # make ``_save_tuned_config`` skip a record that autotuned
+            # perfectly well. ``unsupported`` is the separate, non-error
+            # marker that carries the reason (RFC #169 section 3's
+            # extension-point convention).
             acc = {name: {"reference": None, "outputs": {}, "error": None,
                           "unsupported": "not supported by this backend"}
                    for name in outputs}
@@ -464,13 +460,12 @@ def run_case(ctx, opts, writer, chosen, case, layout, dist, shape, device):
     for name, p in list(prepared.items()):
         try:
             if opts.timer in ctx.backend.calibrated_timers:
-                # Review finding 7, round 2: this used to special-case the
-                # literal method name "events" (CUDA's own), so a second
-                # backend's own launch-bound timer would silently get no
-                # calibration at all; ``calibrated_timers`` is the set of
-                # this backend's own timer methods that need the number of
-                # back-to-back calls worked out first (``launches_for``),
-                # declared by the backend, never hardcoded here.
+                # ``calibrated_timers`` is the set of this backend's own
+                # timer methods that need the number of back-to-back calls
+                # worked out first (``launches_for``), declared by the
+                # backend itself -- never a hardcoded literal method name
+                # here, so a second backend's own launch-bound timer still
+                # gets calibration too.
                 launches[name] = opts.launches or timing.launches_for(p.call, opts.target_ms, timer_fn)
         except Exception as e:  # noqa: BLE001
             # The same context as a record that failed in the timed rounds:
@@ -502,21 +497,20 @@ def run_case(ctx, opts, writer, chosen, case, layout, dist, shape, device):
             device.profiler_stop()
         sm_clock = sampler.stop() if sampler is not None else None
 
-    # Review finding 10, round 2: ``executed_order`` is the per-round list
-    # of implementations timing.interleaved actually attempted, shorter
-    # for an implementation after the round it failed in -- order_record
-    # computes "balanced"/"positions"/"predecessors" from that, not from
-    # the plan every surviving implementation was given at the start,
-    # so a mid-run failure in one implementation is reflected for all of
-    # them without this function needing its own override for it.
+    # ``executed_order`` is the per-round list of implementations
+    # timing.interleaved actually attempted, shorter for an implementation
+    # after the round it failed in -- order_record computes
+    # "balanced"/"positions"/"predecessors" from that, not from the plan
+    # every surviving implementation was given at the start, so a mid-run
+    # failure in one implementation is reflected for all of them without
+    # this function needing its own override for it.
     order = schedule.order_record(list(calls), rounds_to_run, sets=sets, executed=executed_order)
     if any(timing_errors.values()):
-        # Review finding 4, round 2 (second strict round): a failure in
-        # the *last* round an implementation is attempted still appears
-        # in ``executed_order`` -- "attempted" does not mean "succeeded",
-        # and there is no later, shorter round left to make the row
-        # count differ from the plan's -- so ``_is_balanced_over`` alone
-        # can still read as balanced even though one implementation's
+        # A failure in the *last* round an implementation is attempted
+        # still appears in ``executed_order`` -- "attempted" does not mean
+        # "succeeded", and there is no later, shorter round left to make
+        # the row count differ from the plan's -- so ``_is_balanced_over``
+        # alone can still read as balanced even though one implementation's
         # measurement is incomplete. Any timing error anywhere in this
         # case forces ``balanced: False`` regardless of what the executed
         # rows happen to look like (RFC #169 section 6 and the README's
@@ -540,9 +534,9 @@ def result_record(ctx, opts, impl, shape, layout, dist, p, config, acc, first_er
     for every one of them (RFC #169 sections 4 and 6). ``rounds`` is the
     rounded-up round count this case actually ran (``run_case``), which
     may differ from ``opts.rounds``, the one originally requested (kept,
-    unrounded, as ``timing.rounds_requested`` -- review finding 15, round
-    2). ``discarded_calls`` is ``timing.interleaved``'s own count of the
-    per-round discard it now makes (review finding 1, round 2)."""
+    unrounded, as ``timing.rounds_requested``). ``discarded_calls`` is
+    ``timing.interleaved``'s own count of the per-round discard it
+    makes."""
     values = ctx.base(impl, shape, layout, dist)
     t = values["timing"]
     t.update(

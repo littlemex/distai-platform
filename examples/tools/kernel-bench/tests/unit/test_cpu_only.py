@@ -23,10 +23,9 @@ def test_cpu_modules_do_not_import_torch_or_triton():
     assert out.stdout.strip() == "", f"imported at module load: {out.stdout.strip()}"
 
 
-# Review finding 9, round 2 (second strict round): "the subprocess test
-# with blocked packages requested in round 1" -- test_a_planted_lazy_
-# accelerator_import_is_caught in test_core_imports.py proves the static
-# AST check would catch a regression, but that is a check against the
+# test_a_planted_lazy_accelerator_import_is_caught in
+# test_core_imports.py proves the static AST check would catch a
+# regression, but that is a check against the
 # source text, not against what actually happens when the modules run.
 # This installs a sys.meta_path finder that makes torch/triton genuinely
 # unimportable (ModuleNotFoundError, not merely absent from sys.modules

@@ -15,10 +15,10 @@ the rounding itself is recorded in ``timing.rounds``.
 RFC #169 section 6 also names a seeded random order as an available
 design alongside this one; ``order_record``'s ``seed``/``design``
 parameters already have room to describe one, but nothing in this module
-generates one (review finding 16, round 2, deferred explicitly: a seeded
-random order's own balance guarantee is not specified anywhere this
-change can point to, so adding one now would be guessing at a design
-rather than implementing one; see the README's Known issues).
+generates one, deferred explicitly: a seeded random order's own balance
+guarantee is not specified anywhere this change can point to, so adding
+one now would be guessing at a design rather than implementing one; see
+the README's Known issues.
 
 The even-``n`` square below is the standard construction for a Latin
 square balanced for immediate carry-over (every ordered pair of distinct
@@ -105,7 +105,7 @@ def _positions_over(orders, impls):
     ``orders`` (a list of already-decided per-round orders -- either the
     planned schedule, or ``timing.interleaved``'s own record of which
     implementations it actually attempted each round; see
-    ``order_record``'s ``executed`` parameter, review finding 10, round 2)."""
+    ``order_record``'s ``executed`` parameter)."""
     table = {name: [] for name in impls}
     for order in orders:
         for pos, name in enumerate(order):
@@ -134,7 +134,7 @@ def _is_balanced_over(orders, impls):
     given (not an assumed, unbroken schedule), so a round count that is
     not a whole number of sets, a design that never balances at all (like
     the plain rotation this one replaced), a run an implementation
-    failure cut short (review finding 10, round 2: ``orders`` can then be
+    failure cut short (``orders`` can then be
     the actually-executed rows, shorter for the implementations that
     failed early), or an odd round count for two implementations (15
     rounds split 8 versus 7) is correctly reported as not balanced.
@@ -196,11 +196,10 @@ def order_record(impls, rounds, design="carry-over-balanced", seed=None, sets=No
     an implementation failing mid-run drops out of every round after the
     one it failed in, so the rows actually run are shorter for it than
     the plan assumed, and ``balanced``/``positions``/``predecessors``
-    must describe what ran, not what was planned (review finding 10,
-    round 2 -- this module used to have no way to report on anything but
-    the plan, so a case's own records called every surviving
-    implementation's schedule "balanced" even when a different
-    implementation's mid-run failure had actually broken it)."""
+    must describe what ran, not what was planned -- otherwise a case's
+    own records would call every surviving implementation's schedule
+    "balanced" even when a different implementation's mid-run failure had
+    actually broken it."""
     names = list(impls)
     orders = executed if executed is not None else schedule(names, rounds)
     return {

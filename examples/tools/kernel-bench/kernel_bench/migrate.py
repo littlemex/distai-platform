@@ -41,10 +41,10 @@ from . import ids, record
 
 # kernel-bench/v1 (#168) predates both the backend concept and this
 # module's replacement for its own reshaping (``runner.to_record_
-# accelerator``/``to_record_toolchain``, removed -- review finding 11,
-# round 2: every backend now shapes its own accelerator/toolchain record
-# and names its own schema tag, with no core-side default for any of
-# them). #168 was always, and only, CUDA (there was no other backend to
+# accelerator``/``to_record_toolchain``, removed: every backend shapes
+# its own accelerator/toolchain record and names its own schema tag, with
+# no core-side default for any of them). #168 was always, and only, CUDA
+# (there was no other backend to
 # be), so every record it ever wrote carries CUDA's own schema tag --
 # hardcoded here as the fixed fact of what that old data actually is, not
 # imported from ``backends.cuda`` (migrate.py stays a core module; it
@@ -167,9 +167,9 @@ def migrate_one(old, run_id, attempt, interleave_group_id, n):
         "interleaved": True,
         # kernel-bench/v1 kept one rounds field, already the rounded-up
         # count it actually ran (its own rotate-one order had no separate
-        # notion of "requested before rounding"; review finding 15, round
-        # 2 -- accelbench/v1alpha1 splits the two, but a migrated record
-        # cannot recover a distinction its source never made).
+        # notion of "requested before rounding"; accelbench/v1alpha1
+        # splits the two, but a migrated record cannot recover a
+        # distinction its source never made).
         "rounds_requested": old_timing.get("rounds"),
         "rounds": old_timing.get("rounds"),
         "rounds_completed": len(old_timing.get("ms_rounds") or []),

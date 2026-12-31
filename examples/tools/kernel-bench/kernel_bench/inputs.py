@@ -1,9 +1,7 @@
-"""Input distributions (core; standard library only -- review finding 9:
-this module used to also hold ``fill``, which needs PyTorch to build a
-tensor, so the whole file was excluded from the core-only import check.
-``fill`` now lives in ``backends/cuda/inputs.py``, next to the device code
-that needs it; the spec parsing and the record it produces are shared by
-every backend and stay here.
+"""Input distributions (core; standard library only). ``fill``, which
+needs PyTorch to build a tensor, lives in ``backends/cuda/inputs.py``,
+next to the device code that needs it; the spec parsing and the record it
+produces are shared by every backend and stay here.
 
 The values of the inputs change how fast a GEMM runs on the same shape
 (README.md, "Known issues"), so the distribution is part of the case and is

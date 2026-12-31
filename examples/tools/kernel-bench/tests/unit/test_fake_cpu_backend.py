@@ -7,7 +7,7 @@ compare reads them back. ``migrate`` needs no backend at all (it only ever
 reads already-written JSONL) and is covered on its own in
 test_migrate.py.
 
-Review finding 13: the fake backend now has three gemm implementations
+The fake backend has three gemm implementations
 (not one) -- a plain one, a tunable one with a non-Triton autotuner, and
 one that fails mid-run, not at warm-up -- plus a real (if synthetic)
 accuracy check, so this file exercises the tuning, mid-run-failure and
@@ -57,7 +57,7 @@ def _run(tmp_path, *extra):
 
 def test_bench_runs_every_implementation_of_the_fake_backend_with_no_torch_installed(tmp_path):
     status, recs = _run(tmp_path)
-    # Three gemm implementations now (review finding 13): the plain one,
+    # Three gemm implementations: the plain one,
     # the tunable one and the one that fails mid-run -- the status
     # reflects the one genuine failure among them.
     assert status == cli.EXIT_ERROR == 1
@@ -80,7 +80,7 @@ def test_the_tunable_implementation_actually_tunes(tmp_path):
 
 
 def test_the_flaky_implementation_fails_in_the_interleaved_rounds_not_at_warm_up(tmp_path):
-    # Review finding 13: a mid-run failure through the real engine, not a
+    # A mid-run failure through the real engine, not a
     # warm-up failure -- FakeFlaky.FAIL_AFTER (10) matches the CLI's own
     # default --warmup, so every warm-up call succeeds and only the
     # interleaved rounds see it fail.
@@ -93,7 +93,7 @@ def test_the_flaky_implementation_fails_in_the_interleaved_rounds_not_at_warm_up
 
 
 def test_a_mid_run_failure_in_one_implementation_is_reflected_for_every_implementation_of_the_case(tmp_path):
-    # Review finding 10: order.balanced comes from what actually ran
+    # order.balanced comes from what actually ran
     # (executed_order), which fake-flaky's failure shortens -- and that is
     # recorded on every surviving implementation of the same case, not
     # only on fake-flaky's own record.
@@ -105,7 +105,7 @@ def test_a_mid_run_failure_in_one_implementation_is_reflected_for_every_implemen
 
 
 def test_accuracy_check_compares_every_implementation_against_a_real_independent_reference(tmp_path):
-    # Review finding 13: accuracy_check is a real check (the same digest
+    # accuracy_check is a real check (the same digest
     # formula computed directly from the case, never from an
     # implementation's own call()), not a backend that silently declines
     # every accuracy check.
@@ -134,7 +134,7 @@ def test_compare_reads_back_what_bench_wrote_on_the_fake_backend(tmp_path, capsy
 
 
 def test_a_backend_with_no_accuracy_check_still_exits_clean(tmp_path, monkeypatch):
-    """Review finding 6, round 2 (second strict round): a case this
+    """A case this
     backend cannot check at all (``accuracy_check(op)`` returns None) is
     not a failure, end to end through the real CLI exit-status logic
     (``record.has_error``, ``cli.EXIT_ERROR``) -- the README's rule that a
@@ -152,8 +152,7 @@ def test_a_backend_with_no_accuracy_check_still_exits_clean(tmp_path, monkeypatc
 
 
 def test_a_suite_rows_own_origin_reaches_the_record_with_no_origin_flag(tmp_path, monkeypatch):
-    """review finding 1, round 2 ("suite file -> resolve() -> run() ->
-    record['origin']", still untested after the hashability fix): a real
+    """A real
     row carrying its own ``origin`` (the shape a suite file produces, RFC
     #169 section 13 step 4) must end up as that case's record['origin'],
     through ``shapes.resolve`` and ``runner.Context._origin_for``, with no
@@ -171,10 +170,9 @@ def test_a_suite_rows_own_origin_reaches_the_record_with_no_origin_flag(tmp_path
 
 
 def test_the_origin_flag_overrides_a_suite_rows_own_origin(tmp_path, monkeypatch):
-    """Same row as above, but ``--origin`` is also given: review finding 1,
-    round 2's own fix comment says ``--origin`` always wins over a suite
-    entry's own origin (``runner.Context._origin_for``) -- this is the
-    untested precedence the finding named."""
+    """Same row as above, but ``--origin`` is also given: ``--origin``
+    always wins over a suite
+    entry's own origin (``runner.Context._origin_for``)."""
     shapes = load("shapes")
     origin_row = shapes.GemmShape("origin-row-2", 1024, 1024, 1024, "smoke",
                                    origin={"run_id": "train-1", "step": 1200})
@@ -198,7 +196,7 @@ def test_list_shows_every_implementation_of_the_fake_backend(capsys):
 
 def test_discovery_through_a_real_entry_points_txt(tmp_path, monkeypatch):
     """The whole point of an entry point group (RFC #169 section 13 step
-    7, review finding 13's "ideally genuine entry_points.txt"): a backend
+    7): a backend
     found by ``importlib.metadata`` itself, from a real ``entry_points.txt``
     on a real ``.dist-info``, with no monkeypatch of ``entry_points`` at
     all -- unlike every other test in this file, which stubs discovery for

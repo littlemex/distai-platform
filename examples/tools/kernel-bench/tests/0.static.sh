@@ -105,7 +105,9 @@ else
 fi
 
 echo "=== no internal review-history references ==="
-REVIEW_HISTORY_MATCHES="$(grep -rniE "review finding|strict round" "${BASE_DIR}/README.md" "${BASE_DIR}/kernel_bench" "${BASE_DIR}/tests" 2>/dev/null || true)"
+# --exclude keeps this check from matching its own pattern string below.
+REVIEW_HISTORY_MATCHES="$(grep -rniE --exclude="$(basename "${BASH_SOURCE[0]}")" \
+    "review finding|strict round" "${BASE_DIR}/README.md" "${BASE_DIR}/kernel_bench" "${BASE_DIR}/tests" 2>/dev/null || true)"
 if [[ -n "${REVIEW_HISTORY_MATCHES}" ]]; then
     echo "${REVIEW_HISTORY_MATCHES}"
     check "no internal review-history references (review finding / round) in README.md, kernel_bench, tests" 1

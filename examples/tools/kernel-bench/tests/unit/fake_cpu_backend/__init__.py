@@ -16,18 +16,16 @@ agree and two different cases almost never do -- enough to exercise the
 whole record/compare path with no numerics worth believing in. Nothing
 here imports anything outside the standard library.
 
-Three implementations of ``gemm`` (review finding 13 -- "strengthen the
-fake backend with 2-3 implementations", not the one trivial kernel this
-had before, which let the bench/compare path run green with almost
-nothing of the engine exercised):
+Three implementations of ``gemm``, so the bench/compare path exercises
+tuning, mid-run failure and accuracy, not just one trivial kernel:
 
 - ``fake-plain``: the deterministic placeholder, not tunable.
 - ``fake-tunable``: tunable through ``FakeTuner``/``FakeTuning`` below, a
-  non-Triton autotoner -- a different shape from
+  non-Triton autotuner -- a different shape from
   ``backends.cuda.impls``'s ``triton.Autotuner`` wrapper entirely (no
   ``configs_timings``, no Triton-shaped cache), proving the engine only
   ever calls ``ctx.backend.tuning``'s duck type, never anything
-  Triton-shaped (review finding 2, round 2).
+  Triton-shaped.
 - ``fake-flaky``: succeeds through its own warm-up, then raises on every
   call from the interleaved rounds onward -- a real mid-run failure
   driven through the whole engine (not only the narrower fakes in
@@ -35,7 +33,7 @@ nothing of the engine exercised):
   (finding 1) and ``schedule.order_record``'s executed-order ``balanced``
   (finding 10) end to end.
 
-``accuracy_check`` is a real check (review finding 13: not
+``accuracy_check`` is a real check (not
 ``lambda op: None``, a backend that declines every accuracy check): the
 reference is the same digest formula computed directly from the case,
 independently of any implementation's own ``call()``, and every
@@ -134,7 +132,7 @@ class FakeTuner:
     like ``triton.Autotuner`` (no ``configs_timings``, no Triton-keyed
     cache) -- ``FakeTuning`` below is the only thing that ever reaches
     into it, proving the engine itself never assumes a Triton-shaped
-    autotuner anywhere (review finding 2, round 2)."""
+    autotuner anywhere."""
 
     def __init__(self):
         self.candidates = [{"block": 16}, {"block": 32}]
@@ -175,7 +173,7 @@ class FakeTuning:
         return autotuner.disk_hit if isinstance(autotuner, FakeTuner) else None
 
     def pin(self, autotuner, call):  # noqa: ARG002 - matches every backend's own pin(autotuner, call) signature
-        # review finding 5, round 2: two arguments, not three -- this
+        # Two arguments, not three -- this
         # backend would read its own ``autotuner.best_config`` itself if
         # pinning mattered to its output; it does not here (``FakeTunable``
         # always returns the same, config-independent reference value), so
@@ -226,7 +224,7 @@ class FakeTunable(Impl):
 
 class FakeFlaky(Impl):
     """Succeeds through its own warm-up, then raises on every call from
-    the interleaved timed rounds onward (review finding 13: "a mid-run
+    the interleaved timed rounds onward ("a mid-run
     failure" exercised through the real engine, not only through
     ``test_measurement.py``'s narrower fakes). ``FAIL_AFTER`` matches the
     CLI's own default ``--warmup`` (10, see ``cli.py``): the first 10
@@ -310,7 +308,7 @@ def _accuracy(case, outputs):
     """``outputs``: impl -> {"out": value}. The reference is the same
     digest formula computed directly from ``case``, never from any
     implementation's own ``call()`` -- a real, independent comparison
-    (review finding 13), the same shape ``backends.cuda.accuracy.gemm``
+   , the same shape ``backends.cuda.accuracy.gemm``
     returns for its own float64 reference."""
     op = "gemm" if isinstance(case, GemmCase) else "attention"
     ref = _reference(op, case)

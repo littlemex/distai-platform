@@ -9,8 +9,8 @@ ever imported lazily, from ``backend.get_backend``); calling into it is
 what needs the device.
 
 ``impls``/``triton_kernels``/``envinfo``/``clocks``/``accuracy``/
-``profile``/``inputs.fill`` (review findings 2 and 9) live inside this
-package now, not at the top of ``kernel_bench`` -- the engine reaches none
+``profile``/``inputs.fill`` live inside this
+package, not at the top of ``kernel_bench`` -- the engine reaches none
 of them directly any more, only through the ``Backend`` object below, so a
 second backend (Neuron or otherwise) needs no change to the engine and an
 open-source reader can see the split by where the files are, not only by
@@ -24,10 +24,9 @@ from ...backend import Backend
 CUDA_ACCELERATOR_TYPE = "nvidia-gpu"
 CUDA_ACCELERATOR_DETAILS_SCHEMA = "cuda-accelerator/1"
 CUDA_TOOLCHAIN_DETAILS_SCHEMA = "cuda-toolchain/1"
-# Review finding 9 (round 1 -- "whatever the core compares, the backend
-# writes into common fields"): every package version the core's
-# comparisons key or warn on (RFC #169 section 4's table) belongs in
-# toolchain.versions, not toolchain.details.
+# Whatever the core compares, the backend writes into common fields:
+# every package version the core's comparisons key or warn on (RFC #169
+# section 4's table) belongs in toolchain.versions, not toolchain.details.
 _TOOLCHAIN_VERSION_KEYS = ("python", "torch_cuda", "cudnn", "triton_module_version")
 
 L2_NOTES = {
@@ -86,9 +85,9 @@ def time_do_bench(call, _launches=None):
 _TIMERS = {"events": time_events, "do_bench": time_do_bench}
 # "events" needs the engine to calibrate a launch count first (how many
 # back-to-back calls reach --target-ms); "do_bench" manages its own
-# warmup/repeat internally and ignores launches (review finding 7: the
-# engine used to special-case the literal name "events" for this instead
-# of asking the backend).
+# warmup/repeat internally and ignores launches -- the backend declares
+# this itself through CALIBRATED_TIMERS below, never a literal name the
+# engine special-cases.
 CALIBRATED_TIMERS = ("events",)
 DEFAULT_TIMER = "events"
 
@@ -140,8 +139,8 @@ def clock_policy(accelerator):
     (``mode: "unknown"`` until RFC #169 step 8a) and adds the power limit
     and maximum SM clock this backend already reads at the start of a run,
     as a ``limits`` entry the engine can read through a common field
-    instead of reaching into ``accelerator.details`` itself (review
-    finding 18, round 2; ``compare.clock_below_max`` reads this entry)."""
+    instead of reaching into ``accelerator.details`` itself
+    (``compare.clock_below_max`` reads this entry)."""
     policy = backend_mod.default_clock_policy(accelerator)
     details = accelerator.get("details") or {}
     limits, evidence = list(policy["limits"]), list(policy["evidence"])
@@ -155,7 +154,7 @@ def clock_policy(accelerator):
 
 
 class CudaTuning:
-    """Triton autotuner-cache reuse (review finding 2, round 2), behind
+    """Triton autotuner-cache reuse, behind
     ``backend.Backend.tuning``'s generic protocol: the engine calls only
     these six methods, never ``impls.py`` directly, so a second backend's
     own (non-Triton) autotuner never gets a Triton-shaped cache operation
@@ -174,15 +173,15 @@ class CudaTuning:
         return impls.last_disk_cache_hit(autotuner)
 
     def pin(self, autotuner, call):
-        """``pin(autotuner, call) -> call`` (review finding 5, round 2:
-        the engine used to pass a third, caller-supplied ``chosen``
-        argument -- ``getattr(autotuner, "best_config", None)``, a
-        Triton-specific attribute name read from *outside* this backend
-        -- which both contradicted ``backend.py``'s own two-argument
-        documentation and meant a backend whose autotuner names its own
-        choice something else (``.choice``, say) was handed ``None``
-        every time and silently pinned nothing). This backend reads its
-        own autotuner's choice itself, through the one attribute name
+        """``pin(autotuner, call) -> call``: the engine never passes a
+        third, caller-supplied ``chosen`` argument -- that would require
+        the engine to read a Triton-specific attribute name
+        (``getattr(autotuner, "best_config", None)``) from *outside* this
+        backend, which would both contradict ``backend.py``'s own
+        two-argument documentation and leave a backend whose autotuner
+        names its own choice something else (``.choice``, say) handed
+        ``None`` every time, silently pinning nothing. This backend reads
+        its own autotuner's choice itself, through the one attribute name
         Triton actually uses."""
         return impls.pin_config(autotuner, getattr(autotuner, "best_config", None), call)
 

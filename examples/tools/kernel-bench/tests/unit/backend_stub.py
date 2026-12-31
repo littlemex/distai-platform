@@ -1,9 +1,9 @@
-"""A stub ``backend.Backend`` for the CPU-only unit tests (review finding 2,
-round 2): ``runner.Context`` now requires a real ``Backend`` -- no
-``accelerator=``/``toolchain=``/``cc=`` override kwargs of its own any more,
-and no CUDA-shaped reshaping default to fall back on when none is given --
-so every test that used to build a ``Context`` that way now builds one of
-these instead. Deliberately not CUDA-shaped itself (a fake name, a fake
+"""A stub ``backend.Backend`` for the CPU-only unit tests: ``runner.Context``
+requires a real ``Backend`` -- no ``accelerator=``/``toolchain=``/``cc=``
+override kwargs of its own, and no CUDA-shaped reshaping default to fall
+back on when none is given -- so every test that needs a ``Context``
+builds one of these instead. Deliberately not CUDA-shaped itself (a fake
+name, a fake
 accelerator type), so a test that passes still proves the engine went
 through the ``Backend`` interface rather than happening to work only
 because the stub reused CUDA's own constants.
@@ -16,7 +16,7 @@ backend_mod = load("backend")
 
 class FakeNonTritonTuning:
     """Tuned-configuration reuse (``backend.Backend.tuning``) backed by
-    nothing Triton-shaped at all (review finding 13, round 2: the fake CPU
+    nothing Triton-shaped at all (the fake CPU
     backend used to have no implementation that exercises this protocol
     with anything but a real Triton-style autotuner, so a second backend's
     own, differently-shaped tuning object was never actually proven to fit
@@ -46,7 +46,7 @@ class FakeNonTritonTuning:
         return None if autotuner is None else getattr(autotuner, "disk_hit", None)
 
     def pin(self, autotuner, call):
-        # review finding 5, round 2: ``pin(autotuner, call)`` only -- this
+        # ``pin(autotuner, call)`` only -- this
         # backend reads its own autotuner's chosen config itself, under
         # the attribute name *this* (non-Triton) autotuner actually uses,
         # ``.choice``, never a Triton-specific name the engine would have

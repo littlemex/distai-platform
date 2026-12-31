@@ -18,7 +18,7 @@ import json
 import os
 import sys
 
-from . import ids, record, shapes
+from . import ids, record, shapes, suites
 from .inputs import DEFAULT as DEFAULT_DIST
 from .inputs import parse_distribution
 
@@ -166,21 +166,20 @@ def _finish_case_opts(p, opts):
             opts.backend_obj.by_name(opts.op, name)
         except KeyError as e:
             p.error(e.args[0])
-    # Review finding 7, round 2: --timer used to be a fixed argparse choice
-    # list of CUDA's own two method names, checked before any backend was
-    # even resolved; a second backend with different (or differently
-    # named) timer methods could never be reached through this flag. Now
-    # checked, and defaulted, against the resolved backend's own
-    # declaration instead.
+    # --timer is checked, and defaulted, against the resolved backend's
+    # own declaration -- never a fixed argparse choice list of one
+    # backend's own method names -- so a second backend with different
+    # (or differently named) timer methods is reachable through this
+    # flag too.
     if opts.timer is None:
         opts.timer = opts.backend_obj.default_timer
-        # Review finding 7, round 2 (second strict round): this branch
-        # used to trust default_timer unconditionally -- an empty or
-        # otherwise invalid one (``Backend.__post_init__`` now rejects it
+        # ``default_timer`` must not be trusted unconditionally: an empty
+        # or otherwise invalid one (``Backend.__post_init__`` rejects it
         # at construction for any backend that declares timer_methods at
         # all, but a degenerate backend with none still reaches here)
-        # used to reach ctx.backend.timer("") deep inside run_case,
-        # outside any try the caller could give a clean record from.
+        # would otherwise reach ctx.backend.timer("") deep inside
+        # run_case, outside any try the caller could give a clean record
+        # from.
         if opts.timer not in opts.backend_obj.timer_methods:
             p.error(f"backend {opts.backend!r} has no usable default timer method "
                     f"(default_timer={opts.timer!r}, timer_methods={opts.backend_obj.timer_methods!r})")
@@ -283,17 +282,26 @@ def _finish_case_opts(p, opts):
 
 
 def _list(op, backend_name="cuda"):
-    for name in shapes.OPS:
-        if op and name != op:
-            continue
-        print(f"{name} shapes:")
-        for table in shapes.table_names(name):
-            for row in shapes.tables(name)[table]:
-                extra = ""
-                if name == "attention" and row.phase:
-                    extra = f" {row.phase} {'causal' if row.causal else 'non-causal'}"
-                dims = " ".join(f"{k}={v}" for k, v in row.dims().items())
-                print(f"  {table:6s} {row.id:6s} {dims}{extra}")
+    # A bad suite file (the package's own, or one named by
+    # KERNEL_BENCH_EXTRA_SUITES) must give the same clean argument-error
+    # exit status every other kernel-bench failure this check can see
+    # gives, not a raw traceback: shapes.table_names/.tables both reach
+    # suites._load_all(), which raises SuiteError naming the file.
+    try:
+        for name in shapes.OPS:
+            if op and name != op:
+                continue
+            print(f"{name} shapes:")
+            for table in shapes.table_names(name):
+                for row in shapes.tables(name)[table]:
+                    extra = ""
+                    if name == "attention" and row.phase:
+                        extra = f" {row.phase} {'causal' if row.causal else 'non-causal'}"
+                    dims = " ".join(f"{k}={v}" for k, v in row.dims().items())
+                    print(f"  {table:6s} {row.id:6s} {dims}{extra}")
+    except suites.SuiteError as e:
+        print(f"kernel-bench: {e}", file=sys.stderr)
+        return 2
     from . import backend as backend_mod
 
     try:

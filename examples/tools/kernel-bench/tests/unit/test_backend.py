@@ -1,8 +1,7 @@
 """The backend plug-in protocol and registry (RFC #169 sections 1 and 3):
 built-in lookup, entry-point discovery, rejecting a misconfigured or
-broken plug-in (review finding 19, round 2), and the generic
-accelerator/toolchain reshaping every backend calls with its own schema
-tag (review finding 11, round 2)."""
+broken plug-in, and the generic accelerator/toolchain reshaping every
+backend calls with its own schema tag."""
 
 import importlib.metadata
 
@@ -101,21 +100,21 @@ def test_entry_points_are_not_consulted_for_the_built_in_name(monkeypatch):
 
 
 def test_a_broken_plugins_load_raises_backendnotfound_not_a_traceback(monkeypatch):
-    # Review finding 19, round 2: an entry point whose load() itself
-    # raises (a missing dependency, a syntax error in the plug-in module)
-    # used to propagate that raw exception straight out of get_backend,
-    # which the CLI had no special handling for -- a user running
-    # --backend of a broken third-party plug-in got a traceback instead of
-    # a clear "this backend is not usable" message.
+    # An entry point whose load() itself raises (a missing dependency, a
+    # syntax error in the plug-in module) must not propagate that raw
+    # exception straight out of get_backend, which the CLI has no special
+    # handling for -- a user running --backend of a broken third-party
+    # plug-in must get a clear "this backend is not usable" message, not
+    # a traceback.
     _patch_entry_points(monkeypatch, FakeEntryPoint("fake", error=ImportError("no module named fake_backend")))
     with pytest.raises(backend.BackendNotFound, match="failed to load"):
         backend.get_backend("fake")
 
 
 def test_two_entry_points_claiming_the_same_name_are_rejected(monkeypatch):
-    # Review finding 19, round 2: two packages registering a backend under
-    # the same name is a configuration error the caller must see, not an
-    # arbitrary pick of whichever one the loader happened to return first.
+    # Two packages registering a backend under the same name is a
+    # configuration error the caller must see, not an arbitrary pick of
+    # whichever one the loader happened to return first.
     one = _minimal_backend(name="fake")
     two = _minimal_backend(name="fake")
     _patch_entry_points(monkeypatch, FakeEntryPoint("fake", one, value="pkg_one:backend"),
@@ -124,7 +123,7 @@ def test_two_entry_points_claiming_the_same_name_are_rejected(monkeypatch):
         backend.get_backend("fake")
 
 
-# -- shape_accelerator / shape_toolchain (review finding 11, round 2: the
+# -- shape_accelerator / shape_toolchain (the
 # engine itself no longer reshapes a backend's flat info dict or carries a
 # CUDA-shaped default for it; every backend calls these two functions with
 # its own schema tag) --
@@ -147,8 +146,8 @@ def test_shape_accelerator_moves_everything_but_common_fields_into_details():
 
 
 def test_shape_accelerator_keeps_the_index_field_through_unchanged():
-    # Review finding 18 (round 1): accelerator.index is read through
-    # unchanged, whatever index the backend itself reported.
+    # accelerator.index is read through unchanged, whatever index the
+    # backend itself reported.
     flat = {"type": "nvidia-gpu", "name": "fake", "driver": "0", "index": 0, "uuid": "GPU-a"}
     assert backend.shape_accelerator(flat, "fake-accelerator/1")["index"] == 0
 
@@ -170,9 +169,9 @@ def test_shape_toolchain_requires_a_non_empty_details_schema():
 
 
 def test_shape_toolchain_puts_version_keys_into_versions_not_details():
-    # Review finding 9 (round 1): every package version the core's own
-    # comparisons key or warn on belongs in toolchain.versions, where the
-    # comparison can see it, not toolchain.details.
+    # Every package version the core's own comparisons key or warn on
+    # belongs in toolchain.versions, where the comparison can see it, not
+    # toolchain.details.
     flat = {"name": "upstream", "python": "3.12.3", "packages": {"torch": "2.16.0"},
            "torch_cuda": "12.6", "cudnn": 90300, "triton_distributions": {}}
     tc = backend.shape_toolchain(flat, "fake-toolchain/1", version_keys=("python", "torch_cuda", "cudnn"))
@@ -198,21 +197,20 @@ def test_default_clock_policy_starts_unknown_with_no_limits():
 
 
 def test_a_backend_with_no_accuracy_check_at_all_is_rejected_at_construction():
-    """Review finding 7, round 2 (second strict round): accuracy_check's
-    own ``= None`` dataclass default used to be a trap, not a legitimate
-    value -- a backend that simply omitted the field built successfully
-    and only crashed later, deep inside run_case, calling None(op) the
-    first time any case asked for an accuracy check. A backend with no
-    check for any op must still name a callable that says so."""
+    """accuracy_check's own ``= None`` dataclass default is a trap, not a
+    legitimate value -- a backend that simply omits the field must not
+    build successfully and only crash later, deep inside run_case,
+    calling None(op) the first time any case asks for an accuracy check.
+    A backend with no check for any op must still name a callable that
+    says so."""
     with pytest.raises(TypeError, match="accuracy_check"):
         _minimal_backend(accuracy_check=None)
 
 
 def test_a_default_timer_not_in_timer_methods_is_rejected_at_construction():
-    # Review finding 7, round 2: an empty (or otherwise wrong)
-    # default_timer used to be accepted silently all the way through
-    # cli.py's own validation, reaching ctx.backend.timer("") only deep
-    # inside run_case.
+    # An empty (or otherwise wrong) default_timer must not be accepted
+    # silently all the way through cli.py's own validation, reaching
+    # ctx.backend.timer("") only deep inside run_case.
     with pytest.raises(ValueError, match="default_timer"):
         _minimal_backend(timer_methods=("events",), default_timer="")
     with pytest.raises(ValueError, match="default_timer"):

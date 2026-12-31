@@ -4,11 +4,11 @@ same syntax ``CUDA_VISIBLE_DEVICES`` takes) turns into an ``array`` or
 ``null``, never a bare string -- the schema declares
 ``accelerator.details.visible_devices`` ``["array", "null"]``, and a real
 Kubernetes Pod's NVIDIA device plugin sets ``NVIDIA_VISIBLE_DEVICES=void``,
-which a bare-string write failed validation against (round 3's real-GPU
-run, `$.accelerator.details.visible_devices: expected type ['array',
+which a bare-string write fails validation against (schema error
+`$.accelerator.details.visible_devices: expected type ['array',
 'null'], got str`). ``envinfo.py`` lives under ``kernel_bench.backends.cuda``
-on this branch (the core/backend split moved it, review findings 2 and 9,
-round 2), where ``feat/accelbench-schema`` still has it at the core's own
+on this branch (the core/backend split moved it), where
+``feat/accelbench-schema`` still has it at the core's own
 top level; this is a split-needed path fix, not a content change -- every
 assertion below is exactly what that branch wrote."""
 

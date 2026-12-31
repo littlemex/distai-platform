@@ -8,10 +8,10 @@ only where expected, FlashAttention 4 and the CuTe DSL installed, and
 every third-party file present with its pinned SHA-256.
 
 Checks what a CUDA/Triton toolchain environment pins (torch, triton,
-TLX); moved here from the top of ``kernel_bench`` (review finding 8,
-round 2 -- it is backend content by the same test the rest of this
-package applies, not a core module that happens to also need torch and
-triton, and it was never reachable from a CPU-only environment anyway).
+TLX); lives here, not at the top of ``kernel_bench``, because it is
+backend content by the same test the rest of this package applies, not a
+core module that happens to also need torch and triton, and it was never
+reachable from a CPU-only environment anyway.
 """
 
 import argparse
