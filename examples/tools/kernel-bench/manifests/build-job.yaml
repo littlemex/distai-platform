@@ -1,0 +1,134 @@
+# Builds ../Dockerfile with rootless BuildKit inside the cluster and pushes the
+# image to Amazon ECR, following ../gpu-debug/manifests/build-job.yaml. The
+# build context arrives as one gzipped tar in the ConfigMap
+# kernel-bench-build-context (key context.tar.gz), which the init container
+# unpacks into an emptyDir; the registry login comes from the Secret
+# kernel-bench-push. README.md creates both.
+#
+# __PUSH_IMAGE__ (the image by tag) and __BUILD_NODEPOOL__ are replaced by the
+# sed command in README.md.
+#
+# The requests are not measured yet (see "Known issues" in README.md): the
+# build compiles the TLX fork of Triton, which downloads its LLVM build, and
+# installs two environments of PyTorch with its CUDA libraries. The
+# ephemeral-storage request equals its limit, so that the Pod stays Pending
+# on nodes whose disk is too small instead of failing late in the build
+# (README.md, Prerequisites). It requests no GPU; the toleration only lets it
+# run on a GPU node pool when no CPU node pool has nodes this large.
+#
+# --oci-worker-no-process-sandbox: without a privileged container, rootless
+# BuildKit runs the RUN steps in its own PID namespace, so a build step can see
+# and signal the daemon, which holds the registry login. See "Permissions" in
+# README.md.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: kernel-bench-build
+  labels:
+    app.kubernetes.io/name: kernel-bench
+    app.kubernetes.io/component: build
+spec:
+  backoffLimit: 0
+  # Fails the build after 120 minutes, so that a hung build does not keep the
+  # node and the registry login.
+  activeDeadlineSeconds: 7200
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: kernel-bench
+        app.kubernetes.io/component: build
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      nodeSelector:
+        karpenter.sh/nodepool: __BUILD_NODEPOOL__
+      tolerations:
+        - key: nvidia.com/gpu
+          operator: Exists
+          effect: NoSchedule
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+      initContainers:
+        - name: unpack
+          image: moby/buildkit:v0.18.2-rootless@sha256:95da42806e4e3e3d3cb72f84286446ab5aa60e9c69c521e8b4c72d0c283b4593
+          command: ["tar", "-xzf", "/context-tar/context.tar.gz", "-C", "/workspace"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              memory: 256Mi
+          volumeMounts:
+            - name: context-tar
+              mountPath: /context-tar
+            - name: context
+              mountPath: /workspace
+      containers:
+        - name: buildkit
+          image: moby/buildkit:v0.18.2-rootless@sha256:95da42806e4e3e3d3cb72f84286446ab5aa60e9c69c521e8b4c72d0c283b4593
+          env:
+            - name: BUILDKITD_FLAGS
+              value: --oci-worker-no-process-sandbox
+            - name: DOCKER_CONFIG
+              value: /home/user/.docker
+          command:
+            - buildctl-daemonless.sh
+          args:
+            - build
+            - --frontend
+            - dockerfile.v0
+            - --local
+            - context=/workspace
+            - --local
+            - dockerfile=/workspace
+            - --opt
+            - build-arg:BUILD_JOBS=8
+            - --output
+            - type=image,name=__PUSH_IMAGE__,push=true
+            - --progress=plain
+          securityContext:
+            allowPrivilegeEscalation: true
+            seccompProfile:
+              type: Unconfined
+            appArmorProfile:
+              type: Unconfined
+          resources:
+            requests:
+              cpu: "6"
+              memory: 24Gi
+              ephemeral-storage: 120Gi
+            limits:
+              memory: 28Gi
+              ephemeral-storage: 120Gi
+          volumeMounts:
+            - name: context
+              mountPath: /workspace
+            - name: docker-config
+              mountPath: /home/user/.docker
+            - name: buildkit-state
+              mountPath: /home/user/.local/share/buildkit
+      volumes:
+        - name: context-tar
+          configMap:
+            name: kernel-bench-build-context
+        - name: context
+          emptyDir:
+            sizeLimit: 1Gi
+        - name: docker-config
+          secret:
+            secretName: kernel-bench-push
+            items:
+              - key: .dockerconfigjson
+                path: config.json
+        - name: buildkit-state
+          emptyDir: {}

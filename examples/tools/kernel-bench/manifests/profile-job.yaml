@@ -1,0 +1,102 @@
+# Profiles one (implementation, shape) with "python -m kernel_bench profile"
+# on one GPU, writes the report and the records to /results, and then waits
+# until README.md has copied them out (it creates /results/.collected) or
+# __HOLD_SECONDS__ have passed. While it waits it holds the GPU.
+#
+# Nsight Systems (the default) needs nothing beyond this Pod. Nsight Compute
+# (__ARGS__ containing --profiler ncu) also needs the node's NVIDIA driver to
+# allow GPU performance counters for users that are not administrators; the
+# profile mode checks /proc/driver/nvidia/params and refuses with an error
+# record otherwise. See "Permissions" in README.md.
+#
+# __IMAGE__, __GPU_NODEPOOL__, __TOOLCHAIN__, __RUN_ID__, __ARGS__ and
+# __HOLD_SECONDS__ are replaced by the sed command in README.md.
+#
+# The Pod meets Pod Security "restricted" and runs as UID 1000.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: kernel-bench-profile
+  labels:
+    app.kubernetes.io/name: kernel-bench
+    app.kubernetes.io/component: profile
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 7200
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: kernel-bench
+        app.kubernetes.io/component: profile
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      nodeSelector:
+        karpenter.sh/nodepool: __GPU_NODEPOOL__
+      tolerations:
+        - key: nvidia.com/gpu
+          operator: Exists
+          effect: NoSchedule
+      containers:
+        - name: profile
+          image: __IMAGE__
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          command:
+            - /bin/bash
+            - -c
+            - |
+              "/opt/venvs/${KB_TOOLCHAIN}/bin/python" -m kernel_bench profile --run-id "${KB_RUN_ID}" --out-dir /results ${KB_ARGS}
+              status=$?
+              echo "kernel-bench: profile exited with status ${status}; waiting for /results/.collected"
+              for _ in $(seq 1 "${KB_HOLD_SECONDS}"); do [ -e /results/.collected ] && break; sleep 1; done
+              exit "${status}"
+          env:
+            - name: KB_TOOLCHAIN
+              value: "__TOOLCHAIN__"
+            - name: KB_RUN_ID
+              value: "__RUN_ID__"
+            - name: KB_ARGS
+              value: "__ARGS__"
+            - name: KB_HOLD_SECONDS
+              value: "__HOLD_SECONDS__"
+            - name: KERNEL_BENCH_NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: HOME
+              value: /tmp
+            - name: TMPDIR
+              value: /tmp
+            - name: TRITON_CACHE_DIR
+              value: /tmp/triton-cache
+          # Sized to fit the smallest GPU instances of the light tier (4 vCPUs,
+          # 32 GiB); not measured yet (README.md, Known issues).
+          resources:
+            limits:
+              nvidia.com/gpu: 1
+              memory: 24Gi
+            requests:
+              cpu: "3"
+              memory: 12Gi
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: results
+              mountPath: /results
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 20Gi
+        - name: results
+          emptyDir:
+            sizeLimit: 20Gi

@@ -1,0 +1,12 @@
+# Toolchain "upstream": PyTorch, upstream Triton, FlashAttention 4 and the
+# CUTLASS Python DSL (CuTe DSL) in one environment. Compiled to
+# upstream.lock with hashes; see README.md, "Re-pinning".
+torch==2.16.0
+triton==3.9.0
+flash-attn-4==4.0.0b45
+nvidia-cutlass-dsl==4.9.0
+quack-kernels==0.6.5
+apache-tvm-ffi==0.1.16
+torch-c-dlpack-ext==0.1.5
+einops==0.8.2
+numpy==2.5.5

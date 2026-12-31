@@ -1,0 +1,96 @@
+# Runs "python -m kernel_bench MODE ARGS" in one or more Pods, one GPU each.
+# Every Pod times all implementations of a case in one process on its one GPU
+# (interleaved, README.md); the Pods are replicas of the same comparison on
+# different GPUs, so the records show how far GPUs disagree. The Job is
+# Indexed: each Pod gets JOB_COMPLETION_INDEX, which the records carry as
+# "replica". Records go to the container log, one JSON line each.
+#
+# __IMAGE__ (the image by digest), __GPU_NODEPOOL__, __REPLICAS__,
+# __TOOLCHAIN__ (upstream or tlx), __MODE__ (bench or tune), __RUN_ID__,
+# __ARGS__ and __DEADLINE_SECONDS__ are replaced by the sed command in
+# README.md.
+#
+# The Pods meet Pod Security "restricted" and run as UID 1000.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: kernel-bench-run
+  labels:
+    app.kubernetes.io/name: kernel-bench
+    app.kubernetes.io/component: bench
+spec:
+  completionMode: Indexed
+  completions: __REPLICAS__
+  parallelism: __REPLICAS__
+  backoffLimit: 0
+  # When the deadline passes, the Job controller deletes the running Pods
+  # and with them their logs; README.md streams the logs to a file while the
+  # Job runs, so the records written before the deadline are kept.
+  activeDeadlineSeconds: __DEADLINE_SECONDS__
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: kernel-bench
+        app.kubernetes.io/component: bench
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      nodeSelector:
+        karpenter.sh/nodepool: __GPU_NODEPOOL__
+      tolerations:
+        - key: nvidia.com/gpu
+          operator: Exists
+          effect: NoSchedule
+      containers:
+        - name: bench
+          image: __IMAGE__
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          command:
+            - /bin/bash
+            - -c
+            - exec "/opt/venvs/${KB_TOOLCHAIN}/bin/python" -m kernel_bench "${KB_MODE}" --run-id "${KB_RUN_ID}" ${KB_ARGS}
+          env:
+            - name: KB_TOOLCHAIN
+              value: "__TOOLCHAIN__"
+            - name: KB_MODE
+              value: "__MODE__"
+            - name: KB_RUN_ID
+              value: "__RUN_ID__"
+            - name: KB_ARGS
+              value: "__ARGS__"
+            - name: KERNEL_BENCH_NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: HOME
+              value: /tmp
+            - name: TMPDIR
+              value: /tmp
+            - name: TRITON_CACHE_DIR
+              value: /tmp/triton-cache
+          # Sized to fit the smallest GPU instances of the light tier (4 vCPUs,
+          # 32 GiB); not measured yet (README.md, Known issues).
+          resources:
+            limits:
+              nvidia.com/gpu: 1
+              memory: 24Gi
+            requests:
+              cpu: "3"
+              memory: 12Gi
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 20Gi

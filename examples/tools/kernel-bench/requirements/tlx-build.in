@@ -1,0 +1,8 @@
+# Build-only environment for the TLX fork (the requirements of its
+# python/requirements.txt at the pinned commit, with exact versions).
+setuptools==84.2.1
+wheel==0.48.0
+cmake==3.31.10
+ninja==1.13.2
+nanobind==2.10.2
+lit==23.1.8
