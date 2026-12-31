@@ -120,19 +120,28 @@ def _walk(value, schema, path, problems, root=None):
     steps-v1alpha1.json, which is nothing but a ``oneOf`` of two
     ``$ref``s -- would report no problems at all, valid or not. For
     objects, this also handles ``required``/``properties``/
-    ``additionalProperties`` (``false``, meaning no undeclared key at all,
-    or a schema, meaning every undeclared key's own value is checked
-    against it and, when the object also declares ``propertyNames``, the
-    key string itself is checked against that sub-schema too -- this
-    package's own schema files never add ``propertyNames`` to restrict
-    recording; publication limits live only in export's own ``x-public``/
-    ``x-public-allow`` annotations, never in ``record.SCHEMA`` itself), and
-    for arrays ``items``. Anything the schema does not constrain (no
-    ``type``, e.g. ``config.values``) passes. ``root`` is the document a
-    ``$ref`` here resolves against; it defaults to ``schema`` itself,
-    which is correct for every call site in this package (no schema file
-    this subset reads splits ``$ref`` and the ``$defs`` it points into
-    across two different root documents)."""
+    ``additionalProperties`` (only ever ``true`` or ``false`` in any
+    schema file this package ships -- ``false`` meaning no undeclared key
+    at all, ``true`` meaning any undeclared key's value passes
+    unchecked), and for arrays ``items``. Anything the schema does not
+    constrain (no ``type``, e.g. ``config.values``) passes. This
+    recording-side validator deliberately supports neither
+    ``additionalProperties`` as a sub-schema nor ``propertyNames``: no
+    schema file this package ships (``accelbench-v1alpha1.json``,
+    ``derived-v1alpha1.json``, ``steps-v1alpha1.json``) uses either one,
+    and publication limits live only in export's own ``x-public``/
+    ``x-public-allow``/``x-public-allow-keys`` annotations, read by
+    ``export.py``, never in ``record.SCHEMA`` itself -- carrying the
+    machinery to let a future schema edit add a ``propertyNames`` bound
+    here, unused, was itself a standing invitation to recreate exactly
+    the closed-recording-schema mistake export's own review round 4
+    found and removed everywhere else; removed rather than kept "just in
+    case" (``test_record.py``'s own schema-conformance tests, which do
+    not depend on either feature, still pass with it gone). ``root`` is
+    the document a ``$ref`` here resolves against; it defaults to
+    ``schema`` itself, which is correct for every call site in this
+    package (no schema file this subset reads splits ``$ref`` and the
+    ``$defs`` it points into across two different root documents)."""
     root = schema if root is None else root
     if "$ref" in schema:
         schema = _resolve_ref(schema["$ref"], root)
@@ -166,7 +175,6 @@ def _walk(value, schema, path, problems, root=None):
                 problems.append(f"{path}.{key}: missing")
         props = schema.get("properties", {})
         addl = schema.get("additionalProperties")
-        prop_names = schema.get("propertyNames")
         if addl is False:
             for key in value:
                 if key not in props:
@@ -174,13 +182,6 @@ def _walk(value, schema, path, problems, root=None):
         for key, sub in props.items():
             if key in value:
                 _walk(value[key], sub, f"{path}.{key}", problems, root)
-        if isinstance(addl, dict):
-            for key, sub_value in value.items():
-                if key in props:
-                    continue
-                if prop_names is not None:
-                    _walk(key, prop_names, f"{path}.<{key}>", problems, root)
-                _walk(sub_value, addl, f"{path}.{key}", problems, root)
     elif isinstance(value, list) and "items" in schema:
         for i, item in enumerate(value):
             _walk(item, schema["items"], f"{path}[{i}]", problems, root)

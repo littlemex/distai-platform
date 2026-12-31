@@ -2,6 +2,8 @@
 record that cannot be interpreted later (no run_id, no input distribution,
 no timing method), also when the record carries an error."""
 
+import copy
+import hashlib
 import json
 
 import pytest
@@ -420,3 +422,50 @@ def test_read_jsonl_reports_legacy_lines_per_file(tmp_path, valid_record):
     out = record.read_jsonl(str(path), legacy=legacy)
     assert out == []
     assert legacy == [(str(path), 2)]
+
+
+_PUBLICATION_ANNOTATIONS = ("x-public", "x-public-allow", "x-public-allow-keys", "x-public-value-format")
+
+
+def _strip_publication_annotations(node):
+    """``node`` (a JSON Schema fragment) with every export-only
+    annotation, and every ``description``, removed recursively: what is
+    left is exactly the recording rules -- ``type``/``enum``/``const``/
+    ``pattern``/``required``/``properties``/``additionalProperties``/
+    ``items``/``minimum`` -- the only things ``record.check`` itself
+    enforces. An export-only annotation, however it is spelled, must
+    never be part of what makes two schemas' recording rules agree or
+    disagree with each other; ``description`` is stripped too, since the
+    two schemas are allowed to explain the export-only mechanics
+    differently without that counting as a changed recording rule."""
+    if isinstance(node, dict):
+        return {k: _strip_publication_annotations(v) for k, v in node.items()
+                if k not in _PUBLICATION_ANNOTATIONS and k != "description"}
+    if isinstance(node, list):
+        return [_strip_publication_annotations(v) for v in node]
+    return node
+
+
+# The schema branch's own accelbench-v1alpha1.json (feat/accelbench-schema,
+# at the commit this branch last merged), with every x-public*/description
+# key stripped the same way _strip_publication_annotations strips this
+# branch's own copy, canonicalised (record._canonical) and hashed: this
+# branch's own copy of the same file, stripped and hashed the same way,
+# must produce the exact same digest, or a recording rule (type, enum,
+# const, pattern, required, properties, additionalProperties, items,
+# minimum) has drifted from the schema branch's own. The only thing this
+# branch is allowed to change about the recording schema is which
+# export-only annotation sits next to a rule and how a field's
+# description explains it, never the rule itself (export review round 4,
+# "Recording rules": "add a test that strips the publication annotations
+# and compares against a stored digest").
+_SCHEMA_BRANCH_RECORDING_RULES_DIGEST = "08bec7731dde482ad63030f83e61fde1872b69e2dddfb3465c05ba258a9a8541"
+
+
+def test_recording_rules_are_byte_identical_to_the_schema_branchs_own():
+    stripped = _strip_publication_annotations(copy.deepcopy(record.SCHEMA))
+    digest = hashlib.sha256(record._canonical(stripped).encode("utf-8")).hexdigest()  # noqa: SLF001
+    assert digest == _SCHEMA_BRANCH_RECORDING_RULES_DIGEST, (
+        "accelbench-v1alpha1.json's own recording rules no longer match the schema branch's own "
+        "stored digest; only an export-only x-public*/description change is allowed here, never a "
+        "type/enum/const/pattern/required/properties/additionalProperties/items/minimum change")
