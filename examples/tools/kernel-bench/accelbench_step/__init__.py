@@ -104,6 +104,27 @@ def _writer_for(environ):
         "rank": raw["rank"],
     }
     with _lock:
+        if _state["writer"] is not None and _state["writer"].pid != os.getpid():
+            # A forked child inherits this module's `_state` -- including
+            # the parent's already-open `StepFileWriter` object -- by
+            # value, not by re-running this function; reusing it here
+            # would make the child a second, concurrent writer into the
+            # same file (RFC #169 section 7: "no two writers append to
+            # one file"), unless the fork happened before the first
+            # step()/phase() of either process (review's second round,
+            # finding 11). This is a real misuse to fix loudly, not one
+            # to paper over by silently reopening a fresh writer under
+            # the same identity, which would only move the same two-
+            # writers-one-file problem to a different pair of file
+            # handles.
+            raise RuntimeError(
+                f"accelbench_step's process-wide writer was opened by pid {_state['writer'].pid}, "
+                f"but this is pid {os.getpid()} -- this looks like a forked child process "
+                "reusing its parent's writer, which RFC #169 section 7 forbids (\"no two "
+                "writers append to one file\"). Call accelbench_step.close() in the child "
+                "before its first step()/phase(), and give the child its own identity (for "
+                "example a distinct RANK or ACCELBENCH_ATTEMPT) if it needs to write its own "
+                "step file.")
         if _state["writer"] is None or _state["identity"] != identity:
             if _state["writer"] is not None:
                 _state["writer"].close()
@@ -158,6 +179,15 @@ class step(contextlib.ContextDecorator):
         return step(self._n, environ=self._environ)
 
     def __enter__(self):
+        # Resolved before the body runs (review's second round, minor
+        # finding (a)): a missing ACCELBENCH_RUN_ID (or any other
+        # identity error) must fail here, loudly and on its own, not only
+        # once __exit__ tries to write the interval line -- deferring it
+        # meant a body that itself raised an exception had that exception
+        # silently replaced by this one, the moment __exit__ ran, hiding
+        # the real failure behind a confusing identity error on every
+        # single step()/phase() use in a misconfigured process.
+        self._writer = _writer_for(self._environ)
         self._resolved_n = int(_resolve(self._n))
         self._token = _current_step.set(self._resolved_n)
         self._cm = nvtx_compat.annotate(STEP_DOMAIN, STEP_MESSAGE, payload=self._resolved_n)
@@ -169,7 +199,7 @@ class step(contextlib.ContextDecorator):
         end_ns = time.monotonic_ns()
         self._cm.__exit__(exc_type, exc, tb)
         _current_step.reset(self._token)
-        _writer_for(self._environ).write_interval(self._resolved_n, None, self._start_ns, end_ns)
+        self._writer.write_interval(self._resolved_n, None, self._start_ns, end_ns)
         return False
 
 
@@ -207,6 +237,9 @@ class phase(contextlib.ContextDecorator):
         return phase(self._name, step_n=self._step_n, environ=self._environ)
 
     def __enter__(self):
+        # Resolved before the body runs -- same reason as step.__enter__,
+        # above (review's second round, minor finding (a)).
+        self._writer = _writer_for(self._environ)
         self._resolved_step = _resolve(self._step_n) if self._step_n is not None else _current_step.get()
         payload = int(self._resolved_step) if self._resolved_step is not None else None
         self._cm = nvtx_compat.annotate(phase_domain(self._name), self._name, payload=payload)
@@ -218,5 +251,5 @@ class phase(contextlib.ContextDecorator):
         end_ns = time.monotonic_ns()
         self._cm.__exit__(exc_type, exc, tb)
         step_n = int(self._resolved_step) if self._resolved_step is not None else None
-        _writer_for(self._environ).write_interval(step_n, self._name, self._start_ns, end_ns)
+        self._writer.write_interval(step_n, self._name, self._start_ns, end_ns)
         return False

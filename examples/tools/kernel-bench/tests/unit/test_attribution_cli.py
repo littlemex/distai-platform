@@ -99,6 +99,21 @@ def test_cli_nsys_requires_sqlite(tmp_path):
         main(["attribute", "--extractor", "nsys", "--run-id", "run-1", "--out-dir", str(tmp_path / "run")])
 
 
+def test_cli_nsys_requires_attempt_explicitly(tmp_path):
+    # Review's second round, finding 12: nsys has no step file to read a
+    # real --attempt from, and accelbench_step's own default is a random
+    # per-process id (finding 9) this CLI cannot guess on nsys's behalf;
+    # omitting --attempt here must be a loud, specific error, not a
+    # silent "0" that very likely does not match the run's own directory.
+    sqlite_path = tmp_path / "profile.sqlite"
+    _nsys_sqlite(str(sqlite_path))
+    report_path = tmp_path / "profile.nsys-rep"
+    report_path.write_bytes(b"not a real report, just hashed")
+    with pytest.raises(SystemExit):
+        main(["attribute", "--extractor", "nsys", "--run-id", "run-1", "--out-dir", str(tmp_path / "run"),
+              "--sqlite", str(sqlite_path), "--report", str(report_path)])
+
+
 # ---- cpu ----------------------------------------------------------------
 
 def test_cli_cpu_writes_a_derived_envelope(tmp_path):
@@ -130,6 +145,59 @@ def test_cli_cpu_refuses_when_neither_perf_nor_pyspy_given(tmp_path):
 def test_cli_requires_steps_for_cpu(tmp_path):
     with pytest.raises(SystemExit):
         main(["attribute", "--extractor", "cpu", "--run-id", "run-1", "--out-dir", str(tmp_path / "run")])
+
+
+def test_cli_cpu_takes_attempt_from_the_step_file_when_not_given(tmp_path):
+    # Review's second round, finding 12: --attempt has no default of its
+    # own now; left unset, the CLI reads it from the step file's own
+    # first interval line instead of silently writing a literal "0" that
+    # may not be this run's real attempt at all.
+    steps_path = tmp_path / "steps-rank0.jsonl"
+    steps_path.write_text(
+        '{"schema": "accelbench/steps/v1alpha1", "kind": "clock_pair", "CLOCK_MONOTONIC_ns": 0, '
+        '"CLOCK_REALTIME_ns": 0, "uncertainty_ns": 0}\n'
+        '{"schema": "accelbench/steps/v1alpha1", "run_id": "run-1", "replica": "0", '
+        '"attempt": "a1b2c3", "rank": 0, "pid": 1, "step": 1, "phase": null, "start_ns": 0, '
+        '"end_ns": 2000000000, "clock": "CLOCK_MONOTONIC"}\n')
+    perf_path = tmp_path / "perf.script.txt"
+    perf_path.write_text("python 1/2 [000]  0.500000000:  1 cycles:  7f00 my_function (/bin/x)\n\n")
+    out_dir = tmp_path / "run"
+    status = main(["attribute", "--extractor", "cpu", "--run-id", "run-1", "--out-dir", str(out_dir),
+                    "--steps", str(steps_path), "--perf", str(perf_path)])
+    assert status == 0
+    written = out_dir / "derived" / "0-a1b2c3" / "0" / "cpu-step-attribution-2.json"
+    assert written.exists()
+    assert json.loads(written.read_text())["record_id"] == "run-1/0/a1b2c3/0"
+
+
+def test_cli_cpu_rejects_an_attempt_that_disagrees_with_the_step_file(tmp_path):
+    steps_path = tmp_path / "steps-rank0.jsonl"
+    _steps_file(steps_path, pid=1)  # writes attempt "0"
+    perf_path = tmp_path / "perf.script.txt"
+    perf_path.write_text("python 1/2 [000]  0.500000000:  1 cycles:  7f00 mine (/bin/x)\n\n")
+    with pytest.raises(SystemExit):
+        main(["attribute", "--extractor", "cpu", "--run-id", "run-1", "--attempt", "not-0",
+              "--out-dir", str(tmp_path / "run"), "--steps", str(steps_path), "--perf", str(perf_path)])
+
+
+def test_cli_cpu_refuses_ambiguous_report_with_both_sources(tmp_path):
+    # Review's second round, finding 15: --report with both --perf and
+    # --pyspy would stamp both derived files with the same one hash.
+    steps_path = tmp_path / "steps-rank0.jsonl"
+    _steps_file(steps_path, pid=1)
+    perf_path = tmp_path / "perf.script.txt"
+    perf_path.write_text("python 1/2 [000]  0.500000000:  1 cycles:  7f00 mine (/bin/x)\n\n")
+    pyspy_path = tmp_path / "pyspy.chrometrace.json"
+    pyspy_path.write_text(json.dumps({"traceEvents": [
+        {"ph": "X", "ts": 500000, "dur": 10, "name": "py_frame", "pid": 1, "tid": 1}]}))
+    sidecar_path = tmp_path / "pyspy.sidecar.json"
+    sidecar_path.write_text(json.dumps({
+        "schema": "accelbench/pyspy-sidecar/v1alpha1", "capture_start_CLOCK_MONOTONIC_ns": 0,
+        "uncertainty_ns": 0}))
+    with pytest.raises(SystemExit):
+        main(["attribute", "--extractor", "cpu", "--run-id", "run-1", "--out-dir", str(tmp_path / "run"),
+              "--steps", str(steps_path), "--perf", str(perf_path), "--pyspy", str(pyspy_path),
+              "--pyspy-sidecar", str(sidecar_path), "--report", str(perf_path)])
 
 
 def test_cli_cpu_filters_perf_samples_by_the_step_files_own_pid(tmp_path):

@@ -87,12 +87,19 @@ TOP_FRAMES = 20
 # required both, which the README's own exact commands do not produce.
 #   python  12345/12346 [003]  1234.567890123:      1 cycles:ppp:  ...   (pid/tid, cpu)
 #   python  12346        1234.567890123:      1 cycles:ppp:  ...        (tid only, no cpu)
+#             python 12346  1000.000001:  250000 task-clock:ppp:  ...   (recorded without `-g`:
+#                                                                         `comm` is right-aligned
+#                                                                         in 16 columns, review's
+#                                                                         second round, finding 6)
 _PERF_HEADER_RE = re.compile(
-    r"^(?P<comm>\S.*?)\s+(?:(?P<pid>\d+)/)?(?P<tid>\d+)\s+(?:\[\d+\]\s*)?(?P<ts>\d+\.\d+):\s*(?P<rest>.*)$")
+    r"^\s*(?P<comm>\S.*?)\s+(?:(?P<pid>\d+)/)?(?P<tid>\d+)\s+(?:\[\d+\]\s*)?(?P<ts>\d+\.\d+):\s*(?P<rest>.*)$")
 # The sample count and event name between the timestamp and the symbol,
-# e.g. "1 cycles:ppp: ", present on a header line but not on an indented
-# call-chain line.
-_PERF_EVENT_PREFIX_RE = re.compile(r"^\d+\s+\S+:\s*")
+# e.g. "1 cycles:ppp: ". The count is optional (review's second round,
+# finding 2): this directory's own README asks for `-F comm,pid,tid,time,
+# event,ip,sym,dso`, which has no `period` column at all, so the rest of
+# the line is just "cycles:ppp:  ..." with no leading count; requiring one
+# left the event name itself (`cycles:ppp:`) misread as the leaf symbol.
+_PERF_EVENT_PREFIX_RE = re.compile(r"^(?:\d+\s+)?\S+:\s*")
 # A trailing symbol. Review finding 11: the previous single regex used
 # `[^(]*?` for the frame name, which cannot match a symbol that itself
 # contains a parenthesis (`c10::(anonymous namespace)::run`,
@@ -303,29 +310,55 @@ def attribute_perf(index, samples, pid=None):
     a system-wide or launcher-wide ``perf record`` otherwise pools every
     process's samples into whichever rank's step file happens to be
     given). A sample whose own ``pid`` is ``None`` (the default, TID-only
-    ``perf script`` column set -- review finding 2) cannot be filtered
-    this way and is kept, since there is no information to filter on.
+    ``perf script`` column set -- review finding 2) cannot be excluded
+    this way -- there is no information to filter on -- and is counted
+    separately, under ``unfiltered_samples``, instead of being silently
+    kept as if it had been checked (review's second round, finding 3: a
+    rank's own report must say "this many samples could not be checked
+    against the requested process" rather than imply every attributed
+    sample has already been confirmed to belong to it; a caller asking
+    for a pid filter who sees ``unfiltered_samples > 0`` knows the
+    capture needs `-F comm,pid,tid,time,event,ip,sym,dso` or better, not
+    that the result is already clean).
 
     Returns ``{"source": "perf", "per_interval": [...], "unattributed":
-    {...}, "other_process_samples": int}``. Each ``per_interval`` row:
-    ``step``, ``phase``, ``samples`` (total attributed), ``top_frames``
-    (up to ``TOP_FRAMES`` rows of ``{"frame", "count", "share"}``,
-    ``share`` = ``count / samples`` for that row, leaf-only -- a perf
-    sample names only the one frame executing at that instant).
-    ``unattributed`` has the same ``samples``/``top_frames`` shape, for
-    samples outside every step interval."""
+    {...}, "other_process_samples": int, "unfiltered_samples": int}``.
+    Each ``per_interval`` row: ``step``, ``phase``, ``samples`` (total
+    attributed), ``top_frames`` (up to ``TOP_FRAMES`` rows of ``{"frame",
+    "count", "share"}``, ``share`` = ``count / samples`` for that row,
+    leaf-only -- a perf sample names only the one frame executing at that
+    instant). ``unattributed`` has the same ``samples``/``top_frames``
+    shape, for samples outside every step interval."""
     buckets = {}
     unattributed = Counter()
     other_process = 0
+    unfiltered = 0
 
     def bucket_for(step, phase):
         return buckets.setdefault((step, phase), Counter())
 
+    kept = []
     for ns, sample_pid, frame in samples:
-        if pid is not None and sample_pid is not None and sample_pid != pid:
-            other_process += 1
-            continue
-        step_n, phase_n = index.attribute(ns)
+        if pid is not None:
+            if sample_pid is not None and sample_pid != pid:
+                other_process += 1
+                continue
+            if sample_pid is None:
+                unfiltered += 1
+        kept.append((ns, frame))
+
+    # One sweep over the index's own step/phase boundaries, samples sorted
+    # by time first, instead of one point query per sample (review's
+    # second round, finding 16: a real serving capture had roughly 650,000
+    # perf samples against roughly 11,000 step/phase intervals -- about 7
+    # billion comparisons as a per-sample scan, O(intervals + samples)
+    # this way). `phase_names[-1]` is the narrowest containing phase (the
+    # list is outer-to-inner), the same "narrowest wins" rule `index.
+    # attribute`/`phase_at` used.
+    kept.sort(key=lambda s: s[0])
+    ns_list = [ns for ns, _ in kept]
+    for (ns, frame), (step_n, phase_names) in zip(kept, index.attribute_many(ns_list)):
+        phase_n = phase_names[-1] if phase_names else None
         (unattributed if step_n is None else bucket_for(step_n, phase_n))[frame] += 1
 
     def rows(counter):
@@ -341,7 +374,27 @@ def attribute_perf(index, samples, pid=None):
     total, top = rows(unattributed)
     return {"source": "perf", "per_interval": per_interval,
             "unattributed": {"samples": total, "top_frames": top},
-            "other_process_samples": other_process}
+            "other_process_samples": other_process, "unfiltered_samples": unfiltered}
+
+
+def _merge_ranges(ranges):
+    """``ranges`` (a list of ``(start_ns, end_ns)`` pairs that may overlap
+    or touch) collapsed into non-overlapping, time-ordered ranges covering
+    the same total wall-clock time (review's second round, finding 8): a
+    frame that recurses on the call stack opens more than one span under
+    its own name, and summing each occurrence's inclusive time
+    independently counts the time they overlap once per level of
+    recursion instead of once."""
+    if not ranges:
+        return []
+    ordered = sorted(ranges)
+    merged = [list(ordered[0])]
+    for start, end in ordered[1:]:
+        if start <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], end)
+        else:
+            merged.append([start, end])
+    return [(s, e) for s, e in merged]
 
 
 def attribute_pyspy(index, spans, uncertainty_ns=0):
@@ -351,25 +404,49 @@ def attribute_pyspy(index, spans, uncertainty_ns=0):
     -- at every step/phase boundary it crosses (``IntervalIndex.split``;
     review finding 1), and reporting a time, not a count, per frame.
 
-    A split piece shorter than ``uncertainty_ns`` (the py-spy sidecar's
-    own clock uncertainty, review finding 17) is reported under
-    ``boundary_uncertain_ms`` instead of a normal bucket: a piece that
-    thin could only exist because the true boundary crossing is less
-    certain than the piece itself, and attributing it to either side
-    would overstate the precision the clocks actually have.
+    Within ``uncertainty_ns`` / 2 (the py-spy sidecar's own clock
+    uncertainty, review finding 17) of either side of a step/phase
+    boundary a piece actually crosses, time is reported under
+    ``boundary_uncertain_*_ms`` instead of either bucket (review's second
+    round, finding 7): the margin is measured as *distance from the
+    boundary a piece was cut at*, not the resulting piece's own length --
+    a short piece far from any boundary (for example a 0.3ms span in the
+    middle of a 1s step) is not uncertain just because it is short, and a
+    long piece that happens to start or end right at a cut is uncertain
+    only in the narrow margin actually touching that cut, not along its
+    whole length. The piece's two outer edges -- the span's own original
+    ``start_ns``/``end_ns`` -- are never boundaries themselves and are
+    never margined. Inclusive and leaf each keep their own
+    ``boundary_uncertain_*_ms`` total (review's second round, finding 7:
+    summing the two into one number silently doubles the same physical
+    span's margin whenever it has no nested children, since its leaf
+    range then equals its inclusive range) -- they measure different
+    things (every enclosing frame vs. only the one actually running) and
+    are not meant to be added together.
 
     Returns ``{"source": "pyspy", "per_interval": [...], "unattributed":
-    {...}, "boundary_uncertain_ms": float}``. Each ``per_interval`` row:
-    ``step``, ``phase``, ``inclusive_ms`` (total time any frame was
-    attributed here, counting a frame once per depth it was active at),
-    ``top_frames_inclusive`` and ``top_frames_leaf`` (up to ``TOP_FRAMES``
-    rows of ``{"frame", "time_ms", "share"}`` each, ``share`` against
-    that row's own ``inclusive_ms``/the sum of leaf time in that bucket
-    -- review finding 12: inclusive and leaf are reported and shared
-    separately, never pooled into one count)."""
+    {...}, "boundary_uncertain_inclusive_ms": float,
+    "boundary_uncertain_leaf_ms": float, "uncertainty_ns": int}``. Each
+    ``per_interval`` row: ``step``, ``phase``, ``inclusive_ms`` (this
+    bucket's total *leaf* (sampled) wall time -- the actual elapsed time
+    any frame was running, which every enclosing frame's own inclusive
+    time is a subset of), ``top_frames_inclusive`` and ``top_frames_leaf``
+    (up to ``TOP_FRAMES`` rows of ``{"frame", "time_ms", "share"}`` each).
+    ``share`` in ``top_frames_leaf`` is against that row's own leaf total
+    (leaf ranges are disjoint by construction, so they already sum to it);
+    ``share`` in ``top_frames_inclusive`` is against that *same* leaf
+    total, not the sum of every frame's own inclusive time (review's
+    second round, finding 8: inclusive times nest -- a frame open for the
+    bucket's whole 10ms with one child open for 3ms summed to a 13ms
+    "total" that gave the parent a 77% share of its own bucket instead of
+    100%, and understated a root frame's share in direct proportion to
+    how many frames were nested under it at any point, regardless of
+    whether they overlapped it in time)."""
     inclusive = {}
     leaf = {}
-    boundary_uncertain_ns = 0
+    boundary_uncertain_inclusive_ns = 0
+    boundary_uncertain_leaf_ns = 0
+    half_uncertainty_ns = uncertainty_ns / 2
 
     def inc_for(step, phase):
         return inclusive.setdefault((step, phase), Counter())
@@ -377,23 +454,48 @@ def attribute_pyspy(index, spans, uncertainty_ns=0):
     def leaf_for(step, phase):
         return leaf.setdefault((step, phase), Counter())
 
-    def credit(ranges, frame, counters_for):
-        nonlocal boundary_uncertain_ns
+    def credit(ranges, frame, counters_for, which):
+        nonlocal boundary_uncertain_inclusive_ns, boundary_uncertain_leaf_ns
         for start_ns, end_ns in ranges:
-            for piece_start, piece_end, step_n, phase_n in index.split(start_ns, end_ns):
-                duration_ns = piece_end - piece_start
-                if duration_ns < uncertainty_ns:
-                    boundary_uncertain_ns += duration_ns
-                    continue
-                target = counters_for(step_n, phase_n) if step_n is not None else counters_for(None, None)
-                target[frame] += duration_ns
+            pieces = list(index.split(start_ns, end_ns))
+            n = len(pieces)
+            for i, (piece_start, piece_end, step_n, phase_n) in enumerate(pieces):
+                seg_start, seg_end = piece_start, piece_end
+                if i > 0:  # this piece's own start is a real cut, not the span's own edge
+                    margin_end = min(piece_start + half_uncertainty_ns, seg_end)
+                    if margin_end > seg_start:
+                        if which == "inclusive":
+                            boundary_uncertain_inclusive_ns += margin_end - seg_start
+                        else:
+                            boundary_uncertain_leaf_ns += margin_end - seg_start
+                        seg_start = margin_end
+                if i < n - 1:  # this piece's own end is a real cut
+                    margin_start = max(piece_end - half_uncertainty_ns, seg_start)
+                    if margin_start < seg_end:
+                        if which == "inclusive":
+                            boundary_uncertain_inclusive_ns += seg_end - margin_start
+                        else:
+                            boundary_uncertain_leaf_ns += seg_end - margin_start
+                        seg_end = margin_start
+                if seg_end > seg_start:
+                    target = counters_for(step_n, phase_n) if step_n is not None else counters_for(None, None)
+                    target[frame] += seg_end - seg_start
 
+    # Inclusive ranges are merged per frame name before crediting (review's
+    # second round, finding 8's "count recursive frames once"); self
+    # (leaf) ranges are already disjoint by construction -- a frame's own
+    # self time never overlaps another span's, recursive or not -- and
+    # are credited per span occurrence exactly as before.
+    inclusive_ranges_by_frame = {}
     for span in spans:
-        credit([(span["start_ns"], span["end_ns"])], span["frame"], inc_for)
-        credit(span["self_ranges"], span["frame"], leaf_for)
+        inclusive_ranges_by_frame.setdefault(span["frame"], []).append((span["start_ns"], span["end_ns"]))
+        credit(span["self_ranges"], span["frame"], leaf_for, "leaf")
+    for frame, ranges in inclusive_ranges_by_frame.items():
+        credit(_merge_ranges(ranges), frame, inc_for, "inclusive")
 
-    def rows(counter):
-        total_ns = sum(counter.values())
+    def rows(counter, total_ns=None):
+        if total_ns is None:
+            total_ns = sum(counter.values())
         ranked = sorted(counter.items(), key=lambda kv: kv[1], reverse=True)[:TOP_FRAMES]
         return total_ns, [{"frame": frame, "time_ms": ns / 1e6,
                             "share": ns / total_ns if total_ns else None} for frame, ns in ranked]
@@ -402,15 +504,17 @@ def attribute_pyspy(index, spans, uncertainty_ns=0):
                   key=lambda kv: (kv[0], kv[1] or ""))
     per_interval = []
     for step_n, phase_n in keys:
-        inc_total_ns, inc_top = rows(inclusive.get((step_n, phase_n), Counter()))
-        _, leaf_top = rows(leaf.get((step_n, phase_n), Counter()))
-        per_interval.append({"step": step_n, "phase": phase_n, "inclusive_ms": inc_total_ns / 1e6,
+        leaf_total_ns, leaf_top = rows(leaf.get((step_n, phase_n), Counter()))
+        _, inc_top = rows(inclusive.get((step_n, phase_n), Counter()), total_ns=leaf_total_ns)
+        per_interval.append({"step": step_n, "phase": phase_n, "inclusive_ms": leaf_total_ns / 1e6,
                               "top_frames_inclusive": inc_top, "top_frames_leaf": leaf_top})
-    unattr_inc_total, unattr_inc_top = rows(inclusive.get((None, None), Counter()))
-    _, unattr_leaf_top = rows(leaf.get((None, None), Counter()))
+    unattr_leaf_total, unattr_leaf_top = rows(leaf.get((None, None), Counter()))
+    _, unattr_inc_top = rows(inclusive.get((None, None), Counter()), total_ns=unattr_leaf_total)
     return {
         "source": "pyspy", "per_interval": per_interval,
-        "unattributed": {"inclusive_ms": unattr_inc_total / 1e6, "top_frames_inclusive": unattr_inc_top,
+        "unattributed": {"inclusive_ms": unattr_leaf_total / 1e6, "top_frames_inclusive": unattr_inc_top,
                           "top_frames_leaf": unattr_leaf_top},
-        "boundary_uncertain_ms": boundary_uncertain_ns / 1e6,
+        "boundary_uncertain_inclusive_ms": boundary_uncertain_inclusive_ns / 1e6,
+        "boundary_uncertain_leaf_ms": boundary_uncertain_leaf_ns / 1e6,
+        "uncertainty_ns": uncertainty_ns,
     }

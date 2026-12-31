@@ -92,17 +92,22 @@ own pin is updated, and update this citation together with it):
 **Serialized process and thread identifiers.** The same reference's
 "Serialized process and thread identifiers" page gives the decode used
 throughout this module: ``globalTid`` packs both ids into one 64-bit
-value, and ``globalPid`` (present on ``CUPTI_ACTIVITY_KIND_KERNEL`` and,
-when the export has it, the memcpy/memset tables) carries the decoded
-process id directly, not the packed form --
+value --
 
     SELECT globalTid / 0x1000000 % 0x1000000 AS PID, globalTid % 0x1000000 AS TID FROM TABLE_NAME;
 
-quoted from the page: "globalTid field includes both TID and PID values,
-while globalPid only contains the PID value." This module reads that
-literally: a process id derived from a ``globalTid`` (``_pid_of``) and a
-process id read straight off a ``globalPid`` column are the same kind of
-value and compared directly.
+and, despite the page's prose reading as if ``globalPid`` (present on
+``CUPTI_ACTIVITY_KIND_KERNEL`` and, when the export has it, the
+memcpy/memset tables) already carried the decoded PID on its own, a real
+capture disproves that (review's second round, finding 1): its kernel
+rows' ``globalPid`` is ``281507625172992``, the *same* ``(pid *
+0x1000000) * 0x1000000`` packed form as ``globalTid``, not a bare PID --
+decoding it with the formula above gives ``1946``, the real process, while
+reading it raw does not match any process this capture has launches for,
+so every kernel silently became unattributed. ``_device_ops`` therefore
+runs ``globalPid`` through ``_pid_of`` exactly like a ``globalTid``,
+below; nothing in this module ever compares a raw ``globalPid`` against a
+decoded pid again.
 
 ``non_kernel_gap_ms`` (RFC #169 section 8): "the event time of an
 interval per call minus the time of the kernels launched in that
@@ -280,24 +285,28 @@ def load_step_phase_intervals(conn):
 def _device_ops(conn, strings):
     """Every kernel, memcpy and memset row, as ``(pid, start, end,
     correlation_id, name, kind)``; ``kind`` is ``"kernel"``, ``"memcpy"``
-    or ``"memset"``; ``pid`` is the row's own ``globalPid`` when the table
-    has that column, else ``None`` (attribution then falls back to the
-    single process found among this capture's launches, when there is
-    exactly one -- see ``attribute``). Memcpy/memset rows have no name of
-    their own and are reported by kind instead."""
+    or ``"memset"``; ``pid`` is the row's own ``globalPid`` **decoded
+    through** ``_pid_of`` (review's second round, finding 1: despite its
+    name, ``globalPid`` is packed exactly like ``globalTid``, not a bare
+    PID -- see the module docstring's "Serialized process and thread
+    identifiers" section) when the table has that column, else ``None``
+    (attribution then falls back to the single process found among this
+    capture's launches, when there is exactly one -- see ``attribute``).
+    Memcpy/memset rows have no name of their own and are reported by kind
+    instead."""
     has_global_pid = _table_has_column(conn, "CUPTI_ACTIVITY_KIND_KERNEL", "globalPid")
     pid_col = "globalPid" if has_global_pid else "NULL"
-    for pid, start, end, corr, demangled, short in conn.execute(
+    for raw_pid, start, end, corr, demangled, short in conn.execute(
             f"SELECT {pid_col}, start, end, correlationId, demangledName, shortName "
             "FROM CUPTI_ACTIVITY_KIND_KERNEL"):
         name = strings.get(demangled) or strings.get(short) or "(unknown kernel)"
-        yield pid, start, end, corr, name, "kernel"
+        yield _pid_of(raw_pid), start, end, corr, name, "kernel"
     for table, kind in (("CUPTI_ACTIVITY_KIND_MEMCPY", "memcpy"), ("CUPTI_ACTIVITY_KIND_MEMSET", "memset")):
         if not _table_exists(conn, table):
             continue
         pid_col = "globalPid" if _table_has_column(conn, table, "globalPid") else "NULL"
-        for pid, start, end, corr in conn.execute(f"SELECT {pid_col}, start, end, correlationId FROM {table}"):
-            yield pid, start, end, corr, kind, kind
+        for raw_pid, start, end, corr in conn.execute(f"SELECT {pid_col}, start, end, correlationId FROM {table}"):
+            yield _pid_of(raw_pid), start, end, corr, kind, kind
 
 
 def _runtime_launch_times(conn):
@@ -341,14 +350,28 @@ def _runtime_launch_times(conn):
 # does not assume and does not read; only the `autograd-shapes-nvtx`/
 # `emit_nvtx` format below is parsed.) The exact format
 # (`torch/csrc/autograd/profiler_kineto.cpp`'s `getNvtxStr`, unchanged
-# across the PyTorch releases checked for this) is:
-#
-#     "<op name>[, seq = <N>][, sizes = <shapes>]"
-#
-# where `<shapes>` is a single flat `[dim, dim, ...]` list when the op has
+# across the PyTorch releases checked for this) is the op name followed,
+# in no fixed order and each optional, by ``, seq = <N>``, ``, op_id =
+# <N>``, ``, input_op_ids = <list>`` and ``, sizes = <shapes>`` -- review's
+# second round, finding 5: a fixed-order regex either leaves ``, op_id =
+# <N>`` stuck onto the op name (so it no longer matches anything in
+# ``_GEMM_ATEN_OPS``/``_ATTENTION_ATEN_OPS``) or lets a trailing ``, "
+# "input_op_ids = [...]`` after ``sizes`` get swallowed into the greedy
+# ``sizes`` match, which then fails ``ast.literal_eval``. This module
+# instead strips the scalar fields by regex and extracts ``sizes``/
+# ``input_op_ids`` by bracket-depth matching (``_extract_bracketed_field``),
+# so the three can appear in any order or combination and a tensor shape
+# that itself contains ``], [`` is never mistaken for the field's own end.
+# `<shapes>` is a single flat `[dim, dim, ...]` list when the op has
 # exactly one tensor argument, or a list of such lists (`[[...], [...]]`)
 # for more than one -- both are valid Python list literals, parsed with
-# `ast.literal_eval` rather than a hand-rolled number parser.
+# `ast.literal_eval` rather than a hand-rolled number parser. A non-tensor
+# argument (for example `addmm`'s `beta`/`alpha` scalars) is reported as an
+# empty `[]` in its own position in that list, same as PyTorch's own
+# `getNvtxStr`; this module's own per-op shape readers below skip over
+# those rather than requiring an exact shape-list length (review's second
+# round, finding 5's `addmm` example: `[[512], [64, 128], [128, 512], [],
+# []]`, five entries for a three-tensor-argument call).
 #
 # PROVISIONAL (not checked against a real `--pytorch=autograd-shapes-nvtx`
 # capture by this change; the e2e run that found the gap this answers
@@ -357,7 +380,7 @@ def _runtime_launch_times(conn):
 # a literal fixture. ../README.md "Capturing a kernel's own PyTorch op
 # and input shapes" asks for a confirmed sample the next time a GPU run
 # is available.
-_ATEN_TEXT_RE = re.compile(r"^(?P<op>.*?)(?:, seq = -?\d+)?(?:, sizes = (?P<sizes>\[.*\]))?$")
+_ATEN_SCALAR_FIELD_RE = re.compile(r", (?:seq|op_id) = -?\d+")
 
 # kernel_bench's own op vocabulary this maps an ATen op onto (one
 # definition: `kernel_bench/shapes.py`'s own `OPS`); the ATen op names
@@ -366,6 +389,7 @@ _ATEN_TEXT_RE = re.compile(r"^(?P<op>.*?)(?:, seq = -?\d+)?(?:, sizes = (?P<size
 # shape it is given).
 _GEMM_ATEN_OPS = ("aten::mm", "aten::addmm", "aten::matmul", "aten::linear")
 _ATTENTION_ATEN_OPS = ("aten::scaled_dot_product_attention",)
+_MAPPABLE_ATEN_OPS = _GEMM_ATEN_OPS + _ATTENTION_ATEN_OPS
 
 # kernel_bench/cli.py's own argparse `choices=` for `--dtype`: mirrored
 # here, not imported, because importing the CLI module to read one
@@ -380,7 +404,42 @@ _BENCH_DTYPES = ("bf16", "fp16")
 # order-sensitive substring search, not a guarantee -- a dtype found this
 # way that is not one of kernel_bench's own `_BENCH_DTYPES` is reported
 # as `observed_dtype` instead of forced into `dtype`.
-_DTYPE_HINTS = ("bf16", "fp16", "fp8_e4m3", "fp8_e5m2", "fp8", "tf32", "int8", "fp32", "fp64")
+_DTYPE_HINTS = ("bf16", "fp16", "fp8_e4m3", "fp8_e5m2", "fp8", "tf32", "int8", "fp32", "fp64", "__nv_bfloat16")
+# CUDA/CUTLASS kernels name the bf16 scalar type `__nv_bfloat16`, not
+# `bf16` (seen in the e2e run's own second-largest kernel; review's
+# second round, minor finding (c)): this is the one hint token that is
+# not already kernel_bench's own `--dtype` spelling, so it is translated
+# before being compared against `_BENCH_DTYPES`, below.
+_DTYPE_ALIASES = {"__nv_bfloat16": "bf16"}
+
+
+def _extract_bracketed_field(text, key):
+    """``(value_text, rest)`` for a ``", <key> = [...]"`` field anywhere in
+    ``text``, found by bracket-depth matching rather than a regex (review's
+    second round, finding 5): a naive greedy ``\\[.*\\]`` either stops at
+    the first ``]`` it sees (wrong for a shape list, which nests brackets)
+    or, used non-greedily across the *whole* text, swallows a sibling
+    field's own brackets that happen to come right after this one's
+    closing ``]``. ``value_text`` is the field's own ``[...]`` substring
+    (not yet parsed); ``rest`` is ``text`` with that field (and its
+    leading ``, <key> = ``) removed, so a second field can be extracted
+    from what remains. ``(None, text)`` when ``key`` is not present, or
+    its brackets never close."""
+    marker = f", {key} = ["
+    idx = text.find(marker)
+    if idx == -1:
+        return None, text
+    start = idx + len(marker) - 1  # the "[" itself
+    depth = 0
+    for i in range(start, len(text)):
+        if text[i] == "[":
+            depth += 1
+        elif text[i] == "]":
+            depth -= 1
+            if depth == 0:
+                end = i + 1
+                return text[start:end], text[:idx] + text[end:]
+    return None, text
 
 
 def _parse_aten_text(text):
@@ -392,11 +451,13 @@ def _parse_aten_text(text):
     ``-shapes`` suffix -- never have one)."""
     if not text:
         return None, None
-    m = _ATEN_TEXT_RE.match(text)
-    if not m or not m.group("sizes"):
+    rest = _ATEN_SCALAR_FIELD_RE.sub("", text)
+    sizes_text, rest = _extract_bracketed_field(rest, "sizes")
+    _, rest = _extract_bracketed_field(rest, "input_op_ids")  # not read, only removed so it cannot pollute the op name
+    if sizes_text is None:
         return None, None
     try:
-        parsed = ast.literal_eval(m.group("sizes"))
+        parsed = ast.literal_eval(sizes_text)
     except (ValueError, SyntaxError):
         return None, None
     if not isinstance(parsed, list):
@@ -405,7 +466,8 @@ def _parse_aten_text(text):
     # module-level note's quote of `getNvtxStr`); normalize to "one list
     # of shapes" either way.
     shapes = parsed if (parsed and isinstance(parsed[0], list)) or not parsed else [parsed]
-    return m.group("op").strip(), shapes
+    op = rest.strip()
+    return (op or None), shapes
 
 
 def _freeze_shapes(shapes):
@@ -461,14 +523,33 @@ def _narrowest_enclosing_aten_op(ranges, ns):
     return min(containing, key=lambda r: r["end_ns"] - r["start_ns"])
 
 
+def _narrowest_mappable_enclosing_aten_op(ranges, ns):
+    """Like ``_narrowest_enclosing_aten_op``, restricted to ranges whose
+    own ``op`` is one ``_case_suggestion`` can map onto a ``kernel_bench``
+    op (``_MAPPABLE_ATEN_OPS``). Review's second round, finding 5:
+    ``aten::scaled_dot_product_attention`` dispatches to an inner,
+    unmapped op such as ``aten::_scaled_dot_product_flash_attention``,
+    whose own range is the narrowest *overall* but is never in
+    ``_case_suggestion``'s mapping, so a suggestion built from the
+    narrowest range alone is always ``None`` for every attention call.
+    This walks outward past such inner ops to the nearest *mappable*
+    ancestor instead -- only for the suggestion; ``aten_op``/
+    ``aten_shapes`` (the row's own display fields) still come from the
+    true narrowest range via ``_narrowest_enclosing_aten_op``, since that
+    is the more precise, more informative answer to "what op actually
+    issued this kernel" even when it is not one this module maps."""
+    return _narrowest_enclosing_aten_op([r for r in ranges if r["op"] in _MAPPABLE_ATEN_OPS], ns)
+
+
 def _dtype_hint(kernel_name):
     """A best-effort dtype read off a kernel's own name (see the
-    ``_DTYPE_HINTS`` note above), or ``None`` when none of the known
+    ``_DTYPE_HINTS`` note above), normalized through ``_DTYPE_ALIASES``
+    (``__nv_bfloat16`` -> ``bf16``), or ``None`` when none of the known
     tokens appear in it."""
     lowered = kernel_name.lower()
     for token in _DTYPE_HINTS:
         if token in lowered:
-            return token
+            return _DTYPE_ALIASES.get(token, token)
     return None
 
 
@@ -501,14 +582,30 @@ def _case_suggestion(op, shapes, kernel_name):
             (m, k1), (k2, n) = shapes[0], shapes[1]
             if k1 == k2:
                 dims = (m, n, k1)
-        elif op == "aten::addmm" and len(shapes) == 3 and len(shapes[1]) == 2 and len(shapes[2]) == 2:
+        elif op == "aten::addmm" and len(shapes) >= 3 and len(shapes[1]) == 2 and len(shapes[2]) == 2:
+            # `addmm(bias, mat1, mat2, beta=1, alpha=1)`: `mat1`/`mat2` are
+            # always shapes[1]/shapes[2] regardless of how many trailing
+            # `[]` entries the non-tensor `beta`/`alpha` scalars added
+            # (review's second round, finding 5 -- see the module-level
+            # note above `_ATEN_SCALAR_FIELD_RE`); `len(shapes) == 3`
+            # rejected every real `addmm` call, which has five entries.
             (m, k1), (k2, n) = shapes[1], shapes[2]
             if k1 == k2:
                 dims = (m, n, k1)
         elif op == "aten::linear" and len(shapes) >= 2 and len(shapes[0]) >= 1 and len(shapes[1]) == 2:
             out_features, in_features = shapes[1]
             if shapes[0][-1] == in_features:
-                dims = (shapes[0][0] if len(shapes[0]) == 2 else 1, out_features, in_features)
+                # `nn.Linear` applies to every leading dimension of its
+                # input via an implicit flatten (`[8, 128, 256]` with a
+                # `[512, 256]` weight is a `1024x512x256` GEMM, not a
+                # `1x512x256` one -- review's second round, finding 9): M
+                # is the product of every dimension but the last, which
+                # for an already-2D input (`[batch, in_features]`) is just
+                # `batch`, same as before.
+                m = 1
+                for d in shapes[0][:-1]:
+                    m *= d
+                dims = (m, out_features, in_features)
         if dims is None:
             return None
         m, n, k = dims
@@ -521,13 +618,24 @@ def _case_suggestion(op, shapes, kernel_name):
 
 
 def _new_bucket():
-    # ``by_name_time``/``by_name_calls``/``by_name_aten`` are kept as
-    # parallel structures, not merged into one: a single merged Counter
-    # of total time per name cannot recover how many device ops shared
-    # that name, or which ATen op (and input shapes) most often enclosed
-    # them, once the per-op records have been summed into it.
+    # ``by_name_time``/``by_name_calls``/``by_name_aten``/``by_name_case``
+    # are kept as parallel structures, not merged into one: a single
+    # merged Counter of total time per name cannot recover how many
+    # device ops shared that name, or which ATen op (and input shapes)
+    # most often enclosed them, once the per-op records have been summed
+    # into it. ``by_name_aten`` keys its own inner ``Counter`` by *time*
+    # (not count -- review's second round, finding 10: a kernel run 100x
+    # at 1us in a small shape and 10x at 1ms in a large one is a case
+    # study in a large shape mattering far more than a frequent small one,
+    # and ranking by count alone always picked the small one), so its
+    # ``most_common`` already answers "which (op, shapes) pair cost the
+    # most total device time", both for the ``aten_op``/``aten_shapes``
+    # display fields (the narrowest enclosing op, whatever it is) and,
+    # from the separate ``by_name_case`` (the narrowest *mappable*
+    # ancestor -- see ``_narrowest_mappable_enclosing_aten_op``), for
+    # ``case_suggestion``.
     return {"kernel_time_ns": 0, "copy_time_ns": 0, "device_ops": 0, "executions": 0, "wall_ns": 0,
-            "by_name_time": Counter(), "by_name_calls": Counter(), "by_name_aten": {}}
+            "by_name_time": Counter(), "by_name_calls": Counter(), "by_name_aten": {}, "by_name_case": {}}
 
 
 def attribute(conn):
@@ -587,37 +695,91 @@ def attribute(conn):
             b["wall_ns"] += i["end_ns"] - i["start_ns"]
             b["executions"] += 1
         for i in index.phases:
-            enclosing = next((s for s in index.steps if s["start_ns"] <= i["start_ns"] < s["end_ns"]
-                               and (i.get("step") is None or i["step"] == s["step"])), None)
+            # A phase's enclosing step is looked up by the phase's own
+            # ``step`` tag number directly when the NVTX payload carries
+            # one, never by re-deriving it from `start_ns`/`end_ns`
+            # overlap (review's second round, finding 14): a phase can
+            # start before its step does, outlive it, or (in a capture
+            # whose binding never filled the tag at all) carry no step
+            # number, and a time-based `next(...)` search picks whichever
+            # step merely *overlaps* the phase's start, which is not
+            # always the step the phase was actually opened under.
+            if i.get("step") is not None:
+                enclosing = next((s for s in index.steps if s["step"] == i["step"]), None)
+            else:
+                enclosing = next((s for s in index.steps if s["start_ns"] <= i["start_ns"] < s["end_ns"]), None)
             if enclosing is None:
                 continue
+            # The row itself exists whenever an enclosing step was found
+            # by tag or by time (the other half of finding 14: "a phase
+            # opened after its step ends gets no row at all" -- a tagged
+            # phase with zero time overlap with its own step must still
+            # get a row, with a defined, zero wall time, not silently
+            # vanish). Only the *overlap* between the phase's own span
+            # and its step's own span is credited as wall time, not the
+            # phase's whole span: a phase opened before its step starts,
+            # or still open after its step ends, must not claim wall
+            # time outside the step it is being folded into, and a tagged
+            # phase with no overlap at all contributes zero, not a
+            # negative or nonsensical amount.
+            overlap_start = max(i["start_ns"], enclosing["start_ns"])
+            overlap_end = min(i["end_ns"], enclosing["end_ns"])
             b = bucket_for(pid, enclosing["step"], i["phase"])
-            b["wall_ns"] += i["end_ns"] - i["start_ns"]
+            b["wall_ns"] += max(0, overlap_end - overlap_start)
             b["executions"] += 1
 
+    # Resolve every op's pid and launch once, up front: ``attribute_many``
+    # (review's second round, finding 16) needs each pid's device ops
+    # sorted by their *launch*'s own start time before it can sweep them
+    # against that pid's step/phase boundaries in one pass, so the ops
+    # have to be buffered and grouped by pid first instead of attributed
+    # one at a time as ``_device_ops`` yields them.
+    resolved = []
     for op_pid, start, end, corr, name, kind in _device_ops(conn, strings):
-        duration_ns = max(0, end - start)
         pid = op_pid if op_pid is not None else only_pid
         launch = launches_by_pid.get(pid, {}).get(corr) if pid is not None and corr is not None else None
-        aten_op, aten_shapes = (None, None)
+        resolved.append({
+            "pid": pid, "duration_ns": max(0, end - start), "name": name, "kind": kind, "launch": launch,
+            "step_n": None, "phase_names": (),
+        })
+
+    by_pid_ops = {}
+    for r in resolved:
+        if r["launch"] is not None:
+            by_pid_ops.setdefault(r["pid"], []).append(r)
+    for pid, ops in by_pid_ops.items():
+        index = by_pid.get(pid)
+        if index is None:
+            continue
+        ops.sort(key=lambda r: r["launch"][0])
+        launch_times = [op["launch"][0] for op in ops]
+        for op, (step_n, phase_names) in zip(ops, index.attribute_many(launch_times)):
+            op["step_n"], op["phase_names"] = step_n, phase_names
+
+    for r in resolved:
+        pid, duration_ns, name, kind, launch = r["pid"], r["duration_ns"], r["name"], r["kind"], r["launch"]
+        aten_op, aten_shapes, case_op, case_shapes = (None, None, None, None)
         if launch is not None and kind == "kernel":
             thread_ranges = aten_by_thread.get((pid, _tid_of(launch[2])), ())
             enclosing = _narrowest_enclosing_aten_op(thread_ranges, launch[0])
             if enclosing is not None:
                 aten_op, aten_shapes = enclosing["op"], enclosing["shapes"]
-        if launch is None:
+            # The narrowest *mappable* ancestor can differ from the
+            # narrowest range above (review's second round, finding 5:
+            # `scaled_dot_product_attention`'s own inner op is never
+            # mappable) -- see `_narrowest_mappable_enclosing_aten_op`.
+            mappable = _narrowest_mappable_enclosing_aten_op(thread_ranges, launch[0])
+            if mappable is not None:
+                case_op, case_shapes = mappable["op"], mappable["shapes"]
+        if launch is None or r["step_n"] is None:
             target_step_phase = []
         else:
-            index = by_pid.get(pid)
-            step_n, phase_n = index.attribute(launch[0]) if index is not None else (None, None)
-            if step_n is None:
-                target_step_phase = []
-            else:
-                # Inclusive: a kernel inside a nested phase also counts
-                # toward the whole-step row (review finding 4).
-                target_step_phase = [(pid, step_n, None)]
-                if phase_n is not None:
-                    target_step_phase.append((pid, step_n, phase_n))
+            # Inclusive at every nesting level, not only the narrowest
+            # phase (review's second round, finding 4): a kernel launched
+            # inside a 3-level-deep phase counts toward its own phase,
+            # every phase enclosing it, and the whole-step row.
+            target_step_phase = [(pid, r["step_n"], None)]
+            target_step_phase.extend((pid, r["step_n"], phase_name) for phase_name in r["phase_names"])
         if not target_step_phase:
             unattributed["device_ops"] += 1
             if kind == "kernel":
@@ -626,7 +788,10 @@ def attribute(conn):
                 unattributed["by_name_calls"][(name, kind)] += 1
                 if aten_op is not None:
                     unattributed["by_name_aten"].setdefault((name, kind), Counter())[
-                        (aten_op, _freeze_shapes(aten_shapes))] += 1
+                        (aten_op, _freeze_shapes(aten_shapes))] += duration_ns
+                if case_op is not None:
+                    unattributed["by_name_case"].setdefault((name, kind), Counter())[
+                        (case_op, _freeze_shapes(case_shapes))] += duration_ns
             else:
                 unattributed["copy_time_ns"] += duration_ns
             continue
@@ -639,11 +804,14 @@ def attribute(conn):
                 target["by_name_calls"][(name, kind)] += 1
                 if aten_op is not None:
                     target["by_name_aten"].setdefault((name, kind), Counter())[
-                        (aten_op, _freeze_shapes(aten_shapes))] += 1
+                        (aten_op, _freeze_shapes(aten_shapes))] += duration_ns
+                if case_op is not None:
+                    target["by_name_case"].setdefault((name, kind), Counter())[
+                        (case_op, _freeze_shapes(case_shapes))] += duration_ns
             else:
                 target["copy_time_ns"] += duration_ns
 
-    def top_kernels(by_name_time, by_name_calls, by_name_aten):
+    def top_kernels(by_name_time, by_name_calls, by_name_aten, by_name_case):
         ranked = sorted(by_name_time.items(), key=lambda kv: kv[1], reverse=True)[:TOP_KERNELS]
         rows = []
         for (name, kind), ns in ranked:
@@ -651,11 +819,18 @@ def attribute(conn):
                    "aten_op": None, "aten_shapes": None, "case_suggestion": None}
             aten_counter = by_name_aten.get((name, kind))
             if aten_counter:
+                # `most_common` on a Counter keyed by accumulated *time*
+                # (review's second round, finding 10) -- not occurrence
+                # count -- so the (op, shapes) pair reported is the one
+                # that cost the most total device time under this name,
+                # not merely the most frequent one.
                 (op, shapes), _ = aten_counter.most_common(1)[0]
-                shapes = [list(s) for s in shapes]  # the frozen tuple-of-tuples Counter key, as JSON-friendly lists
                 row["aten_op"] = op
-                row["aten_shapes"] = shapes
-                row["case_suggestion"] = _case_suggestion(op, shapes, name)
+                row["aten_shapes"] = [list(s) for s in shapes]  # frozen tuple-of-tuples -> JSON-friendly lists
+            case_counter = by_name_case.get((name, kind))
+            if case_counter:
+                (op, shapes), _ = case_counter.most_common(1)[0]
+                row["case_suggestion"] = _case_suggestion(op, [list(s) for s in shapes], name)
             rows.append(row)
         return rows
 
@@ -671,7 +846,8 @@ def attribute(conn):
             "executions": executions, "kernel_time_ms": kernel_ms,
             "copy_time_ms": agg["copy_time_ns"] / 1e6, "device_ops": agg["device_ops"],
             "non_kernel_gap_ms": gap_ms,
-            "top_kernels": top_kernels(agg["by_name_time"], agg["by_name_calls"], agg["by_name_aten"]),
+            "top_kernels": top_kernels(
+                agg["by_name_time"], agg["by_name_calls"], agg["by_name_aten"], agg["by_name_case"]),
         })
 
     return {
@@ -680,7 +856,9 @@ def attribute(conn):
             "device_ops": unattributed["device_ops"],
             "kernel_time_ms": unattributed["kernel_time_ns"] / 1e6,
             "copy_time_ms": unattributed["copy_time_ns"] / 1e6,
-            "top_kernels": top_kernels(unattributed["by_name_time"], unattributed["by_name_calls"], unattributed["by_name_aten"]),
+            "top_kernels": top_kernels(
+                unattributed["by_name_time"], unattributed["by_name_calls"],
+                unattributed["by_name_aten"], unattributed["by_name_case"]),
         },
     }
 

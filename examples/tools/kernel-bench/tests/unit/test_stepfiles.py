@@ -17,12 +17,12 @@ CLOCK_PAIR_LINE = (
 )
 
 
-def _interval_line(step, phase, start, end, run_id="run-1", replica="0", attempt="0", rank=0):
+def _interval_line(step, phase, start, end, run_id="run-1", replica="0", attempt="0", rank=0, pid=1):
     import json
 
     return json.dumps({
         "schema": "accelbench/steps/v1alpha1", "run_id": run_id, "replica": replica,
-        "attempt": attempt, "rank": rank, "pid": 1, "step": step, "phase": phase,
+        "attempt": attempt, "rank": rank, "pid": pid, "step": step, "phase": phase,
         "start_ns": start, "end_ns": end, "clock": "CLOCK_MONOTONIC",
     })
 
@@ -101,6 +101,24 @@ def test_read_step_file_rejects_a_second_replica_attempt_or_rank():
                   _interval_line(2, None, 200, 300, **{**base, **kwargs})]
         with pytest.raises(StepFileError, match="mixes two writers"):
             read_step_file(lines)
+
+
+# ---- review's second round, finding 11: pid joins the compared fields ---
+
+def test_read_step_file_rejects_a_second_pid():
+    # A process that forks after its first `step`/`phase` write shares its
+    # parent's cached accelbench_step writer; if that writer's own `pid`
+    # field were still cached from construction time (the bug this fix
+    # removes -- see writer.py's write_interval), every line the child
+    # wrote would carry the parent's pid and look identical on every
+    # other field, hiding a real second, concurrent writer from this
+    # check. A fixed writer reads `os.getpid()` fresh per line, so the
+    # child's own lines carry its own, different pid, which this check
+    # must now reject exactly like a second run_id.
+    lines = [CLOCK_PAIR_LINE, _interval_line(1, None, 100, 200, pid=111),
+              _interval_line(2, None, 200, 300, pid=222)]
+    with pytest.raises(StepFileError, match="mixes two writers"):
+        read_step_file(lines)
 
 
 # ---- IntervalIndex: containment, nested phase inside step ----------------

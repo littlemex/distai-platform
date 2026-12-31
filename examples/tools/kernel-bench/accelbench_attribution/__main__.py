@@ -8,12 +8,17 @@ review finding 12/16, see ``cpu_attribution.py``'s module docstring):
 (``kernel_bench.ids.derived_path``, review finding 16).
 
     python -m accelbench_attribution attribute --extractor nsys \\
-        --run-id RUN --out-dir RUN_DIR --sqlite profile.sqlite --report profile.nsys-rep
+        --run-id RUN --attempt ATTEMPT --out-dir RUN_DIR --sqlite profile.sqlite \\
+        --report profile.nsys-rep
 
     python -m accelbench_attribution attribute --extractor cpu \\
         --run-id RUN --out-dir RUN_DIR --steps steps-rank0.jsonl \\
         --perf perf.script --pyspy pyspy.chrometrace.json \\
         --pyspy-sidecar pyspy.sidecar.json
+
+``--attempt`` is required for ``nsys`` (there is no step file to read it
+from) but optional for ``cpu`` (read from ``--steps``'s own first
+interval line when not given; review's second round, finding 12).
 
 Exit status: 0 on success, 1 when the extractor itself refuses the input
 (for example an aggregated profile format, or a capture with no NVTX
@@ -29,7 +34,7 @@ import sys
 from kernel_bench import ids as kb_ids
 
 from . import cpu_attribution, derived, nsys_attribution
-from .stepfiles import IntervalIndex, read_step_file
+from .stepfiles import IntervalIndex, StepFileError, read_step_file
 
 EXIT_OK, EXIT_REFUSED, EXIT_ARGS = 0, 1, 2
 
@@ -41,7 +46,16 @@ def _parser():
     a.add_argument("--extractor", choices=("nsys", "cpu"), required=True)
     a.add_argument("--run-id", required=True)
     a.add_argument("--replica", default="0")
-    a.add_argument("--attempt", default="0")
+    # No default (review's second round, finding 12): accelbench_step's
+    # own helper no longer defaults an unset ACCELBENCH_ATTEMPT to the
+    # literal "0" (finding 9 made that a random per-process id instead,
+    # since two unrelated runs both left at "0" collided), so this CLI
+    # defaulting to "0" on its own would silently pair a derived file
+    # with the wrong attempt's directory. `--extractor cpu` takes its
+    # real value from --steps's own step file when this is left unset;
+    # `--extractor nsys` has no step file to read it from and must be
+    # given one explicitly -- see main()/_run_nsys.
+    a.add_argument("--attempt", default=None)
     a.add_argument("--out-dir", required=True, help="the run directory (holds derived/ next to it)")
     a.add_argument("--n", type=int, default=None, help="default: the next unused derived file number")
     a.add_argument("--sqlite", help="nsys: the `nsys export --type sqlite` database")
@@ -60,13 +74,18 @@ def _parser():
     return p
 
 
-def _validate_ids(opts, p):
+def _validate_id(value, p):
     try:
-        kb_ids.validate_run_id(opts.run_id)
-        kb_ids.validate_run_id(opts.replica)
-        kb_ids.validate_run_id(opts.attempt)
+        kb_ids.validate_run_id(value)
     except kb_ids.RunIdentityError as e:
         p.error(str(e))
+
+
+def _validate_ids(opts, p):
+    _validate_id(opts.run_id, p)
+    _validate_id(opts.replica, p)
+    if opts.attempt is not None:  # None (unset) is resolved -- and then re-validated -- in main()
+        _validate_id(opts.attempt, p)
 
 
 def _run_nsys(opts, p):
@@ -84,11 +103,48 @@ def _run_nsys(opts, p):
         report_sha256
 
 
+def _reconcile_cpu_attempt(opts, p):
+    """Fill in ``--attempt`` from the step file's own first interval line
+    when it was not given on the command line, and refuse when an
+    explicitly-given ``--run-id``/``--attempt`` disagrees with what the
+    step file itself already recorded (review's second round, finding
+    12: ``accelbench_step``'s own ``--attempt`` default is a random
+    per-process id, not the literal ``"0"`` this CLI used to default to
+    on its own and never check against anything -- pairing a profile
+    with the wrong rank's step file, or a stale ``--attempt``, must be a
+    loud error, not a silent "0" neither side actually used). ``--replica``
+    is not reconciled here: unlike ``--attempt``, its CLI default (``"0"``)
+    is not itself broken (``kernel_bench.ids`` never randomizes it), so a
+    caller that leaves it unset is not making the same mistake this fixes."""
+    try:
+        _, intervals = read_step_file(opts.steps)
+    except StepFileError as e:
+        p.error(f"--steps: {e}")
+        return
+    if not intervals:
+        return  # a step file with only the clock_pair line has no identity to read yet
+    recorded_run_id = intervals[0]["run_id"]
+    recorded_attempt = str(intervals[0]["attempt"])
+    if opts.run_id != recorded_run_id:
+        p.error(f"--run-id {opts.run_id!r} does not match this step file's own run_id "
+                f"{recorded_run_id!r} (--steps {opts.steps!r})")
+    if opts.attempt is not None and opts.attempt != recorded_attempt:
+        p.error(f"--attempt {opts.attempt!r} does not match this step file's own attempt "
+                f"{recorded_attempt!r} (--steps {opts.steps!r})")
+    opts.attempt = recorded_attempt
+
+
 def _run_cpu(opts, p):
     if not opts.perf and not opts.pyspy:
         p.error("--extractor cpu needs at least one of --perf or --pyspy")
     if opts.pyspy and not opts.pyspy_sidecar:
         p.error("--pyspy needs --pyspy-sidecar")
+    if opts.report and opts.perf and opts.pyspy:
+        p.error("--report is ambiguous with both --perf and --pyspy (review's second round, "
+                "finding 15: it would stamp both derived files' sha256 with this one artifact's "
+                "hash, even though they are two different sources); drop --report and let each "
+                "source default to hashing itself, or run --perf and --pyspy as two separate "
+                "invocations of this command, each with its own --report")
     _, intervals = read_step_file(opts.steps)
     index = IntervalIndex(intervals)
     if opts.perf:
@@ -120,6 +176,14 @@ def main(argv=None):
         p.error("--extractor nsys needs --sqlite")
     if opts.extractor == "cpu" and not opts.steps:
         p.error("--extractor cpu needs --steps")
+    if opts.extractor == "nsys" and opts.attempt is None:
+        p.error("--extractor nsys needs --attempt explicitly: unlike --extractor cpu, it has no "
+                "step file to read the run's own attempt from, and accelbench_step's own "
+                "--attempt default is a random per-process id (review finding 9), not a value "
+                "this CLI could guess on nsys's behalf (review's second round, finding 12)")
+    if opts.extractor == "cpu":
+        _reconcile_cpu_attempt(opts, p)
+    _validate_id(opts.attempt, p)
     record_id = kb_ids.derived_record_id(opts.run_id, opts.replica, opts.attempt)
     try:
         results = list(_run_nsys(opts, p) if opts.extractor == "nsys" else _run_cpu(opts, p))

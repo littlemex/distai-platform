@@ -98,16 +98,47 @@ clock through a sidecar file, read from `--pyspy-sidecar`) to one rank's
 step file by time, and reports the top CPU frames by sample count and
 share, per step and phase.
 
+Both profilers attach to the *same* training process (review's second
+round, finding 12: an earlier version of this example launched `python
+train.py` twice, once under each profiler -- two unrelated runs, not one
+run seen through two tools) and `perf script` is read with
+`-F comm,pid,tid,time,event,ip,sym,dso` (review's second round, finding
+3: without an explicit `-F`, `perf script`'s own default columns give a
+TID but no PID, so this extractor's `--pid` filter cannot tell this
+process's samples from another one's on the same host, and
+`unfiltered_samples` in the derived output -- see `cpu_attribution.
+attribute_perf`'s own docstring -- would be every sample instead of zero;
+`-g` on `perf record` is unrelated to this and optional -- call chains or
+not, the leading sample line is parsed the same way either way):
+
 ```bash
-perf record -k CLOCK_MONOTONIC -g -o perf.data -- python train.py
-perf script -i perf.data > perf.script.txt
-py-spy record --format chrometrace -o pyspy.json -- python train.py
+python train.py &
+train_pid=$!
+perf record -k CLOCK_MONOTONIC -g -p "$train_pid" -o perf.data &
+perf_pid=$!
+py-spy record --pid "$train_pid" --format chrometrace -o pyspy.json &
+pyspy_pid=$!
+wait "$train_pid"
+kill "$perf_pid" 2>/dev/null; wait "$perf_pid" 2>/dev/null
+wait "$pyspy_pid"
+perf script -i perf.data -F comm,pid,tid,time,event,ip,sym,dso > perf.script.txt
 python -m accelbench_attribution attribute --extractor cpu \
-    --run-id "$ACCELBENCH_RUN_ID" --replica 0 --attempt 0 \
+    --run-id "$ACCELBENCH_RUN_ID" --replica 0 --attempt "$ACCELBENCH_ATTEMPT" \
     --out-dir /path/to/run/directory \
-    --steps artifacts/0-0/steps-rank0.jsonl \
+    --steps "artifacts/0-$ACCELBENCH_ATTEMPT/steps-rank0.jsonl" \
     --perf perf.script.txt --pyspy pyspy.json --pyspy-sidecar pyspy.sidecar.json
 ```
+
+`--attempt` is not optional here the way `--replica 0` is (review's
+second round, finding 12): `accelbench_step` defaults an unset
+`ACCELBENCH_ATTEMPT` to a random id, not the literal `"0"` (review
+finding 9), so passing a literal `--attempt 0` on this command line when
+the step file was written under that random default would read the
+*wrong* rank's step file's own directory, or none at all -- give it the
+same `$ACCELBENCH_ATTEMPT` the training process itself ran under; the CLI
+also now checks this attempt (and `--run-id`/`--replica`) against the
+step file's own first line and refuses on a mismatch, rather than
+pairing a profile with the wrong rank's steps silently.
 
 Only formats that keep per-sample times are accepted. An aggregated `perf
 report` summary, a folded/flamegraph stack text, or a non-chrometrace

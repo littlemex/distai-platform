@@ -10,6 +10,30 @@ import time
 from .nvtx_names import STEPS_FILE_SCHEMA as SCHEMA
 
 
+def _existing_identity(path):
+    """``(run_id, replica, attempt, rank)`` recorded by whichever interval
+    line (not the schema's own ``clock_pair`` line, which carries no
+    identity fields at all) was written first to an existing step file at
+    ``path``, or ``None`` when the file does not exist, is empty, or has
+    no interval line yet (only a ``clock_pair`` line). Review's second
+    round, finding 11: used by ``StepFileWriter.__init__`` to refuse
+    silently appending under a *different* identity than whatever is
+    already in the file."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                obj = json.loads(line)
+                if obj.get("kind") == "clock_pair":
+                    continue
+                return obj.get("run_id"), obj.get("replica"), obj.get("attempt"), obj.get("rank")
+    except (FileNotFoundError, ValueError):
+        pass
+    return None
+
+
 def read_clock_pair():
     """``(CLOCK_MONOTONIC_ns, CLOCK_REALTIME_ns, uncertainty_ns)``: a
     ``CLOCK_REALTIME`` reading bracketed by two ``CLOCK_MONOTONIC`` readings.
@@ -39,11 +63,28 @@ class StepFileWriter:
         self.replica = replica
         self.attempt = attempt
         self.rank = rank
+        # The pid this writer was *constructed* under (used by
+        # accelbench_step._writer_for's fork check -- a forked child must
+        # never go on sharing this value as if it were still accurate);
+        # the pid actually written to each line is read fresh, in
+        # write_interval, below (review's second round, finding 11).
         self.pid = os.getpid()
         parent = os.path.dirname(path)
         if parent:
             os.makedirs(parent, exist_ok=True)
         is_new = not os.path.exists(path) or os.path.getsize(path) == 0
+        if not is_new:
+            existing = _existing_identity(path)
+            this_identity = (run_id, replica, attempt, rank)
+            if existing is not None and existing != this_identity:
+                raise ValueError(
+                    f"{path} already has step/phase lines written under "
+                    f"(run_id, replica, attempt, rank) = {existing!r}, not this writer's own "
+                    f"{this_identity!r} (review's second round, finding 11: two unrelated runs "
+                    f"sharing one ACCELBENCH_ATTEMPT -- for example both leaving it at the "
+                    f"literal \"0\" -- must not merge their step files silently; RFC #169 "
+                    f"section 7 requires one writer per Pod attempt). Give this run its own "
+                    f"ACCELBENCH_ATTEMPT.")
         self._fh = open(path, "a", encoding="utf-8")
         if is_new:
             self._write_clock_pair()
@@ -66,14 +107,23 @@ class StepFileWriter:
         """One line: ``phase`` is ``None`` for a whole-step interval,
         ``step`` is ``None`` when no enclosing step is known (CONTRACT.md
         #3 marks the field, not the line, optional; this module always
-        writes the key with a possibly-null value)."""
+        writes the key with a possibly-null value). ``pid`` is read fresh
+        from ``os.getpid()`` on every call, not from ``self.pid``
+        (constructor time): a process that forks after its first call
+        into this writer must have its own, distinct lines carry its own,
+        distinct pid (review's second round, finding 11) -- a cached
+        constructor-time value would instead stamp every line, from every
+        process sharing this object across the fork, with whichever one
+        process happened to construct it, breaking any downstream
+        consumer that filters by pid (``cpu_attribution.attribute_perf``'s
+        own ``pid=`` argument)."""
         self._write_line({
             "schema": SCHEMA,
             "run_id": self.run_id,
             "replica": self.replica,
             "attempt": self.attempt,
             "rank": self.rank,
-            "pid": self.pid,
+            "pid": os.getpid(),
             "step": step,
             "phase": phase,
             "start_ns": start_ns,

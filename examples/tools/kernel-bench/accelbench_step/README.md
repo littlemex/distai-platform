@@ -128,8 +128,20 @@ kernels that made it one.
 ## What it does not do
 
 It does not decide `run_id`, `replica` or `attempt`; those come from the
-environment (cluster glue sets them on a Job, per RFC #169 section 7) or
-default to `"0"` off-cluster. It does not write the run record of
+environment (cluster glue sets them on a Job, per RFC #169 section 7).
+Off-cluster, `replica` defaults to `0` and `run_id` must still be set
+explicitly, but `attempt` does **not** default to the literal `"0"`
+(review's second round, finding 11/12: two unrelated runs that both left
+it at a fixed `"0"` collided on one step file path and merged silently) --
+it defaults to a random id, generated once per process and reused for
+every step/phase write in that process (`kernel_bench.ids.
+default_attempt`), so the step file path itself is only as stable as one
+process's lifetime off-cluster, by design. A reader of that same process's
+step file (`accelbench_attribution`'s CLI, below) takes its own
+`run_id`/`replica`/`attempt` from the step file's own first interval line
+rather than guessing a default of its own, for exactly this reason -- see
+[`../accelbench_attribution/README.md`](../accelbench_attribution/README.md).
+It does not write the run record of
 [RFC #118](https://github.com/littlemex/distai-platform/issues/118) or the
 GPU core dump environment variables of RFC #169 section 14 -- both stay
 cluster glue's job. It does not read or interpret step files; see

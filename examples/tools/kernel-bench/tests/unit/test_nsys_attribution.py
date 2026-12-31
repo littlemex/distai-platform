@@ -19,6 +19,7 @@ import sqlite3
 import pytest
 
 from accelbench_attribution.nsys_attribution import (
+    _BENCH_DTYPES,
     NsysAttributionError,
     _case_suggestion,
     _parse_aten_text,
@@ -200,6 +201,89 @@ def test_nested_phase_vs_whole_step_bucket_checks_wall_kernel_and_gap_values():
     assert whole_step["non_kernel_gap_ms"] == pytest.approx((4000 - 400) / 1e6)
 
 
+# ---- review's second round, finding 4: inclusive at every nesting level --
+
+def test_a_kernel_in_a_three_level_nested_phase_credits_every_level():
+    # Review's second round, finding 4's own failing input: forward (8ms)
+    # contains attention (6ms) with one 6ms kernel; the previous fix
+    # only credited the kernel to the step row and the *narrowest*
+    # phase, so forward's own row reported 0 kernel time (an 8ms gap)
+    # instead of the real 2ms gap (8ms wall - 6ms kernel).
+    conn = _connect()
+    _strings(conn, {1: "accelbench.step", 2: "accelbench.phase.forward",
+                     3: "accelbench.phase.attention", 4: "flash_attn_kernel"})
+    _domain_create(conn, 100, 1)
+    _domain_create(conn, 200, 2)
+    _domain_create(conn, 300, 3)
+    _nvtx_range(conn, 100, 0, 10_000_000, int64_value=9)            # step 9, 10ms
+    _nvtx_range(conn, 200, 1_000_000, 9_000_000, int64_value=9, text="forward")     # 8ms
+    _nvtx_range(conn, 300, 2_000_000, 8_000_000, int64_value=9, text="attention")   # 6ms, nested in forward
+    _runtime_call(conn, correlation_id=1, start=3_000_000, end=3_000_010)
+    _kernel(conn, correlation_id=1, start=0, end=6_000_000, name_string_id=4)  # 6ms kernel
+    data = attribute(conn)
+    by_bucket = {(row["step"], row["phase"]): row for row in data["per_interval"]}
+    assert set(by_bucket) == {(9, None), (9, "forward"), (9, "attention")}
+    for phase in (None, "forward", "attention"):
+        row = by_bucket[(9, phase)]
+        assert row["device_ops"] == 1, phase
+        assert row["kernel_time_ms"] == pytest.approx(6.0), phase
+    assert by_bucket[(9, "forward")]["wall_time_ms"] == pytest.approx(8.0)
+    assert by_bucket[(9, "forward")]["non_kernel_gap_ms"] == pytest.approx(2.0)  # 8ms - 6ms, not 8ms - 0ms
+    assert by_bucket[(9, "attention")]["non_kernel_gap_ms"] == pytest.approx(0.0)
+    assert by_bucket[(9, None)]["non_kernel_gap_ms"] == pytest.approx(4.0)  # 10ms - 6ms
+
+
+# ---- review's second round, finding 14: a phase's own step tag, not time -
+
+def test_a_phase_tagged_with_a_step_number_is_not_matched_by_time_overlap():
+    # A phase explicitly tagged step=1 that time-overlaps step 2's own
+    # range (for example opened just before step 1 ends and still open
+    # when step 2 starts) must be folded into step 1's row, not step 2's,
+    # and must not claim wall time outside step 1's own span.
+    conn = _connect()
+    _strings(conn, {1: "accelbench.step", 2: "accelbench.phase.optimizer", 3: "kernelA"})
+    _domain_create(conn, 100, 1)
+    _domain_create(conn, 200, 2)
+    _nvtx_range(conn, 100, 0, 1_000_000, int64_value=1)            # step 1: [0, 1ms)
+    _nvtx_range(conn, 100, 1_000_000, 2_000_000, int64_value=2)    # step 2: [1ms, 2ms)
+    # "optimizer" is tagged step=1 but physically overlaps into step 2's
+    # own range (started before step 1 ended, closed after it did).
+    _nvtx_range(conn, 200, 900_000, 1_100_000, int64_value=1, text="optimizer")
+    data = attribute(conn)
+    by_bucket = {(row["step"], row["phase"]): row for row in data["per_interval"]}
+    assert (2, "optimizer") not in by_bucket  # never folded into the step it only overlaps in time
+    optimizer = by_bucket[(1, "optimizer")]
+    # Credited only the [900_000, 1_000_000) overlap with step 1's own
+    # span, not the phase's whole [900_000, 1_100_000) 200us.
+    assert optimizer["wall_time_ms"] == pytest.approx(100_000 / 1e6)
+
+
+def test_a_phase_tagged_with_a_step_opened_after_that_step_already_ended():
+    # A phase opened after its own tagged step has already closed (no
+    # time overlap with it at all) still gets a row, by tag, not by time.
+    conn = _connect()
+    _strings(conn, {1: "accelbench.step", 2: "accelbench.phase.rollout", 3: "kernelA"})
+    _domain_create(conn, 100, 1)
+    _domain_create(conn, 200, 2)
+    _nvtx_range(conn, 100, 0, 1_000_000, int64_value=1)             # step 1: [0, 1ms)
+    _nvtx_range(conn, 100, 1_000_000, 2_000_000, int64_value=2)     # step 2: [1ms, 2ms)
+    # "rollout" is tagged step=1 but opens only after step 1 has ended
+    # (a background rollout that outlives the training step that started
+    # it -- the previous time-based `next(...)` search found no step at
+    # all for this phase's own start, so it was silently dropped).
+    _nvtx_range(conn, 200, 1_200_000, 1_500_000, int64_value=1, text="rollout")
+    data = attribute(conn)
+    by_bucket = {(row["step"], row["phase"]): row for row in data["per_interval"]}
+    assert (1, "rollout") in by_bucket
+    rollout = by_bucket[(1, "rollout")]
+    # No overlap with step 1's own [0, 1ms) span at all: zero wall time
+    # credited (not the phase's own 300us, which lies entirely outside
+    # the step it is tagged with), but the occurrence itself still
+    # counts -- the row exists, by tag, rather than being dropped.
+    assert rollout["wall_time_ms"] == pytest.approx(0.0)
+    assert rollout["executions"] == 1
+
+
 # ---- review finding 5: the gap's divisor is executions, and a copy is -----
 # ---- not a kernel ----------------------------------------------------------
 
@@ -334,8 +418,17 @@ def test_two_processes_reusing_the_same_correlation_id_and_domain_id_do_not_coll
     _nvtx_range(conn, 100, 1000, 5000, int64_value=1, global_tid=tid_b)
     _runtime_call(conn, correlation_id=1, start=1200, end=1210, global_tid=tid_a)
     _runtime_call(conn, correlation_id=1, start=1300, end=1310, global_tid=tid_b)
-    _kernel(conn, correlation_id=1, start=0, end=1_000_000, name_string_id=2, global_pid=1)  # 1ms, process 1
-    _kernel(conn, correlation_id=1, start=0, end=3_000_000, name_string_id=3, global_pid=2)  # 3ms, process 2
+    # globalPid is packed exactly like globalTid (review's second round,
+    # finding 1: despite its name it is not a bare PID), so a kernel row
+    # claiming to belong to process 1/2 must carry the *packed* form
+    # here too, the same `_global_tid` helper every globalTid column in
+    # this file already uses -- a raw `global_pid=1`/`=2` would silently
+    # decode to pid 0 for both and defeat the very collision this test
+    # means to rule out.
+    _kernel(conn, correlation_id=1, start=0, end=1_000_000, name_string_id=2,
+            global_pid=_global_tid(pid=1, tid=0))  # 1ms, process 1
+    _kernel(conn, correlation_id=1, start=0, end=3_000_000, name_string_id=3,
+            global_pid=_global_tid(pid=2, tid=0))  # 3ms, process 2
 
     data = attribute(conn)
     by_pid = {(row["pid"], row["step"], row["phase"]): row for row in data["per_interval"]}
@@ -390,6 +483,35 @@ def test_refuses_when_nvtx_has_no_accelbench_ranges():
 # ---- follow-up to issue #180: the enclosing PyTorch op and its shapes ----
 # ---- (CUPTI gives grid/block, not a GEMM's M/N/K) -------------------------
 
+# ---- review's second round, minor finding (b): _BENCH_DTYPES drift ------
+
+def _find_dtype_choices(parser):
+    for action in parser._actions:
+        if getattr(action, "dest", None) == "dtype" and action.choices:
+            return tuple(action.choices)
+        if isinstance(getattr(action, "choices", None), dict):
+            for sub in action.choices.values():
+                found = _find_dtype_choices(sub)
+                if found is not None:
+                    return found
+    return None
+
+
+def test_bench_dtypes_matches_kernel_bench_clis_own_dtype_choices():
+    # This module keeps its own copy of kernel_bench/cli.py's --dtype
+    # choices (importing the CLI module itself would be a heavier
+    # dependency than the one tuple it needs -- see _BENCH_DTYPES's own
+    # comment), with no test that the two ever agreed at all (review's
+    # second round, minor finding (b)). Reads cli.py's own parser rather
+    # than a second hand copy of its choices, so a real drift (not this
+    # test's own copy going stale the same way) is what this catches.
+    from kernel_bench import cli as kb_cli
+
+    choices = _find_dtype_choices(kb_cli.parser())
+    assert choices is not None
+    assert _BENCH_DTYPES == choices
+
+
 def test_parse_aten_text_reads_a_single_tensor_argument():
     op, shapes = _parse_aten_text("aten::relu, sizes = [128, 256]")
     assert op == "aten::relu"
@@ -420,6 +542,34 @@ def test_parse_aten_text_returns_none_on_a_malformed_sizes_literal():
     assert _parse_aten_text("aten::mm, sizes = [[128, 256], [256, 512]") == (None, None)  # unbalanced
 
 
+# ---- review's second round, finding 5: op_id/input_op_ids around sizes ---
+
+def test_parse_aten_text_strips_an_op_id_field_from_the_op_name():
+    # Review's second round, finding 5's own failing input: a fixed-order
+    # regex left ", op_id = 12" stuck onto the op name, so it matched
+    # nothing in _GEMM_ATEN_OPS.
+    op, shapes = _parse_aten_text("aten::mm, op_id = 12, sizes = [[2, 3], [3, 4]]")
+    assert op == "aten::mm"
+    assert shapes == [[2, 3], [3, 4]]
+
+
+def test_parse_aten_text_removes_a_trailing_input_op_ids_field():
+    # A trailing ", input_op_ids = [...]" after sizes used to be swallowed
+    # into the greedy sizes match, making ast.literal_eval fail on the
+    # resulting malformed text.
+    op, shapes = _parse_aten_text(
+        "aten::addmm, sizes = [[512], [64, 128], [128, 512]], input_op_ids = [3, 4, 5]")
+    assert op == "aten::addmm"
+    assert shapes == [[512], [64, 128], [128, 512]]
+
+
+def test_parse_aten_text_handles_op_id_and_input_op_ids_together():
+    op, shapes = _parse_aten_text(
+        "aten::mm, op_id = 7, input_op_ids = [1, 2], sizes = [[2, 3], [3, 4]]")
+    assert op == "aten::mm"
+    assert shapes == [[2, 3], [3, 4]]
+
+
 # ---- _case_suggestion(): mapping an ATen op onto a kernel_bench case -----
 
 def test_case_suggestion_for_aten_mm_is_a_gemm_shape():
@@ -438,12 +588,34 @@ def test_case_suggestion_for_aten_addmm_uses_the_two_matrix_arguments_not_the_bi
     assert suggestion["shapes"] == "64x512x128"
 
 
+def test_case_suggestion_for_aten_addmm_with_non_tensor_beta_alpha_args():
+    # Review's second round, finding 5's own failing input: addmm's
+    # non-tensor beta/alpha scalar arguments appear as their own empty
+    # `[]` entries (five entries total for a three-tensor-argument
+    # call); `len(shapes) == 3` rejected this, the shape real addmm
+    # calls actually have.
+    suggestion = _case_suggestion(
+        "aten::addmm", [[512], [64, 128], [128, 512], [], []], "ampere_sgemm_kernel")
+    assert suggestion["op"] == "gemm"
+    assert suggestion["shapes"] == "64x512x128"
+
+
 def test_case_suggestion_for_aten_linear_reads_out_features_and_in_features():
     # aten::linear(input, weight, bias?): weight is [out_features, in_features].
     suggestion = _case_suggestion("aten::linear", [[32, 256], [512, 256]], "cutlass_fp16_gemm")
     assert suggestion["op"] == "gemm"
     assert suggestion["shapes"] == "32x512x256"
     assert suggestion["dtype"] == "fp16"
+
+
+def test_case_suggestion_for_aten_linear_flattens_leading_batch_dimensions():
+    # Review's second round, finding 9's own failing input: nn.Linear
+    # applies to every leading dimension via an implicit flatten, so a
+    # [8, 128, 256] input against a [512, 256] weight is a 1024x512x256
+    # GEMM (M = 8 * 128), not 1x512x256 (the previous code forced M=1 for
+    # any input with more than 2 dimensions).
+    suggestion = _case_suggestion("aten::linear", [[8, 128, 256], [512, 256]], "cutlass_fp16_gemm")
+    assert suggestion["shapes"] == "1024x512x256"
 
 
 def test_case_suggestion_for_scaled_dot_product_attention_is_an_attention_shape():
@@ -505,6 +677,30 @@ def test_top_kernels_row_picks_the_narrowest_enclosing_aten_op():
     data = attribute(conn)
     row = next(r for r in data["per_interval"] if (r["step"], r["phase"]) == (7, "forward"))
     assert row["top_kernels"][0]["aten_op"] == "aten::mm"
+
+
+def test_top_kernels_row_walks_outward_to_a_mappable_op_for_the_suggestion():
+    # Review's second round, finding 5: aten::scaled_dot_product_attention
+    # dispatches to an inner, unmapped op
+    # (aten::_scaled_dot_product_flash_attention); the kernel's narrowest
+    # enclosing range is that inner op, which is never in
+    # _case_suggestion's mapping, so a suggestion built from the
+    # narrowest range alone is always None. aten_op/aten_shapes (the
+    # display fields) still report the true narrowest op; only
+    # case_suggestion walks outward to the nearest mappable ancestor.
+    conn = _base_fixture()
+    _aten_range(conn, 1600, 2000,
+                "aten::scaled_dot_product_attention, "
+                "sizes = [[2, 8, 128, 64], [2, 8, 128, 64], [2, 8, 128, 64]]")
+    _aten_range(conn, 1700, 1900, "aten::_scaled_dot_product_flash_attention, sizes = [[2, 8, 128, 64]]")
+    _runtime_call(conn, correlation_id=1, start=1800, end=1810)
+    _kernel(conn, correlation_id=1, start=0, end=100, name_string_id=3)
+    data = attribute(conn)
+    row = next(r for r in data["per_interval"] if (r["step"], r["phase"]) == (7, "forward"))
+    top = row["top_kernels"][0]
+    assert top["aten_op"] == "aten::_scaled_dot_product_flash_attention"  # the true narrowest range
+    assert top["case_suggestion"]["op"] == "attention"  # found by walking out to the mappable ancestor
+    assert top["case_suggestion"]["shapes"] == "2x8x128x128x64"
 
 
 def test_top_kernels_row_has_no_aten_op_when_the_capture_has_none():

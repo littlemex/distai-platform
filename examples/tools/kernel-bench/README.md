@@ -66,8 +66,9 @@ and [`accelbench_attribution`](accelbench_attribution/README.md); this
 directory's own `bench`/`tune`/`profile`/`compare` modes above are the
 rest of the loop. Recording *where* a case came from (the RFC's `origin`
 field, tying a case back to the run, step and phase it was attributed
-from) is the RFC's section 0.1/14 scope and is not implemented by this
-directory's current CLI yet. Both new packages are separate from this
+from) is the RFC's section 0.1/14 scope; `--origin` (and
+`ACCELBENCH_ORIGIN_RUN_ID`) sets it on the `bench`/`profile` modes --
+see `origin` in the record fields table below. Both new packages are separate from this
 directory's own `kernel_bench` package (and from each other): the
 helper's only dependency is NVTX bindings, and the extractors, like
 `kernel_bench.compare`, need only the Python standard library.

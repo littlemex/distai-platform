@@ -103,6 +103,38 @@ def test_parse_perf_script_header_symbol_without_call_graph():
     assert samples == [(5_000_000_000, 1, "some_function")]
 
 
+def test_parse_perf_script_dash_f_column_list_has_no_sample_count():
+    # Review's second round, finding 2's own literal failing input: `-F
+    # comm,pid,tid,time,event,ip,sym,dso` (this directory's README,
+    # Blocking 3's own fix) has no `period` column, so the text right
+    # after the timestamp is the event name alone ("cycles:ppp:"), not a
+    # count followed by the event name. Requiring the count turned the
+    # event name itself into the (wrong) leaf symbol.
+    text = "python 1/2 5.000000: cycles:ppp:\n\n"
+    samples = parse_perf_script(text)
+    assert samples == [(5_000_000_000, 1, "(unknown)")]
+
+
+def test_parse_perf_script_dash_f_column_list_with_a_real_symbol():
+    # The same -F list, with the ip/sym/dso columns a real sample has
+    # after the event name (review's second round, finding 2).
+    text = "python 1/2 5.000000: cycles:ppp:  7faa some_function (/bin/x)\n\n"
+    samples = parse_perf_script(text)
+    assert samples == [(5_000_000_000, 1, "some_function")]
+
+
+def test_parse_perf_script_recorded_without_dash_g_right_aligned_comm():
+    # Review's second round, finding 6's own literal failing input:
+    # recorded without `-g`, `perf script` right-aligns `comm` in 16
+    # columns instead of left-aligning it with no leading indent --
+    # requiring a non-space in column 0 raised "no per-sample lines" on
+    # every single sample of such a capture.
+    text = ("          python 12346  1000.000001:  250000 task-clock:ppp:  "
+            "7f10 f+0x1 (/bin/x)\n\n")
+    samples = parse_perf_script(text)
+    assert samples == [(1_000_000_001_000, None, "f")]
+
+
 # ---- py-spy chrometrace ---------------------------------------------------
 
 def _sidecar(capture_start_ns=1_000_000_000, uncertainty_ns=1000):
@@ -227,12 +259,22 @@ def test_attribute_perf_filters_other_processes_by_pid():
 
 def test_attribute_perf_keeps_pid_less_samples_when_filtering():
     # A sample whose own pid is None (the TID-only default column set,
-    # review finding 2) cannot be filtered and is kept either way.
+    # review finding 2) cannot be filtered and is kept either way, but
+    # (review's second round, finding 3) is now also counted under
+    # unfiltered_samples instead of looking identical to a normally
+    # pid-checked sample.
     index = IntervalIndex([{"step": 1, "phase": None, "start_ns": 0, "end_ns": 1000}])
     samples = [(10, None, "unknown_pid"), (20, 222, "not_mine")]
     data = attribute_perf(index, samples, pid=111)
     assert data["other_process_samples"] == 1
+    assert data["unfiltered_samples"] == 1
     assert data["per_interval"][0]["samples"] == 1
+
+
+def test_attribute_perf_unfiltered_samples_is_zero_without_a_pid_filter():
+    index = IntervalIndex([{"step": 1, "phase": None, "start_ns": 0, "end_ns": 1000}])
+    data = attribute_perf(index, [(10, None, "x")])
+    assert data["unfiltered_samples"] == 0
 
 
 # ---- attribute_pyspy() -------------------------------------------------
@@ -274,18 +316,112 @@ def test_attribute_pyspy_splits_a_span_across_a_step_boundary():
 def test_attribute_pyspy_reports_uncertain_boundary_pieces_separately():
     # Review finding 17: a piece thinner than the sidecar's own clock
     # uncertainty is not attributed to either side of the boundary it
-    # straddles.
+    # straddles. Review's second round, finding 7: the margin carved out
+    # is +/- uncertainty_ns/2 around the boundary itself (here, the whole
+    # 1000ns piece on each side falls inside that 2500ns half-margin, so
+    # the whole span is uncertain), not the piece's own length in
+    # general, and inclusive/leaf keep separate totals instead of one
+    # summed field (this span's self_ranges equal its own full range, so
+    # both totals are the same 2000ns here, but they are not meant to be
+    # added together).
     index = IntervalIndex([
         {"step": 1, "phase": None, "start_ns": 0, "end_ns": 5_000_000},
         {"step": 2, "phase": None, "start_ns": 5_000_000, "end_ns": 10_000_000},
     ])
     spans = [{"frame": "f", "start_ns": 4_999_000, "end_ns": 5_001_000, "self_ranges": [(4_999_000, 5_001_000)]}]
     data = attribute_pyspy(index, spans, uncertainty_ns=5000)
-    # Each 1000ns piece (either side of the 5_000_000ns boundary) is
-    # counted once for the inclusive credit() call and once for the leaf
-    # one (this span's self_ranges equal its own full range): 4 * 1000ns.
-    assert data["boundary_uncertain_ms"] == pytest.approx(4000 / 1e6)
+    assert data["boundary_uncertain_inclusive_ms"] == pytest.approx(2000 / 1e6)
+    assert data["boundary_uncertain_leaf_ms"] == pytest.approx(2000 / 1e6)
+    assert data["uncertainty_ns"] == 5000
     assert data["per_interval"] == []
+
+
+def test_attribute_pyspy_boundary_uncertainty_is_distance_not_piece_length():
+    # Review's second round, finding 7's own failing input: a short piece
+    # far from any boundary is not uncertain just because it is short,
+    # and a long piece that crosses a boundary is uncertain only in the
+    # narrow margin actually touching that crossing, not along its whole
+    # length.
+    index = IntervalIndex([{"step": 1, "phase": None, "start_ns": 0, "end_ns": 1_000_000_000}])
+    short_far_from_boundary = [
+        {"frame": "f", "start_ns": 500_000_000, "end_ns": 500_300_000,
+         "self_ranges": [(500_000_000, 500_300_000)]}]
+    data = attribute_pyspy(index, short_far_from_boundary, uncertainty_ns=500_000)  # 0.5ms uncertainty
+    assert data["boundary_uncertain_inclusive_ms"] == 0
+    assert data["boundary_uncertain_leaf_ms"] == 0
+    assert data["per_interval"][0]["inclusive_ms"] == pytest.approx(0.3)
+
+    index2 = IntervalIndex([
+        {"step": 1, "phase": None, "start_ns": 0, "end_ns": 50_000_000},
+        {"step": 2, "phase": None, "start_ns": 50_000_000, "end_ns": 150_000_000},
+    ])
+    long_crossing_boundary = [
+        {"frame": "f", "start_ns": 0, "end_ns": 100_000_000, "self_ranges": [(0, 100_000_000)]}]
+    data2 = attribute_pyspy(index2, long_crossing_boundary, uncertainty_ns=2_000_000)  # 2ms uncertainty
+    # Only the 1ms margin on each side of the 50_000_000ns crossing is
+    # uncertain (2ms total, split evenly either side); the previous,
+    # piece-length-based rule would have reported the *whole* 100ms span
+    # as exact on both sides (no piece here is itself shorter than the
+    # uncertainty) or, with a shorter uncertainty than this, flagged
+    # nothing near the boundary at all.
+    assert data2["boundary_uncertain_inclusive_ms"] == pytest.approx(2.0)
+    by_step = {row["step"]: row["inclusive_ms"] for row in data2["per_interval"]}
+    assert by_step[1] == pytest.approx(49.0)   # 50ms piece minus its own 1ms uncertain margin
+    assert by_step[2] == pytest.approx(49.0)   # 50ms piece minus its own 1ms uncertain margin
+
+
+def test_attribute_pyspy_inclusive_share_is_against_leaf_total_not_sum_of_inclusive():
+    # Review's second round, finding 8's own failing input: f spans this
+    # whole 10ms bucket, g is nested inside it for 3ms. Summing every
+    # frame's own inclusive time as the denominator (f: 10ms, g: 3ms,
+    # "total" 13ms) gave f a 77% share of a bucket it was open for the
+    # entirety of; the share must be against the bucket's own total
+    # sampled (leaf) time, which both f and g's self_ranges already sum
+    # to exactly (10ms), so f's own share is 100%.
+    index = IntervalIndex([{"step": 1, "phase": None, "start_ns": 0, "end_ns": 10_000_000}])
+    spans = [
+        {"frame": "f", "start_ns": 0, "end_ns": 10_000_000,
+         "self_ranges": [(0, 1_000_000), (4_000_000, 10_000_000)]},
+        {"frame": "g", "start_ns": 1_000_000, "end_ns": 4_000_000, "self_ranges": [(1_000_000, 4_000_000)]},
+    ]
+    data = attribute_pyspy(index, spans)
+    row = data["per_interval"][0]
+    assert row["inclusive_ms"] == pytest.approx(10.0)  # the bucket's own total sampled time
+    shares = {f["frame"]: f["share"] for f in row["top_frames_inclusive"]}
+    assert shares["f"] == pytest.approx(1.0)
+    assert shares["g"] == pytest.approx(0.3)
+
+
+def test_attribute_pyspy_a_root_frame_in_a_deep_stack_gets_its_real_share():
+    # The same bug, at a deeper stack: a root frame open for the whole
+    # bucket with 19 frames nested somewhere inside it must still get
+    # (close to) a 100% inclusive share, not roughly 1/20th from summing
+    # every depth's own inclusive time as the denominator.
+    index = IntervalIndex([{"step": 1, "phase": None, "start_ns": 0, "end_ns": 10_000_000}])
+    spans = [{"frame": "root", "start_ns": 0, "end_ns": 10_000_000, "self_ranges": [(0, 10_000_000)]}]
+    for depth in range(19):
+        spans.append({"frame": f"depth{depth}", "start_ns": 0, "end_ns": 10_000_000, "self_ranges": []})
+    data = attribute_pyspy(index, spans)
+    row = data["per_interval"][0]
+    shares = {f["frame"]: f["share"] for f in row["top_frames_inclusive"]}
+    assert shares["root"] == pytest.approx(1.0)
+
+
+def test_attribute_pyspy_counts_a_recursive_frame_once():
+    # Review's second round, finding 8's "count recursive frames once":
+    # `fib` recurses 3 levels deep, each one open for the same 10ms
+    # bucket's whole span; summing each occurrence's inclusive time
+    # independently would report 30ms of "fib" in a 10ms bucket.
+    index = IntervalIndex([{"step": 1, "phase": None, "start_ns": 0, "end_ns": 10_000_000}])
+    spans = [
+        {"frame": "fib", "start_ns": 0, "end_ns": 10_000_000, "self_ranges": []},
+        {"frame": "fib", "start_ns": 1_000_000, "end_ns": 9_000_000, "self_ranges": []},
+        {"frame": "fib", "start_ns": 2_000_000, "end_ns": 8_000_000, "self_ranges": [(2_000_000, 8_000_000)]},
+    ]
+    data = attribute_pyspy(index, spans)
+    row = data["per_interval"][0]
+    inc_by_frame = {f["frame"]: f["time_ms"] for f in row["top_frames_inclusive"]}
+    assert inc_by_frame["fib"] == pytest.approx(10.0)
 
 
 def test_attribute_pyspy_unattributed_time_outside_every_step():

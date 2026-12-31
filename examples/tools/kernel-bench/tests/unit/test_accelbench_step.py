@@ -14,6 +14,9 @@ testing ``kernel_bench.ids`` itself).
 """
 
 import json
+import os
+import pathlib
+import re
 import types
 
 import pytest
@@ -25,6 +28,58 @@ from kernel_bench import ids as kb_ids
 
 ENV = {"ACCELBENCH_RUN_ID": "run-1", "ACCELBENCH_RUN_KIND": "workload",
        "ACCELBENCH_REPLICA": "7", "ACCELBENCH_ATTEMPT": "attempt-a", "RANK": "3"}
+
+_SCHEMA_PATH = pathlib.Path(__file__).resolve().parents[2] / "schemas" / "steps-v1alpha1.json"
+
+
+def _schema_type_ok(value, type_spec):
+    types_ = type_spec if isinstance(type_spec, list) else [type_spec]
+    checks = {"integer": lambda v: isinstance(v, int) and not isinstance(v, bool),
+              "string": lambda v: isinstance(v, str), "null": lambda v: v is None,
+              "object": lambda v: isinstance(v, dict)}
+    return any(checks[t](value) for t in types_)
+
+
+def _check_against_def(obj, defn):
+    if not isinstance(obj, dict):
+        raise AssertionError("not an object")
+    for key in defn.get("required", []):
+        if key not in obj:
+            raise AssertionError(f"missing required key {key!r}")
+    if defn.get("additionalProperties") is False:
+        extra = set(obj) - set(defn.get("properties", {}))
+        if extra:
+            raise AssertionError(f"keys not in schema: {extra}")
+    for key, value in obj.items():
+        prop = defn.get("properties", {}).get(key)
+        if prop is None:
+            continue
+        if "const" in prop and value != prop["const"]:
+            raise AssertionError(f"{key}: {value!r} != const {prop['const']!r}")
+        if "type" in prop and not _schema_type_ok(value, prop["type"]):
+            raise AssertionError(f"{key}: {value!r} does not match type {prop['type']!r}")
+        if "pattern" in prop and value is not None and not re.fullmatch(prop["pattern"], value):
+            raise AssertionError(f"{key}: {value!r} does not match pattern {prop['pattern']!r}")
+        if "minimum" in prop and value is not None and value < prop["minimum"]:
+            raise AssertionError(f"{key}: {value!r} < minimum {prop['minimum']!r}")
+
+
+def _validate_step_file_line(obj, schema):
+    """A minimal, hand-rolled check of ``obj`` against ``schema``'s own
+    ``$defs`` (required/type/pattern/minimum/const/additionalProperties)
+    -- not the ``jsonschema`` PyPI package, to keep this directory's
+    stdlib-only policy (see ``writer.py``'s module docstring), but still
+    reading the schema file itself rather than a hand copy of its rules,
+    so a future schema edit is caught here too (review's second round,
+    finding 13)."""
+    errors = []
+    for name, defn in schema["$defs"].items():
+        try:
+            _check_against_def(obj, defn)
+            return
+        except AssertionError as e:
+            errors.append(f"{name}: {e}")
+    raise AssertionError(f"{obj!r} matched no $defs entry of the schema: {'; '.join(errors)}")
 
 
 @pytest.fixture(autouse=True)
@@ -79,6 +134,35 @@ def test_step_file_writer_interval_line_shape(tmp_path):
     }
 
 
+def test_step_file_writer_rejects_reopening_under_a_different_identity(tmp_path):
+    # Review's second round, finding 11: unlike the "same identity" reuse
+    # above (which must keep working), a second writer that disagrees on
+    # run_id/replica/attempt/rank must not silently append its lines into
+    # the file the first writer already started -- that is the "two runs
+    # with the same IDs ... merge silently" failure the review names.
+    path = tmp_path / "steps-rank0.jsonl"
+    w = StepFileWriter(str(path), "run-1", "0", "0", 0)
+    w.write_interval(1, None, 100, 200)
+    w.close()
+    with pytest.raises(ValueError, match="different identity|run-1"):
+        StepFileWriter(str(path), "run-2", "0", "0", 0)
+
+
+def test_step_file_writer_pid_is_read_fresh_per_line(tmp_path, monkeypatch):
+    # Review's second round, finding 11: a cached `self.pid` would stamp
+    # every line with the pid that constructed the writer, even one
+    # written by a different process sharing the object across a fork.
+    path = tmp_path / "steps-rank0.jsonl"
+    w = StepFileWriter(str(path), "run-1", "0", "0", 0)
+    w.write_interval(1, None, 100, 200)
+    monkeypatch.setattr(os, "getpid", lambda: w.pid + 1)
+    w.write_interval(2, None, 200, 300)
+    w.close()
+    all_lines = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    lines = [line for line in all_lines if line.get("kind") != "clock_pair"]
+    assert [line["pid"] for line in lines] == [w.pid, w.pid + 1]
+
+
 # ---- step() / phase() ----------------------------------------------------
 
 def test_step_writes_one_whole_step_line(tmp_path):
@@ -113,6 +197,26 @@ def test_phase_without_enclosing_step_has_null_step(tmp_path):
         pass
     lines = [line for line in _lines(tmp_path) if line.get("kind") != "clock_pair"]
     assert lines[0]["step"] is None and lines[0]["phase"] == "rollout"
+
+
+def test_real_writer_output_validates_against_the_steps_schema(tmp_path):
+    # Review's second round, finding 13: schemas/steps-v1alpha1.json's
+    # own "step" field was typed integer-only while still "required"
+    # (the key must be present), which a schema validator correctly
+    # reads as forbidding step: null too -- rejecting every line the
+    # test right above this one writes. Exercise the clock_pair line, a
+    # whole-step line, a phase nested inside a step, and a phase with no
+    # enclosing step (the null case) against the schema file itself.
+    schema = json.loads(_SCHEMA_PATH.read_text(encoding="utf-8"))
+    with accelbench_step.step(1, environ=ENV):
+        with accelbench_step.phase("forward", environ=ENV):
+            pass
+    with accelbench_step.phase("rollout", environ=ENV):
+        pass
+    lines = _lines(tmp_path)
+    assert len(lines) == 4  # clock_pair + whole-step + forward + rollout
+    for line in lines:
+        _validate_step_file_line(line, schema)
 
 
 def test_phase_step_n_overrides_the_enclosing_step(tmp_path):
@@ -194,6 +298,56 @@ def test_step_requires_run_id():
 def test_step_rejects_a_bad_run_id():
     with pytest.raises(kb_ids.RunIdentityError):
         with accelbench_step.step(0, environ={"ACCELBENCH_RUN_ID": "-bad-"}):
+            pass
+
+
+def test_missing_run_id_is_raised_from_enter_not_after_the_body(tmp_path):
+    # Review's second round, minor finding (a): resolving the writer only
+    # in __exit__ meant a body that raised its own exception while
+    # ACCELBENCH_RUN_ID was unset had that exception silently replaced by
+    # RunIdentityError the moment __exit__ tried to write the interval
+    # line -- every error inside any step()/phase() block in a
+    # misconfigured process looked like a missing env var, never like
+    # whatever the body actually raised. With the writer resolved in
+    # __enter__, the identity error happens before the body ever runs, so
+    # the body's own exception is never reached (and never masked) and
+    # the entry-time error is exactly RunIdentityError, not anything else.
+    with pytest.raises(kb_ids.RunIdentityError):
+        with accelbench_step.step(0, environ={}):
+            raise TypeError("would have been swallowed")
+    with pytest.raises(kb_ids.RunIdentityError):
+        with accelbench_step.phase("forward", environ={}):
+            raise TypeError("would have been swallowed")
+
+
+def test_a_forked_child_reusing_the_writer_fails_loudly(tmp_path, monkeypatch):
+    # Review's second round, finding 11: a forked child shares this
+    # module's `_state`, including the parent's already-open writer
+    # object, by value -- simulated here (real `os.fork()` is not
+    # exercised in a unit test) by advancing `os.getpid()` after the
+    # first step() already opened the writer under the "parent" pid.
+    real_getpid = os.getpid
+    with accelbench_step.step(1, environ=ENV):
+        pass
+    monkeypatch.setattr(accelbench_step.os, "getpid", lambda: real_getpid() + 1)
+    with pytest.raises(RuntimeError, match="forked child"):
+        with accelbench_step.step(2, environ=ENV):
+            pass
+
+
+def test_two_runs_sharing_an_attempt_do_not_merge_silently(tmp_path):
+    # Review's second round, finding 11's other failing input: two
+    # unrelated runs that both leave (or both set) the same
+    # ACCELBENCH_ATTEMPT collide on one step file path; the second
+    # writer's own identity must be checked against whatever is already
+    # on disk before it appends a line under a different one.
+    env_a = {**ENV, "ACCELBENCH_RUN_ID": "run-a"}
+    env_b = {**ENV, "ACCELBENCH_RUN_ID": "run-b"}
+    with accelbench_step.step(1, environ=env_a):
+        pass
+    accelbench_step.close()
+    with pytest.raises(ValueError, match="different identity|run-a"):
+        with accelbench_step.step(1, environ=env_b):
             pass
 
 
