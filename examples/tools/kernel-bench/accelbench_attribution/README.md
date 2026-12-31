@@ -112,12 +112,14 @@ Round 2's e2e run (`e2e/RESULTS2.md`, `e2e/round2/fixtures/README.md`)
 found that vLLM's default, `torch.compile`-based engine crashes at engine
 start (`EngineCoreProc.profile_run`/`_dummy_run`) under `nsys profile
 --pytorch=autograd-shapes-nvtx`:
-```
+
+```text
 torch.fx.experimental.symbolic_shapes.ConstraintViolationError: Constraints violated
 (L['input_ids'].size()[0], L['positions'].size()[0])! ... You marked
 L['input_ids'].size()[0] as dynamic but your code specialized it to be a
 constant (2048)
 ```
+
 on vllm 0.34.0 / torch 2.14.0+cu130: `torch.autograd.profiler.emit_nvtx
 (record_shapes=True)` (what `--pytorch=autograd-shapes-nvtx` turns on)
 conflicts with Dynamo's dynamic-shape guard building. Passing
