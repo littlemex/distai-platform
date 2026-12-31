@@ -355,14 +355,33 @@ the real file with a single atomic `mv` at the end, so a process racing
 this script's own run sees either the fully old or the fully new file,
 never a half-written one.
 
-Already-running nodes before this change merges do not get the edit
-retroactively by itself -- Karpenter does not rewrite `userData` on a
-live instance. Rolling it out safely means merging/syncing this
-chart's `userData` change first, waiting for the fleet to turn over
-(bounded by each pool's own `pool.expireAfter`, or forced sooner with a
-manual node replacement), and only then syncing
-`accel-nvidia-device-plugin`'s `deviceListStrategy: volume-mounts`
-change -- reversed, in the same order, for a rollback.
+Already-running nodes before this change merges do not get the `userData`
+edit retroactively -- Karpenter does not rewrite `userData` on a live
+instance; the config.toml fix only ever reaches a node that launches
+after the change merges. `accel-nvidia-device-plugin`'s
+`deviceListStrategy: volume-mounts` change, by contrast, is an ordinary
+DaemonSet rollout and reaches every existing node within one rolling
+update, with or without this chart's change. The two halves are
+therefore not atomic by construction, so the merge order matters:
+**sync `accel-nvidia-device-plugin`'s `deviceListStrategy: volume-mounts`
+change to the whole fleet first, confirm the rollout finished, and only
+then merge this chart's `userData` change.** `volume-mounts` does not
+depend on the toolkit's `accept-nvidia-visible-devices-*` settings to
+work correctly, so a correctly-requesting Pod keeps getting its GPU on
+every node throughout this window, on both the old and the new
+`config.toml`. Reversing the order -- shipping the `userData` change
+first -- opens exactly the "toolkit first" broken window a reviewer
+would expect from the two DaemonSets-race shape this replaces: a newly
+launched node would carry the new `config.toml` (`accept-*-envvar-*:
+false`) while the device plugin on that same node still advertised
+allocated devices through the env var the runtime no longer trusts from
+anyone, and a correctly-requesting Pod would get no GPU at all. Roll
+back in the opposite order: revert this chart's `userData` change first
+(stops new nodes from getting the fix; running nodes keep their
+already-applied, correct `config.toml` either way, confirmed on real
+hardware below), replace any node launched since, and only then revert
+`accel-nvidia-device-plugin`'s strategy if the device-plugin half also
+needs to go.
 
 #### The Neuron question
 

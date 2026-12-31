@@ -47,21 +47,27 @@
 # config.map.*.flags.plugin.deviceListStrategy: volume-mounts (issue
 # #162, every named config below, not only "whole" -- MPS sharing and
 # the device-list strategy are independent axes of the same schema).
-# Paired, in the same wave, with charts/capacity-pool's own
-# EC2NodeClass.spec.userData (files/nvidia-toolkit-config.sh, see
-# DESIGN-162.md), which sets
+# Paired with charts/capacity-pool's own EC2NodeClass.spec.userData
+# (files/nvidia-toolkit-config.sh, see that chart's own README "NVIDIA
+# GPU visibility leak" section), which sets
 # accept-nvidia-visible-devices-as-volume-mounts: true and
 # accept-nvidia-visible-devices-envvar-when-unprivileged: false in
 # /etc/nvidia-container-runtime/config.toml at node boot: this
 # platform's device-plugin method used the chart's own default
 # ("envvar") until now, which is also the one half of the
 # NVIDIA-documented leak closure this platform's half of the fix
-# controls. Shipping either change without the other breaks every real
-# nvidia.com/gpu allocation on an affected node (the plugin would still
-# advertise allocated devices via an env var the runtime no longer
-# trusts from anyone), not merely leave the leak open -- see
-# DESIGN-162.md for the full mechanism and the pinned NVIDIA
-# documentation. flags.plugin.deviceListStrategy is the chart's own
+# controls. Shipping only this half, on a node that already has
+# accept-nvidia-visible-devices-envvar-when-unprivileged: true, breaks
+# every real nvidia.com/gpu allocation on that node (the plugin's
+# volume-mount marker is never honored if the toolkit still only reads
+# the envvar), not merely leave the leak open -- so this half's
+# DaemonSet rollout must reach every existing node BEFORE the
+# capacity-pool change ships (the userData change only ever affects a
+# newly launched node, never an existing one, so this order is a
+# one-time GitOps merge-order requirement, not a per-node race: see the
+# fix's own pull request and that chart's own README for the full
+# mechanism and the pinned NVIDIA documentation).
+# flags.plugin.deviceListStrategy is the chart's own
 # nested-config-file shape, not a top-level Helm value (k8s-device-plugin
 # README, "As a configuration file" / "Passing configuration to the
 # plugin via a ConfigMap", tag v0.20.2, confirmed 2026-12-31) -- setting
