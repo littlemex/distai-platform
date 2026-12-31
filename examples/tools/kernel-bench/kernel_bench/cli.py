@@ -174,6 +174,16 @@ def _finish_case_opts(p, opts):
     # declaration instead.
     if opts.timer is None:
         opts.timer = opts.backend_obj.default_timer
+        # Review finding 7, round 2 (second strict round): this branch
+        # used to trust default_timer unconditionally -- an empty or
+        # otherwise invalid one (``Backend.__post_init__`` now rejects it
+        # at construction for any backend that declares timer_methods at
+        # all, but a degenerate backend with none still reaches here)
+        # used to reach ctx.backend.timer("") deep inside run_case,
+        # outside any try the caller could give a clean record from.
+        if opts.timer not in opts.backend_obj.timer_methods:
+            p.error(f"backend {opts.backend!r} has no usable default timer method "
+                    f"(default_timer={opts.timer!r}, timer_methods={opts.backend_obj.timer_methods!r})")
     elif opts.timer not in opts.backend_obj.timer_methods:
         p.error(f"--timer {opts.timer!r} is not one of this backend's timer_methods "
                 f"{opts.backend_obj.timer_methods!r}")

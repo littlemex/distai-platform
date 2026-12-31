@@ -152,10 +152,20 @@ def interleaved(calls, rounds, timer, launches=None, nvtx_push=None, nvtx_pop=No
     errors = {}
     discarded_calls = 0
     executed = []
-    for r, order in enumerate(schedule(list(calls), rounds)):
+    names = list(calls)
+    for r, order in enumerate(schedule(names, rounds)):
         live = [name for name in order if name not in errors]
         executed.append(live)
-        if live:
+        # Review finding 16, round 2 (second strict round): the discard's
+        # whole point is protecting against the *other* implementation's
+        # residual state at a round-to-round switch (RFC #169 section 6);
+        # with only one implementation left there is no other one to have
+        # left anything behind, so the discard protects nothing. This
+        # matters most in profile mode -- the one mode that always runs
+        # exactly one implementation while something (Nsight Systems/
+        # Compute) is watching every kernel launch -- where the extra,
+        # never-reported call used to still show up in the capture.
+        if live and len(names) > 1:
             first = live[0]
             if nvtx_push:
                 nvtx_push(f"{NVTX_PREFIX}/{first}/round{r}/discard")

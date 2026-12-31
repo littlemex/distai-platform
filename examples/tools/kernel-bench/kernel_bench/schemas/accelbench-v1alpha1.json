@@ -148,10 +148,10 @@
     },
     "interleave_group_id": {
       "type": "string",
-      "description": "Opaque id for one process's schedule on one device in one attempt (RFC #169 section 4); never derived from a GPU UUID or Pod name. The RFC's own table describes (B1) as 'ratios per group' in prose, not one of the four values x-compare actually defines; kernel_bench/compare.py's own unit_key reads this field directly to scope (B1)'s ratio pairing to one such group, so the generic comparison engine's own B1 annotation here is info, not a fifth token.",
+      "description": "Opaque id for one process's schedule on one device in one attempt (RFC #169 section 4); never derived from a GPU UUID or Pod name. The RFC's own table describes (B1) as 'ratios per group' in prose, not one of the four values x-compare actually defines: this field does not gate which records a (B1) group pools (a group spans every unit, by design), but it does scope the ratio pairing and the unit-spread diagnostic within that group, so its B1 annotation carries the extra token 'unit' alongside 'info' -- comparability.unit_key(rec, which) reads every path carrying 'unit' for that comparison, so kernel_bench/compare.py no longer reads this field's name directly.",
       "x-compare": {
         "A": "key",
-        "B1": "info",
+        "B1": ["info", "unit"],
         "B2": "info"
       },
       "x-public": "keep"
@@ -390,11 +390,11 @@
     },
     "impl": {
       "type": "string",
-      "description": "The implementation this record measured; the axis comparisons (A)/(B1)/(B2)/(C)/(D) vary. The RFC's own table calls this 'the compared item' for (A), in prose, not one of the four values x-compare actually defines: (A) varies over distinct implementation values (one row each), so it is excluded from kernel_bench/comparability.py's own group_key by name rather than carrying a fifth token, and its generic annotation here is info.",
+      "description": "The implementation this record measured; the axis comparisons (A)/(B1)/(B2)/(C)/(D) vary. The RFC's own table calls this 'the compared item' for (A), in prose, not one of the four values x-compare actually defines: every comparison varies over distinct implementation values (one row each), so this field can never gate group membership the way an ordinary 'key' field does -- it carries the extra token 'item' on every comparison alongside its literal value (info for (A), key for (B1)/(B2), matching the RFC's own table) so that comparability.py's own group_key and differing_warnings read 'item' generically to find and exclude/scope this one field, instead of kernel_bench/compare.py or comparability.py naming 'impl' directly.",
       "x-compare": {
-        "A": "info",
-        "B1": "key",
-        "B2": "key"
+        "A": ["info", "item"],
+        "B1": ["key", "item"],
+        "B2": ["key", "item"]
       },
       "x-public": "keep"
     },
@@ -759,11 +759,11 @@
         "rounds_requested": {
           "type": "integer",
           "minimum": 1,
-          "description": "What --rounds asked for, before schedule.rounded_rounds rounded it up to a whole number of carry-over-balanced sets for however many implementations survived warm-up; ``rounds`` below is the rounded, actually-run count (review finding 15, round 2 -- these used to share one field, so the originally requested count could not be recovered from the record).",
+          "description": "What --rounds asked for, before schedule.rounded_rounds rounded it up to a whole number of carry-over-balanced sets for however many implementations survived warm-up; ``rounds`` below is the rounded, actually-run count (review finding 15, round 2 -- these used to share one field, so the originally requested count could not be recovered from the record). ``info``, not ``warn`` (review finding 15, round 2, second strict round): two runs that asked for 15 and 18 rounds but both actually ran 18 (the set size for that implementation count rounds both up the same way) used to differ on this field alone and raise a warning that named nothing actionable -- the field every comparison already warns on, for the same underlying difference, is ``rounds`` below.",
           "x-compare": {
             "A": "info",
-            "B1": "warn",
-            "B2": "warn"
+            "B1": "info",
+            "B2": "info"
           },
           "x-public": "keep"
         },
@@ -2254,11 +2254,11 @@
         "string",
         "null"
       ],
-      "description": "A record with an error is never compared. On export, only the exception type name is kept (RFC #169 section 9). Excluded from every comparison by kernel_bench/compare.py's own record-filtering loops, which check this field by name before a record ever reaches the generic comparison engine, so its x-compare value here is info, not a fifth token for 'never reaches comparison'.",
+      "description": "A record with an error is never compared. On export, only the exception type name is kept (RFC #169 section 9). The RFC's table has no literal token for 'never reaches comparison' either, so this field carries 'info' plus the extra token 'exclude_error' on every comparison: comparability.exclusion_category(rec, which) reads every path carrying 'exclude_error' (or 'exclude_skipped', on skipped below) and returns which bucket a non-null value belongs in, so kernel_bench/compare.py's own record-filtering loops ask the schema instead of checking this field's name directly.",
       "x-compare": {
-        "A": "info",
-        "B1": "info",
-        "B2": "info"
+        "A": ["info", "exclude_error"],
+        "B1": ["info", "exclude_error"],
+        "B2": ["info", "exclude_error"]
       },
       "x-public": "replace"
     },
@@ -2267,11 +2267,11 @@
         "string",
         "null"
       ],
-      "description": "Legacy field from #168: set when an implementation was not run because it cannot run here; not a #169 comparability field, but every field in this schema is annotated regardless. Excluded from every comparison by kernel_bench/compare.py's own record-filtering loops, the same as error; its x-compare value here is info for the same reason.",
+      "description": "Legacy field from #168: set when an implementation was not run because it cannot run here; not a #169 comparability field, but every field in this schema is annotated regardless. Excluded from every comparison the same as error, through the same comparability.exclusion_category(rec, which) lookup, by carrying 'info' plus 'exclude_skipped' instead of 'exclude_error'.",
       "x-compare": {
-        "A": "info",
-        "B1": "info",
-        "B2": "info"
+        "A": ["info", "exclude_skipped"],
+        "B1": ["info", "exclude_skipped"],
+        "B2": ["info", "exclude_skipped"]
       },
       "x-public": "keep"
     }

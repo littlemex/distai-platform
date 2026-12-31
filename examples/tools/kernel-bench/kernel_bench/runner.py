@@ -219,16 +219,29 @@ def run(opts, writer, device=None, backend=None):
 
 def _entry_compatible(entry, ctx):
     """Whether a tuned-store entry can be replayed under this backend's
-    current toolchain: it must have a config, and when both sides name a
+    current toolchain: it must have a config, and when the backend names a
     compatibility key (``ctx.backend.tuning.compatibility_key``, e.g.
-    Triton's own module version for ``cuda``) they must agree (the
-    config's meta-parameters can look identical while meaning something
-    else under a different compiler). Returns ``(ok, reason)``; ``reason``
-    is only set when not ``ok``."""
+    Triton's own module version for ``cuda``) the entry must carry a
+    matching one (the config's meta-parameters can look identical while
+    meaning something else under a different compiler). Returns ``(ok,
+    reason)``; ``reason`` is only set when not ``ok``.
+
+    An entry with no ``compat`` at all is a miss, not an automatic hit,
+    whenever the backend has a compatibility key to check (review finding
+    3, round 2): the key used to be named ``triton_module_version``
+    (pre-RFC #169 section 13), so an old entry still on disk under that
+    name gives ``entry.get("compat") is None`` -- treating that as
+    "nothing to disagree with" replayed an old, possibly-incompatible
+    config as a silent hit. Only when the backend itself has no
+    compatibility key at all (``current is None``, e.g. a backend that
+    does not version its compiler this way) does a missing ``compat``
+    stay a non-issue."""
     if not isinstance(entry, dict) or entry.get("config") is None:
         return False, "the entry has no usable config"
     stored = entry.get("compat")
     current = ctx.backend.tuning.compatibility_key(ctx.toolchain) if ctx.backend.tuning is not None else None
+    if current is not None and stored is None:
+        return False, "entry predates compatibility-key tracking (no 'compat'); cannot confirm it is still valid"
     if stored is not None and current is not None and stored != current:
         return False, f"entry was tuned under {stored!r}, this run has {current!r}"
     return True, None
@@ -388,7 +401,12 @@ def warm_up_case(ctx, opts, writer, chosen, case, layout, dist, shape, device):
             configs[impl.name], outputs[impl.name], prepared[impl.name] = cfg, outs, p
             out_layouts[impl.name] = {k: _tensor_layout(v) for k, v in outs.items()}
             if impl.tunable and at is not None and ctx.backend.tuning is not None:
-                p.call = ctx.backend.tuning.pin(at, getattr(at, "best_config", None), p.call)
+                # review finding 5, round 2: ``pin(autotuner, call)``, not
+                # three arguments -- the engine never reads inside the
+                # autotuner itself (``implementation.py``'s own contract);
+                # each backend's own ``pin`` reads its own autotuner's
+                # choice under whatever attribute name it actually uses.
+                p.call = ctx.backend.tuning.pin(at, p.call)
             del result
         except Exception as e:  # noqa: BLE001
             first_errors.pop(impl.name, None)
@@ -417,8 +435,19 @@ def run_case(ctx, opts, writer, chosen, case, layout, dist, shape, device):
             # for this op (``accuracy_check`` returns None) used to leave
             # every implementation's ``accuracy`` silently at ``{}``,
             # indistinguishable from "not checked because --accuracy was
-            # never passed".
-            acc = {name: {"reference": "float64", "outputs": {}, "error": "not supported by this backend"}
+            # never passed". ``error`` stays ``None`` here (review finding
+            # 6, round 2, second strict round): "not supported" is not a
+            # failed check -- ``record.has_error``/``comparability.
+            # accuracy_error`` read only ``accuracy.error`` to decide
+            # that, and a truthy value there used to make an otherwise
+            # clean run exit non-zero (the README's own rule for a
+            # genuinely *failed* check) and made ``_save_tuned_config``
+            # skip a record that autotuned perfectly well. ``unsupported``
+            # is the separate, non-error marker that carries the reason
+            # (``additionalProperties: true`` on this object, RFC #169
+            # section 3's extension-point convention).
+            acc = {name: {"reference": None, "outputs": {}, "error": None,
+                          "unsupported": "not supported by this backend"}
                    for name in outputs}
         else:
             try:
@@ -481,6 +510,18 @@ def run_case(ctx, opts, writer, chosen, case, layout, dist, shape, device):
     # so a mid-run failure in one implementation is reflected for all of
     # them without this function needing its own override for it.
     order = schedule.order_record(list(calls), rounds_to_run, sets=sets, executed=executed_order)
+    if any(timing_errors.values()):
+        # Review finding 4, round 2 (second strict round): a failure in
+        # the *last* round an implementation is attempted still appears
+        # in ``executed_order`` -- "attempted" does not mean "succeeded",
+        # and there is no later, shorter round left to make the row
+        # count differ from the plan's -- so ``_is_balanced_over`` alone
+        # can still read as balanced even though one implementation's
+        # measurement is incomplete. Any timing error anywhere in this
+        # case forces ``balanced: False`` regardless of what the executed
+        # rows happen to look like (RFC #169 section 6 and the README's
+        # own definition: "completed every planned round").
+        order = dict(order, balanced=False)
     for name, p in prepared.items():
         impl = by_name[name]
         impl_layout = dict(layout, outputs=out_layouts[name])

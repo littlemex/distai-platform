@@ -192,6 +192,39 @@ class Backend:
     profile_run: Optional[Callable] = None
     extra: dict = field(default_factory=dict)
 
+    def __post_init__(self):
+        """Review finding 7, round 2 (second strict round): a backend that
+        simply omits an optional field used to fail later, confusingly,
+        deep inside the engine rather than clearly at construction --
+        ``accuracy_check`` left at its bare ``None`` default made the
+        engine call ``None(op)`` the first time anything asked for an
+        accuracy check (a backend with genuinely no check for any op must
+        still name a callable that says so, ``lambda op: None``, not an
+        absent attribute); and a ``default_timer`` that is not one of this
+        backend's own ``timer_methods`` (empty by omission, or simply
+        wrong) was accepted silently all the way through
+        ``cli.py``'s own validation (fixed there too, for ``--timer``
+        left unset) until ``ctx.backend.timer("")`` finally raised, deep
+        inside ``run_case``, outside any ``try`` the caller could give a
+        clean record from. A backend that genuinely has no timer support
+        at all (``timer_methods=()``, every test stub here) is still
+        allowed to leave ``default_timer`` empty; the check only applies
+        once there is something to be a member of."""
+        if not callable(self.accuracy_check):
+            raise TypeError(
+                f"Backend {self.name!r}.accuracy_check must be a callable (op) -> Optional[Callable], "
+                "never bare None -- a backend with no accuracy check for any op still names one "
+                "that returns None for every op (review finding 7, round 2)")
+        if self.timer_methods and self.default_timer not in self.timer_methods:
+            raise ValueError(
+                f"Backend {self.name!r}.default_timer {self.default_timer!r} is not one of its own "
+                f"timer_methods {self.timer_methods!r} (review finding 7, round 2)")
+        unknown_calibrated = [t for t in self.calibrated_timers if t not in self.timer_methods]
+        if unknown_calibrated:
+            raise ValueError(
+                f"Backend {self.name!r}.calibrated_timers {unknown_calibrated!r} not in its own "
+                f"timer_methods {self.timer_methods!r} (review finding 7, round 2)")
+
 
 def get_backend(name):
     """The ``Backend`` named ``name``: the built-in table first, then the

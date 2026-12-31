@@ -18,7 +18,7 @@ name (``paper``, ``extra``, ``smoke``, ``all``), the ID of a row, or explicit
 dimensions: ``MxNxK`` for GEMM, ``BxHxSxD`` or ``BxHxSQxSKVxD`` for attention.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Optional
 
 from . import suites
@@ -42,8 +42,13 @@ class GemmShape:
     # members omitted -- review finding 5, round 2: this used to be a
     # bare run_id string, which could not name a step or a kernel_name at
     # all). None for every row built outside a suite file (--shapes
-    # MxNxK).
-    origin: Optional[dict] = None
+    # MxNxK). ``compare=False`` (review finding 1, round 2): this field
+    # must never gate equality or membership in ``resolve()``'s own
+    # duplicate-removal set -- a dict is unhashable to begin with, and
+    # finding 5 (round 1) already settled that origin never affects a
+    # shape's identity (``shape_key``/``case_id``), so two rows that
+    # differ only in where they came from are still the same row.
+    origin: Optional[dict] = field(default=None, compare=False)
 
     op = "gemm"
 
@@ -66,7 +71,9 @@ class AttentionShape:
     # None for rows that take the phase and the mask from the command line.
     phase: Optional[str] = None
     causal: Optional[bool] = None
-    origin: Optional[dict] = None
+    # Not compared/hashed -- see ``GemmShape.origin`` (review finding 1,
+    # round 2).
+    origin: Optional[dict] = field(default=None, compare=False)
 
     op = "attention"
 
@@ -77,15 +84,46 @@ class AttentionShape:
         return attention_flops(self.B, self.H, self.S_q, self.S_kv, self.D, self.causal, self.phase)
 
 
-GEMM_TABLES = suites.gemm_tables(GemmShape)
-ATTENTION_TABLES = suites.attention_tables(AttentionShape)
+# Lazy, not built at import time any more (review finding 14, round 2,
+# second strict round): these used to be plain module-level assignments,
+# so a bad or missing suite file raised the moment anything imported
+# kernel_bench.shapes at all -- which cli.py does unconditionally, so
+# `compare`/`migrate` (neither of which ever selects a shape) crashed on
+# a suite-file problem that had nothing to do with either mode. Built,
+# and cached, on first actual use instead -- `GEMM_TABLES`/`ATTENTION_
+# TABLES` stay directly indexable module attributes (module `__getattr__`,
+# PEP 562) for every existing caller that reads them that way.
+_GEMM_TABLES_CACHE = None
+_ATTENTION_TABLES_CACHE = None
+
+
+def _gemm_tables():
+    global _GEMM_TABLES_CACHE
+    if _GEMM_TABLES_CACHE is None:
+        _GEMM_TABLES_CACHE = suites.gemm_tables(GemmShape)
+    return _GEMM_TABLES_CACHE
+
+
+def _attention_tables():
+    global _ATTENTION_TABLES_CACHE
+    if _ATTENTION_TABLES_CACHE is None:
+        _ATTENTION_TABLES_CACHE = suites.attention_tables(AttentionShape)
+    return _ATTENTION_TABLES_CACHE
+
+
+def __getattr__(name):
+    if name == "GEMM_TABLES":
+        return _gemm_tables()
+    if name == "ATTENTION_TABLES":
+        return _attention_tables()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def tables(op):
     if op == "gemm":
-        return GEMM_TABLES
+        return _gemm_tables()
     if op == "attention":
-        return ATTENTION_TABLES
+        return _attention_tables()
     raise ValueError(f"unknown op {op!r}; expected one of {OPS}")
 
 

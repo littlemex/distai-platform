@@ -195,3 +195,40 @@ def test_default_clock_policy_starts_unknown_with_no_limits():
     assert policy["mode"] == "unknown" and policy["set_by"] is None
     assert policy["limits"] == [] and policy["requested"] == []
     assert policy["evidence"]
+
+
+def test_a_backend_with_no_accuracy_check_at_all_is_rejected_at_construction():
+    """Review finding 7, round 2 (second strict round): accuracy_check's
+    own ``= None`` dataclass default used to be a trap, not a legitimate
+    value -- a backend that simply omitted the field built successfully
+    and only crashed later, deep inside run_case, calling None(op) the
+    first time any case asked for an accuracy check. A backend with no
+    check for any op must still name a callable that says so."""
+    with pytest.raises(TypeError, match="accuracy_check"):
+        _minimal_backend(accuracy_check=None)
+
+
+def test_a_default_timer_not_in_timer_methods_is_rejected_at_construction():
+    # Review finding 7, round 2: an empty (or otherwise wrong)
+    # default_timer used to be accepted silently all the way through
+    # cli.py's own validation, reaching ctx.backend.timer("") only deep
+    # inside run_case.
+    with pytest.raises(ValueError, match="default_timer"):
+        _minimal_backend(timer_methods=("events",), default_timer="")
+    with pytest.raises(ValueError, match="default_timer"):
+        _minimal_backend(timer_methods=("events",), default_timer="do_bench")
+
+
+def test_a_backend_with_no_timer_methods_at_all_may_still_leave_default_timer_empty():
+    # A genuinely timer-less stub (every test-only backend_stub.py
+    # default) is not the bug finding 7 describes; the check only
+    # applies once there is something default_timer could fail to be a
+    # member of.
+    back = _minimal_backend(timer_methods=(), default_timer="")
+    assert back.default_timer == ""
+
+
+def test_calibrated_timers_not_in_timer_methods_is_rejected_at_construction():
+    with pytest.raises(ValueError, match="calibrated_timers"):
+        _minimal_backend(timer_methods=("events",), default_timer="events",
+                          calibrated_timers=("do_bench",))

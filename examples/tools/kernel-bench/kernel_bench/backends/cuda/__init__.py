@@ -173,8 +173,18 @@ class CudaTuning:
     def last_disk_cache_hit(self, autotuner):
         return impls.last_disk_cache_hit(autotuner)
 
-    def pin(self, autotuner, chosen, call):
-        return impls.pin_config(autotuner, chosen, call)
+    def pin(self, autotuner, call):
+        """``pin(autotuner, call) -> call`` (review finding 5, round 2:
+        the engine used to pass a third, caller-supplied ``chosen``
+        argument -- ``getattr(autotuner, "best_config", None)``, a
+        Triton-specific attribute name read from *outside* this backend
+        -- which both contradicted ``backend.py``'s own two-argument
+        documentation and meant a backend whose autotuner names its own
+        choice something else (``.choice``, say) was handed ``None``
+        every time and silently pinned nothing). This backend reads its
+        own autotuner's choice itself, through the one attribute name
+        Triton actually uses."""
+        return impls.pin_config(autotuner, getattr(autotuner, "best_config", None), call)
 
     def compatibility_key(self, toolchain):
         """The stored value a tuned-store entry is compared against

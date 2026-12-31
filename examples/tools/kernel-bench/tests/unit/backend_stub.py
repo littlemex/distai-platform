@@ -45,7 +45,13 @@ class FakeNonTritonTuning:
     def last_disk_cache_hit(self, autotuner):
         return None if autotuner is None else getattr(autotuner, "disk_hit", None)
 
-    def pin(self, autotuner, chosen, call):
+    def pin(self, autotuner, call):
+        # review finding 5, round 2: ``pin(autotuner, call)`` only -- this
+        # backend reads its own autotuner's chosen config itself, under
+        # the attribute name *this* (non-Triton) autotuner actually uses,
+        # ``.choice``, never a Triton-specific name the engine would have
+        # to know about.
+        chosen = getattr(autotuner, "choice", None)
         if autotuner is None or chosen is None:
             return call
 

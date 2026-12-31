@@ -174,7 +174,12 @@ class FakeTuning:
     def last_disk_cache_hit(self, autotuner):
         return autotuner.disk_hit if isinstance(autotuner, FakeTuner) else None
 
-    def pin(self, autotuner, best_config, call):  # noqa: ARG002 - matches every backend's own pin() signature
+    def pin(self, autotuner, call):  # noqa: ARG002 - matches every backend's own pin(autotuner, call) signature
+        # review finding 5, round 2: two arguments, not three -- this
+        # backend would read its own ``autotuner.best_config`` itself if
+        # pinning mattered to its output; it does not here (``FakeTunable``
+        # always returns the same, config-independent reference value), so
+        # this stays a no-op by design, not by accident.
         return call
 
     def compatibility_key(self, toolchain):

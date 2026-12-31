@@ -10,24 +10,33 @@ round ``r`` over the implementation's round ``r``) and ``speedup`` > 1 means
 faster than the baseline. Records of different units are never divided into
 each other.
 
-Grouping, which fields are a group's identity and which are only worth a
-warning when they differ, comes from one place: ``comparability.py``, read
-from the record schema's own ``x-compare`` annotations (RFC #169 section 4).
-This module itself never lists a field by name to decide whether two
-records belong together -- it asks ``comparability`` for the key and for
-the warnings, for whichever of the RFC's comparisons it is computing. It
-also never reads inside ``accelerator.details`` or ``toolchain.details``
-(RFC #169 section 3, "the core checks the tag, never the content"): device
-identity for ``summarize``'s own "unit spread" is ``unit_key`` -- common
-fields or ``interleave_group_id`` -- never a lookup inside
-``accelerator.details``, so a backend's own device-id field name (``uuid``,
-``serial``, or none at all) never matters here. This package's own Jobs give
+Grouping -- which fields are a group's identity, which are only worth a
+warning when they differ, which record is excluded outright before
+grouping, and which field is the one every comparison varies over -- comes
+from one place: ``comparability.py``, read from the record schema's own
+``x-compare`` annotations (RFC #169 section 4). This module itself never
+lists a field by name to make any of those decisions: ``unit_key`` asks
+``comparability.unit_key`` for the schema's own ``unit``-annotated paths
+instead of reading ``interleave_group_id`` directly; ``summarize``,
+``compare_a`` and ``compare_b2`` ask ``comparability.exclusion_category``
+for an "errors"/"skipped"/``None`` verdict instead of checking ``error``
+or ``skipped`` by name; and ``comparability.group_key``/``differing_warnings``
+exclude and scope by whichever path the schema marks ``item`` (``impl``
+today) instead of a hardcoded path comparison. It also never reads inside
+``accelerator.details`` or ``toolchain.details`` (RFC #169 section 3, "the
+core checks the tag, never the content"): device identity for
+``summarize``'s own "unit spread" is ``unit_key`` -- common fields or
+``interleave_group_id`` -- never a lookup inside ``accelerator.details``,
+so a backend's own device-id field name (``uuid``, ``serial``, or none at
+all) never matters here. This package's own Jobs give
 every replica its own GPU (README, "Known issues"), so one unit is one
 device in practice; two records that genuinely ran on one physical device
 share one ``interleave_group_id`` only when the caller reused it, which
 this package's own writers never do across two process starts. The "timed
 with the clock held down" diagnostic reads ``clock_policy.limits`` (a
-common field the backend writes into, see ``runner.Context._clock_policy``),
+common field every backend writes the same shape into -- ``backend.py``'s
+``Backend.clock_policy``, called once per run in ``runner.Context.__init__``
+-- so this module never needs a backend-specific method name here),
 not ``accelerator.details``.
 
 ``summarize``/``format_table`` is comparison (B1) of RFC #169 section 4
@@ -87,14 +96,16 @@ def toolchain_name(rec):
 
 def unit_key(rec):
     """One process on one device in one attempt, following one schedule:
-    accelbench/v1alpha1's ``interleave_group_id`` (RFC #169 section 4) --
-    the only scope inside which comparison (A) divides records into each
-    other, and the device identity ``summarize``'s own "unit spread"
-    groups by, never a lookup inside ``accelerator.details``. Falls back
-    to the pre-RFC #169 tuple (run_id, replica, toolchain, mode) for a
-    record that somehow has no group id."""
-    return rec.get("interleave_group_id") or (
-        rec.get("run_id"), rec.get("replica"), toolchain_name(rec), rec.get("mode"))
+    ``comparability.unit_key(rec, "B1")``, itself every path the schema
+    annotates ``unit`` for (B1) (``interleave_group_id``, RFC #169
+    section 4) -- the only scope inside which comparison (A) divides
+    records into each other, and the device identity ``summarize``'s own
+    "unit spread" groups by, never a lookup inside
+    ``accelerator.details``. This module no longer reads
+    ``interleave_group_id`` by name itself; it only asks ``comparability``
+    for the unit a record belongs to, the same as it asks for a group's
+    own key."""
+    return comparability.unit_key(rec, "B1")
 
 
 def accuracy_summary(rec):
@@ -222,10 +233,11 @@ def summarize(records, baseline=None, include_profile=False):
             # compare, with no --include-profile exception.
             excluded += 1
             continue
-        if rec.get("error") is not None:
+        category = comparability.exclusion_category(rec, "B1")
+        if category == "errors":
             errors.append(rec)
             continue
-        if rec.get("skipped") is not None:
+        if category == "skipped":
             skipped.append(rec)
             continue
         reason = comparability.refusal(rec, "B1")
@@ -596,10 +608,11 @@ def compare_a(records, baseline=None):
     excluded_profile = 0
     collisions = {}
     for rec in records:
-        if rec.get("error") is not None:
+        category = comparability.exclusion_category(rec, "A")
+        if category == "errors":
             errors.append(rec)
             continue
-        if rec.get("skipped") is not None:
+        if category == "skipped":
             skipped.append(rec)
             continue
         if rec.get("mode") == "profile":
@@ -716,10 +729,11 @@ def compare_b2(records, baseline=None):
     excluded_profile = 0
     seen = set()
     for rec in records:
-        if rec.get("error") is not None:
+        category = comparability.exclusion_category(rec, "B2")
+        if category == "errors":
             errors.append(rec)
             continue
-        if rec.get("skipped") is not None:
+        if category == "skipped":
             skipped.append(rec)
             continue
         if rec.get("mode") == "profile":

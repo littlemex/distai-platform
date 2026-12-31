@@ -18,6 +18,7 @@ found through a genuine ``importlib.metadata`` entry point with no
 monkeypatch at all, the same as a real plug-in distributed on its own
 would be found after RFC #169 section 13 step 7."""
 
+import dataclasses
 import importlib.metadata
 import json
 
@@ -130,6 +131,60 @@ def test_compare_reads_back_what_bench_wrote_on_the_fake_backend(tmp_path, capsy
     report = capsys.readouterr().out
     assert "fake-plain" in report
     assert "fake-tunable" in report
+
+
+def test_a_backend_with_no_accuracy_check_still_exits_clean(tmp_path, monkeypatch):
+    """Review finding 6, round 2 (second strict round): a case this
+    backend cannot check at all (``accuracy_check(op)`` returns None) is
+    not a failure, end to end through the real CLI exit-status logic
+    (``record.has_error``, ``cli.EXIT_ERROR``) -- the README's rule that a
+    *failed* check gives exit status 1 does not apply to one that was
+    never run."""
+    # Backend is a frozen dataclass; swap the module's own BACKEND for one
+    # with no accuracy check, rather than mutating the real one in place.
+    no_accuracy_backend = dataclasses.replace(fake_cpu_backend.BACKEND, accuracy_check=lambda op: None)
+    monkeypatch.setattr(fake_cpu_backend, "BACKEND", no_accuracy_backend)
+    status, recs = _run(tmp_path, "--impl", "fake-plain", "--accuracy", "fp64")
+    assert status == cli.EXIT_OK
+    for rec in recs:
+        assert rec["accuracy"]["error"] is None
+        assert rec["accuracy"]["unsupported"] == "not supported by this backend"
+
+
+def test_a_suite_rows_own_origin_reaches_the_record_with_no_origin_flag(tmp_path, monkeypatch):
+    """review finding 1, round 2 ("suite file -> resolve() -> run() ->
+    record['origin']", still untested after the hashability fix): a real
+    row carrying its own ``origin`` (the shape a suite file produces, RFC
+    #169 section 13 step 4) must end up as that case's record['origin'],
+    through ``shapes.resolve`` and ``runner.Context._origin_for``, with no
+    ``--origin`` flag on the command line at all."""
+    shapes = load("shapes")
+    origin_row = shapes.GemmShape("origin-row", 1024, 1024, 1024, "smoke",
+                                   origin={"run_id": "train-1", "step": 1200})
+    monkeypatch.setitem(shapes.GEMM_TABLES, "smoke", list(shapes.GEMM_TABLES["smoke"]) + [origin_row])
+
+    status, recs = _run(tmp_path, "--shapes", "origin-row", "--impl", "fake-plain")
+    assert status == cli.EXIT_OK
+    assert recs
+    for rec in recs:
+        assert rec["origin"] == {"run_id": "train-1", "step": 1200}
+
+
+def test_the_origin_flag_overrides_a_suite_rows_own_origin(tmp_path, monkeypatch):
+    """Same row as above, but ``--origin`` is also given: review finding 1,
+    round 2's own fix comment says ``--origin`` always wins over a suite
+    entry's own origin (``runner.Context._origin_for``) -- this is the
+    untested precedence the finding named."""
+    shapes = load("shapes")
+    origin_row = shapes.GemmShape("origin-row-2", 1024, 1024, 1024, "smoke",
+                                   origin={"run_id": "train-1", "step": 1200})
+    monkeypatch.setitem(shapes.GEMM_TABLES, "smoke", list(shapes.GEMM_TABLES["smoke"]) + [origin_row])
+
+    status, recs = _run(tmp_path, "--shapes", "origin-row-2", "--impl", "fake-plain", "--origin", "cli-wins")
+    assert status == cli.EXIT_OK
+    assert recs
+    for rec in recs:
+        assert rec["origin"] == {"run_id": "cli-wins"}
 
 
 def test_list_shows_every_implementation_of_the_fake_backend(capsys):
