@@ -81,8 +81,8 @@ def test_the_tunable_implementation_actually_tunes(tmp_path):
 
 
 def test_tune_with_save_tuned_configs_actually_writes_a_usable_store_entry(tmp_path):
-    """round-3 item 12: a previous response, defending finding 6, claimed
-    an end-to-end test showed "a tuned config still saved" -- citing a
+    """round-3 item 12: a previous response claimed an end-to-end test
+    showed "a tuned config still saved" -- citing a
     ``bench`` run of ``fake-plain``, which is not tunable at all, and
     touches no store whatsoever. This is the real thing: ``tune``, with
     ``--save-tuned-configs``, against ``fake-tunable`` (the one
