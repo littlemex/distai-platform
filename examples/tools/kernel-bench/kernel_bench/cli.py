@@ -324,20 +324,27 @@ def main(argv=None):
         except migrate.MigrationError as e:
             p.error(str(e))
         try:
-            # "x": exclusive create, never append -- appending would let a
+            # Every record is dumped (and so schema-validated) fully in
+            # memory before --out is touched at all, so a record that fails
+            # validation mid-batch never leaves a partial or zero-byte
+            # --out file behind.
+            lines = migrate.render_lines(new_records)
+        except record.InvalidRecord as e:
+            p.error(str(e))
+        try:
+            # Exclusive create, never append -- appending would let a
             # second migrate run against the same --out add a *second*
             # set of records with new, unrelated interleave group ids, so
             # compare would count one GPU as two units. Pick a new --out,
             # or migrate every input file in one run instead of running
-            # migrate more than once against it.
-            f = open(opts.out, "x", encoding="utf-8")
+            # migrate more than once against it. write_atomically writes
+            # under a temporary name and links it into place only once
+            # every line above is already known-good.
+            migrate.write_atomically(opts.out, lines)
         except FileExistsError:
             p.error(f"{opts.out} already exists; migrate never appends to an existing file (it would "
                     "create a second, unrelated set of interleave group ids) -- pick a new --out, or "
                     "pass every input file to one migrate run")
-        with f:
-            for rec in new_records:
-                f.write(record.dumps(rec) + "\n")
         for note in unreadable:
             print(f"kernel-bench: {note}", file=sys.stderr)
         print(f"kernel-bench: migrated {len(new_records)} record(s) to {opts.out}", file=sys.stderr)

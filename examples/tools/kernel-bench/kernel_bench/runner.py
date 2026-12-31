@@ -66,14 +66,28 @@ def to_record_accelerator(info):
     any other type with no ``details_schema`` of its own is left exactly
     as it was handed in, so
     the schema's own ``required: [details_schema]`` rejects it instead of
-    this function silently mislabeling it CUDA."""
+    this function silently mislabeling it CUDA.
+
+    ``details.visible_devices`` is normalized through
+    ``envinfo.normalize_visible_devices`` on the way in, in both branches:
+    this is the one reshaping point both the live ``bench``/``tune``/
+    ``profile`` path (``info`` already carries an array or null, from
+    ``envinfo._visible_devices``; normalizing again is a no-op) and
+    ``migrate.py``'s legacy path (``info`` still carries whatever raw
+    string #168's own, unfixed ``envinfo.py`` wrote) pass through, so a
+    legacy record's ``visible_devices`` cannot reach the schema
+    unconverted the way it did before this field was normalized here."""
     if _is_record_accelerator(info):
         details = dict(info.get("details") or {})
+        if "visible_devices" in details:
+            details["visible_devices"] = envinfo.normalize_visible_devices(details["visible_devices"])
         if info.get("type") == CUDA_ACCELERATOR_TYPE:
             details.setdefault("details_schema", CUDA_ACCELERATOR_DETAILS_SCHEMA)
         return {**info, "details": details}
     common = {k: info.get(k) for k in _ACCELERATOR_COMMON}
     details = {k: v for k, v in info.items() if k not in _ACCELERATOR_COMMON}
+    if "visible_devices" in details:
+        details["visible_devices"] = envinfo.normalize_visible_devices(details["visible_devices"])
     if common.get("type") == CUDA_ACCELERATOR_TYPE:
         details.setdefault("details_schema", CUDA_ACCELERATOR_DETAILS_SCHEMA)
     common["details"] = details

@@ -34,7 +34,9 @@ family-specific content into ``details``). Every choice below for a field
 """
 
 import hashlib
+import os
 import re
+import tempfile
 
 from . import ids, record
 from .runner import to_record_accelerator, to_record_toolchain
@@ -264,3 +266,40 @@ def migrate_records(records, attempt=None, sources=None):
         except MigrationError as e:
             raise MigrationError(f"{where}{e}") from e
     return out
+
+
+def render_lines(records):
+    """Every migrated record, each dumped (and so validated against the
+    accelbench/v1alpha1 schema) in memory, as a list of JSON lines -- before
+    a single byte of any output file is touched.
+
+    ``record.dumps`` raises ``record.InvalidRecord`` on the first record that
+    fails the schema (for example, a legacy #168 record whose
+    ``accelerator.details.visible_devices`` was not normalized by
+    ``to_record_accelerator`` -- see ``runner.to_record_accelerator`` and
+    ``envinfo.normalize_visible_devices``). Calling this before any file is
+    opened for writing means that failure, mid-batch, never leaves a
+    partially written or zero-byte ``--out`` file behind."""
+    return [record.dumps(rec) for rec in records]
+
+
+def write_atomically(out_path, lines):
+    """Write ``lines`` (already validated by ``render_lines``) to ``out_path``,
+    refusing to touch an existing file at that path.
+
+    The file is written under a temporary name in the same directory as
+    ``out_path`` and only given its final name by ``os.link``, which fails
+    with ``FileExistsError`` if ``out_path`` already exists -- the same
+    exclusive-create contract ``migrate``'s CLI already promised, but now
+    reached without ever creating ``out_path`` itself before every line is
+    known to be valid (RFC #169 section 5 documents this same
+    temporary-name-then-link pattern for the run store)."""
+    directory = os.path.dirname(os.path.abspath(out_path)) or "."
+    fd, tmp_path = tempfile.mkstemp(dir=directory, prefix=".migrate-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            for line in lines:
+                f.write(line + "\n")
+        os.link(tmp_path, out_path)
+    finally:
+        os.remove(tmp_path)
