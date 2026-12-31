@@ -144,6 +144,17 @@ def _module_path(dotted):
 
 
 def _is_package(dotted):
+    """True when ``dotted`` is a real package: its own directory with an
+    ``__init__.py`` inside it -- never true for a dotted name that is
+    itself a package's ``__init__.py`` *module* (such as the real
+    ``kernel_bench.__init__`` CORE_MODULES names it, see
+    ``discover_core_modules``): a relative import inside ``__init__.py``
+    must resolve against its *enclosing* package, not against itself, or
+    ``from .backends import cuda`` inside ``kernel_bench/__init__.py``
+    would resolve to the nonexistent ``kernel_bench.__init__.backends``,
+    never matching ``BACKENDS_PREFIX`` at all."""
+    if dotted.rsplit(".", 1)[-1] == "__init__":
+        return False
     path = _module_path(dotted)
     return path is not None and os.path.basename(path) == "__init__.py"
 
@@ -381,6 +392,40 @@ def test_a_planted_relative_import_of_a_backend_module_is_caught(tmp_path, monke
     # even at level == 0.
     imports, dynamic = _direct_imports("planted_pkg.mod")
     assert imports == {"planted_pkg.sibling"}
+    assert dynamic is False
+
+
+def test_a_planted_packages_own_init_dotted_name_resolves_relative_imports_against_the_enclosing_package(
+        tmp_path, monkeypatch):
+    # discover_core_modules names the real kernel_bench/__init__.py itself
+    # "kernel_bench.__init__" (not just "kernel_bench" -- see
+    # test_kernel_bench_dunder_init_is_a_core_module below), so a relative
+    # import planted inside it must resolve against kernel_bench's own
+    # enclosing package, not against "kernel_bench.__init__" as if that
+    # dotted name were itself a package: "from .backends import cuda"
+    # inside __init__.py must resolve to
+    # "planted_pkg3.backends"/"planted_pkg3.backends.cuda" here, never the
+    # nonexistent "planted_pkg3.__init__.backends"/"...cuda", which would
+    # never match BACKENDS_PREFIX and so would never be flagged.
+    pkg = tmp_path / "planted_pkg3"
+    pkg.mkdir()
+    (pkg / "__init__.py").write_text("from .backends import cuda\n")
+    backends = pkg / "backends"
+    backends.mkdir()
+    (backends / "__init__.py").write_text("")
+    (backends / "cuda.py").write_text("")
+
+    def fake_module_path(dotted):
+        parts = dotted.split(".")
+        cand = os.path.join(str(tmp_path), *parts) + ".py"
+        if os.path.isfile(cand):
+            return cand
+        init = os.path.join(str(tmp_path), *parts, "__init__.py")
+        return init if os.path.isfile(init) else None
+
+    monkeypatch.setattr(sys.modules[__name__], "_module_path", fake_module_path)
+    imports, dynamic = _direct_imports("planted_pkg3.__init__")
+    assert imports == {"planted_pkg3.backends", "planted_pkg3.backends.cuda"}
     assert dynamic is False
 
 
