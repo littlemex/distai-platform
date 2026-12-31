@@ -2,11 +2,11 @@
 section 14 ("CPU profiles").
 
 Joins ``perf script`` output recorded with ``-k CLOCK_MONOTONIC`` and
-``py-spy record --format chrometrace`` output to the step file of
-CONTRACT.md #3 by time, and reports, per (step, phase), the top CPU
+``py-spy record --format chrometrace`` output to the step file by
+time, and reports, per (step, phase), the top CPU
 frames.
 
-Review finding 12: the two sources are never combined into one result.
+The two sources are never combined into one result.
 ``perf script`` gives discrete point-in-time leaf samples (one per
 sampling interrupt, no duration); ``py-spy``'s chrometrace gives
 durations (a span is open while a frame is on the call stack, and
@@ -31,8 +31,8 @@ records the capture start on the clock used by the step files, with its
 uncertainty") to become comparable to the step file's intervals at all;
 ``read_pyspy_sidecar`` reads it (schema below, PROVISIONAL: cluster glue,
 which would write it when it launches ``py-spy``, is out of scope for
-this change -- see ``../README.md`` "Known issues" and REPORT.md). Its
-``uncertainty_ns`` is no longer discarded (review finding 17): a split
+this change -- see ``../README.md`` "Known issues"). Its
+``uncertainty_ns`` is read, not discarded: a split
 piece of a py-spy span shorter than the sidecar's own uncertainty is
 itself within the margin of error of a step/phase boundary, so it is
 reported separately (``boundary_uncertain_ms``) instead of being
@@ -49,14 +49,13 @@ summary, a folded/flamegraph stack text, or a non-chrometrace ``py-spy``
 JSON shape (for example speedscope) -- "an aggregated flame graph cannot
 be split by step" (RFC #169 section 14).
 
-The chrometrace parsing below follows review finding 1's own
+The chrometrace parsing below follows the Trace Event Format
 specification literally (paired ``"B"``/``"E"`` events per thread, plus
 ``"X"`` complete events using their own ``dur``), and reconstructs, from
 the resulting call-stack nesting, both *inclusive* time (every frame on
 the stack while it was open) and *leaf* ("self") time (the span's own
 time range with every directly nested child span's range subtracted out)
-per frame. Confirmed against a real capture (round 2's e2e run, issue
-#180): a real ``py-spy record --format chrometrace`` capture of a vLLM
+per frame. Confirmed against a real capture: a real ``py-spy record --format chrometrace`` capture of a vLLM
 ``EngineCore`` writes paired ``"B"``/``"E"`` events, not ``"X"`` complete
 events, every event carries ``pid``/``tid``, and a real ``<module>``
 frame's own ``filename`` is the literal string ``"<string>"`` (py-spy's
@@ -84,30 +83,29 @@ TOP_FRAMES = 20
 # A perf script sample header, as printed by `perf script`. The default
 # column set gives only a TID (no pid/tid pair, no [cpu] unless the
 # sample actually carries one); `-F comm,pid,tid,time,cpu,event,ip,sym,dso`
-# (this directory's README now asks for `-F
+# (this directory's README asks for `-F
 # comm,pid,tid,time,event,ip,sym,dso`, which has no [cpu] either) gives a
-# pid/tid pair. Review finding 2: an earlier version of this pattern
-# required both, which the README's own exact commands do not produce.
+# pid/tid pair. Both the pid and the [cpu] field are optional in this
+# pattern, since the README's own exact commands do not produce either.
 #   python  12345/12346 [003]  1234.567890123:      1 cycles:ppp:  ...   (pid/tid, cpu)
 #   python  12346        1234.567890123:      1 cycles:ppp:  ...        (tid only, no cpu)
 #             python 12346  1000.000001:  250000 task-clock:ppp:  ...   (recorded without `-g`:
 #                                                                         `comm` is right-aligned
-#                                                                         in 16 columns, review's
-#                                                                         second round, finding 6)
+#                                                                         in 16 columns)
 _PERF_HEADER_RE = re.compile(
     r"^\s*(?P<comm>\S.*?)\s+(?:(?P<pid>\d+)/)?(?P<tid>\d+)\s+(?:\[\d+\]\s*)?(?P<ts>\d+\.\d+):\s*(?P<rest>.*)$")
 # The sample count and event name between the timestamp and the symbol,
-# e.g. "1 cycles:ppp: ". The count is optional (review's second round,
-# finding 2): this directory's own README asks for `-F comm,pid,tid,time,
+# e.g. "1 cycles:ppp: ". The count is optional: this directory's own
+# README asks for `-F comm,pid,tid,time,
 # event,ip,sym,dso`, which has no `period` column at all, so the rest of
 # the line is just "cycles:ppp:  ..." with no leading count; requiring one
-# left the event name itself (`cycles:ppp:`) misread as the leaf symbol.
+# would leave the event name itself (`cycles:ppp:`) misread as the leaf symbol.
 _PERF_EVENT_PREFIX_RE = re.compile(r"^(?:\d+\s+)?\S+:\s*")
-# A trailing symbol. Review finding 11: the previous single regex used
-# `[^(]*?` for the frame name, which cannot match a symbol that itself
+# A trailing symbol. `[^(]*?` for the frame name would not match a
+# symbol that itself
 # contains a parenthesis (`c10::(anonymous namespace)::run`,
 # `operator()`); the address, the final " (dso)" and the "+0x" offset are
-# now each stripped by their own anchored substitution instead, so a
+# each stripped by their own anchored substitution instead, so a
 # parenthesis that is part of the symbol's own text is never touched.
 _PERF_LEADING_ADDR_RE = re.compile(r"^[0-9a-fA-F]+\s+")
 _PERF_TRAILING_DSO_RE = re.compile(r"\s+\([^()]*\)\s*$")
@@ -137,8 +135,8 @@ def parse_perf_script(text):
     """``[(monotonic_ns, pid, frame), ...]`` of a ``perf script`` text
     output recorded with ``-k CLOCK_MONOTONIC``. ``pid`` is ``None`` when
     the header line carried only a TID (perf script's own default column
-    set -- review finding 2); callers that need to filter by process
-    (review finding 13) can only do so for samples whose ``pid`` is not
+    set); callers that need to filter by process
+    can only do so for samples whose ``pid`` is not
     ``None``, and should treat an all-``None`` ``pid`` column as "this
     capture cannot be filtered by process" rather than silently keeping
     everything. Raises ``AggregatedFormatError`` when ``text`` looks like
@@ -199,20 +197,17 @@ def _pyspy_spans_for_thread(events, capture_start_ns):
     """Reconstruct the call-stack spans of one ``(pid, tid)``'s events, in
     file order: a ``"B"``/``"E"`` pair's duration is the time its frame
     was open on the stack; a complete (``"X"``) event uses its own ``dur``
-    (review finding 1: an earlier version of this module read only
-    ``"X"`` events and ignored ``dur`` entirely, crediting every frame
+    (reading only ``"X"`` events and ignoring ``dur`` entirely would
+    credit every frame
     the same flat weight regardless of how long it ran). Returns a list
     of spans, each ``{"frame", "filename", "start_ns", "end_ns",
     "self_ranges", "forced_close"}``: ``self_ranges`` is ``[start_ns,
     end_ns)`` with
     every direct child span's own range removed, the "self"/leaf time
-    distinguished from the span's "inclusive" ``[start_ns, end_ns)``
-    (review finding 12).
+    distinguished from the span's "inclusive" ``[start_ns, end_ns)``.
 
     A ``"B"`` event still open on the stack when ``events`` runs out
-    (the capture stopped mid-frame -- review's third round, finding 7)
-    used to be dropped silently instead of becoming a span at all,
-    discarding real, if truncated, sampled time. It is now closed at
+    (the capture stopped mid-frame) is closed at
     this thread's own last seen timestamp, innermost frame first (the
     same order a real ``"E"`` would have closed them in), with
     ``forced_close`` set to ``True`` so a caller can report how many
@@ -329,7 +324,7 @@ def parse_pyspy_chrometrace(obj, capture_start_ns):
     spans = []
     for thread_key, thread_events in by_thread.items():
         for span in _pyspy_spans_for_thread(thread_events, capture_start_ns):
-            span["thread"] = thread_key  # review's third round, finding 6: see attribute_pyspy
+            span["thread"] = thread_key  # see attribute_pyspy
             spans.append(span)
     return spans
 
@@ -341,15 +336,14 @@ def attribute_perf(index, samples, pid=None):
 
     When ``pid`` is given, a sample whose own ``pid`` is not ``None`` and
     does not equal it is excluded and counted under
-    ``other_process_samples`` instead of being attributed (review finding
-    13: "perf samples from other processes are charged to this rank" --
-    a system-wide or launcher-wide ``perf record`` otherwise pools every
+    ``other_process_samples`` instead of being attributed: a
+    system-wide or launcher-wide ``perf record`` otherwise pools every
     process's samples into whichever rank's step file happens to be
-    given). A sample whose own ``pid`` is ``None`` (the default, TID-only
-    ``perf script`` column set -- review finding 2) cannot be excluded
+    given. A sample whose own ``pid`` is ``None`` (the default, TID-only
+    ``perf script`` column set) cannot be excluded
     this way -- there is no information to filter on -- and is counted
     separately, under ``unfiltered_samples``, instead of being silently
-    kept as if it had been checked (review's second round, finding 3: a
+    kept as if it had been checked: a
     rank's own report must say "this many samples could not be checked
     against the requested process" rather than imply every attributed
     sample has already been confirmed to belong to it; a caller asking
@@ -361,14 +355,12 @@ def attribute_perf(index, samples, pid=None):
     {...}, "other_process_samples": int, "unfiltered_samples": int,
     "mean_sample_interval_ms": float or None}``. Each ``per_interval``
     row: ``step``, ``phase``, ``samples`` (total attributed, a raw point
-    count), ``sampled_ms`` (``samples * mean_sample_interval_ms`` --
-    round 8's own finding: a caller comparing CPU time across both
-    ``cpu-step-attribution`` sources uniformly, the way ``py-spy``'s
-    ``attribute_pyspy`` already reports time under this exact field name,
-    found every perf row reporting ``0`` -- or no key at all -- under
-    ``sampled_ms``, which this module never set, even on a capture where
-    ``samples`` itself (the field this module did set) showed the real
-    attribution had worked; ``mean_sample_interval_ms`` is this whole
+    count), ``sampled_ms`` (``samples * mean_sample_interval_ms``: a
+    caller comparing CPU time across both
+    ``cpu-step-attribution`` sources uniformly needs this field under
+    the same name ``py-spy``'s ``attribute_pyspy`` already reports time
+    under, rather than only ``samples``, a raw count with no time unit;
+    ``mean_sample_interval_ms`` is this whole
     capture's own observed average gap between consecutive kept samples'
     timestamps, not `perf record`'s configured `-F`/`-c` rate, which
     `perf script` output never carries, so this is the only rate this
@@ -402,8 +394,8 @@ def attribute_perf(index, samples, pid=None):
         kept.append((ns, frame))
 
     # One sweep over the index's own step/phase boundaries, samples sorted
-    # by time first, instead of one point query per sample (review's
-    # second round, finding 16: a real serving capture had roughly 650,000
+    # by time first, instead of one point query per sample: a
+    # real serving capture had roughly 650,000
     # perf samples against roughly 11,000 step/phase intervals -- about 7
     # billion comparisons as a per-sample scan, O(intervals + samples)
     # this way). `phase_names[-1]` is the narrowest containing phase (the
@@ -443,7 +435,7 @@ def attribute_perf(index, samples, pid=None):
 def _merge_ranges(ranges):
     """``ranges`` (a list of ``(start_ns, end_ns)`` pairs that may overlap
     or touch) collapsed into non-overlapping, time-ordered ranges covering
-    the same total wall-clock time (review's second round, finding 8): a
+    the same total wall-clock time: a
     frame that recurses on the call stack opens more than one span under
     its own name, and summing each occurrence's inclusive time
     independently counts the time they overlap once per level of
@@ -468,10 +460,9 @@ def _qualify_frame(frame, filename):
     literal string ``"<string>"`` in a real capture, see
     ``tests/unit/fixtures/real-vllm-pyspy.sample.json``). Two different
     functions that happen to share a name (for example ``forward`` in
-    two different modules) must not be merged into one row -- review's
-    third round, finding 6's own remedy for merging across threads also
-    needs this, since two threads' spans are only "the same frame" when
-    their file agrees too."""
+    two different modules) must not be merged into one row -- merging
+    spans across threads needs this too, since two threads' spans are
+    only "the same frame" when their file agrees too."""
     if not filename or filename.startswith("<"):
         return frame
     return f"{frame} ({filename})"
@@ -481,14 +472,13 @@ def attribute_pyspy(index, spans, uncertainty_ns=0):
     """Attribute py-spy's spans (``[span, ...]``, as returned by
     ``parse_pyspy_chrometrace``) against ``index``, splitting each span's
     ``[start_ns, end_ns)`` -- and, separately, each of its ``self_ranges``
-    -- at every step/phase boundary it crosses (``IntervalIndex.split``;
-    review finding 1), and reporting a time, not a count, per frame.
+    -- at every step/phase boundary it crosses (``IntervalIndex.split``),
+    and reporting a time, not a count, per frame.
 
     Within ``uncertainty_ns`` / 2 (the py-spy sidecar's own clock
-    uncertainty, review finding 17) of either side of a step/phase
+    uncertainty) of either side of a step/phase
     boundary a piece actually crosses, time is reported under
-    ``boundary_uncertain_*_ms`` instead of either bucket (review's second
-    round, finding 7): the margin is measured as *distance from the
+    ``boundary_uncertain_*_ms`` instead of either bucket: the margin is measured as *distance from the
     boundary a piece was cut at*, not the resulting piece's own length --
     a short piece far from any boundary (for example a 0.3ms span in the
     middle of a 1s step) is not uncertain just because it is short, and a
@@ -497,8 +487,7 @@ def attribute_pyspy(index, spans, uncertainty_ns=0):
     whole length. The piece's two outer edges -- the span's own original
     ``start_ns``/``end_ns`` -- are never boundaries themselves and are
     never margined. Inclusive and leaf each keep their own
-    ``boundary_uncertain_*_ms`` total (review's second round, finding 7:
-    summing the two into one number silently doubles the same physical
+    ``boundary_uncertain_*_ms`` total: summing the two into one number would silently double the same physical
     span's margin whenever it has no nested children, since its leaf
     range then equals its inclusive range) -- they measure different
     things (every enclosing frame vs. only the one actually running) and
@@ -507,9 +496,9 @@ def attribute_pyspy(index, spans, uncertainty_ns=0):
     Returns ``{"source": "pyspy", "per_interval": [...], "unattributed":
     {...}, "boundary_uncertain_inclusive_ms": float,
     "boundary_uncertain_leaf_ms": float, "uncertainty_ns": int}``. Each
-    ``per_interval`` row: ``step``, ``phase``, ``sampled_ms`` (review's
-    third round, finding 13: named ``inclusive_ms`` before this, which
-    this bucket's total *leaf* (sampled) wall time is not -- it is the
+    ``per_interval`` row: ``step``, ``phase``, ``sampled_ms`` (named for
+    this bucket's total *leaf* (sampled) wall time, not for its
+    inclusive time -- it is the
     actual elapsed time any frame was running, which every enclosing
     frame's own inclusive time is a subset of, not a sum of inclusive
     times), ``top_frames_inclusive`` and ``top_frames_leaf``
@@ -517,13 +506,13 @@ def attribute_pyspy(index, spans, uncertainty_ns=0):
     ``share`` in ``top_frames_leaf`` is against that row's own leaf total
     (leaf ranges are disjoint by construction, so they already sum to it);
     ``share`` in ``top_frames_inclusive`` is against that *same* leaf
-    total, not the sum of every frame's own inclusive time (review's
-    second round, finding 8: inclusive times nest -- a frame open for the
-    bucket's whole 10ms with one child open for 3ms summed to a 13ms
-    "total" that gave the parent a 77% share of its own bucket instead of
-    100%, and understated a root frame's share in direct proportion to
-    how many frames were nested under it at any point, regardless of
-    whether they overlapped it in time)."""
+    total, not the sum of every frame's own inclusive time: inclusive
+    times nest -- a frame open for the
+    bucket's whole 10ms with one child open for 3ms would sum to a 13ms
+    "total" that gives the parent only a 77% share of its own bucket
+    instead of 100%, and understates a root frame's share in direct
+    proportion to how many frames were nested under it at any point,
+    regardless of whether they overlapped it in time)."""
     inclusive = {}
     leaf = {}
     boundary_uncertain_inclusive_ns = 0
@@ -564,15 +553,15 @@ def attribute_pyspy(index, spans, uncertainty_ns=0):
                     target[frame] += seg_end - seg_start
 
     # Inclusive ranges are merged per (thread, frame, filename) before
-    # crediting (review's second round, finding 8's "count recursive
-    # frames once"), not per bare frame name alone: two threads each
+    # crediting (so recursive frames are only counted once), not per bare
+    # frame name alone: two threads each
     # running their own, independent 10ms in a frame called "wait" are
     # two real, concurrently-running 10ms spans, not one recursive
-    # occurrence of the same call -- merging them by name alone gave a
-    # 10ms "total" for 20ms of real, concurrent work, and made
-    # `sampled_ms` (itself a sum of *leaf* time, see this function's
+    # occurrence of the same call -- merging them by name alone would
+    # give a 10ms "total" for 20ms of real, concurrent work, and would
+    # make `sampled_ms` (itself a sum of *leaf* time, see this function's
     # own docstring) come out smaller than that frame's own inclusive
-    # total, a contradiction (review's third round, finding 6). Self
+    # total, a contradiction. Self
     # (leaf) ranges are already disjoint by construction -- a frame's
     # own self time never overlaps another span's, recursive or not,
     # on its own thread -- and are credited per span occurrence exactly
