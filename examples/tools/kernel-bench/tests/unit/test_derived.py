@@ -1,13 +1,13 @@
 """CPU-only unit tests for accelbench_attribution.derived (RFC #169
-section 8, CONTRACT.md #4).
+section 8).
 
-Review finding 8: `record_id` is now supplied by the caller (from
+`record_id` is supplied by the caller (from
 `kernel_bench.ids.derived_record_id`), independent of the file's own
-`n` -- `derived.record_id()` no longer exists. Review finding 15:
-`write()` goes through a temp name + `link()`, never straight
-`O_CREAT|O_EXCL` on the final path. Review finding 22: the round-trip
-test must actually read the file back, not just check it exists (a
-previous version of this test would have passed even if `write()`
+`n` -- `derived.record_id()` does not exist. `write()` goes through a
+temp name + `link()`, never straight
+`O_CREAT|O_EXCL` on the final path. The round-trip
+test actually reads the file back, not just checks that it exists (a
+test that only checked existence would pass even if `write()`
 wrote `{}`)."""
 
 import hashlib
@@ -45,7 +45,7 @@ def test_envelope_shape():
 
 
 def test_envelope_record_id_does_not_depend_on_the_files_own_n():
-    # Review finding 8: running two extractors on one run must give both
+    # Running two extractors on one run must give both
     # derived files the SAME record_id (readers join on it), even though
     # each gets its own file number `n`.
     record_id = kb_ids.derived_record_id("run-1", "0", "a")
@@ -57,7 +57,7 @@ def test_envelope_record_id_does_not_depend_on_the_files_own_n():
 
 
 def test_derived_path():
-    # Review finding 16: the path now comes from kernel_bench.ids.derived_path
+    # The path comes from kernel_bench.ids.derived_path
     # (one definition, not duplicated here), with the extractor's own
     # version in the name, under a per-n directory.
     assert kb_ids.derived_path("0", "a", 3, "nsys-step-attribution", "2") == \
@@ -85,9 +85,8 @@ def _env():
 
 
 def test_write_then_read_round_trips(tmp_path):
-    # Review finding 22: a previous version of this test never read the
-    # file back, so it would have passed even against a `write()` that
-    # wrote `{}` or nothing readable at all.
+    # Reads the file back rather than only checking that it exists, so a
+    # `write()` that wrote `{}` or nothing readable at all would fail this.
     path = str(tmp_path / "derived" / "0-0" / "0.nsys-step-attribution.json")
     env = _env()
     derived.write(path, env)
@@ -110,6 +109,6 @@ def test_write_refuses_to_replace_an_existing_file(tmp_path):
     with pytest.raises(FileExistsError):
         derived.write(path, env)
     # The refused second write must not have clobbered or truncated the
-    # first, still-valid file (review finding 15's whole point).
+    # first, still-valid file.
     with open(path, encoding="utf-8") as f:
         assert json.load(f) == env
