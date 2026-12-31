@@ -49,17 +49,21 @@ def test_make_run_id_is_deterministic_given_now_and_token():
 # -- env_run_identity ------------------------------------------------------
 
 def test_env_run_identity_reads_every_variable():
-    env = {"ACCELBENCH_RUN_ID": "run-1", "ACCELBENCH_RUN_KIND": "bench",
-           "ACCELBENCH_REPLICA": "2", "ACCELBENCH_ATTEMPT": "att-1", "RANK": "3"}
-    assert ids.env_run_identity(env) == {
-        "run_id": "run-1", "run_kind": "bench", "replica": 2, "attempt": "att-1", "rank": 3,
-    }
+    env = {"ACCELBENCH_RUN_ID": "run-1", "ACCELBENCH_RUN_KIND": "bench", "ACCELBENCH_ATTEMPT": "att-1"}
+    assert ids.env_run_identity(env) == {"run_id": "run-1", "run_kind": "bench", "attempt": "att-1"}
 
 
 def test_env_run_identity_defaults_on_an_empty_environment():
-    assert ids.env_run_identity({}) == {
-        "run_id": None, "run_kind": None, "replica": None, "attempt": None, "rank": 0,
-    }
+    assert ids.env_run_identity({}) == {"run_id": None, "run_kind": None, "attempt": None}
+
+
+def test_env_run_identity_does_not_read_replica_or_rank():
+    # ACCELBENCH_REPLICA is read directly by cli.py's _finish_case_opts,
+    # and RANK directly by rank_qualified_attempt; env_run_identity's own
+    # copies of them had no caller and are gone.
+    env = {"ACCELBENCH_REPLICA": "2", "RANK": "3"}
+    assert "replica" not in ids.env_run_identity(env)
+    assert "rank" not in ids.env_run_identity(env)
 
 
 def test_env_run_identity_does_not_judge_a_mismatched_run_kind_alone():
@@ -234,3 +238,51 @@ def test_derived_path_does_not_collide_across_extractor_versions():
     v1 = ids.derived_path(0, "att-1", 0, "nsys-step-attribution", "1")
     v2 = ids.derived_path(0, "att-1", 0, "nsys-step-attribution", "2")
     assert v1 != v2
+
+
+# -- round 3 review finding 10: actionable error text --------------------
+
+def test_origin_cli_error_says_what_to_do_not_a_feature_that_does_not_exist():
+    # "use the suite entry's own origin" pointed at a feature (suites)
+    # this package does not implement yet.
+    with pytest.raises(ids.RunIdentityError, match="run one shape and one --dist, or drop --origin"):
+        ids.resolve_origin(cli_origin="o", environ={}, case_count=2)
+
+
+def test_origin_env_error_says_unset_the_variable():
+    with pytest.raises(ids.RunIdentityError, match="unset ACCELBENCH_ORIGIN_RUN_ID"):
+        ids.resolve_origin(environ={"ACCELBENCH_ORIGIN_RUN_ID": "o"}, case_count=2)
+
+
+def test_multi_rank_error_names_a_fix_that_actually_works():
+    # ACCELBENCH_RUN_KIND=bench alone (with no ACCELBENCH_RUN_ID) still
+    # fails -- the message must not suggest it alone fixes anything.
+    with pytest.raises(ids.RunIdentityError, match=r"--run-id.*both ACCELBENCH_RUN_ID and "
+                       r"ACCELBENCH_RUN_KIND=bench"):
+        ids.resolve_run_id(None, environ={}, multi_rank=True)
+    with pytest.raises(ids.RunIdentityError, match=r"--run-id.*both ACCELBENCH_RUN_ID and "
+                       r"ACCELBENCH_RUN_KIND=bench"):
+        ids.resolve_run_id(None, environ={"ACCELBENCH_RUN_ID": "w", "ACCELBENCH_RUN_KIND": "workload"},
+                           multi_rank=True)
+
+
+# -- round 3 review finding 13: record_id must not collide across ranks --
+
+def test_rank_qualified_attempt_is_unchanged_without_rank():
+    assert ids.rank_qualified_attempt("a1", environ={}) == "a1"
+
+
+def test_rank_qualified_attempt_differs_by_rank():
+    a0 = ids.rank_qualified_attempt("a1", environ={"RANK": "0"})
+    a1 = ids.rank_qualified_attempt("a1", environ={"RANK": "1"})
+    assert a0 != a1
+    assert ids.validate_run_id(a0) == a0 and ids.validate_run_id(a1) == a1
+
+
+def test_two_ranks_sharing_run_id_replica_and_attempt_no_longer_collide():
+    # Round 3 finding 13: RANK=0 and RANK=1 sharing --run-id r and
+    # ACCELBENCH_ATTEMPT=a1 both wrote r/0/a1/0 (n starts at 0 in each
+    # rank's own process, independently).
+    attempt0 = ids.rank_qualified_attempt("a1", environ={"RANK": "0"})
+    attempt1 = ids.rank_qualified_attempt("a1", environ={"RANK": "1"})
+    assert ids.record_id("r", 0, attempt0, 0) != ids.record_id("r", 0, attempt1, 0)

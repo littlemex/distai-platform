@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/littlemex/distai-platform/examples/tools/kernel-bench/schemas/accelbench-v1alpha1.json",
+  "$id": "https://github.com/littlemex/distai-platform/examples/tools/kernel-bench/kernel_bench/schemas/accelbench-v1alpha1.json",
   "title": "accelbench/v1alpha1",
-  "description": "One measurement record (RFC #169 sections 2, 4, 5, 6, 7). Every field below carries 'x-compare' (key, warn, result or info -- RFC #169 section 4) and 'x-public' (keep, drop or replace -- RFC #169 section 9); kernel_bench/tests/unit/test_schema_annotations.py fails when either is missing on a field declared here. The annotation on a field is its value for comparison (A) (ratios inside one interleave group); comparisons (B1) and (B2) apply the deviations RFC #169's own section-4 table lists for those columns in code (kernel_bench/compare.py), not as a second schema annotation. 'kernel_bench' is this package's import name during the extraction's cluster-glue phase (RFC #169 section 0); the schema identifier is 'accelbench/v1alpha1' regardless. A child of an object whose own x-public is not \"keep\" and that is not individually declared in \"properties\" is dropped by default on export (review finding 15, round 2).",
+  "description": "One measurement record (RFC #169 sections 2, 4, 5, 6, 7). Every field below carries an 'x-compare' object with one entry per comparison -- {'A': ..., 'B1': ..., 'B2': ...}, each one of key, warn, result or info (RFC #169 section 4) -- and an 'x-public' tag (keep, drop or replace -- RFC #169 section 9); kernel_bench/tests/unit/test_schema_annotations.py fails when either is missing on a field declared here. A child of an object whose own x-public is not \"keep\" and that is not individually declared in \"properties\" is dropped by default on export. 'kernel_bench' is this package's import name during the extraction's cluster-glue phase (RFC #169 section 0); the schema identifier is 'accelbench/v1alpha1' regardless.",
   "type": "object",
   "additionalProperties": false,
   "required": [

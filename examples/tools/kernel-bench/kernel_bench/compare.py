@@ -99,28 +99,19 @@ def unit_key(rec):
         rec.get("run_id"), rec.get("replica"), toolchain_name(rec), rec.get("mode"))
 
 
-def case_key(rec):
-    """A case's identity for display purposes (not grouping -- grouping is
-    ``comparability.group_key``): op, shape, dtype, layout and input, the
-    same fields ``record.compute_case_id`` hashes."""
-    s = rec["shape"]
-    layout = rec.get("layout") or {}
-    stored = layout.get("storage") or (layout.get("b") or {}).get("stored") or layout.get("requested")
-    return rec["op"], s["id"], s.get("phase"), s.get("causal"), rec["dtype"], stored
-
-
 def accuracy_summary(rec):
     """``(mean_abs, nonfinite, error)`` of a record: the largest mean absolute
     error over its outputs (None when none was computed or none was finite),
     the number of NaN or infinite elements over its outputs, and the error of
-    its accuracy check."""
+    its accuracy check -- the same single source ``comparability.accuracy_error``
+    is, not a second, separately hand-written extraction of it."""
     acc = rec.get("accuracy") or {}
     outs = acc.get("outputs") or {}
     means = [o.get("mean_abs") for o in outs.values() if o.get("mean_abs") is not None]
     nonfinite = sum(int(o.get("nonfinite") or 0) for o in outs.values())
     if outs and len(means) < len(outs):
         nonfinite = max(nonfinite, 1)
-    return (max(means) if means else None), nonfinite, acc.get("error")
+    return (max(means) if means else None), nonfinite, comparability.accuracy_error(acc)
 
 
 def paired_ratios(base, rec):
@@ -170,23 +161,32 @@ CLOCK_FRACTION = 0.9
 
 
 def _clock_warnings(records):
+    """One warning per (run, unit) that had any record timed with the SM
+    clock held down, naming the run_id and replica (not only the opaque
+    ``interleave_group_id``, round 3 finding 10) and the number of distinct
+    *cases* affected -- counted by ``rec["case_id"]`` (round 3 finding 4;
+    the previous ``case_key`` helper dropped the input distribution and
+    timer method from its own fields, so e.g. three distributions of one
+    shape, all throttled, undercounted as "1 case(s)")."""
     by_unit = {}
     for rec in records:
         low = clock_below_max(rec)
         if low is None:
             continue
         d = by_unit.setdefault((str(rec.get("run_id")), str(unit_key(rec))),
-                               {"cases": set(), "lowest": None, "top": low[1], "reasons": set()})
-        d["cases"].add(case_key(rec))
+                               {"cases": set(), "lowest": None, "top": low[1], "reasons": set(),
+                                "replica": rec.get("replica")})
+        d["cases"].add(rec.get("case_id"))
         d["lowest"] = low[0] if d["lowest"] is None else min(d["lowest"], low[0])
         d["reasons"].update(low[2])
     out = []
     for (run_id, unit), d in sorted(by_unit.items()):
         top = f" of {d['top']:.0f} MHz" if d["top"] else ""
         reasons = f"; slowdown reasons: {', '.join(sorted(d['reasons']))}" if d["reasons"] else ""
-        out.append(f"run {run_id} unit {unit}: {len(d['cases'])} case(s) were timed with the SM clock "
-                   f"held down (median as low as {d['lowest']:.0f} MHz{top}{reasons}); compare them only "
-                   "with records measured at a similar clock (timing.sm_clock)")
+        out.append(f"run {run_id} replica {d['replica']} unit {unit}: {len(d['cases'])} case(s) were "
+                   f"timed with the SM clock held down (median as low as {d['lowest']:.0f} MHz{top}"
+                   f"{reasons}); compare them only with records measured at a similar clock "
+                   "(timing.sm_clock)")
     return out
 
 
@@ -219,6 +219,7 @@ def summarize(records, baseline=None, include_profile=False):
     errors, skipped, accuracy_failures, warnings = [], [], [], []
     excluded = 0
     models = {}
+    collisions = {}
     for rec in records:
         if rec.get("mode") == "profile" and (not include_profile or _is_ncu(rec)):
             # Review finding 17, round 2: --include-profile must not let an
@@ -243,8 +244,26 @@ def summarize(records, baseline=None, include_profile=False):
         key = comparability.group_key(rec, "B1")
         unit = groups.setdefault(key, {}).setdefault(unit_key(rec), {})
         if rec["impl"] in unit:
-            warnings.append(f"duplicate record of {rec['impl']} on {rec['shape']['id']} in run {rec.get('run_id')} "
-                            f"replica {rec.get('replica')} unit {unit_key(rec)}; the first one is kept")
+            kept_id, new_id = unit[rec["impl"]]["shape"]["id"], rec["shape"]["id"]
+            if kept_id == new_id:
+                warnings.append(f"duplicate record of {rec['impl']} on {rec['shape']['id']} in run "
+                                f"{rec.get('run_id')} replica {rec.get('replica')} unit {unit_key(rec)}; "
+                                "the first one is kept")
+            else:
+                # Round 3 review finding 13: group_key does not key on
+                # shape.id (deliberately -- review finding 14, round 2:
+                # it must not affect shape_key/case_id), so two shapes
+                # with different ids but identical case-defining fields
+                # (dims, dtype, layout, input) land in the same group and
+                # unit as this implementation's own second record, which
+                # used to be dropped as a plain "duplicate". It is not a
+                # duplicate -- it is two distinct shape table rows that
+                # happen to collide -- so both ids are kept, on the row.
+                collisions.setdefault((key, unit_key(rec), rec["impl"]), []).append(new_id)
+                warnings.append(f"{kept_id} and {new_id} on {rec['impl']} in run {rec.get('run_id')} "
+                                f"replica {rec.get('replica')} unit {unit_key(rec)} have identical "
+                                "case-defining fields (dims, dtype, layout, input) but different shape "
+                                "ids; both ids are named on the one row this produces")
             continue
         unit[rec["impl"]] = rec
     for units in groups.values():
@@ -262,6 +281,7 @@ def summarize(records, baseline=None, include_profile=False):
         units = groups[key]
         sample = next(iter(next(iter(units.values())).values()))
         base = _baseline_for(accelerator_type(sample), sample["op"], baseline)
+        group_collisions = {(ukey, impl): ids for (k, ukey, impl), ids in collisions.items() if k == key}
         for name in sorted({n for unit in units.values() for n in unit}):
             # Review finding 8, round 2: pooling every unit's ratio for
             # "name" into one row blended toolchains that disagree (Triton
@@ -278,22 +298,36 @@ def summarize(records, baseline=None, include_profile=False):
                 if rec is not None:
                     by_toolchain.setdefault(toolchain_name(rec), {})[ukey] = unit
             for tc in sorted(by_toolchain, key=str):
-                rows.append(_row(sample, base, name, by_toolchain[tc], warnings))
+                rows.append(_row(sample, base, name, by_toolchain[tc], warnings, toolchain=tc,
+                                 collisions=group_collisions))
     return {"rows": rows, "errors": errors, "skipped": skipped, "accuracy_failures": accuracy_failures,
             "warnings": comparability.dedupe_counted(warnings), "excluded_profile": excluded}
 
 
-def _row(sample, base, name, units, warnings):
+def _row(sample, base, name, units, warnings, toolchain, collisions=None):
+    """One table row: one case, one implementation, one toolchain (the
+    caller already filtered ``units`` to the records of ``toolchain`` --
+    review round 3 finding 2. ``sample`` is only a representative of the
+    *group* (B1 does not key on toolchain), so the row's own toolchain
+    column must be the caller's ``toolchain`` argument, not anything read
+    off ``sample``. ``collisions`` (round 3 finding 13), when given, maps
+    ``(unit_key, impl)`` to the extra shape ids a shape.id collision found
+    for that unit and implementation (``group_key`` does not key on
+    shape.id, so two shapes with different ids but identical case-defining
+    fields land in the same group and unit; the second one used to be
+    dropped as a plain "duplicate") -- every id involved is then named on
+    this one row's own ``shape`` field, instead of only the one that
+    happened to be kept."""
     medians_by_device, pooled, unit_ratios, tflops = {}, [], [], []
     p10s, p90s, errs = [], [], []
     nonfinite, acc_failed, launch_bound, n_units = 0, False, False, 0
-    toolchains = set()
+    collided_ids = []
     for ukey, unit in units.items():
         rec = unit.get(name)
         if rec is None:
             continue
         n_units += 1
-        toolchains.add(toolchain_name(rec))
+        collided_ids.extend((collisions or {}).get((ukey, name), []))
         # ``ukey`` is the same interleave-group-based unit identity
         # comparison (A) groups by (review finding 18). Keyed by ``ukey``
         # for exactly the same reason "units" itself is counted this way
@@ -329,11 +363,12 @@ def _row(sample, base, name, units, warnings):
     s = sample["shape"]
     layout = sample.get("layout") or {}
     stored = layout.get("storage") or (layout.get("b") or {}).get("stored") or layout.get("requested")
+    shape_label = "+".join(dict.fromkeys([s["id"], *collided_ids]))
     return {
-        "op": sample["op"], "shape": s["id"], "phase": s.get("phase"), "causal": s.get("causal"),
+        "op": sample["op"], "shape": shape_label, "phase": s.get("phase"), "causal": s.get("causal"),
         "dtype": sample["dtype"], "layout": stored, "input": sample["input"],
         "timer": (sample.get("timing") or {}).get("method"), "accelerator_type": accelerator_type(sample),
-        "accelerator": accelerator_name(sample), "toolchain": "/".join(sorted(str(t) for t in toolchains)),
+        "accelerator": accelerator_name(sample), "toolchain": toolchain,
         "mode": sample.get("mode"),
         "impl": name, "baseline": base, "units": n_units,
         "ms_median": percentile(all_medians, 50),
@@ -394,7 +429,13 @@ def format_table(rows):
 
 
 def _where(rec):
-    return f"{rec['shape']['id']} {rec['impl']} ({toolchain_name(rec)}, unit {unit_key(rec)})"
+    """Names a record for an error, warning or skip message: the case, the
+    implementation, the toolchain, and the run_id and replica (round 3
+    finding 10 -- ``unit ig3f9a...`` alone does not say which Pod or GPU
+    produced the record; the interleave group id is kept too, for anyone
+    cross-referencing the raw records)."""
+    return (f"{rec['shape']['id']} {rec['impl']} ({toolchain_name(rec)}, run {rec.get('run_id')} "
+            f"replica {rec.get('replica')}, unit {unit_key(rec)})")
 
 
 def format_errors(errors):
@@ -405,6 +446,22 @@ def format_report(summary):
     """The table followed by the errors, accuracy failures and warnings."""
     notes = format_notes(summary)
     return format_table(summary["rows"]) + ("\n" + notes if notes else "")
+
+
+def format_report_a(result):
+    """Like ``format_report``, for (A)'s own table (round 3 review finding
+    6: compare_a's ``errors``, ``skipped``, ``accuracy_failures`` and
+    ``excluded_profile`` are now the same four extra keys ``summarize``
+    returns, so one shared ``format_notes`` reports all three the same
+    way)."""
+    notes = format_notes(result)
+    return format_table_a(result["rows"]) + ("\n" + notes if notes else "")
+
+
+def format_report_b2(result):
+    """Like ``format_report``, for (B2)'s own table."""
+    notes = format_notes(result)
+    return format_table_b2(result["rows"]) + ("\n" + notes if notes else "")
 
 
 def format_notes(summary):
@@ -441,37 +498,83 @@ def _input_cell(inp):
 
 
 def format_table_a(rows):
-    """``compare_a``'s rows as text (``kernel-bench compare --comparison a``,
-    review finding 2). Each row also names its case (dtype, layout, phase,
-    input distribution and timing method; review finding 9, round 2: three
-    rows of the same shape and impl, one per ``--dist``, used to print as
-    three identical-looking lines)."""
-    header = ["shape", "dtype", "layout", "phase", "input", "timer", "impl", "ratios (round by round)",
-              "launch-bound", "accuracy error", "warnings"]
-    body = [[r["shape"], r["dtype"] or "-", r["layout"] or "-",
-             ("-" if r["phase"] is None else r["phase"]) + ("" if r["causal"] is None else
-              ("/causal" if r["causal"] else "/full")),
-             _input_cell(r["input"]), r["timer"] or "-",
-             r["impl"] + (" (base)" if r["impl"] == r["baseline"] else ""),
-            "-" if r["ratios"] is None else ", ".join(f"{x:.3f}" for x in r["ratios"]),
-            "yes" if r["launch_bound"] else "-", r["accuracy_error"] or "-",
-            "; ".join(r["warnings"]) or "-"] for r in rows]
+    """``compare_a``'s rows as text (``kernel-bench compare --comparison per-group``,
+    review finding 2). Each row names its run, replica, accelerator model,
+    toolchain and case (dtype, layout, phase, input distribution and
+    timing method; review finding 9, round 2: three rows of the same shape
+    and impl, one per ``--dist``, used to print as three identical-looking
+    lines) -- round 3 finding 5: two replicas on two different GPU models
+    used to print two identical-looking sets of rows, with no column that
+    told them apart. The ratio column is the median of this row's own
+    per-round ratios, in parentheses the 10th/90th percentile (not every
+    round printed raw -- ``--json`` still has every one of them, in
+    ``ratios``), labelled the same way as ``format_table``'s (B1) column:
+    a number above 1 means faster than the baseline."""
+    header = ["run", "replica", "accelerator", "toolchain", "shape", "dtype", "layout", "phase", "input",
+              "timer", "impl", "x base med (round p10-p90), >1 is faster", "launch-bound", "accuracy error",
+              "warnings"]
+    body = []
+    for r in rows:
+        if r["ratios"]:
+            ratio_cell = (f"{_fmt(percentile(r['ratios'], 50), '.3f')} "
+                          f"({_fmt(percentile(r['ratios'], 10), '.3f')}-"
+                          f"{_fmt(percentile(r['ratios'], 90), '.3f')})")
+        else:
+            ratio_cell = "-"
+        body.append([str(r["run_id"]), str(r["replica"]), str(r["accelerator"]), str(r["toolchain"]),
+                     r["shape"], r["dtype"] or "-", r["layout"] or "-",
+                     ("-" if r["phase"] is None else r["phase"]) + ("" if r["causal"] is None else
+                      ("/causal" if r["causal"] else "/full")),
+                     _input_cell(r["input"]), r["timer"] or "-",
+                     r["impl"] + (" (base)" if r["impl"] == r["baseline"] else ""),
+                     ratio_cell, "yes" if r["launch_bound"] else "-", r["accuracy_error"] or "-",
+                     "; ".join(r["warnings"]) or "-"])
     return _table(header, body)
+
+
+def _differing_version_keys(case_rows):
+    """The package names ``toolchain_versions`` disagrees on among
+    ``case_rows`` (rows of the same case, different implementations or
+    toolchains) -- round 3 finding 12: the whole dict ("versions" used to
+    print every package, torch and triton and flash-attn-4 and cuDNN and
+    the rest, for every row, which is the one thing *not* worth repeating
+    when most of it is identical)."""
+    keys = set()
+    for r in case_rows:
+        keys |= set((r.get("toolchain_versions") or {}).keys())
+    return {k for k in keys
+           if len({repr((r.get("toolchain_versions") or {}).get(k)) for r in case_rows}) > 1}
 
 
 def format_table_b2(rows):
     """``compare_b2``'s rows as text (``kernel-bench compare --comparison
-    b2``, review finding 2). Each row also names its case and toolchain
-    versions (review finding 9, round 2)."""
-    header = ["accelerator", "shape", "dtype", "layout", "phase", "input", "toolchain", "versions", "impl",
-              "n", "run_ids", "ms (median)", "TFLOPS (median)"]
-    body = [[str(r["accelerator"]), r["shape"], r["dtype"] or "-", r["layout"] or "-",
-             ("-" if r["phase"] is None else r["phase"]) + ("" if r["causal"] is None else
-              ("/causal" if r["causal"] else "/full")),
-             _input_cell(r["input"]), str(r["toolchain"]), str(r["toolchain_versions"] or "-"),
-            r["impl"] + (" (base)" if r["impl"] == r["baseline"] else ""), str(r["n"]),
-            ",".join(r["run_ids"]) or "-",
-            _fmt(r["ms_median"], ".4f"), _fmt(r["tflops_median"], ".0f")] for r in rows]
+    absolute``, review finding 2). Each row also names its case (review finding
+    9, round 2), and (round 3 finding 3) its accuracy error and nonfinite
+    count, so a kernel returning NaNs very fast does not print its TFLOPS
+    looking like any correct result. ``versions`` only names the packages
+    that actually differ from the other rows of the same case (round 3
+    finding 12); identical packages are not repeated on every row."""
+    by_case = {}
+    for r in rows:
+        by_case.setdefault(r["case_id"], []).append(r)
+    differing = {id(r): _differing_version_keys(case_rows)
+                for case_rows in by_case.values() for r in case_rows}
+    header = ["accelerator", "shape", "dtype", "layout", "phase", "input", "toolchain",
+              "versions (differing only)", "impl", "n", "run_ids", "ms (median)", "TFLOPS (median)",
+              "accuracy error", "nonfinite"]
+    body = []
+    for r in rows:
+        versions = r.get("toolchain_versions") or {}
+        diff_keys = sorted(differing.get(id(r)) or ())
+        versions_cell = ", ".join(f"{k}={versions.get(k)}" for k in diff_keys) or "-"
+        body.append([str(r["accelerator"]), r["shape"], r["dtype"] or "-", r["layout"] or "-",
+                     ("-" if r["phase"] is None else r["phase"]) + ("" if r["causal"] is None else
+                      ("/causal" if r["causal"] else "/full")),
+                     _input_cell(r["input"]), str(r["toolchain"]), versions_cell,
+                     r["impl"] + (" (base)" if r["impl"] == r["baseline"] else ""), str(r["n"]),
+                     ",".join(r["run_ids"]) or "-",
+                     _fmt(r["ms_median"], ".4f"), _fmt(r["tflops_median"], ".0f"),
+                     r.get("accuracy_error") or "-", str(r.get("nonfinite") or "-")])
     return _table(header, body)
 
 
@@ -495,8 +598,14 @@ def compare_a(records, baseline=None):
     baseline implementation itself has no usable record and (review
     finding 5, round 2) every record left out because of an error or a
     skip, which this function now tracks the same way ``summarize`` does
-    (``errors``, ``skipped``) instead of silently dropping them."""
-    groups, warnings, errors, skipped = {}, [], [], []
+    (``errors``, ``skipped``, and round 3 finding 6, ``accuracy_failures``
+    and ``excluded_profile`` -- the same four counts on every one of (A),
+    (B1) and (B2), so the CLI's exit status and reporting can read any of
+    the three results the same way instead of a and b2 looking only at
+    ``rows``)."""
+    groups, warnings, errors, skipped, accuracy_failures = {}, [], [], [], []
+    excluded_profile = 0
+    collisions = {}
     for rec in records:
         if rec.get("error") is not None:
             errors.append(rec)
@@ -505,17 +614,34 @@ def compare_a(records, baseline=None):
             skipped.append(rec)
             continue
         if rec.get("mode") == "profile":
+            excluded_profile += 1
             continue
         reason = comparability.refusal(rec, "A")
         if reason is not None:
             warnings.append(f"{_where(rec)}: {reason}; left out of comparison (A)")
             continue
+        if accuracy_summary(rec)[2]:
+            accuracy_failures.append(rec)
         key = comparability.group_key(rec, "A")
         unit = groups.setdefault(key, {})
         if rec["impl"] in unit:
-            warnings.append(f"duplicate record of {rec['impl']} on {rec['shape']['id']} in run "
-                            f"{rec.get('run_id')} replica {rec.get('replica')} unit {unit_key(rec)}; "
-                            "the first one is kept")
+            kept_id, new_id = unit[rec["impl"]]["shape"]["id"], rec["shape"]["id"]
+            if kept_id == new_id:
+                warnings.append(f"duplicate record of {rec['impl']} on {rec['shape']['id']} in run "
+                                f"{rec.get('run_id')} replica {rec.get('replica')} unit {unit_key(rec)}; "
+                                "the first one is kept")
+            else:
+                # Round 3 finding 13, the same shape.id-collision fix as
+                # summarize/(B1) above -- group_key(rec, "A") does not key
+                # on shape.id either, so two shapes with different ids but
+                # identical case-defining fields collide here the same
+                # way; both ids are named on the row instead of one of
+                # them silently vanishing.
+                collisions.setdefault((key, rec["impl"]), []).append(new_id)
+                warnings.append(f"{kept_id} and {new_id} on {rec['impl']} in run {rec.get('run_id')} "
+                                f"replica {rec.get('replica')} unit {unit_key(rec)} have identical "
+                                "case-defining fields (dims, dtype, layout, input) but different shape "
+                                "ids; both ids are named on the one row this produces")
             continue
         unit[rec["impl"]] = rec
     rows = []
@@ -551,18 +677,21 @@ def compare_a(records, baseline=None):
             s = rec["shape"]
             layout = rec.get("layout") or {}
             stored = layout.get("storage") or (layout.get("b") or {}).get("stored") or layout.get("requested")
+            shape_label = "+".join(dict.fromkeys([s["id"], *collisions.get((key, name), [])]))
             rows.append({
-                "interleave_group_id": rec.get("interleave_group_id"), "op": op, "shape": s["id"],
+                "interleave_group_id": rec.get("interleave_group_id"), "op": op, "shape": shape_label,
                 "case_id": rec.get("case_id"), "phase": s.get("phase"), "causal": s.get("causal"),
                 "dtype": rec.get("dtype"), "layout": stored, "input": rec.get("input"),
                 "timer": (rec.get("timing") or {}).get("method"),
+                "run_id": rec.get("run_id"), "replica": rec.get("replica"),
+                "accelerator": accelerator_name(rec), "toolchain": toolchain_name(rec),
                 "impl": name, "baseline": base, "ratios": ratios,
                 "launch_bound": (rec.get("timing") or {}).get("launch_bound"),
                 "accuracy_error": comparability.accuracy_error(rec.get("accuracy")),
                 "warnings": row_warnings,
             })
     return {"rows": rows, "warnings": comparability.dedupe_counted(warnings), "errors": errors,
-            "skipped": skipped}
+            "skipped": skipped, "accuracy_failures": accuracy_failures, "excluded_profile": excluded_profile}
 
 
 def compare_b2(records, baseline=None):
@@ -587,9 +716,16 @@ def compare_b2(records, baseline=None):
     content identity never depends on that being right. Each record's own
     ``per_record_warnings`` (``warn_if_false`` on ``timing.order.balanced``,
     among others) is also raised here, which this function used to skip
-    entirely. Returns ``{"rows": [...], "warnings": [...], "errors": [...],
-    "skipped": [...]}``."""
-    groups, warnings, errors, skipped = {}, [], [], []
+    entirely. A row also carries ``accuracy_error`` and ``nonfinite``
+    (round 3 finding 3): a kernel returning NaNs very fast used to print
+    its TFLOPS like any correct result, with nothing in the row or the
+    table saying its accuracy check failed -- masked today only because
+    every record refuses this comparison until step 8a. Returns
+    ``{"rows": [...], "warnings": [...], "errors": [...], "skipped": [...],
+    "accuracy_failures": [...], "excluded_profile": N}`` -- the same four
+    extra keys (A) and (B1) return, round 3 finding 6."""
+    groups, warnings, errors, skipped, accuracy_failures = {}, [], [], [], []
+    excluded_profile = 0
     seen = set()
     for rec in records:
         if rec.get("error") is not None:
@@ -599,6 +735,7 @@ def compare_b2(records, baseline=None):
             skipped.append(rec)
             continue
         if rec.get("mode") == "profile":
+            excluded_profile += 1
             continue
         fingerprint = comparability._hashable(rec)
         if fingerprint in seen:
@@ -611,6 +748,8 @@ def compare_b2(records, baseline=None):
         if reason is not None:
             warnings.append(f"{_where(rec)}: {reason}; left out of comparison (B2)")
             continue
+        if accuracy_summary(rec)[2]:
+            accuracy_failures.append(rec)
         warnings.extend(comparability.per_record_warnings(rec, "B2"))
         groups.setdefault(comparability.group_key(rec, "B2"), []).append(rec)
     rows = []
@@ -627,6 +766,8 @@ def compare_b2(records, baseline=None):
         for name, items in sorted(by_impl.items()):
             medians = [r["ms_median"] for r in items if r.get("ms_median") is not None]
             tflops = [r["tflops"] for r in items if r.get("tflops") is not None]
+            nonfinite = sum(accuracy_summary(r)[1] for r in items)
+            acc_errors = sorted({accuracy_summary(r)[2] for r in items if accuracy_summary(r)[2]})
             rows.append({
                 "op": sample["op"], "shape": s["id"], "case_id": sample.get("case_id"),
                 "phase": s.get("phase"), "causal": s.get("causal"), "dtype": sample.get("dtype"),
@@ -638,6 +779,7 @@ def compare_b2(records, baseline=None):
                 "impl": name, "baseline": base, "n": len(items),
                 "ms_median": percentile(medians, 50) if medians else None,
                 "tflops_median": percentile(tflops, 50) if tflops else None,
+                "accuracy_error": "; ".join(acc_errors) or None, "nonfinite": nonfinite,
             })
     return {"rows": rows, "warnings": comparability.dedupe_counted(warnings), "errors": errors,
-            "skipped": skipped}
+            "skipped": skipped, "accuracy_failures": accuracy_failures, "excluded_profile": excluded_profile}

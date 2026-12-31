@@ -1,5 +1,5 @@
-"""Every field of schemas/accelbench-v1alpha1.json carries both
-``x-compare`` and ``x-public`` (RFC #169 section 4, section 9, step 2:
+"""Every field of ``kernel_bench.schemas``' accelbench-v1alpha1.json carries
+both ``x-compare`` and ``x-public`` (RFC #169 section 4, section 9, step 2:
 "x-compare and x-public on every field with a test that fails on an
 unannotated field"). Walks every schema node reachable through
 ``properties`` (recursively, including array ``items`` whose own schema
@@ -7,9 +7,6 @@ declares ``properties``) and fails when either annotation is missing, or
 (review finding 21) when a value is not one of the allowed tokens, and
 pins a sample of the RFC's own table (section 4) and its internal-data
 rules (section 9) to their actual values, not just their presence."""
-
-import json
-import os
 
 import pytest
 
@@ -170,13 +167,10 @@ def test_pinned_x_public_assignments(path, expected):
     assert node["x-public"] == expected
 
 
-def _schema_dir():
-    return os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(record.__file__))), "schemas")
-
-
 def test_derived_schema_loads_and_is_annotated():
-    with open(os.path.join(_schema_dir(), "derived-v1alpha1.json"), encoding="utf-8") as f:
-        schema = json.load(f)
+    # Package data, not a path relative to this repository (round 3
+    # finding 1) -- the same read record._load_schema itself uses.
+    schema = record._load_schema("derived-v1alpha1.json")
     assert schema["title"] == "accelbench/derived/v1alpha1"
     problems = [f"{k}: missing x-public" for k, v in schema["properties"].items() if "x-public" not in v]
     assert problems == []
@@ -197,8 +191,7 @@ _DERIVED_X_PUBLIC = {
 
 
 def test_derived_schema_x_compare_and_x_public_values_are_pinned():
-    with open(os.path.join(_schema_dir(), "derived-v1alpha1.json"), encoding="utf-8") as f:
-        schema = json.load(f)
+    schema = record._load_schema("derived-v1alpha1.json")
     assert set(schema["properties"]) == set(_DERIVED_X_COMPARE) == set(_DERIVED_X_PUBLIC)
     for key, node in schema["properties"].items():
         assert node["x-compare"] == _DERIVED_X_COMPARE[key], key
@@ -206,7 +199,6 @@ def test_derived_schema_x_compare_and_x_public_values_are_pinned():
 
 
 def test_steps_schema_loads():
-    with open(os.path.join(_schema_dir(), "steps-v1alpha1.json"), encoding="utf-8") as f:
-        schema = json.load(f)
+    schema = record._load_schema("steps-v1alpha1.json")
     assert schema["title"] == "accelbench/steps/v1alpha1"
     assert schema["$defs"]["step"]["properties"]["replica"]["type"] == "integer"

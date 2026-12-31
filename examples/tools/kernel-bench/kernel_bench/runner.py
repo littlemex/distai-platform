@@ -153,7 +153,14 @@ class Context:
         self.accelerator = to_record_accelerator(raw_accelerator)
         self.toolchain = to_record_toolchain(raw_toolchain)
         self.cc = cc if cc is not None else envinfo.capability(0)
-        self.attempt = ids.validate_run_id(getattr(opts, "attempt", None) or ids.default_attempt())
+        # Qualified by this process's own distributed rank (RANK), so two
+        # ranks of one Pod that inherited the *same* ACCELBENCH_ATTEMPT
+        # from their shared environment do not end up writing the same
+        # record_id (round 3 review finding 13) -- a no-op when RANK is
+        # not set, which keeps every single-process run's record_id
+        # exactly as before.
+        base_attempt = ids.validate_run_id(getattr(opts, "attempt", None) or ids.default_attempt())
+        self.attempt = ids.rank_qualified_attempt(base_attempt)
         self.interleave_group_id = getattr(opts, "interleave_group_id", None) or ids.new_interleave_group_id()
         self.clock_policy = self._clock_policy()
         self.telemetry = {"sampler": {"enabled": False, "interval_ms": None}, "source": None, "data": None}

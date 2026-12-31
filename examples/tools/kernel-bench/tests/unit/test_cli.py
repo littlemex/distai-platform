@@ -1,12 +1,15 @@
 """Command-line defaults that decide what is measured: the profiler, the
 number of launches under Nsight Compute, and invalid arguments."""
 
+import json
+
 import pytest
 
 from conftest import load
 
 cli = load("cli")
 profile = load("profile")
+record = load("record")
 
 
 def finish(argv):
@@ -100,6 +103,23 @@ def test_negative_replica_flag_is_an_argument_error(monkeypatch):
     with pytest.raises(SystemExit) as e:
         finish(["bench", "--op", "gemm", "--shapes", "GS1", "--replica", "-5"])
     assert e.value.code == 2
+
+
+def test_invalid_attempt_env_var_names_the_variable(monkeypatch, capsys):
+    # Round 3 review finding 10: the error used to show only the bad
+    # value ("'a/b' is not a valid accelbench id..."), not which input
+    # (--attempt or ACCELBENCH_ATTEMPT) produced it.
+    monkeypatch.setenv("ACCELBENCH_ATTEMPT", "a/b")
+    with pytest.raises(SystemExit):
+        finish(["bench", "--op", "gemm", "--shapes", "GS1"])
+    assert "ACCELBENCH_ATTEMPT='a/b'" in capsys.readouterr().err
+
+
+def test_invalid_attempt_flag_names_the_flag(monkeypatch, capsys):
+    monkeypatch.delenv("ACCELBENCH_ATTEMPT", raising=False)
+    with pytest.raises(SystemExit):
+        finish(["bench", "--op", "gemm", "--shapes", "GS1", "--attempt", "a/b"])
+    assert "--attempt='a/b'" in capsys.readouterr().err
 
 
 def test_multi_rank_without_a_shared_run_id_is_an_argument_error(monkeypatch):
@@ -350,3 +370,94 @@ def test_profile_names_every_ncu_report_it_looked_for(tmp_path, monkeypatch):
     assert profile.run(opts, writer) == 1
     (rec,) = writer.records
     assert ".ncu-rep or " in rec["error"] and ".ncu-repz" in rec["error"]
+
+
+# -- round 3 review finding 9: migrate's --out and error messages --------
+
+def test_migrate_cli_refuses_to_append_to_an_existing_out_file(tmp_path):
+    from test_migrate import legacy_record
+
+    src = tmp_path / "old.jsonl"
+    src.write_text(json.dumps(legacy_record()) + "\n", encoding="utf-8")
+    out = tmp_path / "new.jsonl"
+    assert cli.main(["migrate", str(src), "--out", str(out)]) == 0
+    first_run = out.read_text(encoding="utf-8")
+    # A second migrate run against the same --out must not silently
+    # append a second set of records with new, unrelated interleave
+    # group ids (round 3 finding 9).
+    with pytest.raises(SystemExit):
+        cli.main(["migrate", str(src), "--out", str(out)])
+    assert out.read_text(encoding="utf-8") == first_run
+
+
+def test_migrate_cli_exits_non_zero_when_nothing_was_migrated(tmp_path):
+    src = tmp_path / "empty.jsonl"
+    src.write_text("not a record line at all\n", encoding="utf-8")
+    out = tmp_path / "new.jsonl"
+    assert cli.main(["migrate", str(src), "--out", str(out)]) == cli.EXIT_NOTHING_RAN
+
+
+def test_migrate_cli_error_names_the_file_line_and_run_id(tmp_path, capsys):
+    from test_migrate import legacy_record
+
+    bad = legacy_record()
+    del bad["layout"]
+    src = tmp_path / "old.jsonl"
+    src.write_text(json.dumps(bad) + "\n", encoding="utf-8")
+    out = tmp_path / "new.jsonl"
+    with pytest.raises(SystemExit):
+        cli.main(["migrate", str(src), "--out", str(out)])
+    err = capsys.readouterr().err
+    assert str(src) in err and ":1" in err and "run_id 'run-1'" in err
+
+
+# -- round 3 review finding 7: legacy lines and "nothing read" are named -
+
+def test_compare_cli_names_legacy_lines_instead_of_a_silent_empty_table(tmp_path, capsys):
+    from test_migrate import legacy_record
+
+    src = tmp_path / "old.jsonl"
+    src.write_text(json.dumps(legacy_record()) + "\n", encoding="utf-8")
+    with pytest.raises(SystemExit):
+        cli.main(["compare", str(src)])
+    err = capsys.readouterr().err
+    assert "kernel-bench/v1" in err and "migrate" in err
+
+
+def test_compare_cli_exits_non_zero_when_no_records_of_any_kind_are_read(tmp_path, capsys):
+    src = tmp_path / "empty.jsonl"
+    src.write_text("not a record line at all\n", encoding="utf-8")
+    with pytest.raises(SystemExit):
+        cli.main(["compare", str(src)])
+
+
+# -- round 3 review findings 6, 12: unified compare reporting/exit status
+
+def _write_jsonl(path, records):
+    path.write_text("\n".join(record.dumps(r) for r in records) + "\n", encoding="utf-8")
+
+
+def test_comparison_choices_are_the_renamed_ones_not_the_rfc_letters(tmp_path, capsys):
+    with pytest.raises(SystemExit):
+        cli.main(["compare", "x.jsonl", "--comparison", "b1"])
+    assert "invalid choice" in capsys.readouterr().err
+
+
+def test_per_group_and_absolute_now_report_errors_and_exit_non_zero(tmp_path):
+    from conftest import make_record
+
+    path = tmp_path / "recs.jsonl"
+    _write_jsonl(path, [make_record("cublas", [], error="ValueError: boom")])
+    assert cli.main(["compare", str(path), "--comparison", "per-group"]) == cli.EXIT_ERROR
+    assert cli.main(["compare", str(path), "--comparison", "absolute"]) == cli.EXIT_ERROR
+
+
+def test_include_profile_is_rejected_for_per_group_and_absolute(tmp_path, capsys):
+    from conftest import make_record
+
+    path = tmp_path / "recs.jsonl"
+    _write_jsonl(path, [make_record("cublas", [1.0, 1.0, 1.0])])
+    for comparison in ("per-group", "absolute"):
+        with pytest.raises(SystemExit):
+            cli.main(["compare", str(path), "--comparison", comparison, "--include-profile"])
+        assert "only applies to --comparison ratios" in capsys.readouterr().err

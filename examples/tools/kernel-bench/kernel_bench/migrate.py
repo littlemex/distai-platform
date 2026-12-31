@@ -207,7 +207,21 @@ def migrate_one(old, run_id, attempt, interleave_group_id, n):
     return record.new_record(**values)
 
 
-def migrate_records(records, attempt=None):
+def _source(sources, i, old_run_id):
+    """A prefix naming where a failing record came from, for
+    ``MigrationError`` (round 3 review finding 9): ``sources[i]`` (a
+    ``"path:line"`` string, when the caller tracked one -- see
+    ``record.read_legacy_jsonl``'s own ``sources`` argument) and the
+    record's own (old, not yet remapped) ``run_id``, which ``migrate``'s
+    own JSONL input generally has even when unreadable as anything else.
+    Never raises; produces the best available description, down to
+    nothing when neither is known."""
+    where = sources[i] if sources is not None and i < len(sources) else None
+    parts = [p for p in (where, f"run_id {old_run_id!r}" if old_run_id is not None else None) if p]
+    return f"{', '.join(parts)}: " if parts else ""
+
+
+def migrate_records(records, attempt=None, sources=None):
     """Every ``accelbench/v1alpha1`` record of the given ``kernel-bench/v1``
     records, as one migration attempt (default: a fresh one, shared by
     every record returned). Raises ``MigrationError`` on the first record
@@ -224,21 +238,31 @@ def migrate_records(records, attempt=None):
     sequence -- grouping by the id #168 itself actually wrote keeps them
     apart regardless of what they sanitise to; ``_safe_run_id``'s own
     digest suffix, above, is a second, independent guard against the same
-    collision)."""
+    collision). ``sources``, when given, is a list of ``"path:line"``
+    strings positionally matching ``records`` (``cli.py`` builds one from
+    ``record.read_legacy_jsonl``'s own ``sources`` argument); every error
+    this function raises is then prefixed with the file, line and
+    original run_id of the record that failed (round 3 review finding 9:
+    "kernel-bench/v1 record has no 'layout' to migrate" used to name none
+    of the three, in a file that can hold thousands of records)."""
     try:
         attempt = ids.validate_run_id(attempt) if attempt else ids.default_attempt()
     except ids.RunIdentityError as e:
         raise MigrationError(str(e)) from e
     group_ids, counters, safe_run_ids, out = {}, {}, {}, []
-    for old in records:
-        old_run_id = old.get("run_id")
+    for i, old in enumerate(records):
+        old_run_id = old.get("run_id") if isinstance(old, dict) else None
+        where = _source(sources, i, old_run_id)
         try:
             run_id = safe_run_ids.setdefault(old_run_id, _safe_run_id(old_run_id))
         except ids.RunIdentityError as e:
-            raise MigrationError(str(e)) from e
+            raise MigrationError(f"{where}{e}") from e
         key = _group_key(old, run_id)
         group_id = group_ids.setdefault(key, ids.new_interleave_group_id())
         n = counters.get(old_run_id, 0)
         counters[old_run_id] = n + 1
-        out.append(migrate_one(old, run_id, attempt, group_id, n))
+        try:
+            out.append(migrate_one(old, run_id, attempt, group_id, n))
+        except MigrationError as e:
+            raise MigrationError(f"{where}{e}") from e
     return out
