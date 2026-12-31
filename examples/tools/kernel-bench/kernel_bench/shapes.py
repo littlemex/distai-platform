@@ -195,7 +195,7 @@ def resolve(op, spec, phase="fwd", causal=False):
     for row in out:
         if op == "attention" and row.phase is None:
             row = AttentionShape(row.id, row.B, row.H, row.S_q, row.S_kv, row.D, row.table, phase, bool(causal),
-                                 row.origin)
+                                 row.origin, row.source)
         if row in seen:
             continue
         seen.add(row)

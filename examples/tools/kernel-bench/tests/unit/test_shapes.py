@@ -80,6 +80,20 @@ def test_resolve_keeps_paper_phase_and_fills_others():
     assert (rows[1].phase, rows[1].causal) == ("bwd", True)
 
 
+def test_resolve_keeps_a_rows_own_source_when_it_fills_in_the_phase(monkeypatch):
+    # resolve() rebuilds every attention row that has no phase of its own
+    # (to fill in --phase/--mask from the command line) as a new
+    # AttentionShape. That rebuild must carry the row's own source
+    # through unchanged, the same as it already does for origin -- an
+    # external suite row that takes its phase from the command line
+    # (every row outside the paper table) must not lose its citation
+    # the one time this rebuild happens.
+    row = shapes.AttentionShape("ax-test", 1, 1, 128, 128, 64, "extra", source="arXiv:9999.00000")
+    monkeypatch.setattr(shapes, "all_rows", lambda op: [row] if op == "attention" else [])
+    resolved = shapes.resolve("attention", "ax-test", "fwd", False)
+    assert resolved[0].source == "arXiv:9999.00000"
+
+
 def test_resolve_explicit_and_dedup():
     rows = shapes.resolve("gemm", "GB1,GB1,1000x2000x3000")
     assert [r.id for r in rows] == ["GB1", "custom-1000x2000x3000"]
