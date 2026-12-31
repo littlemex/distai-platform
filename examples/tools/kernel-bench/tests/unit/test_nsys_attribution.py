@@ -494,7 +494,7 @@ def test_two_processes_reusing_the_same_correlation_id_and_domain_id_do_not_coll
     _kernel(conn, correlation_id=1, start=0, end=3_000_000, name_string_id=3,
             global_pid=_global_tid(pid=2, tid=0))  # 3ms, process 2
 
-    # A two-process capture needs --pid now (see below); the collision
+    # A two-process capture requires --pid (see below); the collision
     # this test guards against is exercised by asking for
     # each process's own pid in turn, not by one unscoped call.
     data_a = attribute(conn, pid=1)
@@ -575,8 +575,8 @@ def test_pid_none_on_a_multi_process_capture_is_refused_naming_the_pids():
     # whichever one --replica's directory happened to be named on the
     # command line would mean a derived file named for one process
     # holds another's data, the same reason a wrong --pid is already
-    # refused rather than merged (above). Only --pid being *absent*
-    # changes here; a wrong or mistyped --pid is refused the same way.
+    # refused rather than merged (above). This differs from a wrong or
+    # mistyped --pid only in cause, not outcome: both are refused.
     with pytest.raises(NsysAttributionError, match=r"\[1, 2\]"):
         attribute(_two_process_capture(), pid=None)
 
@@ -586,7 +586,7 @@ def test_pid_none_on_a_single_process_capture_still_works():
     # capturing one rank -- has nothing to disambiguate and must keep
     # working without --pid.
     data = attribute(_base_fixture())
-    assert data["per_interval"]  # unchanged from every other no-pid test above
+    assert data["per_interval"]  # single-process rows; pid-scoping simply does not apply
 
 
 def test_a_phase_domain_id_is_looked_up_only_in_its_own_process():
@@ -804,21 +804,21 @@ def test_case_suggestion_for_scaled_dot_product_attention_is_an_attention_shape(
 # ---- a real capture: _vllm_fa2_C::varlen_fwd is always a paged -------
 # ---- KV-cache call, never expressible as a kernel_bench case ---------
 #
-# A hand-written assumption that k/v were a packed, batch-less
-# [total_tokens, num_heads, head_dim] tensor -- the same shape
-# convention as q, just like aten::scaled_dot_product_attention's own
-# padded [B, H, S, D] convention scales down to one sequence -- never
-# matched any of 168 distinct real call shapes collected against a real
-# vllm==0.34.0 serving capture (fixtures/real-vllm-varlen-fwd.samples.json;
-# fixtures/README.md), so `case_suggestion` stays `None` for this op in
-# every real capture, for a different reason than one might expect: not
+# k/v is not a packed, batch-less [total_tokens, num_heads, head_dim]
+# tensor -- the same shape convention as q, the way
+# aten::scaled_dot_product_attention's own padded [B, H, S, D]
+# convention scales down to one sequence: shapes[1] is always 4D, the
+# paged KV-cache buffer [num_blocks, block_size, 2, head_dim], never a
+# 3D packed tensor shaped like q. Confirmed against the two real call
+# shapes saved to fixtures/real-vllm-varlen-fwd.samples.json, picked
+# from a real vllm==0.34.0 serving capture with 168 distinct real call
+# shapes (fixtures/README.md). So `case_suggestion` stays `None` for
+# this op in every real capture, for a reason one might not expect: not
 # "no shape happened to match", but "the match condition itself never
-# fires against a real call" (shapes[1] is always 4D, the paged KV-cache
-# buffer, never the 3D packed tensor a naive condition would look for).
-# cu_seqlens_q's own shape (one sequence count per call, read from the
-# real text) shows 1 to 256 sequences packed into a single call -- a
-# dormant b=1 guess, had it ever matched, would have been wrong by up to
-# 256x.
+# fires against a real call". cu_seqlens_q's own shape (one sequence
+# count per call, read from the real text) shows 1 to 256 sequences
+# packed into a single call, so a `b=1` assumption would be wrong by up
+# to 256x whenever it fired.
 
 def test_case_suggestion_for_a_real_batched_decode_capture_has_no_case_but_a_reason():
     sample = _real_varlen_fwd_samples()[

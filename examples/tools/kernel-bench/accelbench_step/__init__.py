@@ -87,7 +87,7 @@ def _default_attempt():
 def _env_replica(environ):
     """``ACCELBENCH_REPLICA`` (section 14), read directly rather than
     through ``kernel_bench.ids.env_run_identity`` (which carries only
-    ``run_id``/``run_kind``/``attempt`` now -- its own docstring says a
+    ``run_id``/``run_kind``/``attempt`` -- its own docstring says a
     caller that needs replica or rank reads the corresponding ``ENV_*``
     variable itself). Mirrors ``kernel_bench.cli.py``'s own reading of the
     same variable: ``None`` when unset, and a clear error on anything
@@ -103,12 +103,17 @@ def _env_replica(environ):
 def _env_rank(environ):
     """``RANK`` (torch.distributed's own variable, section 14), read
     directly for the step file's own ``rank`` field and its
-    ``steps-rank<rank>.jsonl`` path. Falls back to 0 on anything absent or
-    not an integer: an untracked rank is still one rank, not an error."""
-    try:
-        return int(environ.get(kb_ids.ENV_RANK))
-    except (TypeError, ValueError):
+    ``steps-rank<rank>.jsonl`` path. Defaults to 0 when unset: an
+    untracked rank is still one rank, not an error. A rank that *is* set
+    but is not a non-negative integer is refused with a clear error,
+    mirroring ``_env_replica`` above, rather than silently defaulting to
+    0 the way a genuinely unset ``RANK`` does."""
+    raw = environ.get(kb_ids.ENV_RANK)
+    if raw is None:
         return 0
+    if not raw.isdigit():
+        raise kb_ids.RunIdentityError(f"{kb_ids.ENV_RANK}={raw!r} is not a non-negative integer")
+    return int(raw)
 
 
 def _writer_for(environ):

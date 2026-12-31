@@ -32,11 +32,13 @@ uncertainty") to become comparable to the step file's intervals at all;
 ``read_pyspy_sidecar`` reads it (schema below; ``accelbench_step.
 pyspy_sidecar`` writes it, including the ``python -m accelbench_step
 pyspy-sidecar`` command-line form -- see its own README). Its
-``uncertainty_ns`` is read, not discarded: a split
-piece of a py-spy span shorter than the sidecar's own uncertainty is
-itself within the margin of error of a step/phase boundary, so it is
-reported separately (``boundary_uncertain_ms``) instead of being
-attributed to either side with false confidence.
+``uncertainty_ns`` is read, not discarded: the half of it on each side of
+a step/phase boundary a split piece actually crosses is within the
+margin of error of that boundary, measured as distance from the cut, not
+the resulting piece's own length, so that time is reported separately
+(``boundary_uncertain_inclusive_ms``/``boundary_uncertain_leaf_ms``,
+see ``attribute_pyspy`` below) instead of being attributed to either
+side with false confidence.
 Neither accepted format in this module needs the step file's own
 ``CLOCK_REALTIME`` reading (``clock_pair``'s other half): ``perf``
 already shares the step file's ``CLOCK_MONOTONIC`` clock directly, and
@@ -563,8 +565,8 @@ def attribute_pyspy(index, spans, uncertainty_ns=0):
     # total, a contradiction. Self
     # (leaf) ranges are already disjoint by construction -- a frame's
     # own self time never overlaps another span's, recursive or not,
-    # on its own thread -- and are credited per span occurrence exactly
-    # as before; both are displayed under the same, filename-qualified
+    # on its own thread -- and are credited per span occurrence; both
+    # are displayed under the same, filename-qualified
     # name (``_qualify_frame``) so the two tables pair up a frame's
     # inclusive and leaf rows consistently, summed across every thread.
     inclusive_ranges_by_group = {}

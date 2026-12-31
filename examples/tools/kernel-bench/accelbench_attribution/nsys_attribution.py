@@ -99,14 +99,15 @@ and, despite the page's prose reading as if ``globalPid`` (present on
 ``CUPTI_ACTIVITY_KIND_KERNEL`` and, when the export has it, the
 memcpy/memset tables) already carried the decoded PID on its own, a real
 capture disproves that: a kernel row's ``globalPid`` for a process whose
-real pid is, say, ``1946`` is ``1946 * 0x1000000 * 0x1000000 ==
-281507625172992`` -- the *same* packed form as ``globalTid``, not a bare
-PID -- so reading it raw does not match any process a capture has
+real pid is, say, ``1946`` can be ``(0x1000000 + 1946) * 0x1000000 ==
+281507625172992`` -- ``_pid_of``'s own formula, applied to that value,
+still recovers ``1946``, the same way it would from a ``globalTid`` --
+so reading ``globalPid`` raw does not match any process a capture has
 launches for, and every kernel silently becomes unattributed.
 ``_device_ops`` therefore
 runs ``globalPid`` through ``_pid_of`` exactly like a ``globalTid``,
-below; nothing in this module ever compares a raw ``globalPid`` against a
-decoded pid again.
+below; this module never compares a raw ``globalPid`` against a
+decoded pid.
 
 ``non_kernel_gap_per_execution_ms`` (RFC #169 section 8): "the event time of an
 interval per call minus the time of the kernels launched in that
@@ -380,8 +381,9 @@ def _runtime_launch_times(conn):
 # live vLLM serving session -- see ../README.md "Capturing a kernel's
 # own PyTorch op and input shapes" for the real text and how
 # `_parse_aten_text` handles it, and
-# `tests/unit/fixtures/real-vllm-varlen-fwd.samples.json` for real
-# captured `_vllm_fa2_C::varlen_fwd` text, 168 distinct real call shapes.
+# `tests/unit/fixtures/real-vllm-varlen-fwd.samples.json` for two real
+# captured `_vllm_fa2_C::varlen_fwd` texts, picked from a capture with
+# 168 distinct real call shapes (`tests/unit/fixtures/README.md`).
 _ATEN_SCALAR_FIELD_RE = re.compile(r", (?:seq|op_id) = -?\d+")
 
 # kernel_bench's own op vocabulary this maps an ATen (or, for attention, a
@@ -567,8 +569,8 @@ def _sweep_aten_ranges(ranges, ns_sorted):
     not yet closed when a left-to-right sweep reaches ``ns``: the
     narrowest is the top of that stack, and the narrowest mappable one
     is the nearest mappable entry at or below it. One O(ranges) sweep,
-    with an O(1) amortized lookup per query, replaces the two
-    O(ranges) scans per kernel."""
+    with an O(1) amortized lookup per query, avoids the two O(ranges)
+    scans per kernel a per-kernel linear search would need."""
     if not ranges:
         return [(None, None) for _ in ns_sorted]
     events = []
@@ -684,8 +686,10 @@ def _case_suggestion(op, shapes, kernel_name):
             return {"op": "attention", "shapes": f"{b}x{h}x{s_q}x{s_kv}x{d}", **base}, None
         if len(shapes[0]) == 3 and len(shapes) > 1 and len(shapes[1]) == 4:
             # `_vllm_fa2_C::varlen_fwd`'s own real call shape (confirmed
-            # against 168 distinct real signatures saved to
-            # tests/unit/fixtures/): query is packed, `[total_tokens,
+            # against the two real signatures saved to
+            # tests/unit/fixtures/real-vllm-varlen-fwd.samples.json,
+            # picked from a capture with 168 distinct real call shapes):
+            # query is packed, `[total_tokens,
             # num_heads, head_dim]`, every sequence's tokens concatenated
             # along dim 0 (no batch dimension in its own shape), but k/v
             # are *not* a matching packed `[total_tokens, num_heads,
@@ -702,10 +706,12 @@ def _case_suggestion(op, shapes, kernel_name):
             # fix). `s_kv` is therefore unknowable here for every call,
             # including a single-sequence one: there is no case, however
             # small, where this op's real call shape is expressible as
-            # `kernel_bench`'s dense, uniform-length `attention` case
-            # (`--op attention --shapes BxHxSxD`): that case has no notion
-            # of a paged cache or a per-sequence context length read from
-            # a side table at all. `h`/`d` (head count/dimension) and,
+            # `kernel_bench`'s dense `attention` case, in either its
+            # uniform-length form (`--op attention --shapes BxHxSxD`) or
+            # its explicit-query/key-value-length form (`--op attention
+            # --shapes BxHxSQxSKVxD`): neither has any notion of a paged
+            # cache or a per-sequence context length read from a side
+            # table at all. `h`/`d` (head count/dimension) and,
             # when `cu_seqlens_q` is present at its own real position
             # (`shapes[4]`, a 1-D tensor of length `num_sequences + 1`),
             # the batch size `b` are still read and reported in the

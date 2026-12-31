@@ -4,8 +4,8 @@ wrapper).
 
 Checked against vLLM 0.34.0 with torch 2.14.0+cu130 (see
 ``accelbench_attribution/README.md``'s "Known issue: capturing shapes
-under vLLM needs --enforce-eager" note; this module is a cleaned-up,
-documented, pinned wrapper for this engine loop:
+under vLLM needs --enforce-eager" note; this module is a documented,
+pinned wrapper for this engine loop:
 ``vllm.v1.engine.core.EngineCore.run_busy_loop`` calls
 ``self.step_fn()`` once per scheduling iteration, where ``step_fn`` is
 set, once, in ``EngineCore.__init__``, to ``self.step`` when
@@ -95,8 +95,8 @@ def patch_engine_core_step(cls, step_fn, phase_fn, name="step", counter=None):
     one to every ``STEP_METHOD_NAMES`` entry it patches, since a real
     engine instance only ever calls one of them, decided once at
     construction time -- see the module docstring). A fresh one of its
-    own when omitted, so a lone call to this function still works exactly
-    as before.
+    own when omitted, so a lone call to this function needs no counter
+    of its own to pass in.
 
     Returns ``True`` when it patched ``cls``, ``False`` when ``cls``
     already carried this module's wrapper (nothing to do)."""

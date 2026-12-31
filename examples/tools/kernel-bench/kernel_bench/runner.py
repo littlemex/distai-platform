@@ -171,7 +171,7 @@ class Context:
         # ranks of one Pod that inherited the *same* ACCELBENCH_ATTEMPT
         # from their shared environment do not end up writing the same
         # record_id -- a no-op when RANK is not set, which keeps every
-        # single-process run's record_id exactly as before.
+        # single-process run's record_id unaffected.
         base_attempt = ids.validate_run_id(getattr(opts, "attempt", None) or ids.default_attempt())
         self.attempt = ids.rank_qualified_attempt(base_attempt)
         self.interleave_group_id = getattr(opts, "interleave_group_id", None) or ids.new_interleave_group_id()

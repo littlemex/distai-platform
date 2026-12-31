@@ -156,7 +156,7 @@ def test_removing_exclude_error_lets_an_errored_record_into_that_one_comparison_
     own annotation for each). Removing ``exclude_error`` from ``error``'s
     (A) annotation alone -- (B1) and (B2) untouched -- lets the same
     record straight through comparison (A)'s own grouping into ``rows``,
-    while (B1) still excludes it exactly as before: the decision is
+    while (B1) still excludes it: the decision is
     per comparison, not a single global check of the field's name."""
     original_parent = tmp_path / "original"
     original_parent.mkdir()

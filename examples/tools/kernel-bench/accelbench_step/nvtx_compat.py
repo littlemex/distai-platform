@@ -18,10 +18,10 @@ and 0.2.10: ``nvtx.py``'s ``annotate.__init__`` gained the parameter
 between those two releases, with no ``0.2.9`` ever published). Detecting
 an older, unpinned install's missing keyword at call time (a
 ``TypeError`` from ``annotate(payload=...)``) and folding the payload
-into the message text as a fallback was considered and rejected:
-pinning a real minimum version neither guesses nor needs a second,
+into the message text as a fallback would guess at a second,
 harder-to-test code path for a binding this repository does not
-actually support running against.
+actually support running against; pinning a real minimum version
+avoids that entirely.
 """
 
 try:

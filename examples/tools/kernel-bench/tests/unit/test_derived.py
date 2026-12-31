@@ -3,7 +3,8 @@ section 8).
 
 `record_id` is supplied by the caller (from
 `kernel_bench.ids.derived_record_id`), independent of the file's own
-`n` -- `derived.record_id()` does not exist. `write()` goes through a
+`n`: this module has no record_id-computing function of its own.
+`write()` goes through a
 temp name + `link()`, never straight
 `O_CREAT|O_EXCL` on the final path. The round-trip
 test actually reads the file back, not just checks that it exists (a

@@ -40,12 +40,17 @@ no reliable fallback, so this is a hard minimum, not a suggestion).
 
 ## Environment variables
 
-Every run needs these set before the first `step()`/`phase()` call (an
-unset `ACCELBENCH_RUN_ID` raises `RunIdentityError` immediately):
+`ACCELBENCH_RUN_ID` needs to be set before the first `step()`/`phase()`
+call (an unset one raises `RunIdentityError` immediately). The others are
+optional from this package's own point of view:
 
 ```bash
 export ACCELBENCH_RUN_ID=run1        # required; identifies this training/serving run
-export ACCELBENCH_RUN_KIND=workload  # required; a short label for what kind of run this is
+export ACCELBENCH_RUN_KIND=workload  # not read by this package at all; kernel_bench.cli's
+                                      # resolve_run_id reads it to decide whether an inherited
+                                      # ACCELBENCH_RUN_ID is used directly (kind bench) or
+                                      # becomes this run's origin while a new one is generated
+                                      # (kind workload)
 export ACCELBENCH_REPLICA=0          # optional; defaults to 0 off-cluster
 export ACCELBENCH_ATTEMPT=a1         # optional off-cluster; see "What it does not do" below
 ```

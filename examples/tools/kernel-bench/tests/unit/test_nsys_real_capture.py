@@ -8,9 +8,10 @@ would expose: a hand-written fixture's own
 export's is (see
 ``test_nsys_attribution.py``'s
 ``test_two_processes_reusing_the_same_correlation_id_and_domain_id_do_not_collide``,
-right next to this file, which packs it the real way), so every
-hand-written test kept passing while
-a real capture's kernels all silently went unattributed. This file loads
+right next to this file, which packs it the real way): a hand-written
+fixture alone would let ``globalPid`` being read raw instead of decoded
+go uncaught, with every hand-written test still passing while a real
+capture's kernels all silently went unattributed. This file loads
 ``fixtures/real-train.sqlite.sql`` -- a cut of a real Nsight Systems
 2025.6.3 SQLite export of a short training run (see ``fixtures/
 README.md`` for provenance and size) -- into an in-memory database and
@@ -82,8 +83,8 @@ def test_real_capture_attributes_kernels_instead_of_none(real_capture_conn):
     # 14 memcpy + 50 memset); 14 of them have a launch that falls outside
     # every one of the 80 kept step ranges (computed directly against the
     # fixture's own rows, independent of this module) -- the other 350
-    # must be attributed, not unattributed, for the pid decode fix to be
-    # doing its job.
+    # must be attributed, not unattributed, for pid decoding to be
+    # working correctly.
     data = attribute(real_capture_conn)
     assert data["unattributed"]["device_ops"] == 14
     attributed_device_ops = sum(row["device_ops"] for row in data["per_interval"])

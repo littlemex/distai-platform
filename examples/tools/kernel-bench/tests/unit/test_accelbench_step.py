@@ -221,7 +221,7 @@ def test_real_writer_output_validates_against_the_steps_schema(tmp_path):
     # enclosing step (the null case) against the schema file itself.
     # Read the same way kernel_bench.record._load_schema does (package
     # data, not a filesystem path built from __file__): the schema files
-    # moved under kernel_bench/schemas/ precisely so they travel with the
+    # live under kernel_bench/schemas/ precisely so they travel with the
     # package into a Docker image that copies only kernel_bench/, a
     # wheel, or a different working directory.
     schema = kb_record._load_schema("steps-v1alpha1.json")
@@ -318,6 +318,18 @@ def test_step_rejects_a_bad_run_id():
             pass
 
 
+def test_step_rejects_a_malformed_rank():
+    # RANK unset defaults to 0 (an untracked rank is still one rank, not
+    # an error), but RANK set to something that is not a non-negative
+    # integer is a misconfiguration and must be refused the same way a
+    # bad ACCELBENCH_REPLICA already is, not silently folded into rank 0.
+    bad_env = dict(ENV)
+    bad_env["RANK"] = "not-a-number"
+    with pytest.raises(kb_ids.RunIdentityError):
+        with accelbench_step.step(0, environ=bad_env):
+            pass
+
+
 def test_missing_run_id_is_raised_from_enter_not_after_the_body(tmp_path):
     # Resolving the writer only in __exit__ would mean a body that raises
     # its own exception while ACCELBENCH_RUN_ID is unset has that
@@ -397,8 +409,8 @@ def test_attempt_random_default_differs_across_processes():
 
 
 def test_step_file_still_written_without_nvtx(tmp_path, monkeypatch):
-    # The fallback this issue's acceptance criteria require: writing the
-    # step file does not depend on NVTX being importable.
+    # Writing the step file does not depend on NVTX being importable
+    # (RFC #169 section 14, "Scope and owners").
     monkeypatch.setattr(nvtx_compat, "_nvtx", None)
     with accelbench_step.step(1, environ=ENV):
         with accelbench_step.phase("decode", environ=ENV):

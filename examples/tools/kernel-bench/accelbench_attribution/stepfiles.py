@@ -118,7 +118,7 @@ class IntervalIndex:
         step, or two steps whose phase ranges physically overlap, must
         not be matched on time alone when the phase line itself already
         says which step it belongs to). A phase with no
-        ``step`` field (or ``None``) matches on time alone, as before."""
+        ``step`` field (or ``None``) matches on time alone."""
         containing = [i for i in self.phases if i["start_ns"] <= ns < i["end_ns"]
                       and (i.get("step") is None or step_n is None or i["step"] == step_n)]
         if not containing:

@@ -94,7 +94,7 @@ names, whether that mismatch comes from a wrong `--pid` or from no
 `--pid` at all on a capture that cannot be resolved to one process on
 its own. A capture with ranges for only one process needs no `--pid` --
 there is only one process to pick, so a plain `nsys profile -- python
-train.py` capturing one rank keeps working exactly as before:
+train.py` capturing one rank needs no change at all:
 
 ```bash
 python -m accelbench_attribution attribute --extractor nsys \
@@ -170,19 +170,23 @@ kernel (`_vllm_fa2_C::varlen_fwd`) -- its query is packed,
 concatenated along dim 0 -- but `case_suggestion` is always `None` for it,
 with a `case_suggestion_unavailable` reason string in its place (see "How
 to read the derived file" below for where that reason shows up). This is
-confirmed against 168 distinct real call shapes from a real vLLM 0.34.0
-serving capture (saved to `tests/unit/fixtures/`), not a guess: the op's
+confirmed against two real call shapes saved to
+`tests/unit/fixtures/real-vllm-varlen-fwd.samples.json`, picked from a
+real vLLM 0.34.0 serving capture with 168 distinct real call shapes
+(`tests/unit/fixtures/README.md`), not a guess: the op's
 key/value argument is not a per-call tensor at all, but vLLM's own paged
 KV-cache buffer (`[num_blocks, block_size, 2, head_dim]`, one fixed-size
 allocation shared by every call), and the real per-sequence context
 length each call actually attends to lives in `block_table`'s and
 `cu_seqlens_k`'s own *values* -- which `--pytorch=autograd-shapes-nvtx`'s
 shapes-only capture never records. There is therefore no capture-derived
-number this module could use for `kernel_bench`'s own dense,
-uniform-length `attention` case (`--op attention --shapes BxHxSxD`): the
-real call packs between 1 and 256 independently-sized sequences into one
-batch, and `kernel_bench`'s case has no way to express that at all, paged
-cache or not. `kernel_bench` would need an attention case that accepts
+number this module could use for `kernel_bench`'s own dense `attention`
+case, in either its uniform-length form (`--op attention --shapes
+BxHxSxD`) or its explicit-query/key-value-length form (`--op attention
+--shapes BxHxSQxSKVxD`): the real call packs between 1 and 256
+independently-sized sequences into one batch, and neither form of
+`kernel_bench`'s case has any way to express that at all, paged cache
+or not. `kernel_bench` would need an attention case that accepts
 real per-sequence lengths and a paged KV cache before this op could ever
 get a suggestion; batch size and head count/dimension are still read from
 the call's own `cu_seqlens_q`/`q` shapes and reported in the reason text,
