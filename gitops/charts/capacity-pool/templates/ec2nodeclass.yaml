@@ -172,8 +172,9 @@ validation would reject anyway.
     userData for it; failing loudly for every other family -- including
     AL2 and Custom, neither of which this chart has actually verified
     (Custom passes userData straight through with no EKS bootstrap added
-    at all, so a node would likely never register; AL2 was previously
-    only asserted, never evidenced) -- is deliberately stricter than
+    at all, so a node would likely never register; AL2 has never actually
+    been evidenced, only assumed similar to AL2023) -- is deliberately
+    stricter than
     naming only the two most obviously wrong families, so a future
     amiFamily not yet known at the time of this comment is rejected the
     same way until someone has actually checked it.
@@ -190,7 +191,7 @@ validation would reject anyway.
   {{- if $withUserData }}
   {{- $amiFamiliesThisScriptSupports := list "AL2023" }}
   {{- if not (has $ctx.Values.amiFamily $amiFamiliesThisScriptSupports) }}
-  {{- fail (printf "capacity-pool: amiFamily %q is not one of %v, which issue #162's files/nvidia-toolkit-config.sh (plain-bash userData) is confirmed valid for; this chart has not verified it is safe to render this script for any other amiFamily -- check it, add it to the list in templates/ec2nodeclass.yaml, or set accelerator.nvidiaVisibility: legacy and drop accelerator.methodLabel's device-plugin value for this pool" $ctx.Values.amiFamily $amiFamiliesThisScriptSupports) }}
+  {{- fail (printf "capacity-pool: amiFamily %q is not one of %v, which issue #162's files/nvidia-toolkit-config.sh (plain-bash userData) is confirmed valid for; this chart has not verified it is safe to render this script for any other amiFamily -- check it, add it to the list in templates/ec2nodeclass.yaml, or set accelerator.nvidiaVisibility: legacy to keep this device-plugin pool on its pre-#162, no-userData EC2NodeClass (the \"-nvfixed\" object is not rendered at all for a legacy pool on an unsupported amiFamily, so this check never fires for it) until this family is verified" $ctx.Values.amiFamily $amiFamiliesThisScriptSupports) }}
   {{- end }}
   {{- $rawScript := $ctx.Files.Get "files/nvidia-toolkit-config.sh" }}
   {{- $keptLines := list }}
@@ -205,7 +206,20 @@ validation would reject anyway.
 {{- end -}}
 {{- $nv := include "capacity-pool.nvidia162" . | fromJson }}
 {{- include "capacity-pool.ec2nodeclassSpec" (dict "ctx" . "name" (required "pool.name is required" .Values.pool.name) "withUserData" false) }}
-{{- if $nv.isDevicePlugin }}
+{{- /*
+A legacy-opted-out pool on an amiFamily this chart has not verified the
+script for (see that check inside ec2nodeclassSpec above) can never
+reach "fixed" on this family either -- doing so would hit that same
+check and fail the render. Skipping the "-nvfixed" object entirely for
+exactly this combination is therefore safe: there is no state this pool
+could flip to on this family that would need it, so it never becomes a
+dangling reference. Every other device-plugin pool (a supported family,
+or one resolving to "fixed") still gets both objects unconditionally,
+as the rest of this file's own top comment describes.
+*/}}
+{{- $amiFamiliesThisScriptSupports := list "AL2023" }}
+{{- $amiFamilySupported := has .Values.amiFamily $amiFamiliesThisScriptSupports }}
+{{- if and $nv.isDevicePlugin (or $amiFamilySupported (eq $nv.visibility "fixed")) }}
 ---
 {{ include "capacity-pool.ec2nodeclassSpec" (dict "ctx" . "name" $nv.fixedClassName "withUserData" true) }}
 {{- end }}
