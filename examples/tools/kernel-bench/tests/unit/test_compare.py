@@ -256,7 +256,10 @@ def test_json_output_keeps_errors_and_warnings_on_stderr(tmp_path, capsys):
     records = [rec("cublas", [1.0, 1.0, 1.0]), rec("cublas", [2.0, 2.0, 2.0]),
                rec("triton", [], error="ValueError: no config")]
     path.write_text("".join(record.dumps(r) + "\n" for r in records), encoding="utf-8")
-    assert cli.main(["compare", "--json", str(path)]) == 0
+    # Exit status 1, not 0: one record has an error (README's own Exit
+    # status table, and round 3 finding 6 -- every comparison now reports
+    # this the same way, including the default "ratios").
+    assert cli.main(["compare", "--json", str(path)]) == 1
     out, err = capsys.readouterr()
     rows = [json.loads(line) for line in out.splitlines()]
     assert [r["impl"] for r in rows] == ["cublas"]
