@@ -6,7 +6,7 @@ import pytest
 from conftest import load
 
 cli = load("cli")
-profile = load("profile")
+profile = load("backends.cuda.profile")
 
 
 def finish(argv):

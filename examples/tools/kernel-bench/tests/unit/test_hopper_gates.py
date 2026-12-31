@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from kernel_bench import impls
+from kernel_bench.backends.cuda import impls
 
 
 @pytest.fixture

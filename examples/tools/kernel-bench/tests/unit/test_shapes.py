@@ -90,3 +90,35 @@ def test_resolve_explicit_and_dedup():
 def test_resolve_rejects_unknown(spec):
     with pytest.raises(ValueError):
         shapes.resolve("gemm", spec)
+
+
+# -- origin never reaches shape_key/case_id (review finding 5, round 2) --
+
+def test_shape_record_never_carries_origin():
+    # shape_record() builds the record's "shape" field by naming exactly
+    # which members it keeps (id, table, dims, and phase/causal/source
+    # when they apply) -- not asdict(), which would have carried origin
+    # straight through -- so two rows differing only in origin produce
+    # the identical shape_record() dict.
+    with_origin = shapes.GemmShape("GB1", 8192, 8192, 1024, "paper", origin={"run_id": "wl-1", "step": 7})
+    without_origin = shapes.GemmShape("GB1", 8192, 8192, 1024, "paper", origin=None)
+    rec_with, rec_without = shapes.shape_record(with_origin), shapes.shape_record(without_origin)
+    assert rec_with == rec_without
+    assert "origin" not in rec_with
+
+
+def test_shape_key_and_case_id_do_not_change_with_a_rows_origin():
+    # The end-to-end proof: record.compute_shape_key/compute_case_id are
+    # handed shape_record()'s dict (runner.py, migrate.py), which never
+    # has an "origin" key to leak in the first place -- two otherwise
+    # identical cases that only differ in which run_id a suite row's
+    # origin names still get the same identity.
+    record = load("record")
+    with_origin = shapes.GemmShape("GB1", 8192, 8192, 1024, "paper", origin={"run_id": "wl-1"})
+    without_origin = shapes.GemmShape("GB1", 8192, 8192, 1024, "paper", origin=None)
+    layout = {"a": {"stored": "MK"}, "b": {"stored": "NK"}}
+    dist = {"distribution": "normal", "params": {"mean": 0.0, "std": 1.0}, "seed": 0}
+    assert (record.compute_shape_key("gemm", shapes.shape_record(with_origin), "bf16", layout)
+           == record.compute_shape_key("gemm", shapes.shape_record(without_origin), "bf16", layout))
+    assert (record.compute_case_id("gemm", shapes.shape_record(with_origin), "bf16", layout, dist)
+           == record.compute_case_id("gemm", shapes.shape_record(without_origin), "bf16", layout, dist))

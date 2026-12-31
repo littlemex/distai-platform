@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 from conftest import load, make_record
 
-clocks = load("clocks")
+clocks = load("backends.cuda.clocks")
 compare = load("compare")
 runner = load("runner")
 
@@ -142,8 +142,10 @@ def test_the_sampler_is_stopped_when_the_rounds_raise(monkeypatch):
 def _with_clock(rec, median, slowdown=(), top=1980.0):
     # compare.clock_below_max reads the maximum SM clock from
     # clock_policy.limits, a common field, never accelerator.details
-    # (review finding 18) -- the same shape runner.Context._clock_policy
-    # itself writes.
+    # (review finding 18) -- the same shape runner.Context.__init__ writes
+    # via backend.clock_policy(accelerator) (kernel_bench/backend.py's
+    # default_clock_policy, or a backend's own override such as
+    # backends.cuda.clock_policy).
     rec["clock_policy"]["limits"] = list(rec["clock_policy"].get("limits") or []) + [
         {"name": "clocks_max_sm_mhz", "value": top, "unit": "MHz"}]
     rec["timing"]["sm_clock"] = {"source": "nvidia-smi", "sm_mhz_median": median, "slowdown": list(slowdown)}

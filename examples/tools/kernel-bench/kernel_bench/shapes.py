@@ -18,7 +18,7 @@ name (``paper``, ``extra``, ``smoke``, ``all``), the ID of a row, or explicit
 dimensions: ``MxNxK`` for GEMM, ``BxHxSxD`` or ``BxHxSQxSKVxD`` for attention.
 """
 
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from typing import Optional
 
 from . import suites
@@ -37,9 +37,13 @@ class GemmShape:
     K: int
     table: str
     # This row's own origin (RFC #169 sections 4, 14 and 13 step 4): the
-    # run_id it was measured to improve, for a suite entry that names one.
-    # None for every row built outside a suite file (--shapes MxNxK).
-    origin: Optional[str] = None
+    # same shape as a result record's own origin field ({run_id, replica,
+    # attempt, rank, step, phase, kernel_name, profile_sha256}, unknown
+    # members omitted -- review finding 5, round 2: this used to be a
+    # bare run_id string, which could not name a step or a kernel_name at
+    # all). None for every row built outside a suite file (--shapes
+    # MxNxK).
+    origin: Optional[dict] = None
 
     op = "gemm"
 
@@ -62,7 +66,7 @@ class AttentionShape:
     # None for rows that take the phase and the mask from the command line.
     phase: Optional[str] = None
     causal: Optional[bool] = None
-    origin: Optional[str] = None
+    origin: Optional[dict] = None
 
     op = "attention"
 
@@ -76,8 +80,6 @@ class AttentionShape:
 GEMM_TABLES = suites.gemm_tables(GemmShape)
 ATTENTION_TABLES = suites.attention_tables(AttentionShape)
 
-TABLE_NAMES = ("paper", "extra", "smoke")
-
 
 def tables(op):
     if op == "gemm":
@@ -87,9 +89,19 @@ def tables(op):
     raise ValueError(f"unknown op {op!r}; expected one of {OPS}")
 
 
+def table_names(op):
+    """Every table name a suite file defines for ``op`` (review finding
+    12, round 2: this used to be one module-level tuple, ``TABLE_NAMES``,
+    shared by both ops and never updated when a new suite file added a
+    table; a new file is now selectable by its own table name with no
+    code change here, because this just asks ``suites.py`` what it
+    loaded)."""
+    return suites.table_names(op)
+
+
 def all_rows(op):
     rows = []
-    for name in TABLE_NAMES:
+    for name in table_names(op):
         rows.extend(tables(op)[name])
     return rows
 
@@ -124,7 +136,7 @@ def resolve(op, spec, phase="fwd", causal=False):
         key = token.lower()
         if key == "all":
             rows = all_rows(op)
-        elif key in TABLE_NAMES:
+        elif key in table_names(op):
             rows = list(tables(op)[key])
         elif key in by_id:
             rows = [by_id[key]]
@@ -182,7 +194,3 @@ def shape_record(shape):
     if shape.table == "paper":
         rec["source"] = PAPER
     return rec
-
-
-def as_dict(shape):
-    return asdict(shape)

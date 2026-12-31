@@ -7,12 +7,13 @@ from types import SimpleNamespace
 
 import pytest
 
+from backend_stub import make_backend
 from conftest import load
 
-impls = load("impls")
+impls = load("backends.cuda.impls")
+cuda_backend = load("backends.cuda")
 runner = load("runner")
 record_mod = load("record")
-schedule = load("schedule")
 shapes = load("shapes")
 timing = load("timing")
 
@@ -114,81 +115,52 @@ def test_harness_version_is_recorded():
     from kernel_bench import __version__
 
     opts = make_opts()
-    ctx = runner.Context(opts, accelerator={"type": "nvidia-gpu", "name": "fake", "driver": "0"},
-                         toolchain={"name": "upstream", "python": "3.12", "packages": {}}, cc=(10, 0))
+    ctx = make_ctx(opts)
     assert ctx.harness["version"] == __version__
 
 
-def make_ctx(opts):
-    return runner.Context(opts, accelerator={"type": "nvidia-gpu", "name": "fake", "driver": "0"},
-                          toolchain={"name": "upstream", "python": "3.12", "packages": {}}, cc=(10, 0))
+def make_ctx(opts, **backend_overrides):
+    """A ``Context`` built on a stub ``Backend`` (review finding 2, round 2:
+    ``Context`` no longer takes ``accelerator=``/``toolchain=``/``cc=``
+    overrides, only a real ``backend.Backend``) wired with the genuine
+    ``backends.cuda.CudaTuning`` for tuned-configuration reuse -- these
+    tests exercise that reuse against ``FakeAutotuner`` below, which
+    behaves like ``triton.Autotuner`` (the same duck typing the real
+    ``impls.py`` functions already use), proving the engine only ever
+    reaches them through ``ctx.backend.tuning``, never by importing
+    ``impls`` itself."""
+    backend = make_backend(
+        accelerator_record=lambda index=0: {
+            "type": "nvidia-gpu", "name": "fake", "driver": "0", "index": index,
+            "details": {"uuid": "GPU-a", "details_schema": "cuda-accelerator/1"},
+        },
+        toolchain_record=lambda: {"name": "upstream", "versions": {}, "details": {"details_schema": "cuda-toolchain/1"}},
+        capability=lambda index=0: (10, 0),
+        timer=lambda method: (lambda call, launches: (1.0, 0.1)),
+        timer_methods=("events", "do_bench"),
+        calibrated_timers=("events",),
+        default_timer="events",
+        tuning=cuda_backend.CudaTuning(),
+        **backend_overrides,
+    )
+    return runner.Context(opts, backend)
 
 
 SHAPE = shapes.GemmShape("GS1", 1024, 1024, 1024, "smoke")
 
-
-# -- to_record_accelerator / to_record_toolchain (RFC #169 section 3; review
-# findings 6 and 9) --
-
-def test_to_record_toolchain_puts_every_compared_version_in_versions():
-    # Review finding 9: python, torch_cuda, cudnn and triton_module_version
-    # used to stay in .details, where the core's comparisons never see
-    # them, so two runs differing only in cudnn produced the same (B2) key.
-    flat = {"name": "upstream", "python": "3.12.3", "packages": {"torch": "2.16.0"},
-           "torch_cuda": "12.6", "cudnn": 90300, "triton_module_version": "3.9.0",
-           "triton_distributions": {}}
-    tc = runner.to_record_toolchain(flat)
-    assert tc["versions"] == {"torch": "2.16.0", "python": "3.12.3", "torch_cuda": "12.6",
-                              "cudnn": 90300, "triton_module_version": "3.9.0"}
-    assert "python" not in tc["details"] and "torch_cuda" not in tc["details"]
-    assert tc["details"]["details_schema"] == runner.CUDA_TOOLCHAIN_DETAILS_SCHEMA
-
-
-def test_to_record_accelerator_always_carries_a_details_schema():
-    # Review finding 6: accelerator.details/toolchain.details must each be
-    # tagged with details_schema (RFC #169 section 3); idempotent too, on
-    # a dict already reshaped (a test, or a caller that built its own).
-    flat = runner.to_record_accelerator({"type": "nvidia-gpu", "name": "fake", "driver": "0", "uuid": "GPU-a"})
-    assert flat["details"]["details_schema"] == runner.CUDA_ACCELERATOR_DETAILS_SCHEMA
-    already = runner.to_record_accelerator({"type": "nvidia-gpu", "name": "fake", "driver": "0", "index": 0,
-                                            "details": {"uuid": "GPU-a"}})
-    assert already["details"]["details_schema"] == runner.CUDA_ACCELERATOR_DETAILS_SCHEMA
-
-
-def test_to_record_accelerator_does_not_tag_a_non_cuda_type_as_cuda():
-    # Review finding 19, round 2: "accelerator.type: 'neuron' is tagged
-    # cuda-accelerator/1 ... choose the tag by type" -- an info dict of
-    # any other accelerator.type, with no details_schema of its own, must
-    # come back without one, so the schema's own required details_schema
-    # rejects it instead of this function silently mislabeling it CUDA.
-    flat = runner.to_record_accelerator({"type": "neuron", "name": "trn2", "driver": "0", "uuid": "neuron-0"})
-    assert "details_schema" not in flat["details"]
-    already = runner.to_record_accelerator({"type": "neuron", "name": "trn2", "driver": "0", "index": 0,
-                                            "details": {"serial": "neuron-0"}})
-    assert "details_schema" not in already["details"]
-
-
-def test_to_record_accelerator_keeps_a_non_cuda_types_own_details_schema():
-    flat = runner.to_record_accelerator({"type": "neuron", "name": "trn2", "driver": "0", "uuid": "neuron-0",
-                                         "details_schema": "neuron-accelerator/1"})
-    assert flat["details"]["details_schema"] == "neuron-accelerator/1"
-
-
-def test_to_record_accelerator_keeps_the_index_envinfo_itself_already_writes():
-    # Review finding 18, round 2: "accelerator.index is probably always
-    # null ... write the index passed to accelerator_info(0)". Not
-    # reproducible against the current envinfo.accelerator_info, which
-    # already writes {"index": index} into the flat dict it returns
-    # (envinfo.py line ~140) -- this test is the evidence for REPORT.md
-    # that the reshaping step this finding points at (to_record_accelerator)
-    # reads that field through, unchanged, same as every other common
-    # field; an index of 0 for every replica (one physical GPU each, via
-    # CUDA_VISIBLE_DEVICES, README "Known issues") is the same number
-    # torch itself would report inside that process, not a bug in this
-    # package's own reshaping.
-    flat = runner.to_record_accelerator({"type": "nvidia-gpu", "name": "fake", "driver": "0", "index": 0,
-                                         "uuid": "GPU-a"})
-    assert flat["index"] == 0
+# to_record_accelerator/to_record_toolchain no longer exist (review finding
+# 11, round 2): every backend shapes its own accelerator/toolchain record
+# by calling backend.shape_accelerator/shape_toolchain with its own schema
+# tag; those two generic functions are tested in test_backend.py, and
+# backends.cuda's own wiring of them (its schema constants and version
+# keys) is exercised by importing backends.cuda at all (test_backend.py's
+# test_get_backend_resolves_the_built_in_cuda_backend) plus the CUDA-
+# specific constants asserted in test_backend.py's shape_* tests using the
+# same tags. The old "does not tag a non-CUDA type as CUDA" finding no
+# longer has anything to test: shape_accelerator/shape_toolchain never
+# infer a schema from accelerator.type at all any more, every caller
+# passes its own, so there is no by-type branch left that could mislabel
+# anything.
 
 
 def warm_up(ctx, opts, chosen, dist, shape=SHAPE):
@@ -290,33 +262,101 @@ def test_warmup_without_error():
 def test_interleaved_follows_the_schedule_and_drops_a_failing_implementation():
     order = []
 
-    def make(name, fail_round=None):
+    def make(name, fail_from_round=None):
+        """Fails every call from the implementation's own ``fail_from_round``
+        occurrence onward (not only its exact Nth), so that review finding
+        1's per-round discard call -- itself one more call() than before,
+        and silently swallowed when it raises -- can never "use up" the
+        one failure a test meant for the real, counted measurement: once a
+        name is due to fail, it fails on every further call, discard or
+        not, until something adds it to ``errors`` for real."""
         def call():
             order.append(name)
-            if fail_round is not None and order.count(name) - 1 == fail_round:
+            if fail_from_round is not None and order.count(name) - 1 >= fail_from_round:
                 raise RuntimeError("kernel failed")
         return call
 
-    calls = {"a": make("a"), "b": make("b", fail_round=1), "c": make("c")}
+    calls = {"a": make("a"), "b": make("b", fail_from_round=1), "c": make("c")}
 
     def timer(call, launches):
         call()
         return 1.0, 0.1
 
-    ms, cpu_ms, errors = timing.interleaved(calls, 3, timer, {"a": 1, "b": 1, "c": 1})
-    expected = [n for o in schedule.schedule(["a", "b", "c"], 3) for n in o]
-    assert order == [n for i, n in enumerate(expected) if not (n == "b" and expected[:i].count("b") >= 2)]
+    ms, cpu_ms, errors, discarded_calls, executed = timing.interleaved(calls, 3, timer, {"a": 1, "b": 1, "c": 1})
     assert len(ms["a"]) == len(ms["c"]) == 3
     assert len(ms["b"]) == 1
     assert cpu_ms["a"] == [0.1, 0.1, 0.1]
     assert "round 1" in errors["b"] and "kernel failed" in errors["b"]
     assert set(errors) == {"b"}
+    # Review finding 1, round 2: one discard per round that still had a
+    # live implementation to start it -- here, all 3.
+    assert discarded_calls == 3
+    # Review finding 10, round 2: the actually-attempted order, not the
+    # plan -- "b" drops out of round 2 after failing in round 1.
+    assert executed == [["a", "c", "b"], ["b", "a", "c"], ["c", "a"]]
+    # Every call() the fakes logged is accounted for: one discard per
+    # round plus every name in that round's executed row.
+    assert len(order) == discarded_calls + sum(len(o) for o in executed)
 
 
 # An unknown timing *method* ("stopwatch") is no longer something
 # timing.interleaved itself validates -- resolving a method name to a timer
 # callable is a backend's own job now (backend.Backend.timer); the
-# equivalent check lives with the cuda backend's own tests.
+# equivalent check lives with the cuda backend's own tests
+# (test_cuda_backend.py's test_an_unknown_timer_method_is_rejected).
+
+
+def test_interleaved_discards_one_measurement_at_the_start_of_every_round():
+    # Review finding 1, round 2: schedule.py's own module docstring says
+    # every round starts with one discarded measurement of its first
+    # (still-live) implementation, so the uncontrolled round-to-round
+    # switch cannot bias whichever implementation happens to lead a
+    # round; this used to not happen at all (timing.rounds.discarded_calls
+    # was hardcoded 0 everywhere).
+    calls_made = {"a": 0, "b": 0}
+
+    def make(name):
+        def call():
+            calls_made[name] += 1
+        return call
+
+    def timer(call, launches):
+        call()
+        return 1.0, None
+
+    ms, _, errors, discarded_calls, executed = timing.interleaved({"a": make("a"), "b": make("b")}, 4, timer)
+    assert errors == {}
+    assert len(ms["a"]) == len(ms["b"]) == 4
+    # 2 implementations, 4 rounds: one discard per round.
+    assert discarded_calls == 4
+    # Each name was actually called once per round it measured, plus
+    # however many rounds it was the discarded one that round.
+    discards_of_a = sum(1 for o in executed if o and o[0] == "a")
+    discards_of_b = discarded_calls - discards_of_a
+    assert calls_made["a"] == len(ms["a"]) + discards_of_a
+    assert calls_made["b"] == len(ms["b"]) + discards_of_b
+
+
+def test_a_discarded_measurements_own_exception_is_swallowed_not_recorded():
+    # The discard's result and any exception it raises are both thrown
+    # away; only a failure in the real, counted measurement later in the
+    # same round may remove an implementation from the run.
+    state = {"n": 0}
+
+    def flaky_call():
+        state["n"] += 1
+        if state["n"] == 1:
+            raise RuntimeError("the discard itself")
+
+    def timer(call, launches):
+        call()
+        return 1.0, None
+
+    ms, _, errors, discarded_calls, executed = timing.interleaved({"only": flaky_call}, 1, timer)
+    assert errors == {}
+    assert len(ms["only"]) == 1
+    assert discarded_calls == 1
+    assert executed == [["only"]]
 
 
 def test_launches_for_reaches_the_target_despite_a_fixed_cost():
@@ -456,6 +496,61 @@ def test_an_implementation_that_cannot_run_here_is_skipped_not_failed():
     assert rec["error"] is None
     assert rec["skipped"].startswith("needs compute capability 11.0")
     assert not record_mod.has_error(rec) and record_mod.validate(rec) == []
+    # Review finding 17, round 2: a skipped (or failed-in-warm-up)
+    # implementation never reaches a single timed round, so it must not
+    # default to claiming its schedule was balanced.
+    assert rec["timing"]["order"]["balanced"] is False
+
+
+def test_a_warmup_failure_also_keeps_balanced_false():
+    # Same as above, by way of an implementation that errors in warm-up
+    # rather than being skipped (ctx.error, not ctx.skipped -- review
+    # finding 17, round 2).
+    opts = make_opts()
+    writer = runner.Writer(stdout=False)
+    impl = FailingImpl([RuntimeError("boom"), RuntimeError("boom again")])
+    case = SimpleNamespace(shape=SHAPE, dist="normal")
+    runner.warm_up_case(make_ctx(opts), opts, writer, [impl], case, {"requested": "nk"}, "normal", SHAPE,
+                        FakeDevice())
+    (rec,) = writer.records
+    assert rec["error"] is not None
+    assert rec["timing"]["order"]["balanced"] is False
+
+
+def test_rounds_requested_survives_rounding_up_to_a_whole_set(monkeypatch):
+    # Review finding 15, round 2: --rounds is rounded up to a whole number
+    # of carry-over-balanced sets for however many implementations
+    # survived warm-up (schedule.rounded_rounds); the record used to keep
+    # only that rounded value, so the number actually requested on the
+    # command line could never be recovered from it afterwards.
+    monkeypatch.setattr(runner.timing, "interleaved", _fake_interleaved)
+    tuner = FakeAutotuner()
+    chosen = [FakeImpl("plain", tuner, False), FakeImpl("ws", tuner, True)]
+    # set_size(2) == 2, so 3 requested rounds round up to 4.
+    opts = make_opts(mode="bench", record_mode="bench", rounds=3)
+    writer = runner.Writer(stdout=False)
+    case = SimpleNamespace(shape=SHAPE, dist="normal")
+    runner.run_case(make_ctx(opts), opts, writer, chosen, case, {"requested": "nk"}, "normal", SHAPE, FakeDevice())
+    assert len(writer.records) == 2
+    for rec in writer.records:
+        assert rec["timing"]["rounds_requested"] == 3
+        assert rec["timing"]["rounds"] == 4
+
+
+def test_accuracy_not_supported_by_the_backend_is_recorded_not_silent(monkeypatch):
+    # Review finding 18, round 2: ctx.backend.accuracy_check(op) returning
+    # None (this backend has no fp64 reference for this op) used to leave
+    # every implementation's accuracy silently at {}, indistinguishable
+    # from "not checked because --accuracy was never requested".
+    monkeypatch.setattr(runner.timing, "interleaved", _fake_interleaved)
+    tuner = FakeAutotuner()
+    chosen = [FakeImpl("plain", tuner, False)]
+    opts = make_opts(mode="bench", record_mode="bench", accuracy="fp64")
+    writer = runner.Writer(stdout=False)
+    case = SimpleNamespace(shape=SHAPE, dist="normal")
+    runner.run_case(make_ctx(opts), opts, writer, chosen, case, {"requested": "nk"}, "normal", SHAPE, FakeDevice())
+    (rec,) = writer.records
+    assert rec["accuracy"]["error"] == "not supported by this backend"
 
 
 def test_tune_skips_an_implementation_without_an_autotuner():
@@ -567,14 +662,17 @@ def test_a_tuned_store_entry_from_a_different_triton_is_a_miss(tmp_path):
     chosen = [FakeImpl("plain", tuner, False)]
     key = tuned_store.shape_key("gemm", SHAPE, "bf16", "nk")
     tuned_store.save_entry(str(tmp_path), "gemm", "plain", "fake", key,
-                           _store_entry(winner, triton_module_version="3.8.0"), toolchain="upstream")
+                           _store_entry(winner, compat="3.8.0"), toolchain="upstream")
     opts = make_opts(tuned_store_use=str(tmp_path))
     ctx = make_ctx(opts)
     ctx.toolchain.setdefault("versions", {})["triton_module_version"] = "3.9.0"
     _, _, _, configs, _ = warm_up(ctx, opts, chosen, "normal")
     cfg = configs["plain"]
     assert cfg["source"] == "autotune"
-    assert cfg["cache"]["hit"] is False and "triton 3.8.0" in cfg["cache"]["reason"]
+    # Review finding 2, round 2: the reason is generic now (ctx.backend.
+    # tuning.compatibility_key's own value, not a CUDA/Triton-specific
+    # message the engine used to word itself).
+    assert cfg["cache"]["hit"] is False and "'3.8.0'" in cfg["cache"]["reason"] and "'3.9.0'" in cfg["cache"]["reason"]
 
 
 def test_two_implementations_sharing_an_autotuner_each_get_their_own_hit(tmp_path):
@@ -675,28 +773,40 @@ def test_triton_disk_cache_hit_and_miss_are_recorded_on_the_config():
 
 def _fake_interleaved(calls, rounds, timer, launches, nvtx_push=None, nvtx_pop=None):
     """Stands for timing.interleaved without needing torch: every call
-    "succeeds" with the same per-round times."""
-    ms = {name: [1.0] * rounds for name in calls}
-    cpu_ms = {name: [0.1] * rounds for name in calls}
-    return ms, cpu_ms, {}
+    "succeeds" with the same per-round times, and (review finding 1/10,
+    round 2) the full planned order ran exactly as given, with one
+    discard per round."""
+    names = list(calls)
+    ms = {name: [1.0] * rounds for name in names}
+    cpu_ms = {name: [0.1] * rounds for name in names}
+    executed = [names] * rounds
+    return ms, cpu_ms, {}, rounds, executed
 
 
 def _fake_interleaved_with_error(calls, rounds, timer, launches, nvtx_push=None, nvtx_pop=None):
-    """Like ``_fake_interleaved``, but ``"ws"`` fails mid-run."""
-    ms = {name: [1.0] * rounds for name in calls}
-    cpu_ms = {name: [0.1] * rounds for name in calls}
-    errors = {name: ("boom" if name == "ws" else None) for name in calls}
-    return ms, cpu_ms, errors
+    """Like ``_fake_interleaved``, but ``"ws"`` fails in round 0 and is
+    excluded from every round after -- the shape a real mid-run failure
+    gives ``executed`` (review finding 10, round 2), not every round
+    claiming the full, planned set regardless of who actually failed."""
+    names = list(calls)
+    ms = {name: ([1.0] if name == "ws" else [1.0] * rounds) for name in names}
+    cpu_ms = {name: ([0.1] if name == "ws" else [0.1] * rounds) for name in names}
+    errors = {"ws": "failed in timing round 0: boom"}
+    survivors = [n for n in names if n != "ws"]
+    executed = [names] + [survivors for _ in range(rounds - 1)]
+    return ms, cpu_ms, errors, rounds, executed
 
 
 def test_a_mid_run_failure_marks_every_record_of_the_case_unbalanced(monkeypatch):
-    # Review finding 5: timing.order was computed from opts.rounds and the
-    # full implementation list alone, never from which implementation
-    # actually failed mid-run, so the surviving record stayed marked
-    # balanced: True even though the failure broke the carry-over balance
-    # the schedule assumed for every implementation. 6 rounds is itself
-    # balanced for two implementations (test_schedule.py), so this failure
-    # is the only thing that should flip it to False here.
+    # Review finding 10, round 2 (finding 5, round 1): timing.order used to
+    # be computed from opts.rounds and the full implementation list alone,
+    # never from which implementation actually failed mid-run or which
+    # rounds it was actually attempted in, so the surviving record stayed
+    # marked balanced: True even though the failure broke the carry-over
+    # balance the schedule assumed for every implementation. 6 rounds is
+    # itself balanced for two implementations (test_schedule.py) when both
+    # run every round, so "ws" dropping out after round 0 is the only
+    # thing that should flip this to False here.
     monkeypatch.setattr(runner.timing, "interleaved", _fake_interleaved_with_error)
     tuner = FakeAutotuner()
     chosen = [FakeImpl("plain", tuner, False), FakeImpl("ws", tuner, True)]

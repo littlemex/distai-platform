@@ -1,138 +1,31 @@
 """The engine (core): one process, one device, all implementations of a
 case interleaved round by round (RFC #169 section 12, "Method ... Common").
 Every device-, timer- and implementation-specific thing it needs comes from
-a ``backend.Backend`` (RFC #169 sections 1 and 3). The tuned-config store
-and the Triton autotuner-cache management stay direct calls into
-``impls``/``tuned_store`` instead (see the note below); this module itself
-still never writes an accelerator-package import of its own
-(``tests/unit/test_core_imports.py``).
+a ``backend.Backend`` (RFC #169 sections 1 and 3) -- including the shaped
+accelerator/toolchain records, the clock policy, the timer and whether it
+needs launch calibration, and tuned-configuration reuse (review finding 2,
+round 2: these last two used to be read/called directly from the CUDA-only
+``impls`` module). This module itself still never writes an
+accelerator-package import of its own, nor an implementation-module import
+(``impls``, ``triton_kernels``, ...); ``tests/unit/test_core_imports.py``
+checks both statically.
 """
 
 import sys
 
-from . import ids, impls, record, schedule, timing, tuned_store
+from . import ids, record, schedule, timing, tuned_store
 from .inputs import DEFAULT as DEFAULT_DIST
 from .inputs import input_record
 from .shapes import ATTENTION_FLOPS_CONVENTION, GEMM_FLOPS_CONVENTION, shape_record
 from .sink import Writer  # noqa: F401 -- re-exported for callers that did ``from .runner import Writer``
 from .stats import summarize
 
-# The tuned-config store and the Triton autotuner-cache management below
-# (``_entry_compatible``/``_setup_autotuner``/``_save_tuned_config``) call
-# ``impls``/``tuned_store`` directly, not through ``backend.Backend``: both
-# modules are themselves backend-agnostic (duck-typed over whatever
-# ``impl.autotuner()`` returns, no accelerator import at module scope, RFC
-# #169 section 12's "common across backends"), and every existing unit test
-# that exercises them builds a ``Context`` with no backend object at all.
-# PROVISIONAL -- see REPORT.md.
-
 # accelbench/v1alpha1's timing.method_version (RFC #169 section 4): the
 # measurement method's own version, separate from harness.version so the
-# method can be fixed without a harness release.
-TIMING_METHOD_VERSION = "1"
-
-# Common accelerator/toolchain fields (RFC #169 section 3); everything else
-# a backend's info dict carries moves to accelerator.details /
-# toolchain.details. These helpers are generic reshaping, not an
-# accelerator import, so they stay in the engine; the *defaults* below are
-# the one backend this package ships with (``cuda``), kept so every
-# existing caller that reshapes a flat dict with no backend object at all
-# (every unit test that builds a ``Context`` directly) keeps the schema
-# and promoted version keys it always got. A backend passes its own
-# values explicitly (``Context.__init__`` does, below, when it has one).
-_ACCELERATOR_COMMON = ("type", "name", "driver", "index")
-
-# The one accelerator.type to_record_accelerator ever tags cuda-accelerator/1
-# on its own (review finding 19, round 2: "accelerator.type: 'neuron' is
-# tagged cuda-accelerator/1" -- an accelerator info dict of any other type,
-# built by hand or by a future non-CUDA backend reusing this CUDA-specific
-# shaper by mistake, must fail the schema's own required details_schema
-# instead of being silently mislabeled CUDA).
-CUDA_ACCELERATOR_TYPE = "nvidia-gpu"
-
-# Review finding 9: every package version the core's comparisons key or
-# warn on (RFC #169 section 4's table) belongs in toolchain.versions, not
-# toolchain.details -- "whatever the core compares, the backend writes into
-# common fields". The CUDA backend's own choice of which flat keys those
-# are; kept here only as this helper's default for a caller with no
-# backend object (see above).
-CUDA_ACCELERATOR_DETAILS_SCHEMA = "cuda-accelerator/1"
-CUDA_TOOLCHAIN_DETAILS_SCHEMA = "cuda-toolchain/1"
-_TOOLCHAIN_VERSION_KEYS = ("python", "torch_cuda", "cudnn", "triton_module_version")
-
-
-def _is_record_accelerator(info):
-    return "details" in info and "index" in info
-
-
-def to_record_accelerator(info, details_schema=None):
-    """A backend's flat ``accelerator_info()`` dict, reshaped into
-    accelbench/v1alpha1's ``accelerator`` (common fields only, everything
-    else under ``details``, which always carries ``details_schema``);
-    idempotent on a dict already in that shape (``details_schema`` is
-    added even then, when missing, so a caller that built ``details`` by
-    hand -- a test, or a backend reusing this helper by mistake on an
-    already-shaped dict -- cannot silently skip it). A backend that knows
-    its own schema (``Backend.details_schema_accelerator``) passes it
-    explicitly and it is always used, whatever ``type`` says -- that is
-    how the fake CPU backend's own ``fake-cpu-accelerator/1`` gets applied
-    to ``accelerator.type == "cpu"``. With no explicit schema (every
-    legacy caller that builds a ``Context`` with no backend object at
-    all), the ``cuda-accelerator/1`` default is only ever added for
-    ``accelerator.type == "nvidia-gpu"`` (review finding 19, round 2); a
-    record of any other type with no ``details_schema`` of its own, and
-    no backend to say otherwise, is left exactly as it was handed in, so
-    the schema's own ``required: [details_schema]`` rejects it instead of
-    this function silently mislabeling it CUDA."""
-
-    def _default_for(type_):
-        if details_schema is not None:
-            return details_schema
-        return CUDA_ACCELERATOR_DETAILS_SCHEMA if type_ == CUDA_ACCELERATOR_TYPE else None
-
-    if _is_record_accelerator(info):
-        details = dict(info.get("details") or {})
-        schema = _default_for(info.get("type"))
-        if schema is not None:
-            details.setdefault("details_schema", schema)
-        return {**info, "details": details}
-    common = {k: info.get(k) for k in _ACCELERATOR_COMMON}
-    details = {k: v for k, v in info.items() if k not in _ACCELERATOR_COMMON}
-    schema = _default_for(common.get("type"))
-    if schema is not None:
-        details.setdefault("details_schema", schema)
-    common["details"] = details
-    return common
-
-
-def _is_record_toolchain(info):
-    return "versions" in info and "packages" not in info
-
-
-def to_record_toolchain(info, details_schema=CUDA_TOOLCHAIN_DETAILS_SCHEMA, version_keys=_TOOLCHAIN_VERSION_KEYS):
-    """A backend's flat ``toolchain_info()`` dict, reshaped into
-    accelbench/v1alpha1's ``toolchain`` (``name``, ``versions`` -- every
-    package version this backend wants a comparison to key or warn on --
-    and ``details`` for everything else, which always carries
-    ``details_schema``); idempotent on a dict already in that shape, the
-    same as ``to_record_accelerator``. ``version_keys`` names which flat
-    keys move into ``versions`` instead of ``details`` -- the backend's
-    own choice (RFC #169 section 3: "the backend chooses the names, the
-    core only tests equality")."""
-    if _is_record_toolchain(info):
-        details = dict(info.get("details") or {})
-        details.setdefault("details_schema", details_schema)
-        return {**info, "details": details}
-    versions = dict(info.get("packages") or {})
-    versions.update({k: info[k] for k in version_keys if k in info})
-    details = {k: v for k, v in info.items() if k not in ("name", "packages") and k not in version_keys}
-    details.setdefault("details_schema", details_schema)
-    return {
-        "name": info.get("name"),
-        "versions": versions,
-        "details": details,
-    }
-
+# method can be fixed without a harness release. Review finding 1: bumped
+# because the discarded measurement at the start of every round after the
+# first is new behaviour a reader comparing two runs needs to know about.
+TIMING_METHOD_VERSION = "2"
 
 # The longest error a record keeps; long enough for both errors of a
 # timing.WarmupFailed.
@@ -144,32 +37,25 @@ def _err(e):
 
 
 class Context:
-    """What every record of a process shares. ``accelerator``, ``toolchain``
-    and ``cc`` are read from ``backend`` unless given (the unit tests give
-    them directly, with no backend at all, for a case that never touches
-    accuracy or timer resolution). ``attempt`` and ``interleave_group_id``
-    come from ``opts`` when the CLI set them (RFC #169 section 4/7), else
-    one is made here, once, for every record this process writes."""
+    """What every record of a process shares. ``accelerator``, ``toolchain``,
+    ``cc`` and ``clock_policy`` all come from ``backend`` -- a ``Backend``
+    is required (review finding 2, round 2: a ``Context`` built with no
+    backend at all used to fall back on this module's own CUDA-shaped
+    reshaping defaults; every test that wants one now builds a small stub
+    ``Backend``, in ``tests/unit/backend_stub.py``, instead). ``attempt``
+    and ``interleave_group_id`` come from ``opts`` when the CLI set them
+    (RFC #169 section 4/7), else one is made here, once, for every record
+    this process writes."""
 
-    def __init__(self, opts, backend=None, accelerator=None, toolchain=None, cc=None):
+    def __init__(self, opts, backend):
         self.opts = opts
         self.backend = backend
-        raw_accelerator = accelerator if accelerator is not None else backend.accelerator_info(0)
-        raw_toolchain = toolchain if toolchain is not None else backend.toolchain_info()
-        if backend is not None:
-            self.accelerator = to_record_accelerator(raw_accelerator, backend.details_schema_accelerator)
-            self.toolchain = to_record_toolchain(raw_toolchain, backend.details_schema_toolchain)
-        else:
-            # No backend at all (every unit test that builds a Context
-            # directly, with its own flat accelerator/toolchain dicts):
-            # reshape with this helper's own defaults, exactly as before
-            # backends existed.
-            self.accelerator = to_record_accelerator(raw_accelerator)
-            self.toolchain = to_record_toolchain(raw_toolchain)
-        self.cc = cc if cc is not None else backend.capability(0)
+        self.accelerator = backend.accelerator_record(0)
+        self.toolchain = backend.toolchain_record()
+        self.cc = backend.capability(0)
         self.attempt = ids.validate_run_id(getattr(opts, "attempt", None) or ids.default_attempt())
         self.interleave_group_id = getattr(opts, "interleave_group_id", None) or ids.new_interleave_group_id()
-        self.clock_policy = self._clock_policy()
+        self.clock_policy = backend.clock_policy(self.accelerator)
         self.telemetry = {"sampler": {"enabled": False, "interval_ms": None}, "source": None, "data": None}
         # "harness, timing.order and provenance are always recorded" (RFC
         # #169 section 4); review finding 19 -- this package's own version
@@ -183,35 +69,13 @@ class Context:
         self.origin = {"run_id": origin_run_id} if origin_run_id else None
         self._n = 0
 
-    def _clock_policy(self):
-        """Always ``unknown`` until RFC #169 step 8a reads NVML's own
-        clock-lock observations (section 5); the power limit a backend
-        already reports at the start of the run becomes a ``limits``
-        entry so a later step only has to add the request/observation
-        pair."""
-        details = self.accelerator.get("details") or {}
-        evidence = ["no clock_policy declaration or NVML lock observation is read yet (RFC #169 step 8a)"]
-        limits = []
-        if details.get("power_limit_w") is not None:
-            limits.append({"name": "power_limit_w", "value": details["power_limit_w"], "unit": "W"})
-            evidence.append(f"observed power.limit = {details['power_limit_w']} W (nvidia-smi, start of run)")
-        if details.get("clocks_max_sm_mhz") is not None:
-            # A limits entry, not only evidence text, so the core can read
-            # the GPU's maximum SM clock through a common field instead of
-            # reaching into accelerator.details (review finding 18;
-            # compare.clock_below_max reads this entry, not the details
-            # dict, which the core never opens).
-            limits.append({"name": "clocks_max_sm_mhz", "value": details["clocks_max_sm_mhz"], "unit": "MHz"})
-            evidence.append(f"observed clocks.max.sm = {details['clocks_max_sm_mhz']} MHz (nvidia-smi, start of run)")
-        return {"mode": "unknown", "set_by": None, "evidence": evidence, "requested": [], "limits": limits}
-
     def _l2_note(self):
         """How the timed calls treat L2 (RFC #169 section 1's timer row is
         per backend): a note the backend provides per timer method, in
         ``backend.extra["l2_notes"]`` (CUDA: ``clocks``/do_bench's own
         wording); a generic placeholder when the backend has none (a fake
         backend, or a method it does not describe)."""
-        notes = (self.backend.extra.get("l2_notes") if self.backend is not None else None) or {}
+        notes = self.backend.extra.get("l2_notes") or {}
         return notes.get(self.opts.timer, "not recorded by this backend")
 
     def next_record_id(self):
@@ -223,15 +87,21 @@ class Context:
         """This case's own ``origin`` (RFC #169 section 4/14): ``--origin``
         always wins (already resolved into ``self.origin`` and validated
         before any case ran, section 14's one-case rule); otherwise a
-        suite entry's own origin (``shape.origin``, section 13 step 4)
+        suite entry's own origin (``shape.origin``, section 13 step 4;
+        the same ``{run_id, replica, attempt, rank, step, phase,
+        kernel_name, profile_sha256}`` shape the record itself uses --
+        review finding 5, round 2: this used to be a bare run_id string)
         outranks the environment-sourced value already resolved into
         ``self.origin``, because a suite entry is per case already and the
-        environment is not."""
+        environment is not. ``shape.origin`` is already known valid: the
+        suite loader checks every row's ``origin.run_id`` when the file is
+        read (review finding 4, round 2), not here, so a bad one can
+        never make a case spend GPU time before failing."""
         if getattr(self.opts, "origin", None) is not None:
             return self.origin
         shape_origin = getattr(shape, "origin", None)
         if shape_origin:
-            return {"run_id": ids.validate_run_id(shape_origin)}
+            return shape_origin
         return self.origin
 
     def base(self, impl, shape, layout, dist):
@@ -252,9 +122,17 @@ class Context:
             implementation={"provenance": None},
             timing={
                 "method": o.timer, "method_version": TIMING_METHOD_VERSION, "interleaved": True,
-                "rounds": o.rounds, "rounds_completed": 0, "launches_per_round": None,
+                "rounds_requested": o.rounds, "rounds": o.rounds, "rounds_completed": 0,
+                "launches_per_round": None,
                 "warmup_calls": o.warmup, "discarded_calls": 0, "l2": self._l2_note(),
-                "order": {"design": "carry-over-balanced", "seed": None, "sets": None, "balanced": True,
+                # Review finding 17, round 2: an implementation that fails
+                # before result_record ever computes a real
+                # schedule.order_record for the case (warm-up, the
+                # launches_for probe) keeps this default, never reaching
+                # a single timed round -- "balanced" used to default to
+                # True here, which is backwards: nothing was measured, so
+                # nothing was balanced either.
+                "order": {"design": "carry-over-balanced", "seed": None, "sets": None, "balanced": False,
                           "positions": {}, "predecessors": {}},
                 "ms_rounds": [], "ms_min": None, "ms_max": None, "cpu_issue_ms_rounds": None,
                 "launch_bound": None, "sm_clock": None,
@@ -334,31 +212,41 @@ def run(opts, writer, device=None, backend=None):
 
 
 def _entry_compatible(entry, ctx):
-    """Whether a tuned-store entry can be replayed on this toolchain: it
-    must have a config, and when both sides name a Triton module version
-    they must agree (the config's meta-parameters can look identical while
-    meaning something else under a different compiler). Returns
-    ``(ok, reason)``; ``reason`` is only set when not ``ok``."""
+    """Whether a tuned-store entry can be replayed under this backend's
+    current toolchain: it must have a config, and when both sides name a
+    compatibility key (``ctx.backend.tuning.compatibility_key``, e.g.
+    Triton's own module version for ``cuda``) they must agree (the
+    config's meta-parameters can look identical while meaning something
+    else under a different compiler). Returns ``(ok, reason)``; ``reason``
+    is only set when not ``ok``."""
     if not isinstance(entry, dict) or entry.get("config") is None:
         return False, "the entry has no usable config"
-    stored = entry.get("triton_module_version")
-    current = (ctx.toolchain.get("versions") or {}).get("triton_module_version")
+    stored = entry.get("compat")
+    current = ctx.backend.tuning.compatibility_key(ctx.toolchain) if ctx.backend.tuning is not None else None
     if stored is not None and current is not None and stored != current:
-        return False, f"entry was tuned with triton {stored}, this run has {current}"
+        return False, f"entry was tuned under {stored!r}, this run has {current!r}"
     return True, None
 
 
 def _setup_autotuner(ctx, opts, at, impl, shape, dist, layout_token):
-    """Reset ``impl``'s autotuner (``at``, already fetched by the caller),
-    then (bench mode only) try the tuned-config store or Triton's own
-    on-disk autotune cache for it. Returns the ``config.cache`` info to
-    attach to this implementation's record, or ``None`` when neither
-    applies. Always leaves the autotuner in a well-defined state, even when
-    the lookup itself raises: reset again and report a miss, so a broken
-    lookup can never silently replay a previous case's or implementation's
-    config on a shared autotuner object."""
+    """Reset ``impl``'s autotuner (``at``, already fetched by the caller)
+    through ``ctx.backend.tuning`` (review finding 2, round 2: the engine
+    used to call the CUDA-only ``impls`` module directly here, so a second
+    backend's own autotuner would have a Triton-shaped cache operation
+    applied to it), then (bench mode only) try the tuned-config store or
+    the backend's own on-disk autotune cache for it. Returns the
+    ``config.cache`` info to attach to this implementation's record, or
+    ``None`` when neither applies, including when this backend has no
+    tuning support at all (``ctx.backend.tuning is None``). Always leaves
+    the autotuner in a well-defined state, even when the lookup itself
+    raises: reset again and report a miss, so a broken lookup can never
+    silently replay a previous case's or implementation's config on a
+    shared autotuner object."""
+    tuning = ctx.backend.tuning
     try:
-        impls.reset_autotuner(at)
+        if tuning is None:
+            return None
+        tuning.reset(at)
         if not (impl.tunable and at is not None):
             return None
         cache_info = None
@@ -372,11 +260,12 @@ def _setup_autotuner(ctx, opts, at, impl, shape, dist, layout_token):
                               "reason": "no entry for this device, shape, dtype and layout"}
             else:
                 ok, reason = _entry_compatible(entry, ctx)
-                if ok and impls.use_cached_config(at, entry["config"]):
-                    # A store hit replays that config directly; Triton's own
-                    # disk cache (below) would have nothing left to add.
+                if ok and tuning.use_cached_config(at, entry["config"]):
+                    # A store hit replays that config directly; the
+                    # backend's own disk cache (below) would have nothing
+                    # left to add.
                     return {"store": path, "key": key, "hit": True}
-                impls.reset_autotuner(at)
+                tuning.reset(at)
                 cache_info = {"store": path, "key": key, "hit": False,
                               "reason": reason or "stored config is not in the current search space"}
         if getattr(opts, "allow_triton_disk_cache", False):
@@ -384,11 +273,12 @@ def _setup_autotuner(ctx, opts, at, impl, shape, dist, layout_token):
             # --use-tuned-configs was not given at all), so the two flags
             # combine instead of the disk cache going unused whenever the
             # store does not have this case.
-            impls.enable_triton_disk_cache(at)
+            tuning.enable_disk_cache(at)
         return cache_info
     except Exception as e:  # noqa: BLE001 - never leave the autotuner half set up
         try:
-            impls.reset_autotuner(at)
+            if tuning is not None:
+                tuning.reset(at)
         except Exception:  # noqa: BLE001
             pass
         if getattr(opts, "tuned_store_use", None):
@@ -420,7 +310,7 @@ def _save_tuned_config(ctx, opts, rec, shape, name, dist):
         "shape": rec["shape"],
         "dtype": rec["dtype"],
         "layout": layout_token,
-        "triton_module_version": (ctx.toolchain.get("versions") or {}).get("triton_module_version"),
+        "compat": ctx.backend.tuning.compatibility_key(ctx.toolchain) if ctx.backend.tuning is not None else None,
         "measured": {"run_id": rec["run_id"], "distribution": dist, "ms_median": rec["ms_median"],
                     "tflops": rec["tflops"]},
         "updated": record.utc_now(),
@@ -446,7 +336,7 @@ def warm_up_case(ctx, opts, writer, chosen, case, layout, dist, shape, device):
     not abort the whole case for every implementation.
 
     Each tunable implementation's own ``call`` is then wrapped
-    (``impls.pin_config``) to re-narrow its (possibly shared)
+    (``ctx.backend.tuning.pin``) to re-narrow its (possibly shared)
     autotuner to this implementation's chosen config before every future
     invocation, including the later, interleaved timed rounds across
     implementations.
@@ -482,7 +372,8 @@ def warm_up_case(ctx, opts, writer, chosen, case, layout, dist, shape, device):
                 cfg["cache"] = cache_info
                 if cache_info["hit"]:
                     cfg["source"] = "cache"
-            disk_hit = impls.last_disk_cache_hit(at) if impl.tunable else None
+            disk_hit = ctx.backend.tuning.last_disk_cache_hit(at) if (impl.tunable and
+                                                                       ctx.backend.tuning is not None) else None
             if disk_hit is not None:
                 cfg["triton_disk_cache"] = {"hit": bool(disk_hit)}
             if cfg.get("source") == "autotune" and not disk_hit:
@@ -490,8 +381,8 @@ def warm_up_case(ctx, opts, writer, chosen, case, layout, dist, shape, device):
             outs = p.outputs(result)
             configs[impl.name], outputs[impl.name], prepared[impl.name] = cfg, outs, p
             out_layouts[impl.name] = {k: _tensor_layout(v) for k, v in outs.items()}
-            if impl.tunable and at is not None:
-                p.call = impls.pin_config(at, getattr(at, "best_config", None), p.call)
+            if impl.tunable and at is not None and ctx.backend.tuning is not None:
+                p.call = ctx.backend.tuning.pin(at, getattr(at, "best_config", None), p.call)
             del result
         except Exception as e:  # noqa: BLE001
             first_errors.pop(impl.name, None)
@@ -514,21 +405,37 @@ def run_case(ctx, opts, writer, chosen, case, layout, dist, shape, device):
         ctx, opts, writer, chosen, case, layout, dist, shape, device)
     acc = {}
     if opts.accuracy == "fp64" and outputs:
-        check = ctx.backend.accuracy_check(opts.op) if ctx.backend is not None else None
-        try:
-            acc = check(case, outputs) if check is not None else {}
-        except Exception as e:  # noqa: BLE001
-            acc = {name: {"reference": "float64", "outputs": {}, "error": "reference: " + _err(e)}
+        check = ctx.backend.accuracy_check(opts.op)
+        if check is None:
+            # Review finding 18, round 2: a backend with no fp64 reference
+            # for this op (``accuracy_check`` returns None) used to leave
+            # every implementation's ``accuracy`` silently at ``{}``,
+            # indistinguishable from "not checked because --accuracy was
+            # never passed".
+            acc = {name: {"reference": "float64", "outputs": {}, "error": "not supported by this backend"}
                    for name in outputs}
+        else:
+            try:
+                acc = check(case, outputs)
+            except Exception as e:  # noqa: BLE001
+                acc = {name: {"reference": "float64", "outputs": {}, "error": "reference: " + _err(e)}
+                       for name in outputs}
     outputs.clear()
     device.free()
 
     by_name = {impl.name: impl for impl in chosen}
     launches = {}
-    timer_fn = ctx.backend.timer(opts.timer) if ctx.backend is not None else None
+    timer_fn = ctx.backend.timer(opts.timer)
     for name, p in list(prepared.items()):
         try:
-            if opts.timer == "events":
+            if opts.timer in ctx.backend.calibrated_timers:
+                # Review finding 7, round 2: this used to special-case the
+                # literal method name "events" (CUDA's own), so a second
+                # backend's own launch-bound timer would silently get no
+                # calibration at all; ``calibrated_timers`` is the set of
+                # this backend's own timer methods that need the number of
+                # back-to-back calls worked out first (``launches_for``),
+                # declared by the backend, never hardcoded here.
                 launches[name] = opts.launches or timing.launches_for(p.call, opts.target_ms, timer_fn)
         except Exception as e:  # noqa: BLE001
             # The same context as a record that failed in the timed rounds:
@@ -551,48 +458,50 @@ def run_case(ctx, opts, writer, chosen, case, layout, dist, shape, device):
         sampler = device.clock_sampler(ctx.accelerator).start()
     if opts.profile_capture:
         device.profiler_start()
-    push, pop = (ctx.backend.nvtx_push, ctx.backend.nvtx_pop) if (opts.profile_capture and ctx.backend is not None) \
-        else (None, None)
+    push, pop = (ctx.backend.nvtx_push, ctx.backend.nvtx_pop) if opts.profile_capture else (None, None)
     try:
-        ms, cpu_ms, timing_errors = timing.interleaved(calls, rounds_to_run, timer_fn, launches,
-                                                        nvtx_push=push, nvtx_pop=pop)
+        ms, cpu_ms, timing_errors, discarded_calls, executed_order = timing.interleaved(
+            calls, rounds_to_run, timer_fn, launches, nvtx_push=push, nvtx_pop=pop)
     finally:
         if opts.profile_capture:
             device.profiler_stop()
         sm_clock = sampler.stop() if sampler is not None else None
 
-    order = schedule.order_record(list(calls), rounds_to_run, sets=sets)
-    if any(timing_errors.values()):
-        # An implementation failing mid-run breaks the balance the
-        # schedule assumed for every *other* implementation too (RFC #169
-        # section 6; review finding 5) -- schedule.order_record itself
-        # only sees rounds_to_run and the full implementation list, not
-        # which rounds a failure actually completed, so this case's own
-        # records override its "balanced" the same way for all of them.
-        order = dict(order, balanced=False)
+    # Review finding 10, round 2: ``executed_order`` is the per-round list
+    # of implementations timing.interleaved actually attempted, shorter
+    # for an implementation after the round it failed in -- order_record
+    # computes "balanced"/"positions"/"predecessors" from that, not from
+    # the plan every surviving implementation was given at the start,
+    # so a mid-run failure in one implementation is reflected for all of
+    # them without this function needing its own override for it.
+    order = schedule.order_record(list(calls), rounds_to_run, sets=sets, executed=executed_order)
     for name, p in prepared.items():
         impl = by_name[name]
         impl_layout = dict(layout, outputs=out_layouts[name])
         rec = result_record(ctx, opts, impl, shape, impl_layout, dist, p, configs[name], acc.get(name),
                             first_errors.get(name), launches.get(name), ms[name], cpu_ms[name],
-                            timing_errors.get(name), order, rounds_to_run, sm_clock)
+                            timing_errors.get(name), order, rounds_to_run, discarded_calls, sm_clock)
         writer.write(rec)
         _save_tuned_config(ctx, opts, rec, shape, name, dist)
     del prepared, calls
 
 
 def result_record(ctx, opts, impl, shape, layout, dist, p, config, acc, first_error, launches,
-                  ms_rounds, cpu_rounds, timing_error, order, rounds, sm_clock=None):
+                  ms_rounds, cpu_rounds, timing_error, order, rounds, discarded_calls=0, sm_clock=None):
     """The record of one implementation of a case after its rounds. ``order``
     is ``schedule.order_record`` for this case's implementations, the same
     for every one of them (RFC #169 sections 4 and 6). ``rounds`` is the
     rounded-up round count this case actually ran (``run_case``), which
-    may differ from ``opts.rounds``, the one originally requested."""
+    may differ from ``opts.rounds``, the one originally requested (kept,
+    unrounded, as ``timing.rounds_requested`` -- review finding 15, round
+    2). ``discarded_calls`` is ``timing.interleaved``'s own count of the
+    per-round discard it now makes (review finding 1, round 2)."""
     values = ctx.base(impl, shape, layout, dist)
     t = values["timing"]
     t.update(
         rounds=rounds,
         rounds_completed=len(ms_rounds),
+        discarded_calls=discarded_calls,
         order=order,
         launches_per_round=launches,
         ms_rounds=ms_rounds,

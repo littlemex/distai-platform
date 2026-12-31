@@ -12,6 +12,14 @@ the same one other implementation, as a plain rotation would be, F8).
 ``--rounds`` is rounded up to a whole number of sets (``rounded_rounds``);
 the rounding itself is recorded in ``timing.rounds``.
 
+RFC #169 section 6 also names a seeded random order as an available
+design alongside this one; ``order_record``'s ``seed``/``design``
+parameters already have room to describe one, but nothing in this module
+generates one (review finding 16, round 2, deferred explicitly: a seeded
+random order's own balance guarantee is not specified anywhere this
+change can point to, so adding one now would be guessing at a design
+rather than implementing one; see the README's Known issues).
+
 The even-``n`` square below is the standard construction for a Latin
 square balanced for immediate carry-over (every ordered pair of distinct
 treatments occurs as a consecutive pair exactly once across its ``n``
@@ -92,42 +100,49 @@ def schedule(impls, rounds):
     return (one_set * reps)[:rounds]
 
 
-def positions(impls, rounds):
-    """For each implementation, its 0-based position in each round."""
+def _positions_over(orders, impls):
+    """For each implementation, its 0-based position in each row of
+    ``orders`` (a list of already-decided per-round orders -- either the
+    planned schedule, or ``timing.interleaved``'s own record of which
+    implementations it actually attempted each round; see
+    ``order_record``'s ``executed`` parameter, review finding 10, round 2)."""
     table = {name: [] for name in impls}
-    for order in schedule(impls, rounds):
+    for order in orders:
         for pos, name in enumerate(order):
             table[name].append(pos)
     return table
 
 
-def predecessors(impls, rounds):
+def _predecessors_over(orders, impls):
     """For each implementation, the implementation that ran right before it
-    in each round, or ``None`` for the one in position 0 (the switch from
-    the end of one round to the start of the next is not part of a
-    balanced design; RFC #169 section 6)."""
+    in each row of ``orders``, or ``None`` for the one in position 0 (the
+    switch from the end of one round to the start of the next is not part
+    of a balanced design; RFC #169 section 6)."""
     table = {name: [] for name in impls}
-    for order in schedule(impls, rounds):
+    for order in orders:
         for pos, name in enumerate(order):
             table[name].append(order[pos - 1] if pos > 0 else None)
     return table
 
 
-def is_balanced(impls, rounds):
-    """Whether, across ``rounds`` rounds, every ordered pair of distinct
-    implementations occurred as consecutive (predecessor, follower) the
-    same number of times (a carry-over balanced design; RFC #169 section
-    6, F8). Trivially true for zero or one implementation (no pair to
-    balance). Counts every ordered pair over the schedule actually run
-    (not an assumed, unbroken one), so a round count that is not a whole
-    number of sets -- or a design that never balances at all, like the
-    plain rotation this one replaced -- is correctly reported as not
-    balanced instead of only checking each name's own predecessors."""
+def _is_balanced_over(orders, impls):
+    """Whether, across the rows of ``orders``, every ordered pair of
+    distinct implementations occurred as consecutive (predecessor,
+    follower) the same number of times (a carry-over balanced design; RFC
+    #169 section 6, F8). Trivially true for zero or one implementation (no
+    pair to balance). Counts every ordered pair over the rows actually
+    given (not an assumed, unbroken schedule), so a round count that is
+    not a whole number of sets, a design that never balances at all (like
+    the plain rotation this one replaced), or a run an implementation
+    failure cut short (review finding 10, round 2: ``orders`` can then be
+    the actually-executed rows, shorter for the implementations that
+    failed early) is correctly reported as not balanced instead of only
+    checking each name's own predecessors."""
     names = list(impls)
     if len(names) <= 1:
         return True
     pair_counts = {}
-    for order in schedule(names, rounds):
+    for order in orders:
         for pos in range(1, len(order)):
             pair = (order[pos - 1], order[pos])
             pair_counts[pair] = pair_counts.get(pair, 0) + 1
@@ -137,20 +152,56 @@ def is_balanced(impls, rounds):
     return len(set(pair_counts.values())) <= 1
 
 
-def order_record(impls, rounds, design="carry-over-balanced", seed=None, sets=None):
+def positions(impls, rounds):
+    """For each implementation, its 0-based position in each round of the
+    *planned* schedule (``schedule(impls, rounds)``); see ``order_record``
+    for the actually-executed equivalent."""
+    return _positions_over(schedule(impls, rounds), impls)
+
+
+def predecessors(impls, rounds):
+    """For each implementation, the implementation that ran right before it
+    in each round of the *planned* schedule, or ``None`` for the one in
+    position 0 (the switch from the end of one round to the start of the
+    next is not part of a balanced design; RFC #169 section 6)."""
+    return _predecessors_over(schedule(impls, rounds), impls)
+
+
+def is_balanced(impls, rounds):
+    """Whether the *planned* schedule (``schedule(impls, rounds)``) is
+    carry-over balanced; see ``_is_balanced_over`` for what "balanced"
+    means and ``order_record`` for checking what was actually executed
+    instead."""
+    return _is_balanced_over(schedule(impls, rounds), list(impls))
+
+
+def order_record(impls, rounds, design="carry-over-balanced", seed=None, sets=None, executed=None):
     """``timing.order`` (RFC #169 sections 4 and 6): how the implementations
     of one case were ordered this run. ``sets`` is the number of balanced
     sets ``rounds`` covers for this design (``rounds / set_size(len(impls))``
     when that is exact, i.e. whenever the caller already rounded ``rounds``
     with ``rounded_rounds``); left as given (``None`` by default) for a
     design this module does not itself generate, such as a migrated
-    record's unknown design."""
+    record's unknown design.
+
+    ``executed``, when given, is the per-round list of implementations
+    ``timing.interleaved`` actually attempted that round (``None`` by
+    default, falling back to the planned ``schedule(impls, rounds)``):
+    an implementation failing mid-run drops out of every round after the
+    one it failed in, so the rows actually run are shorter for it than
+    the plan assumed, and ``balanced``/``positions``/``predecessors``
+    must describe what ran, not what was planned (review finding 10,
+    round 2 -- this module used to have no way to report on anything but
+    the plan, so a case's own records called every surviving
+    implementation's schedule "balanced" even when a different
+    implementation's mid-run failure had actually broken it)."""
     names = list(impls)
+    orders = executed if executed is not None else schedule(names, rounds)
     return {
         "design": design,
         "seed": seed,
         "sets": sets,
-        "balanced": is_balanced(names, rounds),
-        "positions": positions(names, rounds),
-        "predecessors": predecessors(names, rounds),
+        "balanced": _is_balanced_over(orders, names),
+        "positions": _positions_over(orders, names),
+        "predecessors": _predecessors_over(orders, names),
     }

@@ -54,7 +54,10 @@ def _add_case_args(p, mode):
     p.add_argument("--launches", type=int, default=None,
                    help="back-to-back calls per measurement (default: as many as take --target-ms)")
     p.add_argument("--target-ms", type=float, default=20.0)
-    p.add_argument("--timer", choices=("events", "do_bench"), default="events")
+    p.add_argument("--timer", default=None,
+                   help="the backend's own timer method (default: the chosen backend's own "
+                        "default_timer); not a fixed choice list here, checked against the "
+                        "resolved backend's timer_methods once --backend is known")
     p.add_argument("--accuracy", choices=("fp64", "off"), default="fp64")
     p.add_argument("--no-clock-samples", dest="clock_samples", action="store_false",
                    help="do not poll the SM clock with nvidia-smi while the rounds run")
@@ -148,6 +151,17 @@ def _finish_case_opts(p, opts):
             opts.backend_obj.by_name(opts.op, name)
         except KeyError as e:
             p.error(e.args[0])
+    # Review finding 7, round 2: --timer used to be a fixed argparse choice
+    # list of CUDA's own two method names, checked before any backend was
+    # even resolved; a second backend with different (or differently
+    # named) timer methods could never be reached through this flag. Now
+    # checked, and defaulted, against the resolved backend's own
+    # declaration instead.
+    if opts.timer is None:
+        opts.timer = opts.backend_obj.default_timer
+    elif opts.timer not in opts.backend_obj.timer_methods:
+        p.error(f"--timer {opts.timer!r} is not one of this backend's timer_methods "
+                f"{opts.backend_obj.timer_methods!r}")
     if opts.mode == "profile":
         if not opts.backend_obj.supports_profiling:
             p.error(f"profile mode needs a backend with profiling support; {opts.backend!r} has none")
@@ -242,7 +256,7 @@ def _list(op, backend_name="cuda"):
         if op and name != op:
             continue
         print(f"{name} shapes:")
-        for table in shapes.TABLE_NAMES:
+        for table in shapes.table_names(name):
             for row in shapes.tables(name)[table]:
                 extra = ""
                 if name == "attention" and row.phase:

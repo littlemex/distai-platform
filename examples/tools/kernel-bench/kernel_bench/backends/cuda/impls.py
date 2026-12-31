@@ -34,8 +34,8 @@ import math
 import os
 import re
 
-from . import third_party
-from .implementation import Impl, Prepared  # noqa: F401 -- re-exported; see implementation.py
+from ... import third_party
+from ...implementation import Impl, Prepared  # noqa: F401 -- re-exported; see implementation.py
 
 GEMM = "gemm"
 ATTENTION = "attention"

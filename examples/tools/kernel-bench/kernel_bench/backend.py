@@ -1,15 +1,20 @@
 """The backend plug-in protocol and registry (RFC #169 sections 1 and 3).
 
 A backend supplies everything the engine (``runner.py``) needs to run a
-case on a real device: accelerator/toolchain info, a device object
-(``sync``/``free``/``profiler_start``/``profiler_stop``/``clock_sampler``),
-the implementations for an op, a timer for a timing method, an accuracy
-check and a case factory. The engine calls only the methods below; it
-never imports an accelerator package itself (``tests/unit/
-test_core_imports.py`` checks this statically for every module listed
-there), so a backend that needs no accelerator at all -- a test's fake CPU
-backend -- can stand in for ``cuda`` without the rest of the package
-noticing.
+case on a real device: the already-shaped accelerator/toolchain records, a
+device object (``sync``/``free``/``profiler_start``/``profiler_stop``/
+``clock_sampler``), the implementations for an op, a timer for a timing
+method, an accuracy check, a case factory, a clock-policy reading and
+(optionally) tuned-configuration reuse. The engine calls only the methods
+below; it never imports an accelerator package itself, nor an
+implementation module such as ``impls``/``triton_kernels``
+(``tests/unit/test_core_imports.py`` checks this statically for every
+module listed there -- review finding 2, round 2: the engine used to call
+``impls``/``tuned_store`` directly for tuned-configuration reuse, which
+made a second backend's own autotuner get CUDA-shaped cache operations
+applied to it). A backend that needs no accelerator at all -- a test's
+fake CPU backend -- can stand in for ``cuda`` without the rest of the
+package noticing.
 
 Backends are found by name: a small built-in table for the one that ships
 in this package (``cuda``), then the ``accelbench.backends`` entry point
@@ -30,32 +35,110 @@ ENTRY_POINT_GROUP = "accelbench.backends"
 # backend added outside this repository.
 _BUILTIN = {"cuda": ("kernel_bench.backends.cuda", "BACKEND")}
 
+# accelerator.{type,name,driver,index} are the record's common fields (RFC
+# #169 section 3); everything else a backend's flat info dict carries moves
+# to accelerator.details / toolchain.details.
+_ACCELERATOR_COMMON = ("type", "name", "driver", "index")
+
 
 class BackendNotFound(ValueError):
     """No backend of this name is built in or registered through
-    ``accelbench.backends`` (section 3)."""
+    ``accelbench.backends`` (section 3), the thing registered under that
+    name is not a ``Backend``, or loading it raised (review finding 19:
+    a broken plug-in must not crash the CLI with a traceback)."""
+
+
+def _is_already_shaped_accelerator(info):
+    return "details" in info and "index" in info
+
+
+def shape_accelerator(flat, details_schema):
+    """A backend's flat accelerator-info dict, reshaped into
+    accelbench/v1alpha1's ``accelerator`` (common fields only, everything
+    else under ``details``, which always carries ``details_schema``);
+    idempotent on a dict already in that shape. ``details_schema`` is
+    required and must be a non-empty string (review finding 11: a backend
+    that forgot to set one used to get the tag ``""`` instead of a clear
+    error, because ``"" is not None``) -- every backend calls this with
+    its own schema string, so the engine itself never has a CUDA (or any
+    other backend's) default to fall back on."""
+    if not details_schema:
+        raise ValueError(f"details_schema must be a non-empty string, got {details_schema!r}")
+    if _is_already_shaped_accelerator(flat):
+        details = dict(flat.get("details") or {})
+        details.setdefault("details_schema", details_schema)
+        return {**flat, "details": details}
+    common = {k: flat.get(k) for k in _ACCELERATOR_COMMON}
+    details = {k: v for k, v in flat.items() if k not in _ACCELERATOR_COMMON}
+    details.setdefault("details_schema", details_schema)
+    common["details"] = details
+    return common
+
+
+def _is_already_shaped_toolchain(info):
+    return "versions" in info and "packages" not in info
+
+
+def shape_toolchain(flat, details_schema, version_keys=()):
+    """A backend's flat toolchain-info dict, reshaped into
+    accelbench/v1alpha1's ``toolchain`` (``name``, ``versions`` -- every
+    package version this backend wants a comparison to key or warn on,
+    named by ``version_keys`` -- and ``details`` for everything else,
+    which always carries ``details_schema``); idempotent, the same as
+    ``shape_accelerator``. ``details_schema`` is required and non-empty,
+    for the same reason (review finding 11)."""
+    if not details_schema:
+        raise ValueError(f"details_schema must be a non-empty string, got {details_schema!r}")
+    if _is_already_shaped_toolchain(flat):
+        details = dict(flat.get("details") or {})
+        details.setdefault("details_schema", details_schema)
+        return {**flat, "details": details}
+    versions = dict(flat.get("packages") or {})
+    versions.update({k: flat[k] for k in version_keys if k in flat})
+    details = {k: v for k, v in flat.items() if k not in ("name", "packages") and k not in version_keys}
+    details.setdefault("details_schema", details_schema)
+    return {"name": flat.get("name"), "versions": versions, "details": details}
+
+
+def default_clock_policy(accelerator):  # noqa: ARG001 - the signature every backend's own override matches
+    """The neutral ``clock_policy`` every backend starts from (review
+    finding 3): ``mode`` stays ``unknown`` until RFC #169 step 8a reads a
+    real clock-lock observation; a backend that has something to say about
+    its own clock limits returns its own dict built from this shape
+    instead of calling this function, as ``backends.cuda`` does."""
+    return {
+        "mode": "unknown", "set_by": None,
+        "evidence": ["no clock_policy declaration or clock-lock observation is read yet (RFC #169 step 8a)"],
+        "requested": [], "limits": [],
+    }
 
 
 @dataclass(frozen=True)
 class Backend:
     """One backend's implementation of every plug-in point the engine
     needs. Every field is required except the few explicitly optional
-    ones (profiling, NVTX): a backend that cannot do something still
-    names a callable that says so clearly (``ValueError``/``KeyError``),
-    rather than leaving the engine to guess from a missing attribute."""
+    ones (profiling, NVTX, tuned-configuration reuse): a backend that
+    cannot do something still names a callable that says so clearly
+    (``ValueError``/``KeyError``), rather than leaving the engine to guess
+    from a missing attribute."""
 
     name: str
     # () -> a device object with sync/free/profiler_start/profiler_stop/
     # clock_sampler(accelerator).
     device: Callable[[], object]
-    # (index) -> the record's accelerator dict (common fields plus
-    # details, details_schema already set; RFC #169 section 3).
-    accelerator_info: Callable[[int], dict]
+    # (index) -> the record's accelerator dict, already shaped (common
+    # fields plus details, details_schema already set and non-empty --
+    # RFC #169 section 3, review finding 11: the engine does not reshape
+    # this itself, so it has no CUDA default to silently fall back on).
+    accelerator_record: Callable[[int], dict]
     # () -> the record's toolchain dict, same shape.
-    toolchain_info: Callable[[], dict]
+    toolchain_record: Callable[[], dict]
     # (index) -> this backend's notion of compute capability (opaque to
     # the engine; only ever handed back to this backend's own functions).
     capability: Callable[[int], object]
+    # (accelerator) -> {mode, set_by, evidence, requested, limits} (review
+    # finding 3); start from ``default_clock_policy`` and add to it.
+    clock_policy: Callable[[dict], dict]
     # (op) -> every Impl this backend has for the op (the engine's
     # ``select`` filters this by name, default-selection and
     # availability; the policy itself stays in the engine, common across
@@ -70,23 +153,34 @@ class Backend:
     # cpu_issue_ms_or_None)``, raising ValueError for an unsupported
     # method name.
     timer: Callable[[str], Callable]
-    # The method names ``timer`` accepts (CLI help/validation only).
+    # The method names ``timer`` accepts, and which of them the engine
+    # must calibrate a launch count for first (review finding 7: the
+    # engine used to special-case the literal name ``"events"`` for this;
+    # a backend with a timer named anything else could never be
+    # calibrated through the CLI without an engine edit). Every name in
+    # ``calibrated_timers`` must also be in ``timer_methods``.
     timer_methods: Tuple[str, ...]
+    calibrated_timers: Tuple[str, ...] = ()
+    # The default ``--timer`` method when the CLI was given none; must be
+    # one of ``timer_methods``.
+    default_timer: str = ""
     # (op) -> a callable(case, outputs) -> accuracy dict, or None when
     # this backend has no accuracy check for the op.
-    accuracy_check: Callable[[str], Optional[Callable]]
-    # The tuned-config store and the Triton autotuner-cache management
-    # (reset/lookup/pin) are deliberately *not* plug-in points here: they
-    # are themselves backend-agnostic (duck-typed over whatever
-    # ``impl.autotuner()`` returns, no accelerator import at module scope)
-    # and stay as direct engine-level calls into ``impls``/``tuned_store``
-    # (RFC #169 section 12: "common across backends" -- PROVISIONAL, see
-    # REPORT.md).
-    # (rec) -> the common accelerator/toolchain detail-schema strings this
-    # backend writes (RFC #169 section 3); used only for documentation and
-    # the one place record shapes are asserted in tests.
-    details_schema_accelerator: str = ""
-    details_schema_toolchain: str = ""
+    accuracy_check: Callable[[str], Optional[Callable]] = None
+    # Tuned-configuration reuse (review finding 2, round 2): an object
+    # with ``reset(autotuner)``, ``use_cached_config(autotuner, config) ->
+    # bool``, ``enable_disk_cache(autotuner)``,
+    # ``last_disk_cache_hit(autotuner) -> bool | None``,
+    # ``pin(autotuner, call) -> call`` and
+    # ``compatibility_key(toolchain) -> object`` (anything comparable with
+    # ``==``; the engine uses it only to decide whether a stored config
+    # may be replayed under the current toolchain, never to read into it
+    # for any other reason). ``None`` when this backend has no tunable
+    # implementation at all; the engine then skips tuned-store/disk-cache
+    # lookup for every implementation of this backend. The tuned-config
+    # *store* itself (``tuned_store.py``) stays in the engine as a plain
+    # JSON file format with no backend-specific key of its own.
+    tuning: Optional[object] = None
     # (name) -> the string to push as an NVTX range, and () -> pop it;
     # both None when this backend has no NVTX (profiling unsupported).
     nvtx_push: Optional[Callable[[str], None]] = None
@@ -102,7 +196,8 @@ class Backend:
 def get_backend(name):
     """The ``Backend`` named ``name``: the built-in table first, then the
     ``accelbench.backends`` entry point group. Raises ``BackendNotFound``
-    when neither has it, or when the thing found is not a ``Backend`` with
+    when neither has it, when loading it raises, when two entry points
+    claim the same name, or when the thing found is not a ``Backend`` with
     this name (a miswired entry point is a configuration error, not a
     silent fallback)."""
     builtin = _BUILTIN.get(name)
@@ -124,11 +219,19 @@ def _from_entry_points(name):
     import importlib.metadata as md
 
     try:
-        eps = md.entry_points(group=ENTRY_POINT_GROUP)
+        eps = list(md.entry_points(group=ENTRY_POINT_GROUP))
     except TypeError:
         # Python 3.9's EntryPoints has no group= keyword on entry_points().
-        eps = md.entry_points().get(ENTRY_POINT_GROUP, [])
-    for ep in eps:
-        if ep.name == name:
-            return ep.load()
-    return None
+        eps = list(md.entry_points().get(ENTRY_POINT_GROUP, []))
+    matches = [ep for ep in eps if ep.name == name]
+    if len(matches) > 1:
+        raise BackendNotFound(
+            f"{len(matches)} entry points in {ENTRY_POINT_GROUP!r} are named {name!r}: "
+            f"{[str(ep.value) for ep in matches]}")
+    if not matches:
+        return None
+    try:
+        return matches[0].load()
+    except Exception as e:  # noqa: BLE001 - a broken plug-in is BackendNotFound, not a traceback
+        raise BackendNotFound(f"backend {name!r} ({matches[0].value}) failed to load: {type(e).__name__}: {e}") \
+            from e

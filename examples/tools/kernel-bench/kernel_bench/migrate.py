@@ -35,8 +35,23 @@ family-specific content into ``details``). Every choice below for a field
 import hashlib
 import re
 
+from . import backend as backend_mod
 from . import ids, record
-from .runner import to_record_accelerator, to_record_toolchain
+
+# kernel-bench/v1 (#168) predates both the backend concept and this
+# module's replacement for its own reshaping (``runner.to_record_
+# accelerator``/``to_record_toolchain``, removed -- review finding 11,
+# round 2: every backend now shapes its own accelerator/toolchain record
+# and names its own schema tag, with no core-side default for any of
+# them). #168 was always, and only, CUDA (there was no other backend to
+# be), so every record it ever wrote carries CUDA's own schema tag --
+# hardcoded here as the fixed fact of what that old data actually is, not
+# imported from ``backends.cuda`` (migrate.py stays a core module; it
+# does not come to depend on today's CUDA backend's code to describe
+# yesterday's CUDA-only data).
+_LEGACY_ACCELERATOR_DETAILS_SCHEMA = "cuda-accelerator/1"
+_LEGACY_TOOLCHAIN_DETAILS_SCHEMA = "cuda-toolchain/1"
+_LEGACY_TOOLCHAIN_VERSION_KEYS = ("python", "torch_cuda", "cudnn", "triton_module_version")
 
 
 class MigrationError(ValueError):
@@ -151,6 +166,12 @@ def migrate_one(old, run_id, attempt, interleave_group_id, n):
         "method": old_timing.get("method"),
         "method_version": "0",
         "interleaved": True,
+        # kernel-bench/v1 kept one rounds field, already the rounded-up
+        # count it actually ran (its own rotate-one order had no separate
+        # notion of "requested before rounding"; review finding 15, round
+        # 2 -- accelbench/v1alpha1 splits the two, but a migrated record
+        # cannot recover a distinction its source never made).
+        "rounds_requested": old_timing.get("rounds"),
         "rounds": old_timing.get("rounds"),
         "rounds_completed": len(old_timing.get("ms_rounds") or []),
         "launches_per_round": old_timing.get("launches_per_round"),
@@ -181,7 +202,9 @@ def migrate_one(old, run_id, attempt, interleave_group_id, n):
         record_id=ids.record_id(run_id, replica, attempt, n),
         run_id=run_id, replica=replica, attempt=attempt,
         interleave_group_id=interleave_group_id, mode=old["mode"], time_utc=old.get("time_utc"),
-        accelerator=to_record_accelerator(old["accelerator"]), toolchain=to_record_toolchain(old["toolchain"]),
+        accelerator=backend_mod.shape_accelerator(old["accelerator"], _LEGACY_ACCELERATOR_DETAILS_SCHEMA),
+        toolchain=backend_mod.shape_toolchain(old["toolchain"], _LEGACY_TOOLCHAIN_DETAILS_SCHEMA,
+                                              _LEGACY_TOOLCHAIN_VERSION_KEYS),
         impl=old["impl"], impl_source=old.get("impl_source"),
         op=old["op"], shape=shape,
         shape_key=record.compute_shape_key(old["op"], shape, dtype, layout),

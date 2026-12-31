@@ -696,6 +696,7 @@
         "method",
         "method_version",
         "interleaved",
+        "rounds_requested",
         "rounds",
         "rounds_completed",
         "launches_per_round",
@@ -755,9 +756,21 @@
           "x-public": "keep",
           "description": "Must be true (RFC #169 section 4, \"key (true)\"); review finding 12, round 2 -- a record with false is excluded from every comparison with a warning, the same shape as refuse_if_unknown."
         },
+        "rounds_requested": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "What --rounds asked for, before schedule.rounded_rounds rounded it up to a whole number of carry-over-balanced sets for however many implementations survived warm-up; ``rounds`` below is the rounded, actually-run count (review finding 15, round 2 -- these used to share one field, so the originally requested count could not be recovered from the record).",
+          "x-compare": {
+            "A": "info",
+            "B1": "warn",
+            "B2": "warn"
+          },
+          "x-public": "keep"
+        },
         "rounds": {
           "type": "integer",
           "minimum": 1,
+          "description": "The rounded-up round count this case actually ran (schedule.rounded_rounds of rounds_requested); may differ from rounds_requested when the set size for the surviving implementation count did not divide it evenly.",
           "x-compare": {
             "A": "info",
             "B1": "warn",
@@ -800,7 +813,7 @@
         "discarded_calls": {
           "type": "integer",
           "minimum": 0,
-          "description": "Measurements discarded at a round-to-round switch (RFC #169 section 6); this package's own writer always reports 0 here, since its own rotate-one/carry-over-balanced orders (step 2, step 6) never discard a round -- a future backend that does is free to report a real count (review finding 22, round 2 -- this used to say \"one per round for the rotate-one order\", which the runner never actually wrote).",
+          "description": "Measurements discarded at a round-to-round switch (RFC #169 section 6). timing.interleaved now actually discards one measurement of each round's first (still-live) implementation before timing that round for real, so the uncontrolled switch from the end of one round to the start of the next (schedule.py's own docstring) cannot make one implementation's numbers drift relative to the others; this field is the number of rounds that ran (one discard per round), not always 0 (review finding 1, round 2 -- this used to say the writer always reports 0 because no discard was actually implemented).",
           "x-compare": {
             "A": "info",
             "B1": "warn",

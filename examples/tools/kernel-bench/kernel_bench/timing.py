@@ -120,19 +120,54 @@ def interleaved(calls, rounds, timer, launches=None, nvtx_push=None, nvtx_pop=No
     name, so this module needs no table of method names of its own.
     ``nvtx_push(label)``/``nvtx_pop()`` wrap each call for profiling when
     given (CUDA: ``torch.cuda.nvtx``); omitted (the default) when the
-    backend has none or profiling is not requested. Returns ``(ms, cpu_ms,
-    errors)``: name -> list of per-round milliseconds, name -> list of
-    per-round host issue times (``None`` entries when ``timer`` does not
-    report one), and name -> the error that removed it from the remaining
-    rounds."""
+    backend has none or profiling is not requested.
+
+    Every round, before it is timed for real, discards one measurement of
+    that round's first still-live implementation (review finding 1, round
+    2; ``schedule.py``'s own module docstring): the switch from the end of
+    one round to the start of the next is not part of the carry-over
+    balance the schedule gives every *other* transition, so without this,
+    whichever implementation a round happens to start with would carry an
+    uncontrolled, position-dependent bias (a slow clock-speed drift, a
+    cache left warm or cold by whatever ran last in the previous round)
+    that the balanced design was supposed to rule out for everyone. The
+    discarded call's own result and any exception it raises are both
+    thrown away; a discard is never what removes an implementation from
+    the run, only its real, counted measurement later in the same round
+    can do that.
+
+    Returns ``(ms, cpu_ms, errors, discarded_calls, executed)``: name ->
+    list of per-round milliseconds, name -> list of per-round host issue
+    times (``None`` entries when ``timer`` does not report one), name ->
+    the error that removed it from the remaining rounds, the total number
+    of discarded calls made (one per round that still had a live
+    implementation to start it), and the per-round list of implementations
+    actually attempted that round (shorter than the planned order once a
+    different implementation has already failed and dropped out --
+    ``schedule.order_record``'s ``executed`` parameter uses this, not the
+    plan, for ``positions``/``predecessors``/``balanced``)."""
     launches = launches or {}
     ms = {name: [] for name in calls}
     cpu_ms = {name: [] for name in calls}
     errors = {}
+    discarded_calls = 0
+    executed = []
     for r, order in enumerate(schedule(list(calls), rounds)):
-        for name in order:
-            if name in errors:
-                continue
+        live = [name for name in order if name not in errors]
+        executed.append(live)
+        if live:
+            first = live[0]
+            if nvtx_push:
+                nvtx_push(f"{NVTX_PREFIX}/{first}/round{r}/discard")
+            try:
+                timer(calls[first], launches.get(first))
+            except Exception:  # noqa: BLE001 - discarded on purpose, never recorded
+                pass
+            finally:
+                if nvtx_pop:
+                    nvtx_pop()
+            discarded_calls += 1
+        for name in live:
             if nvtx_push:
                 nvtx_push(f"{NVTX_PREFIX}/{name}/round{r}")
             try:
@@ -144,7 +179,7 @@ def interleaved(calls, rounds, timer, launches=None, nvtx_push=None, nvtx_pop=No
             finally:
                 if nvtx_pop:
                     nvtx_pop()
-    return ms, cpu_ms, errors
+    return ms, cpu_ms, errors, discarded_calls, executed
 
 
 def launch_bound(ms_rounds, cpu_rounds):
