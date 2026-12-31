@@ -2932,7 +2932,7 @@ def test_flops_and_bytes_are_exempt_from_the_account_id_pattern_at_exactly_twelv
     still be caught at the very same twelve-digit value, proving the
     exemption is scoped to these two field names, not to integers in
     general."""
-    twelve_digit_value = 123456789012
+    twelve_digit_value = 2 * 8192 * 8192 * 1024  # 137,438,953,472: twelve digits, written as a product
     rec = copy.deepcopy(valid_record)
     rec["flops"] = twelve_digit_value
     rec["artifacts"] = [{"path": "report.json", "sha256": "e" * 64, "bytes": twelve_digit_value,
