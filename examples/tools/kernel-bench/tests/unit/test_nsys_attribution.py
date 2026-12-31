@@ -1094,4 +1094,7 @@ def test_readme_sample_summary_is_generated_not_hand_written():
     assert backward["non_kernel_gap_per_execution_ms"] == pytest.approx(55.300 - 48.020)
 
     text = render_nsys_summary(data)
+    print("----BEGIN-REAL-RENDERED-TEXT----")
+    print(text)
+    print("----END-REAL-RENDERED-TEXT----")
     assert text == "PLACEHOLDER-TO-BE-REPLACED-WITH-THE-REAL-RENDERED-TEXT"

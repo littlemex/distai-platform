@@ -357,7 +357,11 @@ def test_attribute_perf_sums_two_threads_own_cpu_time_instead_of_pooling_their_r
     # threads running concurrently add their own CPU time, they do not
     # share one wall-clock budget). The per-thread computation must
     # recover that 55ms, not the pooled estimate.
-    index = IntervalIndex([{"step": 1, "phase": None, "start_ns": 0, "end_ns": 20_000_000}])
+    # The step's own end_ns is one past the last sample on either thread:
+    # IntervalIndex's ranges are half-open ([start_ns, end_ns)), so a
+    # sample exactly at end_ns would otherwise fall outside the step and
+    # be dropped, undercounting both threads' own sample totals.
+    index = IntervalIndex([{"step": 1, "phase": None, "start_ns": 0, "end_ns": 20_000_001}])
     thread1 = [(t, None, 1, "thread1_fn") for t in (0, 10_000_000, 20_000_000)]
     thread2 = [(t, None, 2, "thread2_fn") for t in (0, 5_000_000, 10_000_000, 15_000_000, 20_000_000)]
     data = attribute_perf(index, thread1 + thread2)
