@@ -1,12 +1,11 @@
 """accelbench_step: the optional helper of RFC #169 section 14.
 
-Reads the ``ACCELBENCH_*`` environment variables (CONTRACT.md #1, now
-``kernel_bench.ids`` -- review finding 21: this package used to carry its
-own provisional copy of that contract, deleted once
-``feat/accelbench-schema`` existed on GitHub to merge), opens NVTX ranges
-in the ``accelbench.step`` / ``accelbench.phase.<phase>`` domains
-(CONTRACT.md #2), and appends to this rank's step file,
-``artifacts/<replica>-<attempt>/steps-rank<rank>.jsonl`` (CONTRACT.md #3) --
+Reads the ``ACCELBENCH_*`` environment variables through
+``kernel_bench.ids`` (this package's own provisional copy of that
+reading logic was deleted once ``kernel_bench.ids`` existed to merge),
+opens NVTX ranges in the ``accelbench.step`` / ``accelbench.phase.<phase>``
+domains, and appends to this rank's step file,
+``artifacts/<replica>-<attempt>/steps-rank<rank>.jsonl`` --
 including the ``clock_pair`` line written once per file.
 
 Its only dependency is NVTX bindings (see ``nvtx_compat.py``), and it keeps
@@ -35,7 +34,7 @@ number or name is known only at call time -- give a zero-argument callable
 instead of a value, and it is resolved on every call. Each call gets its
 own fresh instance (``_recreate_cm``, below), not the one built at
 decoration time, so two overlapping or recursive calls never share one
-``_start_ns``/NVTX range (review finding 20):
+``_start_ns``/NVTX range:
 
     @step(lambda: trainer.global_step)
     def training_step(...):
@@ -77,10 +76,10 @@ def _default_attempt():
     every later call that needs one (RFC #169 section 4: "otherwise a
     random ID per process start" -- a *fresh* id on every call would
     reopen a new, differently-named step file on every single
-    ``step``/``phase`` write instead of once per process; review finding
-    9: the previous default, the fixed string ``"0"``, let two unrelated
-    runs started in the same working directory with no attempt set
-    collide on one path and silently merge their step files)."""
+    ``step``/``phase`` write instead of once per process; the previous
+    default, the fixed string ``"0"``, let two unrelated runs started in
+    the same working directory with no attempt set collide on one path
+    and silently merge their step files)."""
     with _lock:
         if _state["default_attempt"] is None:
             _state["default_attempt"] = kb_ids.default_attempt()
@@ -146,12 +145,11 @@ def _writer_for(environ):
             # would make the child a second, concurrent writer into the
             # same file (RFC #169 section 7: "no two writers append to
             # one file"), unless the fork happened before the first
-            # step()/phase() of either process (review's second round,
-            # finding 11). This is a real misuse to fix loudly, not one
-            # to paper over by silently reopening a fresh writer under
-            # the same identity, which would only move the same two-
-            # writers-one-file problem to a different pair of file
-            # handles.
+            # step()/phase() of either process. This is a real misuse to
+            # fix loudly, not one to paper over by silently reopening a
+            # fresh writer under the same identity, which would only
+            # move the same two-writers-one-file problem to a different
+            # pair of file handles.
             raise RuntimeError(
                 f"accelbench_step's process-wide writer was opened by pid {_state['writer'].pid}, "
                 f"but this is pid {os.getpid()} -- this looks like a forked child process "
@@ -189,8 +187,8 @@ class step(contextlib.ContextDecorator):
     """``with step(n):`` or ``@step(n)``: one training iteration or one
     engine iteration (RFC #169 section 14). Opens an NVTX range in the
     ``accelbench.step`` domain (a constant message, ``n`` as its int64
-    payload -- review finding 10: a per-step message would give every
-    step its own NVTX name, breaking a by-name summary), and on exit
+    payload -- a per-step message would give every step its own NVTX
+    name, breaking a by-name summary), and on exit
     appends one line (``phase: null``) to this rank's step file. ``n`` may
     be an ``int`` or a zero-argument callable returning one, resolved at
     enter time -- needed for the decorator form, where the same wrapped
@@ -210,13 +208,12 @@ class step(contextlib.ContextDecorator):
         # per-call state (`_start_ns`, `_cm`, `_token`) on `self`, so two
         # overlapping calls -- two threads, or one recursive call --
         # clobber each other's state. A fresh instance per call fixes
-        # this (review finding 20).
+        # this.
         return step(self._n, environ=self._environ)
 
     def __enter__(self):
-        # Resolved before the body runs (review's second round, minor
-        # finding (a)): a missing ACCELBENCH_RUN_ID (or any other
-        # identity error) must fail here, loudly and on its own, not only
+        # Resolved before the body runs: a missing ACCELBENCH_RUN_ID (or
+        # any other identity error) must fail here, loudly and on its own, not only
         # once __exit__ tries to write the interval line -- deferring it
         # meant a body that itself raised an exception had that exception
         # silently replaced by this one, the moment __exit__ ran, hiding
@@ -242,16 +239,16 @@ class phase(contextlib.ContextDecorator):
     """``with phase("prefill"):`` or ``@phase("forward")``: a part of a
     step (RFC #169 section 14: forward, backward, prefill, decode,
     optimizer, rollout, ... -- the vocabulary is open). ``name`` must match
-    ``[a-z][a-z0-9_]*`` (CONTRACT.md #2) and is checked eagerly, at
+    ``[a-z][a-z0-9_]*`` and is checked eagerly, at
     construction (with ``fullmatch``, not ``match`` against a pattern
     ending in ``$``: ``$`` matches before a final newline, so
-    ``"forward\\n"`` would otherwise pass -- review finding 19), since a
+    ``"forward\\n"`` would otherwise pass), since a
     bad name is a programming error rather than a runtime condition to
     recover from mid-range.
 
     Opens an NVTX range in the ``accelbench.phase.<name>`` domain, with
     this phase's own step number (see below) as its int64 payload, the
-    same way ``step`` carries its own number (review finding 10) -- a
+    same way ``step`` carries its own number -- a
     reader can recover which step a phase belonged to from the capture
     alone, without the step file. The ``step`` number written into the
     step file line, and carried as the NVTX payload, comes from
@@ -268,12 +265,11 @@ class phase(contextlib.ContextDecorator):
         self._environ = environ
 
     def _recreate_cm(self):
-        # Same reason as step._recreate_cm (review finding 20).
+        # Same reason as step._recreate_cm.
         return phase(self._name, step_n=self._step_n, environ=self._environ)
 
     def __enter__(self):
-        # Resolved before the body runs -- same reason as step.__enter__,
-        # above (review's second round, minor finding (a)).
+        # Resolved before the body runs -- same reason as step.__enter__, above.
         self._writer = _writer_for(self._environ)
         self._resolved_step = _resolve(self._step_n) if self._step_n is not None else _current_step.get()
         payload = int(self._resolved_step) if self._resolved_step is not None else None

@@ -1,5 +1,5 @@
-"""Reading a step file (CONTRACT.md #3,
-``artifacts/<replica>-<attempt>/steps-rank<rank>.jsonl``) into intervals
+"""Reading a step file
+(``artifacts/<replica>-<attempt>/steps-rank<rank>.jsonl``) into intervals
 that an extractor can attribute samples against.
 
 Imports nothing beyond the standard library.
@@ -12,7 +12,7 @@ from accelbench_step.nvtx_names import STEPS_FILE_SCHEMA as SCHEMA
 
 
 class StepFileError(ValueError):
-    """The file is not a valid step file (CONTRACT.md #3)."""
+    """The file is not a valid step file."""
 
 
 def read_step_file(path_or_lines):
@@ -32,9 +32,8 @@ def read_step_file(path_or_lines):
     section 7: "no two writers append to one file" -- a mix of identities
     in one file means that invariant was violated upstream, and reading
     the file as if it were one rank's own history would silently merge two
-    different runs; review finding 9). ``pid`` joined the compared fields
-    in review's second round, finding 11: a process that forks *after*
-    writing its first interval line shares its parent's cached
+    different runs). ``pid`` joins the compared fields because a process
+    that forks *after* writing its first interval line shares its parent's cached
     ``accelbench_step`` writer, including that writer's own ``self.pid``
     (set once, at construction, in the parent), so a child-written line
     looks identical to its parent's on every *other* field while still
@@ -91,8 +90,7 @@ class IntervalIndex:
     ``split`` (below) is called once per CPU sample span by
     ``cpu_attribution``, so its own boundary lookup is backed by the
     ``_boundaries`` sorted list precomputed here instead, turning an
-    O(intervals) scan per call into one ``bisect`` slice (review's third
-    round, finding 8)."""
+    O(intervals) scan per call into one ``bisect`` slice."""
 
     def __init__(self, intervals):
         self.steps = sorted((i for i in intervals if i.get("phase") is None), key=lambda i: i["start_ns"])
@@ -116,10 +114,10 @@ class IntervalIndex:
         is set (not ``None``) and ``step_n`` is given, that phase is only a
         candidate when the two agree: a phase explicitly tagged with one
         step is never attributed to a different step merely because their
-        time ranges happen to overlap (review finding 14 -- a phase that
-        outlives its own step, or two steps whose phase ranges physically
-        overlap, must not be matched on time alone when the phase line
-        itself already says which step it belongs to). A phase with no
+        time ranges happen to overlap (a phase that outlives its own
+        step, or two steps whose phase ranges physically overlap, must
+        not be matched on time alone when the phase line itself already
+        says which step it belongs to). A phase with no
         ``step`` field (or ``None``) matches on time alone, as before."""
         containing = [i for i in self.phases if i["start_ns"] <= ns < i["end_ns"]
                       and (i.get("step") is None or step_n is None or i["step"] == step_n)]
@@ -143,16 +141,15 @@ class IntervalIndex:
         """``(step, [phase, ...])`` for each ``ns`` in ``ns_sorted`` (an
         iterable already sorted ascending), computed with one sweep over
         this index's own boundaries instead of one linear scan per
-        ``ns`` (second-round review finding 16: a real serving capture
-        had about 11,000 step/phase intervals against about 650,000 perf
-        samples, so a per-sample scan is roughly 7 billion point-in-
-        interval tests; this is O(intervals + samples) once the samples
-        are sorted, which every caller of this method already needs to
-        do for its own output ordering). ``phase`` is every phase
-        interval actually containing ``ns`` at every nesting level, not
-        only the narrowest one (second-round review finding 4: RFC #169
-        section 8's "kernels launched in that interval" is true of every
-        phase a launch is nested inside, not only the innermost), in
+        ``ns`` (a real serving capture had about 11,000 step/phase
+        intervals against about 650,000 perf samples, so a per-sample
+        scan is roughly 7 billion point-in-interval tests; this is
+        O(intervals + samples) once the samples are sorted, which every
+        caller of this method already needs to do for its own output
+        ordering). ``phase`` is every phase interval actually containing
+        ``ns`` at every nesting level, not only the narrowest one (RFC
+        #169 section 8's "kernels launched in that interval" is true of
+        every phase a launch is nested inside, not only the innermost), in
         outer-to-inner order, each honoring its own ``step`` tag exactly
         as ``phase_at`` does. Do not call ``step_at``/``phase_at``/
         ``attribute`` in a loop over many timestamps against one index;
@@ -202,7 +199,7 @@ class IntervalIndex:
         that each have one constant attribution (``attribute(piece_start)``
         is the same for every point in ``[piece_start, piece_end)``).
 
-        Review finding 1: a CPU-side duration that spans more than one
+        A CPU-side duration that spans more than one
         step/phase interval -- for example a ``py-spy`` chrometrace span
         covering several raw samples that were merged because they shared
         a frame -- must be divided at the boundary it crosses, with each

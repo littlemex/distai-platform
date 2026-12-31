@@ -1,5 +1,5 @@
 """The step file: ``artifacts/<replica>-<attempt>/steps-rank<rank>.jsonl``,
-one JSON object per line (CONTRACT.md #3). Imports nothing beyond the
+one JSON object per line. Imports nothing beyond the
 standard library.
 """
 
@@ -15,18 +15,17 @@ def _existing_identity(path):
     interval line (not the schema's own ``clock_pair`` line, which
     carries no identity fields at all) was written first to an existing
     step file at ``path``, or ``None`` when the file does not exist, is
-    empty, or has no interval line yet (only a ``clock_pair`` line).
-    Review's second round, finding 11: used by ``StepFileWriter.__init__``
-    to refuse silently appending under a *different* identity than
-    whatever is already in the file. ``pid`` joined the compared fields
-    in review's third round, finding 9: this function used to return
-    only the four fields ``stepfiles.read_step_file`` also checks on
-    every *later* line, while the reader checks five (including ``pid``,
-    review's second round, finding 11) -- a second, unrelated process
-    that happens to share this run's ``(run_id, replica, attempt, rank)``
-    (for example both left ``ACCELBENCH_ATTEMPT`` at the same value) was
-    let through here and only caught by the reader after the whole run
-    had finished and the file was already mixed."""
+    empty, or has no interval line yet (only a ``clock_pair`` line). Used
+    by ``StepFileWriter.__init__`` to refuse silently appending under a
+    *different* identity than whatever is already in the file. ``pid``
+    joins the compared fields: checking only the four fields
+    ``stepfiles.read_step_file`` also checks on every *later* line (the
+    reader checks five, including ``pid``) would let a second,
+    unrelated process that happens to share this run's ``(run_id,
+    replica, attempt, rank)`` (for example both left
+    ``ACCELBENCH_ATTEMPT`` at the same value) through here, only to be
+    caught by the reader after the whole run had finished and the file
+    was already mixed."""
     try:
         with open(path, encoding="utf-8") as f:
             for line in f:
@@ -58,7 +57,7 @@ def read_clock_pair():
 
 
 class StepFileWriter:
-    """One ``steps-rank<rank>.jsonl`` file (CONTRACT.md #3). Opens (creating
+    """One ``steps-rank<rank>.jsonl`` file. Opens (creating
     parent directories) in append mode, writes the ``clock_pair`` line once
     as the file's first line when the file is new or was empty, and appends
     one line per finished step or phase interval after that. RFC #169
@@ -76,7 +75,7 @@ class StepFileWriter:
         # accelbench_step._writer_for's fork check -- a forked child must
         # never go on sharing this value as if it were still accurate);
         # the pid actually written to each line is read fresh, in
-        # write_interval, below (review's second round, finding 11).
+        # write_interval, below.
         self.pid = os.getpid()
         parent = os.path.dirname(path)
         if parent:

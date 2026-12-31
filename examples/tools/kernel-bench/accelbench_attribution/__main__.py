@@ -58,22 +58,22 @@ def _parser():
     a = sub.add_parser("attribute", help="attribute kernels (nsys) or CPU samples (cpu) to steps/phases")
     a.add_argument("--extractor", choices=("nsys", "cpu"), required=True)
     a.add_argument("--run-id", required=True)
-    # No default (review's third round, finding 10, mirroring --attempt
-    # below): ``None`` means "not given on the command line" and is
-    # distinguishable from an explicit "0", so --extractor cpu can read
-    # the real value from --steps's own step file the same way it
-    # already does for --attempt, and --extractor nsys (which has no
-    # step file to read it from) still defaults to "0" -- see main().
+    # No default, mirroring --attempt below: ``None`` means "not given on
+    # the command line" and is distinguishable from an explicit "0", so
+    # --extractor cpu can read the real value from --steps's own step
+    # file the same way it already does for --attempt, and --extractor
+    # nsys (which has no step file to read it from) still defaults to
+    # "0" -- see main().
     a.add_argument("--replica", default=None)
-    # No default (review's second round, finding 12): accelbench_step's
-    # own helper no longer defaults an unset ACCELBENCH_ATTEMPT to the
-    # literal "0" (finding 9 made that a random per-process id instead,
-    # since two unrelated runs both left at "0" collided), so this CLI
-    # defaulting to "0" on its own would silently pair a derived file
-    # with the wrong attempt's directory. `--extractor cpu` takes its
-    # real value from --steps's own step file when this is left unset;
-    # `--extractor nsys` has no step file to read it from and must be
-    # given one explicitly -- see main()/_run_nsys.
+    # No default: accelbench_step's own helper no longer defaults an
+    # unset ACCELBENCH_ATTEMPT to the literal "0" (it is a random
+    # per-process id instead, since two unrelated runs both left at "0"
+    # would otherwise collide), so this CLI defaulting to "0" on its own
+    # would silently pair a derived file with the wrong attempt's
+    # directory. `--extractor cpu` takes its real value from --steps's
+    # own step file when this is left unset; `--extractor nsys` has no
+    # step file to read it from and must be given one explicitly -- see
+    # main()/_run_nsys.
     a.add_argument("--attempt", default=None)
     a.add_argument("--out-dir", required=True, help="the run directory (holds derived/ next to it)")
     a.add_argument("--n", type=int, default=None, help="default: the next unused derived file number")
@@ -135,16 +135,15 @@ def _reconcile_cpu_identity(opts, p):
     interval line when either was not given on the command line, and
     refuse when an explicitly-given ``--run-id``/``--replica``/
     ``--attempt`` disagrees with what the step file itself already
-    recorded (review's second round, finding 12, and third round,
-    finding 10: ``accelbench_step``'s own ``--attempt`` default is a
+    recorded: ``accelbench_step``'s own ``--attempt`` default is a
     random per-process id, not a value this CLI could guess on its
     behalf, and ``--replica`` has the same problem by a different route
-    -- its CLI default used to be the literal ``"0"`` baked in by
-    ``argparse`` itself, indistinguishable from a caller who explicitly
-    asked for replica 0, so a rank actually running as replica 1, 2, ...
-    that simply did not pass ``--replica`` was silently paired with
-    replica 0's directory instead of its own. Pairing a profile with
-    the wrong rank's step file, or a stale ``--replica``/``--attempt``,
+    -- a CLI default of the literal ``"0"`` would be indistinguishable
+    from a caller who explicitly asked for replica 0, so a rank actually
+    running as replica 1, 2, ... that simply did not pass ``--replica``
+    would be silently paired with replica 0's directory instead of its
+    own. Pairing a profile with the wrong rank's step file, or a stale
+    ``--replica``/``--attempt``,
     must be a loud error, not a silent default neither side actually
     used)."""
     try:
@@ -233,10 +232,10 @@ def main(argv=None):
         print(f"{opts.extractor}-step-attribution: --steps: {e}", file=sys.stderr)
         return EXIT_REFUSED
     except ValueError as e:
-        # Review's third round, finding 12: a bad --pyspy-sidecar (wrong
-        # schema, cpu_attribution.read_pyspy_sidecar's own ValueError) or
-        # malformed JSON in --perf/--pyspy/--pyspy-sidecar escaped as a
-        # raw traceback instead of a message naming which input and why.
+        # A bad --pyspy-sidecar (wrong schema, cpu_attribution.
+        # read_pyspy_sidecar's own ValueError) or malformed JSON in
+        # --perf/--pyspy/--pyspy-sidecar would otherwise escape as a raw
+        # traceback instead of a message naming which input and why.
         print(f"{opts.extractor}-step-attribution: a required input could not be read: {e}", file=sys.stderr)
         return EXIT_REFUSED
     except OSError as e:
