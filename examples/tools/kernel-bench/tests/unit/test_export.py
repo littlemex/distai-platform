@@ -528,15 +528,21 @@ def test_a_pythonhosted_wheel_url_crosses_raw_as_an_allowed_public_host():
     # no org/repo concept to restrict by (unlike github.com); a real wheel
     # URL, including its versioned filename, must still cross raw end to
     # end, not be mistaken for an internal hostname or an unlisted repo.
+    # The path below uses the same two-level hex-prefix layout a real
+    # pypi.org/files.pythonhosted.org download URL does (never a literal
+    # "...", which would itself open a fresh "absolute filesystem path"
+    # match right after it).
+    uri_value = ("https://files.pythonhosted.org/packages/4a/9e/0123456789abcdef0123456789abcdef"
+                 "0123456789abcdef0123456789abcdef/torch-2.7.0-cp311-cp311-manylinux.whl")
     rec = _small_record("run-a", 0, "att-1")
     rec["implementation"] = {"provenance": {
-        "source_uri": "https://files.pythonhosted.org/packages/.../torch-2.7.0-cp311-cp311-manylinux.whl",
+        "source_uri": uri_value,
         "commit": "deadbeefcafefeed0011223344556677889900aa", "library_sha256": "b" * 64,
         "compiler_version": "12.4", "target_architecture": "sm_90",
     }}
     out = export.export_record(rec, export.ExportState())
     uri = out["implementation"]["provenance"]["source_uri"]
-    assert uri == "https://files.pythonhosted.org/packages/.../torch-2.7.0-cp311-cp311-manylinux.whl"
+    assert uri == uri_value
     assert export.find_internal_leaks(out) == []
 
 
