@@ -206,16 +206,19 @@ reads nodeClassRef.name and this label from the one NodePool object a
 pool's own single nvidiaVisibility edit updates together, in one API
 write, so there is no window where a NodeClaim could combine the new
 userData with the old label or vice versa. ec2nodeclass.yaml renders
-legacyClassName for every device-plugin-method pool, and fixedClassName
-whenever want_fixed_nc_rendered holds there (amiFamily supported, or
-nvidiaVisibility still resolves to "fixed") -- on a supported amiFamily
-both names stay present regardless of which one is currently referenced,
-so flipping nvidiaVisibility there alone never makes Helm prune the
-EC2NodeClass a node still references; on an amiFamily the toolkit script
-is not verified for, fixedClassName renders only while the pool stays on
-"fixed", so flipping to "legacy" there does retire that object, and a
-node still referencing it is expected to be replaced, not kept running
-against a pruned EC2NodeClass. fixedClassName must also stay at or under
+legacyClassName for every device-plugin-method pool. One rule decides
+fixedClassName (check_chart_renders.py calls the equivalent condition
+want_fixed_nc_rendered; ec2nodeclass.yaml's own check is
+$amiFamilySupported together with $nv.visibility): on a supported
+amiFamily, fixedClassName renders regardless of nvidiaVisibility, so
+both names stay present and flipping nvidiaVisibility there alone never
+makes Helm prune the EC2NodeClass a node still references. On an
+amiFamily the toolkit script is not verified for, a "legacy" pool
+renders only legacyClassName -- fixedClassName never exists there at
+all, not even transiently, since a "fixed" pool on that same family
+fails the render instead of producing it; there is therefore no state
+on an unsupported amiFamily where fixedClassName has rendered and a
+later flip to "legacy" retires it. fixedClassName must also stay at or under
 63 characters -- the length Kubernetes caps a label value at, and this
 name is written as both an EC2NodeClass object name and, through
 Karpenter's own node-labeling convention, a node label value -- so the

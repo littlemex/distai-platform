@@ -20,13 +20,18 @@ original (`gitops/tests/README.md`'s own assumptions section says so):
 
   * every capacity-pool fixture renders exactly one NodePool and one
     ResourceFlavor, joined by name and by the ResourceFlavor's
-    `karpenter.sh/nodepool` node label; a device-plugin-method pool
-    (issue #162) renders exactly TWO EC2NodeClass objects (one always
+    `karpenter.sh/nodepool` node label; one rule covers every
+    device-plugin-method pool (issue #162): on a supported amiFamily
+    (AL2023 today), exactly TWO EC2NodeClass objects render regardless
+    of the pool's own resolved accelerator.nvidiaVisibility (one always
     named pool.name with no userData, one always named
-    pool.name + "-nvfixed" with userData) -- every other pool renders
-    exactly one, named pool.name, as before issue #162 existed. The
-    NodePool's own nodeClassRef names whichever of the two a
-    device-plugin pool's resolved accelerator.nvidiaVisibility selects;
+    pool.name + "-nvfixed" with userData); on an unsupported amiFamily,
+    a pool resolving to "legacy" renders exactly ONE, named pool.name,
+    and a pool resolving to "fixed" fails the render outright, never
+    partially rendering. Every non-device-plugin pool renders exactly
+    one, named pool.name, as before issue #162 existed. The NodePool's
+    own nodeClassRef names whichever of the two objects a device-plugin
+    pool's resolved accelerator.nvidiaVisibility selects, when two exist;
   * `pool.capacityType` sets exactly one `karpenter.sh/capacity-type`
     requirement: on-demand -> [on-demand], reserved -> [reserved] only,
     flex -> [spot, on-demand];

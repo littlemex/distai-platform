@@ -98,12 +98,14 @@ least one efa-only entry is the actual signal.
         # accelerator.nvidiaVisibility controls -- $nv.activeClassName is
         # either {{ .Values.pool.name | quote }} (legacy, no userData) or
         # its own "-nvfixed" name (userData present), never a third value;
-        # templates/ec2nodeclass.yaml's own want_fixed_nc_rendered decides
-        # whether the "-nvfixed" object exists at all (a legacy pool on an
-        # amiFamily the toolkit script is not verified for gets only the
-        # plain object) -- activeClassName only ever resolves to "-nvfixed"
-        # when nvidiaVisibility stays "fixed", and that same amiFamily
-        # check is what decides whether that object renders, so this name
+        # ec2nodeclass.yaml's own $amiFamilySupported check (the same
+        # condition check_chart_renders.py calls want_fixed_nc_rendered)
+        # decides whether the "-nvfixed" object exists at all -- on a
+        # supported amiFamily it always does, regardless of
+        # nvidiaVisibility; on an unsupported one, a "legacy" pool gets
+        # only the plain object and a "fixed" pool fails the render
+        # outright, so activeClassName never resolves to "-nvfixed" on an
+        # amiFamily where that object does not exist, and this name
         # never points at an object Helm has pruned.
         name: {{ (default .Values.pool.name $nv.activeClassName) | quote }}
       requirements:
