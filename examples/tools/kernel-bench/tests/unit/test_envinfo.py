@@ -4,8 +4,8 @@ syntax ``CUDA_VISIBLE_DEVICES`` takes) turns into an ``array`` or
 ``null``, never a bare string -- the schema declares
 ``accelerator.details.visible_devices`` ``["array", "null"]``, and a real
 Kubernetes Pod's NVIDIA device plugin sets ``NVIDIA_VISIBLE_DEVICES=void``,
-which a bare-string write failed validation against (round 3's real-GPU
-run, `$.accelerator.details.visible_devices: expected type ['array',
+which a bare-string write fails validation against
+(`$.accelerator.details.visible_devices: expected type ['array',
 'null'], got str`)."""
 
 from conftest import load
