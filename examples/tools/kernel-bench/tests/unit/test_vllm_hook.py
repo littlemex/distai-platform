@@ -1,7 +1,6 @@
-"""CPU-only unit tests for accelbench_step.vllm_hook (review's third
-round, finding 4 / direction c): a real, tested vLLM serving hook,
-replacing the fictional ``engine.scheduler.next_step_stage()``
-accelbench_step/README.md used to show. No vllm installation is needed:
+"""CPU-only unit tests for accelbench_step.vllm_hook: a real, tested
+vLLM serving hook against ``EngineCore.step``/``step_with_batch_queue``,
+not a fictional ``engine.scheduler.next_step_stage()``. No vllm installation is needed:
 ``patch_engine_core_step``/``_stage_for`` are tested directly against a
 fake ``EngineCore``-shaped class, and ``install()`` itself is tested by
 injecting fake ``vllm``/``vllm.v1.engine.core`` modules through
@@ -168,14 +167,13 @@ def test_patch_engine_core_step_preserves_the_original_return_value_and_args():
     assert _WithArgs().step(5, extra="x") == (5, "x")
 
 
-# ---- patch_engine_core: every real entry point, round 3 e2e's own defect --
+# ---- patch_engine_core: every real entry point a vLLM config can call ----
 #
-# vllm_hook_defect_repro.md (round 3 e2e, issue #180, RESULTS3.md's "New
-# df458b7 features" section): a real vLLM 0.34.0 EngineCore has both
+# A real vLLM 0.34.0 EngineCore has both
 # ``step`` and ``step_with_batch_queue``, but a default config
 # (``async_scheduling=True``) only ever calls ``step_with_batch_queue`` --
-# patching ``step`` alone (the earlier, defective version of this module)
-# silently instrumented nothing on that config, with no exception and no
+# patching ``step`` alone would silently instrument nothing on that
+# config, with no exception and no
 # step file ever written, on a server that served every request
 # successfully.
 

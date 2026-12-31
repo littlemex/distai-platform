@@ -1,9 +1,9 @@
 """CPU-only end-to-end test of ``nsys-step-attribution`` against a real
-capture (RFC #169 section 8/14; review's second round, finding 1).
+capture (RFC #169 section 8/14).
 
 Every other test of this extractor (``test_nsys_attribution.py``) builds
-its own hand-written SQLite fixture -- exactly the class of input the
-second-round review says hid this bug: a hand-written fixture's own
+its own hand-written SQLite fixture, which can hide a bug a real capture
+would expose: a hand-written fixture's own
 ``globalPid`` column was never packed the way a real Nsight Systems
 export's is (see ``test_nsys_attribution.py``'s fix to its own
 ``test_two_processes_reusing_the_same_correlation_id_and_domain_id_do_not_collide``,
@@ -85,7 +85,7 @@ def test_real_capture_attributes_kernels_instead_of_none(real_capture_conn):
     data = attribute(real_capture_conn)
     assert data["unattributed"]["device_ops"] == 14
     attributed_device_ops = sum(row["device_ops"] for row in data["per_interval"])
-    # Inclusive crediting (review finding 4) means a kernel inside a
+    # Inclusive crediting means a kernel inside a
     # phase is also counted in that phase's enclosing step row, so this
     # sum over-counts versus 350 whenever a phase row exists; it must
     # never be smaller than 350 (every attributed op reaches at least its

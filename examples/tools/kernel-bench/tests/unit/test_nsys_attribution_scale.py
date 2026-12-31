@@ -1,11 +1,9 @@
-"""A scale regression for accelbench_attribution.nsys_attribution
-(review's third round, early real-GPU finding on top of finding 8): a
+"""A scale regression for accelbench_attribution.nsys_attribution: a
 real vLLM capture with ``--pytorch=autograd-shapes-nvtx`` had
-``nsys-step-attribution`` running for several minutes on one core,
-confirming finding 8's own complexity claim -- a linear scan of every
-ATen range per kernel, twice per kernel, is O(kernels x ranges), and a
-capture with roughly 10**5 kernels and 10**6 ATen ranges can mean
-roughly 10**11 comparisons.
+``nsys-step-attribution`` running for several minutes on one core. A
+linear scan of every ATen range per kernel, twice per kernel, is
+O(kernels x ranges), and a capture with roughly 10**5 kernels and
+10**6 ATen ranges can mean roughly 10**11 comparisons.
 
 ``_sweep_aten_ranges`` replaced that with one O(ranges) sweep per
 (pid, tid) and an O(1) amortized lookup per kernel (a stack, since NVTX
@@ -17,8 +15,7 @@ ranges -- large enough that the old O(kernels x ranges) scan (about
 10**10 comparisons here) would not finish in any reasonable CI time
 budget -- and requires ``attribute()`` itself to finish within
 ``TIME_BUDGET_S`` on the runner this is intended to run on (a shared
-EC2 CPU-only runner, not a laptop): see REPORT.md for the time actually
-measured there.
+EC2 CPU-only runner, not a laptop).
 """
 
 import sqlite3
@@ -109,8 +106,8 @@ def test_attribute_scales_to_200k_kernels_and_50k_aten_ranges_within_budget():
     elapsed_s = time.perf_counter() - start
     assert elapsed_s < TIME_BUDGET_S, (
         f"attribute() took {elapsed_s:.1f}s against a {N_KERNELS} kernel / {N_ATEN_RANGES} ATen "
-        f"range capture, over the {TIME_BUDGET_S}s budget (review's third round, finding 8 and the "
-        "early real-GPU finding on top of it)")
+        f"range capture, over the {TIME_BUDGET_S}s budget (see the module docstring's O(kernels x "
+        "ranges) vs. O(kernels + ranges) complexity note)")
     by_bucket = {(row["step"], row["phase"]): row for row in data["per_interval"]}
     whole_step = by_bucket[(1, None)]
     assert whole_step["device_ops"] == N_KERNELS
