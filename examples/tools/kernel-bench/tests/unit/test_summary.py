@@ -106,6 +106,25 @@ def test_render_nsys_summary_prefers_a_real_case_suggestion_over_an_unavailable_
     assert "No kernel_bench case could be suggested" not in text
 
 
+def test_render_nsys_summary_finds_a_case_suggestion_outside_the_printed_top_rows():
+    # A derived file keeps up to 10 top_kernels per interval, but only the
+    # first TOP_ROWS (5) are printed; the highest-time case_suggestion
+    # must still be found and used even when it sits at a lower rank than
+    # what gets printed.
+    data = _nsys_data()
+    top_kernels = [
+        {"name": f"kernel{i}", "kind": "kernel", "count": 1, "time_ms": 10.0 - i,
+         "aten_op": None, "aten_shapes": None, "case_suggestion": None}
+        for i in range(10)
+    ]
+    top_kernels[5]["case_suggestion"] = {
+        "op": "gemm", "shapes": "64x64x64", "dtype": "bf16", "layout": None}
+    data["per_interval"][0]["top_kernels"] = top_kernels
+    text = render_nsys_summary(data)
+    assert "kernel5" not in text.split("\n\n")[1]  # rank 6 is not among the printed lines
+    assert "python -m kernel_bench bench --op gemm --shapes 64x64x64 --dtype bf16" in text
+
+
 def test_render_cpu_summary_perf():
     data = {"source": "perf", "per_interval": [
         {"step": 1, "phase": None, "samples": 10, "sampled_ms": 2.5,
