@@ -159,7 +159,7 @@ always follows `sizes`. `_parse_aten_text` strips the scalar fields by
 regex and finds `sizes`/`input_op_ids` by bracket-depth matching rather
 than a fixed field order, so the three can appear in any combination; see
 `tests/unit/test_nsys_attribution.py`'s
-`test_parse_aten_text_of_the_real_capture_text_quoted_in_results2` for the
+`test_parse_aten_text_of_a_real_emit_nvtx_capture` for the
 real text this was checked against.
 
 ### Known issue: vLLM's own attention kernel never gets a `case_suggestion`
@@ -286,16 +286,15 @@ split by step" (RFC #169 section 14).
 
 ### Known limitation: `perf`'s own samples can land entirely in `unattributed` on a very short step
 
-Round 3's e2e run captured a real, short (180-step, sub-millisecond-per-step) training loop and
-saw every one of 3,151 real, symbol-resolved `perf` samples counted as `unattributed`, while the
-same run's `py-spy` samples attributed normally (138/138 `per_interval` rows non-empty) -- the
-opposite of a longer, busier capture from an earlier round, where `perf` attributed cleanly. This
-extractor's own time-window join is exact (a sample's timestamp either falls inside a step/phase
-interval or it does not); the likely cause is `perf`'s own sampling period being coarser than this
-particular loop's own step duration, not a parsing or join defect -- the samples it read were real
-and symbol-resolved, just statistically unlikely to land inside a window that short. Not
-reproduced against a longer capture in this round's own budget; if this recurs on a
-production-length run, treat it as a real defect, not this same benign cause.
+A real, short (180-step, sub-millisecond-per-step) training loop capture had every one of 3,151
+real, symbol-resolved `perf` samples counted as `unattributed`, while the same run's `py-spy`
+samples attributed normally (138/138 `per_interval` rows non-empty) -- the opposite of a longer,
+busier capture, where `perf` attributed cleanly. This extractor's own time-window join is exact (a
+sample's timestamp either falls inside a step/phase interval or it does not); the likely cause is
+`perf`'s own sampling period being coarser than this particular loop's own step duration, not a
+parsing or join defect -- the samples it read were real and symbol-resolved, just statistically
+unlikely to land inside a window that short. Not yet reproduced against a longer capture; if this
+recurs on a production-length run, treat it as a real defect, not this same benign cause.
 
 ### The `--pyspy-sidecar` file
 

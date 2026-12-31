@@ -3,15 +3,15 @@
 built from SQL in this file (no binary report is committed), following
 the columns documented in ``nsys_attribution.py``'s module docstring.
 
-Review findings covered here: 3 (correlationId/domainId/step number are
-only unique within one process), 4 (a step's own row is inclusive of a
-nested phase's kernel time), 5 (the gap's divisor is executions, not
-device-op count, and a copy is not a kernel), 6 (a repeated (step, phase)
-sums wall time and execution count across every occurrence), 21c (the
-GPU extractor imports its NVTX domain name constants from the same
-module ``accelbench_step`` writes them from), 22 (a test that checks
-wall/kernel/gap values, not only a count, so a fix to any of the above
-cannot pass while silently regressing the others).
+Covers: correlationId/domainId/step number being unique only within one
+process; a step's own row being inclusive of a nested phase's kernel
+time; the gap's divisor being executions, not device-op count, with a
+copy never counted as a kernel; a repeated (step, phase) summing wall
+time and execution count across every occurrence; the GPU extractor
+importing its NVTX domain name constants from the same module
+``accelbench_step`` writes them from; and checking wall/kernel/gap
+values, not only a count, so a bug in any of the above cannot pass
+while silently regressing the others.
 """
 
 import json
@@ -144,8 +144,8 @@ def test_kernel_launched_from_a_different_thread_than_the_nvtx_range_is_still_at
     row = by_bucket[(7, "forward")]
     assert row["device_ops"] == 1
     assert row["top_kernels"][0]["name"] == "kernelA"
-    # Review finding 4: the kernel launched inside the nested phase also
-    # counts toward the whole step's own, inclusive row.
+    # The kernel launched inside the nested phase also counts toward
+    # the whole step's own, inclusive row.
     assert by_bucket[(7, None)]["device_ops"] == 1
     assert data["unattributed"]["device_ops"] == 0
 
@@ -164,8 +164,7 @@ def test_kernel_launched_before_any_step_interval_is_unattributed():
     assert data["unattributed"]["top_kernels"][0]["count"] == 1
     # The attributed kernel (corr 55) is inside the nested "forward" phase,
     # so it counts toward both its own phase row and the whole step's
-    # inclusive row (review finding 4) -- 1 attributed device op appears
-    # in 2 rows, not 1.
+    # inclusive row -- 1 attributed device op appears in 2 rows, not 1.
     assert sum(row["device_ops"] for row in data["per_interval"]) == 2
 
 
@@ -184,10 +183,10 @@ def test_kernel_whose_correlation_id_has_no_matching_runtime_row_is_unattributed
 
 
 def test_attribute_without_a_kernel_table_reports_zero_kernels_instead_of_raising():
-    # Review's third round, finding 12: a capture with no GPU kernels at
-    # all has no CUPTI_ACTIVITY_KIND_KERNEL table (nsys omits a table it
-    # recorded nothing into, the same as it already does for memcpy and
-    # memset), and this must report zero kernels, not raise a raw
+    # A capture with no GPU kernels at all has no
+    # CUPTI_ACTIVITY_KIND_KERNEL table (nsys omits a table it recorded
+    # nothing into, the same as it already does for memcpy and memset),
+    # and this must report zero kernels, not raise a raw
     # sqlite3.OperationalError ("no such table").
     conn = _base_fixture()
     conn.execute("DROP TABLE CUPTI_ACTIVITY_KIND_KERNEL")
@@ -198,12 +197,12 @@ def test_attribute_without_a_kernel_table_reports_zero_kernels_instead_of_raisin
     assert by_bucket[(7, "forward")]["device_ops"] == 0
 
 
-# ---- review finding 4: the whole-step row is inclusive of a nested phase --
+# ---- the whole-step row is inclusive of a nested phase ---------------
 
 def test_nested_phase_vs_whole_step_bucket_checks_wall_kernel_and_gap_values():
-    # Review finding 22: a previous version of this test checked only a
-    # call count, which stayed green even while this very bug (finding 4)
-    # miscomputed every one of these other fields.
+    # Checking wall/kernel/gap values, not only a call count, so an
+    # inclusiveness miscomputation in any one of these fields cannot
+    # stay green while the call count alone still matches.
     conn = _base_fixture()  # step 7 [1000, 5000) = 4000ns wall; phase "forward" [1500, 2500) = 1000ns wall
     _runtime_call(conn, correlation_id=1, start=1200, end=1210)  # inside the step, before the phase
     _kernel(conn, correlation_id=1, start=0, end=100, name_string_id=3)  # 100ns device time
@@ -229,14 +228,13 @@ def test_nested_phase_vs_whole_step_bucket_checks_wall_kernel_and_gap_values():
     assert whole_step["non_kernel_gap_per_execution_ms"] == pytest.approx((4000 - 400) / 1e6)
 
 
-# ---- review's second round, finding 4: inclusive at every nesting level --
+# ---- inclusive at every nesting level, not only the narrowest one ----
 
 def test_a_kernel_in_a_three_level_nested_phase_credits_every_level():
-    # Review's second round, finding 4's own failing input: forward (8ms)
-    # contains attention (6ms) with one 6ms kernel; the previous fix
-    # only credited the kernel to the step row and the *narrowest*
-    # phase, so forward's own row reported 0 kernel time (an 8ms gap)
-    # instead of the real 2ms gap (8ms wall - 6ms kernel).
+    # forward (8ms) contains attention (6ms) with one 6ms kernel;
+    # crediting the kernel only to the step row and the *narrowest*
+    # phase would leave forward's own row reporting 0 kernel time (an
+    # 8ms gap) instead of the real 2ms gap (8ms wall - 6ms kernel).
     conn = _connect()
     _strings(conn, {1: "accelbench.step", 2: "accelbench.phase.forward",
                      3: "accelbench.phase.attention", 4: "flash_attn_kernel"})
@@ -261,17 +259,17 @@ def test_a_kernel_in_a_three_level_nested_phase_credits_every_level():
     assert by_bucket[(9, None)]["non_kernel_gap_per_execution_ms"] == pytest.approx(4.0)  # 10ms - 6ms
 
 
-# ---- review's third round, finding 1: step numbers repeat across epochs -
+# ---- step numbers repeat across epochs --------------------------------
 
 def test_a_phase_tagged_with_a_step_number_that_repeats_across_epochs():
     # A training loop that restarts step numbering every epoch (``for i,
     # batch in enumerate(data_loader): with step(i)``) can tag a phase
     # with a step number more than one step interval shares. Picking the
-    # *first* interval with that number (as an earlier version of this
-    # function did) clips every later epoch's phase against the first
-    # epoch's own, long-closed interval instead of the one it actually
-    # ran inside -- here, epoch 1's step 0 is [0, 1ms) and epoch 2's step
-    # 0 is [2ms, 3ms); a "forward" phase tagged step=0 at [2.2ms, 2.4ms)
+    # *first* interval with that number clips every later epoch's phase
+    # against the first epoch's own, long-closed interval instead of the
+    # one it actually ran inside -- here, epoch 1's step 0 is [0, 1ms) and
+    # epoch 2's step 0 is [2ms, 3ms); a "forward" phase tagged step=0 at
+    # [2.2ms, 2.4ms)
     # (200us, entirely inside epoch 2's step) must be credited to epoch
     # 2's step, with its own 200us of wall time, not clipped to zero
     # against epoch 1's stale [0, 1ms) range.
@@ -293,14 +291,14 @@ def test_a_phase_tagged_with_a_step_number_that_repeats_across_epochs():
     # The whole-step bucket is shared by step number alone (both epochs'
     # occurrences are step 0): its wall time is the sum of both epochs'
     # 1ms spans, and the kernel launched during epoch 2 still counts
-    # toward it (review finding 4's inclusiveness), not toward epoch 1's.
+    # toward it (the whole-step row's inclusiveness), not toward epoch 1's.
     whole_step = by_bucket[(0, None)]
     assert whole_step["executions"] == 2
     assert whole_step["wall_time_ms"] == pytest.approx(2_000_000 / 1e6)
     assert whole_step["device_ops"] == 1
 
 
-# ---- review's second round, finding 14: a phase's own step tag, not time -
+# ---- a phase's own step tag, not time overlap, decides its bucket ----
 
 def test_a_phase_tagged_with_a_step_number_is_not_matched_by_time_overlap():
     # A phase explicitly tagged step=1 that time-overlaps step 2's own
@@ -351,8 +349,7 @@ def test_a_phase_tagged_with_a_step_opened_after_that_step_already_ended():
     assert rollout["executions"] == 1
 
 
-# ---- review finding 5: the gap's divisor is executions, and a copy is -----
-# ---- not a kernel ----------------------------------------------------------
+# ---- the gap's divisor is executions, and a copy is not a kernel -----
 
 def test_non_kernel_gap_per_execution_ms_divides_by_executions_not_device_op_count():
     conn = _connect()
@@ -395,7 +392,7 @@ def test_memcpy_and_memset_time_is_kept_out_of_kernel_time_and_the_gap():
     assert row["non_kernel_gap_per_execution_ms"] == pytest.approx(10.0 - 2.0)
 
 
-# ---- review finding 6: a repeated (step, phase) is summed, not replaced ---
+# ---- a repeated (step, phase) is summed, not replaced -----------------
 
 def test_a_phase_entered_twice_in_one_step_sums_wall_time_and_executions():
     conn = _connect()
@@ -462,8 +459,8 @@ def test_memcpy_table_is_attributed_when_present():
     assert row["copy_time_ms"] == pytest.approx(1000 / 1e6)
 
 
-# ---- review finding 3: correlationId/domainId/step number are only -------
-# ---- unique within one process ---------------------------------------------
+# ---- correlationId/domainId/step number are only unique within one --
+# ---- process -----------------------------------------------------------
 
 def test_pid_of_decodes_the_documented_nsight_systems_formula():
     assert _pid_of(_global_tid(pid=7, tid=42)) == 7
@@ -485,8 +482,8 @@ def test_two_processes_reusing_the_same_correlation_id_and_domain_id_do_not_coll
     _nvtx_range(conn, 100, 1000, 5000, int64_value=1, global_tid=tid_b)
     _runtime_call(conn, correlation_id=1, start=1200, end=1210, global_tid=tid_a)
     _runtime_call(conn, correlation_id=1, start=1300, end=1310, global_tid=tid_b)
-    # globalPid is packed exactly like globalTid (review's second round,
-    # finding 1: despite its name it is not a bare PID), so a kernel row
+    # globalPid is packed exactly like globalTid (despite its name it
+    # is not a bare PID), so a kernel row
     # claiming to belong to process 1/2 must carry the *packed* form
     # here too, the same `_global_tid` helper every globalTid column in
     # this file already uses -- a raw `global_pid=1`/`=2` would silently
@@ -497,8 +494,8 @@ def test_two_processes_reusing_the_same_correlation_id_and_domain_id_do_not_coll
     _kernel(conn, correlation_id=1, start=0, end=3_000_000, name_string_id=3,
             global_pid=_global_tid(pid=2, tid=0))  # 3ms, process 2
 
-    # A two-process capture needs --pid now (round 10's finding, below);
-    # the collision this test guards against is exercised by asking for
+    # A two-process capture needs --pid now (see below); the collision
+    # this test guards against is exercised by asking for
     # each process's own pid in turn, not by one unscoped call.
     data_a = attribute(conn, pid=1)
     data_b = attribute(conn, pid=2)
@@ -512,16 +509,15 @@ def test_two_processes_reusing_the_same_correlation_id_and_domain_id_do_not_coll
     assert data_b["unattributed"]["device_ops"] == 0
 
 
-# ---- round 8's finding: --pid was parsed but never passed to attribute() -
-# ---- at all, so every --pid (including one absent from the capture) ------
-# ---- silently returned the same all-processes result ---------------------
+# ---- --pid must scope attribute() to that one process, not silently --
+# ---- return the same all-processes result for every --pid ------------
 
 def _two_process_capture():
     """Two independent processes (pid 1, pid 2), each with its own step 1
     and its own kernel, sharing one ``nsys`` capture -- the same shared,
     multi-process scenario a real ``nsys profile`` session wrapping two
-    independent ``accelbench_step``-instrumented launches produces (round
-    8's item 5). Globally unique, packed exactly like the collision test
+    independent ``accelbench_step``-instrumented launches produces.
+    Globally unique, packed exactly like the collision test
     above's fixture, but with distinct correlation ids and step numbers so
     a test can tell "the other process's row is simply missing" apart from
     "the other process's row collided with this one and was overwritten"."""
@@ -551,8 +547,7 @@ def test_pid_scopes_the_result_to_that_one_process_only():
     # Process 2's own kernel must not even land in `unattributed`: a
     # derived file scoped to pid 1 must hold nothing of process 2's at
     # all, not "process 2's work, mislabelled as pid 1's own unattributed
-    # work" (round 8's own framing: "a derived file must only ever hold
-    # the process it names").
+    # work" -- a derived file must only ever hold the process it names.
     assert data["unattributed"]["device_ops"] == 0
 
 
@@ -567,24 +562,21 @@ def test_pid_scoping_is_symmetric_for_the_other_process():
 
 
 def test_pid_absent_from_the_capture_is_refused_not_merged():
-    # Before round 8's fix, --pid was parsed by the CLI but never reached
-    # this function at all: every pid, including one that appears nowhere
-    # in the capture, produced byte-for-byte the same all-processes
-    # result. A pid this capture's own accelbench ranges never mention
-    # must be a loud refusal instead.
+    # A pid must actually reach this function and scope the result: a
+    # pid this capture's own accelbench ranges never mention must be a
+    # loud refusal, not byte-for-byte the same all-processes result.
     with pytest.raises(NsysAttributionError, match="99999999"):
         attribute(_two_process_capture(), pid=99999999)
 
 
 def test_pid_none_on_a_multi_process_capture_is_refused_naming_the_pids():
-    # Round 10's finding: a two-process capture given no --pid at all
-    # used to write both processes' rows into whichever one --replica's
-    # directory happened to be named on the command line -- a derived
-    # file named for one process must not hold another's data either,
-    # the same reason a wrong --pid is already refused rather than
-    # merged. Only --pid being *absent* changes here; a wrong or
-    # mistyped --pid (test_pid_absent_from_the_capture_is_refused_not_
-    # merged, above) was already refused before this round.
+    # A two-process capture given no --pid at all has no single process
+    # to scope the result to -- writing both processes' rows into
+    # whichever one --replica's directory happened to be named on the
+    # command line would mean a derived file named for one process
+    # holds another's data, the same reason a wrong --pid is already
+    # refused rather than merged (above). Only --pid being *absent*
+    # changes here; a wrong or mistyped --pid is refused the same way.
     with pytest.raises(NsysAttributionError, match=r"\[1, 2\]"):
         attribute(_two_process_capture(), pid=None)
 
@@ -592,7 +584,7 @@ def test_pid_none_on_a_multi_process_capture_is_refused_naming_the_pids():
 def test_pid_none_on_a_single_process_capture_still_works():
     # The common case -- one plain `nsys profile -- python train.py`
     # capturing one rank -- has nothing to disambiguate and must keep
-    # working without --pid exactly as before round 10.
+    # working without --pid.
     data = attribute(_base_fixture())
     assert data["per_interval"]  # unchanged from every other no-pid test above
 
@@ -603,8 +595,8 @@ def test_a_phase_domain_id_is_looked_up_only_in_its_own_process():
     # range unrelated to accelbench). Pooling domain names across
     # processes would make process 2's ranges look like an accelbench
     # phase; they must not be picked up at all. A two-process capture
-    # needs --pid now (round 10's finding, above), so each process is
-    # read with its own --pid instead of one unscoped call.
+    # needs --pid, so each process is read with its own --pid instead
+    # of one unscoped call.
     conn = _connect()
     _strings(conn, {1: "accelbench.step", 2: "accelbench.phase.forward", 3: "some_other_library"})
     tid_a, tid_b = _global_tid(pid=1), _global_tid(pid=2)
@@ -642,8 +634,8 @@ def test_refuses_when_nvtx_has_no_accelbench_ranges():
         attribute(conn)
 
 
-# ---- follow-up to issue #180: the enclosing PyTorch op and its shapes ----
-# ---- (CUPTI gives grid/block, not a GEMM's M/N/K) -------------------------
+# ---- the enclosing PyTorch op and its shapes --------------------------
+# ---- (CUPTI gives grid/block, not a GEMM's M/N/K) -----------------------
 
 # ---- review's second round, minor finding (b): _BENCH_DTYPES drift ------
 
@@ -704,21 +696,20 @@ def test_parse_aten_text_returns_none_on_a_malformed_sizes_literal():
     assert _parse_aten_text("aten::mm, sizes = [[128, 256], [256, 512]") == (None, None)  # unbalanced
 
 
-# ---- review's second round, finding 5: op_id/input_op_ids around sizes ---
+# ---- op_id/input_op_ids fields around sizes ---------------------------
 
 def test_parse_aten_text_strips_an_op_id_field_from_the_op_name():
-    # Review's second round, finding 5's own failing input: a fixed-order
-    # regex left ", op_id = 12" stuck onto the op name, so it matched
-    # nothing in _ATEN_OP_KINDS.
+    # A fixed-order regex would leave ", op_id = 12" stuck onto the op
+    # name, so it matched nothing in _ATEN_OP_KINDS.
     op, shapes = _parse_aten_text("aten::mm, op_id = 12, sizes = [[2, 3], [3, 4]]")
     assert op == "aten::mm"
     assert shapes == [[2, 3], [3, 4]]
 
 
 def test_parse_aten_text_removes_a_trailing_input_op_ids_field():
-    # A trailing ", input_op_ids = [...]" after sizes used to be swallowed
-    # into the greedy sizes match, making ast.literal_eval fail on the
-    # resulting malformed text.
+    # A trailing ", input_op_ids = [...]" after sizes would otherwise be
+    # swallowed into the greedy sizes match, making ast.literal_eval
+    # fail on the resulting malformed text.
     op, shapes = _parse_aten_text(
         "aten::addmm, sizes = [[512], [64, 128], [128, 512]], input_op_ids = [3, 4, 5]")
     assert op == "aten::addmm"
@@ -732,13 +723,12 @@ def test_parse_aten_text_handles_op_id_and_input_op_ids_together():
     assert shapes == [[2, 3], [3, 4]]
 
 
-def test_parse_aten_text_of_the_real_capture_text_quoted_in_results2():
-    # Verbatim from RESULTS2.md (round 2 e2e, issue #180, Defect B): the
-    # exact NVTX_EVENTS.text this module failed to parse at all against a
-    # real PyTorch 2.14.0+cu130 emit_nvtx(record_shapes=True) capture --
-    # input_op_ids' own value is a list of tuples, not of plain ints
-    # (unlike the synthetic fixture above), which bracket-depth matching
-    # handles the same way (parentheses never change `[`/`]` depth).
+def test_parse_aten_text_of_a_real_emit_nvtx_capture():
+    # The exact NVTX_EVENTS.text produced by a real PyTorch 2.14.0+cu130
+    # emit_nvtx(record_shapes=True) capture -- input_op_ids' own value is
+    # a list of tuples, not of plain ints (unlike the synthetic fixture
+    # above), which bracket-depth matching handles the same way
+    # (parentheses never change `[`/`]` depth).
     text = ("aten::addmm, op_id = 15450, sizes = [[1152], [2048, 896], [896, 1152], [], []], "
             "input_op_ids = [(443,0), (15444,0), (15447,0), (0,-1), (0,-1)]")
     op, shapes = _parse_aten_text(text)
@@ -746,10 +736,10 @@ def test_parse_aten_text_of_the_real_capture_text_quoted_in_results2():
     assert shapes == [[1152], [2048, 896], [896, 1152], [], []]
     suggestion, unavailable = _case_suggestion(
         op, shapes, "ampere_bf16_s16816gemm_bf16_128x64_ldg8_f2f_stages_32x6_tn")
-    # RESULTS2.md's own comparison: the real capture's M=63/N=151936/K=896
-    # bf16 LM-head GEMM is a different occurrence of aten::mm, not this
-    # addmm call -- this only confirms the real text parses and maps to a
-    # gemm case at all, not this specific shape's M/N/K.
+    # The real capture's M=63/N=151936/K=896 bf16 LM-head GEMM is a
+    # different occurrence of aten::mm, not this addmm call -- this only
+    # confirms the real text parses and maps to a gemm case at all, not
+    # this specific shape's M/N/K.
     assert suggestion["op"] == "gemm"
     assert suggestion["dtype"] == "bf16"
     assert unavailable is None
@@ -775,11 +765,10 @@ def test_case_suggestion_for_aten_addmm_uses_the_two_matrix_arguments_not_the_bi
 
 
 def test_case_suggestion_for_aten_addmm_with_non_tensor_beta_alpha_args():
-    # Review's second round, finding 5's own failing input: addmm's
-    # non-tensor beta/alpha scalar arguments appear as their own empty
-    # `[]` entries (five entries total for a three-tensor-argument
-    # call); `len(shapes) == 3` rejected this, the shape real addmm
-    # calls actually have.
+    # addmm's non-tensor beta/alpha scalar arguments appear as their own
+    # empty `[]` entries (five entries total for a three-tensor-argument
+    # call); a bare `len(shapes) == 3` check would reject this, the
+    # shape real addmm calls actually have.
     suggestion, _ = _case_suggestion(
         "aten::addmm", [[512], [64, 128], [128, 512], [], []], "ampere_sgemm_kernel")
     assert suggestion["op"] == "gemm"
@@ -795,11 +784,10 @@ def test_case_suggestion_for_aten_linear_reads_out_features_and_in_features():
 
 
 def test_case_suggestion_for_aten_linear_flattens_leading_batch_dimensions():
-    # Review's second round, finding 9's own failing input: nn.Linear
-    # applies to every leading dimension via an implicit flatten, so a
-    # [8, 128, 256] input against a [512, 256] weight is a 1024x512x256
-    # GEMM (M = 8 * 128), not 1x512x256 (the previous code forced M=1 for
-    # any input with more than 2 dimensions).
+    # nn.Linear applies to every leading dimension via an implicit
+    # flatten, so a [8, 128, 256] input against a [512, 256] weight is a
+    # 1024x512x256 GEMM (M = 8 * 128), not 1x512x256 (forcing M=1 for any
+    # input with more than 2 dimensions would be wrong).
     suggestion, _ = _case_suggestion("aten::linear", [[8, 128, 256], [512, 256]], "cutlass_fp16_gemm")
     assert suggestion["shapes"] == "1024x512x256"
 
@@ -813,23 +801,22 @@ def test_case_suggestion_for_scaled_dot_product_attention_is_an_attention_shape(
     assert unavailable is None
 
 
-# ---- round 3 e2e's real capture: _vllm_fa2_C::varlen_fwd is always a --
-# ---- paged KV-cache call, never expressible as a kernel_bench case ------
+# ---- a real capture: _vllm_fa2_C::varlen_fwd is always a paged -------
+# ---- KV-cache call, never expressible as a kernel_bench case ---------
 #
-# RESULTS3.md (round 3 e2e, issue #180, Goal 3): a hand-written assumption
-# that k/v were a packed, batch-less [total_tokens, num_heads, head_dim]
-# tensor -- the same shape convention as q, just like
-# aten::scaled_dot_product_attention's own padded [B, H, S, D] convention
-# scales down to one sequence -- never matched any of 168 distinct real
-# call shapes collected against a real vllm==0.34.0 serving capture
-# (fixtures/real-vllm-varlen-fwd.samples.json; fixtures/README.md), so
-# `case_suggestion` stayed `None` for this op in every real capture, for a
-# different reason than the one a reader of the old code would expect: not
-# "no shape happened to match", but "the match condition itself never fires
-# against a real call" (shapes[1] is always 4D, the paged KV-cache buffer,
-# never the 3D packed tensor the old condition looked for). cu_seqlens_q's
-# own shape (one sequence count per call, read from the real text) shows
-# 1 to 256 sequences packed into a single call -- the deleted code's
+# A hand-written assumption that k/v were a packed, batch-less
+# [total_tokens, num_heads, head_dim] tensor -- the same shape
+# convention as q, just like aten::scaled_dot_product_attention's own
+# padded [B, H, S, D] convention scales down to one sequence -- never
+# matched any of 168 distinct real call shapes collected against a real
+# vllm==0.34.0 serving capture (fixtures/real-vllm-varlen-fwd.samples.json;
+# fixtures/README.md), so `case_suggestion` stays `None` for this op in
+# every real capture, for a different reason than one might expect: not
+# "no shape happened to match", but "the match condition itself never
+# fires against a real call" (shapes[1] is always 4D, the paged KV-cache
+# buffer, never the 3D packed tensor a naive condition would look for).
+# cu_seqlens_q's own shape (one sequence count per call, read from the
+# real text) shows 1 to 256 sequences packed into a single call -- a
 # dormant b=1 guess, had it ever matched, would have been wrong by up to
 # 256x.
 
@@ -928,8 +915,7 @@ def test_case_suggestion_reports_an_unsupported_dtype_separately():
     # named fp32 is reported as `observed_dtype`, not forced into `dtype`.
     # (The dtype hint is a literal substring search, not a parser for
     # cuBLAS's single-letter s/d/h/z precision prefixes, so a real kernel
-    # named e.g. "ampere_sgemm_32x128_tn" is not recognized either way --
-    # see REPORT.md.)
+    # named e.g. "ampere_sgemm_32x128_tn" is not recognized either way.)
     suggestion, _ = _case_suggestion("aten::mm", [[128, 256], [256, 512]], "ampere_fp32_sgemm_32x128_tn")
     assert suggestion["dtype"] is None
     assert suggestion["observed_dtype"] == "fp32"
@@ -967,8 +953,8 @@ def test_top_kernels_row_picks_the_narrowest_enclosing_aten_op():
 
 
 def test_top_kernels_row_walks_outward_to_a_mappable_op_for_the_suggestion():
-    # Review's second round, finding 5: aten::scaled_dot_product_attention
-    # dispatches to an inner, unmapped op
+    # aten::scaled_dot_product_attention dispatches to an inner,
+    # unmapped op
     # (aten::_scaled_dot_product_flash_attention); the kernel's narrowest
     # enclosing range is that inner op, which is never in
     # _case_suggestion's mapping, so a suggestion built from the
