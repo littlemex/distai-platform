@@ -49,7 +49,28 @@ A replica of the Job does the same on another GPU. `compare` takes ratios to the
 | `manifests/bench-job.yaml` | Indexed Job: `REPLICAS` Pods with one GPU each, each running `bench` or `tune` |
 | `manifests/profile-job.yaml` | Job with one GPU running `profile`; it waits until the report has been copied out |
 | `tests/0.static.sh` | Static checks: pinned images, hashed locks and `pip` flags, the third-party pins and the TLX commit, manifests render, Pod Security fields (only the rootless BuildKit container of the build Job is exempt, and the check is itself tested against weakened copies of the GPU Jobs), one GPU per Pod, Nsight Compute off by default, README sections and copy-pasteable command blocks, no environment-specific values. Needs `bash`, `python3` with PyYAML, `shellcheck` and `npx`, and fails when one is missing |
-| `tests/1.unit.sh`, `tests/unit/` | CPU-only unit tests (pytest through `uv`): the record, the round order, the shape tables, the FLOP counts, and the measurement logic with fake implementations and timers (configuration capture, autotuner reset, warm-up retry, interleaving, launches per measurement, accuracy statistics, `compare`) |
+| `tests/1.unit.sh`, `tests/unit/` | CPU-only unit tests (pytest through `uv`): the record, the round order, the shape tables, the FLOP counts, and the measurement logic with fake implementations and timers (configuration capture, autotuner reset, warm-up retry, interleaving, launches per measurement, accuracy statistics, `compare`), plus the workload loop below |
+| [`accelbench_step/`](accelbench_step/README.md) | The optional helper that instruments a workload loop (training, RL, serving) with `ACCELBENCH_*` environment variables, NVTX ranges and a step file; its only dependency is NVTX bindings |
+| [`accelbench_attribution/`](accelbench_attribution/README.md) | The two CPU-only extractors that turn a profile of a slow step into the kernels (`nsys-step-attribution`) and CPU functions (`cpu-step-attribution`) it spent its time on |
+
+## Finding a case from a slow workload, not a micro-benchmark
+
+Kernel work often starts inside a running workload (a slow training step
+or a slow serving iteration), not from a hand-picked shape. RFC #169
+section 14 describes this loop: find the slow interval, profile it on the
+GPU and the CPU, write the kernel down as a case, measure and improve it
+here, then put it back and measure the workload again. The first two
+steps -- instrumenting the loop, then attributing a profile of it to
+steps and phases -- are [`accelbench_step`](accelbench_step/README.md)
+and [`accelbench_attribution`](accelbench_attribution/README.md); this
+directory's own `bench`/`tune`/`profile`/`compare` modes above are the
+rest of the loop. Recording *where* a case came from (the RFC's `origin`
+field, tying a case back to the run, step and phase it was attributed
+from) is the RFC's section 0.1/14 scope and is not implemented by this
+directory's current CLI yet. Both new packages are separate from this
+directory's own `kernel_bench` package (and from each other): the
+helper's only dependency is NVTX bindings, and the extractors, like
+`kernel_bench.compare`, need only the Python standard library.
 
 ## Implementations
 
