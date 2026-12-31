@@ -232,7 +232,7 @@ def parse_perf_script(text):
             "aggregated report or an unsupported perf output format is not accepted")
     out = []
     for ts_ns, pid, tid, frames, period_ns, event in samples:
-        out.append((ts_ns, pid, tid, frames[0] if frames else "(unknown)", period_ns))
+        out.append((ts_ns, pid, tid, frames[0] if frames else "(unknown)", period_ns, event))
     return out
 
 
