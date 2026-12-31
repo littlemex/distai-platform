@@ -121,9 +121,13 @@ own NVTX range is still open.
 
 `per_interval` rows are inclusive at every nesting level a launch falls
 inside: a kernel counts toward its own innermost phase's row, toward
-every phase enclosing it, and toward the whole-step row, all at once.
-Summing `kernel_time_ms`/`wall_time_ms`/`executions` (or any other
-field) across rows at different nesting levels double- or triple-counts
+every phase enclosing it, and toward the whole-step (`phase: null`) row
+of every step currently open around it -- an inner, nested `step(1)`'s
+own kernel also counts toward its outer `step(0)`'s whole-step row,
+since `step(0)`'s own `wall_time_ms` (built from its own NVTX range)
+already spans that kernel's launch time. Summing
+`kernel_time_ms`/`wall_time_ms`/`executions` (or any other field)
+across rows at different nesting levels double- or triple-counts
 that time; read each row on its own instead. An interval can have
 `device_ops >= 1` while `executions` is `0` -- and `non_kernel_gap_per_execution_ms`
 is then `null`, since that gap is per-execution and there were none --
