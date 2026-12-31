@@ -539,6 +539,28 @@ for path in files:
             fail(f"{rel}: {label}: {m.group(0)}")
 ok(f"scanned {len(files)} files for environment-specific values")
 
+# 7. No review-history or process language anywhere in shipped text: this
+#    package's code, comments, tests, schema descriptions and README state
+#    the current rule and its reason, never how or when a review changed it.
+review_patterns = [
+    r"\breview\s+(?:round|finding)s?\b",
+    r"\badversarial\s+review\b",
+    r"\bschema\s+worker\b",
+    r"\bworkload\s+worker\b",
+    r"\btask'?s\s+own\s+words\b",
+    r"\bCOMMON\.md\b",
+    r"\bREPORT\.md\b",
+    r"/Users/[a-z0-9_-]+/",
+]
+for path in files:
+    text = open(path, encoding="utf-8", errors="replace").read()
+    rel = os.path.relpath(path, base)
+    for pat in review_patterns:
+        for lineno, line in enumerate(text.splitlines(), 1):
+            if re.search(pat, line, re.I):
+                fail(f"{rel}:{lineno}: review-history/process language: {line.strip()!r}")
+ok(f"scanned {len(files)} files for review-history/process language")
+
 sys.exit(1 if failures else 0)
 PYEOF
 check "image, requirements, pins, manifests and README" "$?"
