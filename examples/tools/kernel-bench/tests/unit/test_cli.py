@@ -420,6 +420,27 @@ def test_migrate_cli_exits_non_zero_when_nothing_was_migrated(tmp_path):
     assert cli.main(["migrate", str(src), "--out", str(out)]) == cli.EXIT_NOTHING_RAN
 
 
+def test_migrate_cli_reports_every_dropped_line_not_only_the_ones_that_were_prefixed(tmp_path, capsys):
+    # A garbage line (no "kernel-bench/v1" prefix at all) must be
+    # reported the same way a prefixed-but-broken line already was, not
+    # dropped with a bare `continue` and no message.
+    from test_migrate import legacy_record
+
+    good = legacy_record()
+    src = tmp_path / "old.jsonl"
+    src.write_text(
+        '{"record": "accelbench/v1alpha1", "x": 1}\n'
+        "this is not valid json at all {{{\n"
+        + json.dumps(good) + "\n",
+        encoding="utf-8",
+    )
+    out = tmp_path / "new.jsonl"
+    assert cli.main(["migrate", str(src), "--out", str(out)]) == cli.EXIT_OK
+    err = capsys.readouterr().err
+    assert f"{src}:1: already in the new format" in err
+    assert f"{src}:2: not a kernel-bench record" in err
+
+
 def test_migrate_cli_error_names_the_file_line_and_run_id(tmp_path, capsys):
     from test_migrate import legacy_record
 
@@ -432,6 +453,37 @@ def test_migrate_cli_error_names_the_file_line_and_run_id(tmp_path, capsys):
         cli.main(["migrate", str(src), "--out", str(out)])
     err = capsys.readouterr().err
     assert str(src) in err and ":1" in err and "run_id 'run-1'" in err
+
+
+def test_migrate_cli_leaves_no_partial_out_file_when_one_record_fails_final_validation(tmp_path, monkeypatch):
+    # migrate_one's own checks (run identity, interleave grouping, ...)
+    # pass for both records here; only record.dumps's schema validation
+    # rejects the second one. render_lines must raise before --out is
+    # created at all -- the real-GPU round-4 failure had exactly this
+    # shape: a legacy accelerator.visible_devices string that migrate_one
+    # happily carried through, and only the final schema check caught.
+    from test_migrate import legacy_record
+
+    good, bad = legacy_record(impl="cublas"), legacy_record(impl="triton", replica=1)
+    src = tmp_path / "old.jsonl"
+    src.write_text(json.dumps(good) + "\n" + json.dumps(bad) + "\n", encoding="utf-8")
+    out = tmp_path / "new.jsonl"
+
+    real_dumps = record.dumps
+    calls = []
+
+    def flaky_dumps(rec):
+        calls.append(rec)
+        if len(calls) == 2:
+            raise record.InvalidRecord("synthetic failure for this test")
+        return real_dumps(rec)
+
+    from test_migrate import migrate
+    monkeypatch.setattr(migrate.record, "dumps", flaky_dumps)
+    with pytest.raises(SystemExit):
+        cli.main(["migrate", str(src), "--out", str(out)])
+    assert not out.exists()
+    assert list(tmp_path.iterdir()) == [src]  # no stray temporary file either
 
 
 # -- legacy lines and "nothing read" are named, not a silent empty table -

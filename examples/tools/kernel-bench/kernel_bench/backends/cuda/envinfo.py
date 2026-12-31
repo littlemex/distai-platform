@@ -126,10 +126,17 @@ def profiling_admin_only():
     return None if m is None else m.group(1) != "0"
 
 
-def _visible_devices(environ=None):
-    """``accelerator.details.visible_devices`` (an array, or null when
-    neither variable is set): ``CUDA_VISIBLE_DEVICES`` if it is set at all
-    (even to ``""``), otherwise ``NVIDIA_VISIBLE_DEVICES``, split on ``,``.
+def normalize_visible_devices(value):
+    """``accelerator.details.visible_devices`` (an array, or null), from a
+    raw ``CUDA_VISIBLE_DEVICES``/``NVIDIA_VISIBLE_DEVICES`` string already
+    resolved somewhere else -- today, ``migrate.py``'s own reshaping of an
+    existing #168 record's flat ``accelerator`` dict, which already
+    carries whatever raw string #168's own, unfixed ``envinfo.py`` wrote
+    at bench time (``migrate`` never re-reads the environment; it
+    restructures a value the record already has). The one place both
+    ``_visible_devices`` (below, reading this process's own environment)
+    and ``migrate.py`` convert this value, so the two paths cannot drift
+    apart on what a given raw string means.
 
     NVIDIA's own documented values for ``NVIDIA_VISIBLE_DEVICES`` (the
     container toolkit's variable; CUDA reads the same syntax from its own
@@ -155,13 +162,27 @@ def _visible_devices(environ=None):
     plugin sets ``NVIDIA_VISIBLE_DEVICES=void``, which this represents as
     ``["void"]``, never as a bare string (the schema requires ``array`` or
     ``null``, and ``x-public: drop`` keeps every element, including a raw
-    GPU or MIG UUID, out of any export regardless of its value)."""
+    GPU or MIG UUID, out of any export regardless of its value).
+
+    Idempotent: ``None`` or a list already (this process's own fresh
+    ``accelerator_info()``, or a record already migrated) is returned
+    unchanged, so a caller never has to know in advance whether a value
+    has been through this function before."""
+    if value is None or isinstance(value, list):
+        return value
+    return value.split(",") if value else []
+
+
+def _visible_devices(environ=None):
+    """``accelerator.details.visible_devices`` for a record built fresh
+    from this process's own environment: ``CUDA_VISIBLE_DEVICES`` if it is
+    set at all (even to ``""``), otherwise ``NVIDIA_VISIBLE_DEVICES``,
+    through ``normalize_visible_devices`` -- see its docstring for the
+    representation and the NVIDIA documentation it is based on."""
     environ = os.environ if environ is None else environ
     cuda = environ.get("CUDA_VISIBLE_DEVICES")
     raw = cuda if cuda is not None else environ.get("NVIDIA_VISIBLE_DEVICES")
-    if raw is None:
-        return None
-    return raw.split(",") if raw else []
+    return normalize_visible_devices(raw)
 
 
 def accelerator_info(index=0):

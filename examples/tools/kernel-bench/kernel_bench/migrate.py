@@ -34,14 +34,16 @@ family-specific content into ``details``). Every choice below for a field
 """
 
 import hashlib
+import os
 import re
+import tempfile
 
 from . import backend as backend_mod
 from . import ids, record
 
 # kernel-bench/v1 (#168) predates both the backend concept and this
-# module's replacement for its own reshaping (``runner.to_record_
-# accelerator``/``to_record_toolchain``, removed: every backend shapes
+# module's replacement for its own reshaping (``backend.shape_
+# accelerator``/``shape_toolchain``: every backend shapes
 # its own accelerator/toolchain record and names its own schema tag, with
 # no core-side default for any of them). #168 was always, and only, CUDA
 # (there was no other backend to
@@ -52,6 +54,29 @@ from . import ids, record
 # yesterday's CUDA-only data).
 _LEGACY_ACCELERATOR_DETAILS_SCHEMA = "cuda-accelerator/1"
 _LEGACY_TOOLCHAIN_DETAILS_SCHEMA = "cuda-toolchain/1"
+
+
+def _normalize_legacy_visible_devices(accelerator):
+    """``accelerator`` (#168's own flat dict) with its ``visible_devices``
+    key, if present, turned from the raw ``CUDA_VISIBLE_DEVICES``/
+    ``NVIDIA_VISIBLE_DEVICES`` string #168's own, unfixed envinfo.py wrote
+    into an array or null (same representation and splitting rule as
+    today's ``backends.cuda.envinfo.normalize_visible_devices`` -- kept as
+    its own copy here, not imported, for the same reason this module
+    hardcodes ``_LEGACY_ACCELERATOR_DETAILS_SCHEMA`` instead of asking
+    ``backends.cuda`` what CUDA's schema tag is today: #168's data is a
+    fixed historical fact, not something that should drift if the CUDA
+    backend's own representation ever changes). A value that is already
+    ``None`` or a list (a record already migrated once) is returned
+    unchanged."""
+    if "visible_devices" not in accelerator:
+        return accelerator
+    raw = accelerator["visible_devices"]
+    if raw is None or isinstance(raw, list):
+        return accelerator
+    out = dict(accelerator)
+    out["visible_devices"] = raw.split(",") if raw else []
+    return out
 _LEGACY_TOOLCHAIN_VERSION_KEYS = ("python", "torch_cuda", "cudnn", "triton_module_version")
 
 
@@ -200,7 +225,8 @@ def migrate_one(old, run_id, attempt, interleave_group_id, n):
         record_id=ids.record_id(run_id, replica, attempt, n),
         run_id=run_id, replica=replica, attempt=attempt,
         interleave_group_id=interleave_group_id, mode=old["mode"], time_utc=old.get("time_utc"),
-        accelerator=backend_mod.shape_accelerator(old["accelerator"], _LEGACY_ACCELERATOR_DETAILS_SCHEMA),
+        accelerator=backend_mod.shape_accelerator(
+            _normalize_legacy_visible_devices(old["accelerator"]), _LEGACY_ACCELERATOR_DETAILS_SCHEMA),
         toolchain=backend_mod.shape_toolchain(old["toolchain"], _LEGACY_TOOLCHAIN_DETAILS_SCHEMA,
                                               _LEGACY_TOOLCHAIN_VERSION_KEYS),
         impl=old["impl"], impl_source=old.get("impl_source"),
@@ -287,3 +313,39 @@ def migrate_records(records, attempt=None, sources=None):
         except MigrationError as e:
             raise MigrationError(f"{where}{e}") from e
     return out
+
+
+def render_lines(records):
+    """Every migrated record, each dumped (and so validated against the
+    accelbench/v1alpha1 schema) in memory, as a list of JSON lines -- before
+    a single byte of any output file is touched.
+
+    ``record.dumps`` raises ``record.InvalidRecord`` on the first record that
+    fails the schema (for example, a legacy #168 record whose
+    ``accelerator.details.visible_devices`` was not normalized --
+    see ``_normalize_legacy_visible_devices`` above). Calling this before
+    any file is opened for writing means that failure, mid-batch, never
+    leaves a partially written or zero-byte ``--out`` file behind."""
+    return [record.dumps(rec) for rec in records]
+
+
+def write_atomically(out_path, lines):
+    """Write ``lines`` (already validated by ``render_lines``) to ``out_path``,
+    refusing to touch an existing file at that path.
+
+    The file is written under a temporary name in the same directory as
+    ``out_path`` and only given its final name by ``os.link``, which fails
+    with ``FileExistsError`` if ``out_path`` already exists -- the same
+    exclusive-create contract ``migrate``'s CLI already promised, but now
+    reached without ever creating ``out_path`` itself before every line is
+    known to be valid (RFC #169 section 5 documents this same
+    temporary-name-then-link pattern for the run store)."""
+    directory = os.path.dirname(os.path.abspath(out_path)) or "."
+    fd, tmp_path = tempfile.mkstemp(dir=directory, prefix=".migrate-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            for line in lines:
+                f.write(line + "\n")
+        os.link(tmp_path, out_path)
+    finally:
+        os.remove(tmp_path)

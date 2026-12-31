@@ -335,6 +335,63 @@ def test_parse_lines_counts_legacy_lines_without_dropping_the_message(valid_reco
     assert legacy == [1, 3]
 
 
+# -- parse_legacy_lines / read_legacy_jsonl: no line dropped silently -----
+
+def test_parse_legacy_lines_reports_every_dropped_line_by_reason():
+    # migrate's own reader must never drop a non-blank line with nothing
+    # to show for it: a line already in the new format, plain garbage,
+    # and a legacy-prefixed line that is not valid JSON must each be
+    # reported, through the same "problems" list, with their own reason
+    # -- not a bare `continue` for some of them and a warning for others.
+    new_format_line = '{"record": "accelbench/v1alpha1", "x": 1}'
+    garbage_line = "this is not valid json at all {{{"
+    broken_legacy_line = '{"record": "kernel-bench/v1", "unterminated": '
+    good_legacy_line = json.dumps({"record": "kernel-bench/v1", "case": "x"})
+    problems = []
+    line_numbers = []
+    out = record.parse_legacy_lines(
+        ["", new_format_line, garbage_line, broken_legacy_line, good_legacy_line, "   "],
+        problems=problems, line_numbers=line_numbers,
+    )
+    assert out == [{"record": "kernel-bench/v1", "case": "x"}]
+    assert line_numbers == [5]
+    # Blank lines (1 and 6, after stripping) carry nothing to report and
+    # are skipped with no entry at all; every other dropped line gets
+    # exactly one entry, with its own reason.
+    assert problems == [
+        (2, "already in the new format"),
+        (3, "not a kernel-bench record"),
+        (4, "unreadable"),
+    ]
+
+
+def test_parse_legacy_lines_does_not_report_a_line_it_successfully_migrates():
+    good_legacy_line = json.dumps({"record": "kernel-bench/v1", "case": "x"})
+    problems = []
+    out = record.parse_legacy_lines([good_legacy_line], problems=problems)
+    assert out == [{"record": "kernel-bench/v1", "case": "x"}]
+    assert problems == []
+
+
+def test_read_legacy_jsonl_notes_are_one_ready_to_print_line_per_dropped_line(tmp_path):
+    path = tmp_path / "mixed.jsonl"
+    path.write_text(
+        '{"record": "accelbench/v1alpha1", "x": 1}\n'
+        "garbage\n"
+        '{"record": "kernel-bench/v1", "unterminated": \n'
+        + json.dumps({"record": "kernel-bench/v1", "case": "x"}) + "\n",
+        encoding="utf-8",
+    )
+    notes = []
+    out = record.read_legacy_jsonl(str(path), notes=notes)
+    assert out == [{"record": "kernel-bench/v1", "case": "x"}]
+    assert notes == [
+        f"{path}:1: already in the new format",
+        f"{path}:2: not a kernel-bench record",
+        f"{path}:3: unreadable",
+    ]
+
+
 def test_read_jsonl_reports_legacy_lines_per_file(tmp_path, valid_record):
     legacy_line = json.dumps({"record": "kernel-bench/v1", "case": "x"})
     path = tmp_path / "old.jsonl"
