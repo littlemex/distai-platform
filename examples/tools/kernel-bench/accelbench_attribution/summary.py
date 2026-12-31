@@ -70,6 +70,11 @@ def render_nsys_summary(data):
         for k in row["top_kernels"][:TOP_ROWS]:
             aten = f" aten_op={k['aten_op']} shapes={k['aten_shapes']}" if k["aten_op"] else ""
             lines.append(f"    {k['time_ms']:.3f}ms x{k['count']} {k['name']}{aten}")
+        # The highest-time case_suggestion can sit outside the printed top
+        # TOP_ROWS lines (a derived file keeps up to 10 top_kernels per
+        # interval), so this scans every kernel in the interval, not only
+        # the ones just printed above.
+        for k in row["top_kernels"]:
             if k["case_suggestion"] is not None and (best is None or k["time_ms"] > best[0]):
                 best = (k["time_ms"], row["step"], row["phase"], k)
             elif k.get("case_suggestion_unavailable") and (unavailable is None or k["time_ms"] > unavailable[0]):
