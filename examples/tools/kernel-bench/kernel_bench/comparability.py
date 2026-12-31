@@ -24,25 +24,40 @@ declared ``properties`` at all (a true leaf, or an extension point such as
 declared) always contributes its own path.
 
 Token vocabulary, read from the schema's own annotation values and shared
-across every field, with two named exceptions: ``impl`` is excluded from
-``group_key`` by name, for every comparison -- its own A annotation is
-``info`` (the RFC's own table calls it "the compared item" there, in
-prose, not one of the four values ``x-compare`` actually defines: it is
-the dimension (A) varies over, one row per distinct value, so it cannot
-also be part of what makes two records the same group) -- and its B1/B2
-``key`` annotation instead scopes ``differing_warnings``, below, not the
-group itself. ``layout`` is read through ``record._layout_for_case``
-(``_CANONICAL_PATHS``) rather than its raw value, since its own children
-are an extension point the schema does not declare and so cannot exclude
-from hashing on its own:
+across every field. Three fields carry an extra token alongside their
+literal RFC-table value, because the RFC's own table prints them in prose
+rather than as one of the four values ``x-compare`` defines, precisely
+because a literal ``key``/``warn``/``result``/``info`` cannot say what
+they mean on its own -- the extra token is what the engine actually reads
+to do the thing the prose describes, the same way ``warn_if_false`` et al.
+already refine plain ``warn``:
 
+- ``item``: this comparison's one "compared item" (RFC #169 section 4,
+  ``impl``, "the compared item" for (A)): the dimension every comparison
+  varies over, one row or one scope per distinct value, so it can never
+  gate group membership the way an ordinary ``key`` field does, however
+  its own literal token reads. ``group_key`` excludes every ``item`` path
+  from the group tuple regardless of its literal token, and
+  ``differing_warnings`` scopes its own per-field disagreement check to
+  one ``item`` value at a time instead of across the whole group (two
+  implementations legitimately choosing a different ``config.source``,
+  for example, is not a disagreement to warn about).
+- ``unit``: this comparison's finer unit identity within one group (RFC
+  #169 section 4, ``interleave_group_id``, "ratios per group" for (B1)):
+  a group still pools every unit (grouping ignores this token entirely,
+  same as ``info``), but ``comparability.unit_key`` reads every ``unit``
+  path to tell two different processes/devices apart *inside* one group,
+  for ratio pairing and the unit-spread diagnostic.
+- ``exclude_error`` / ``exclude_skipped``: a record whose value here is
+  not ``null`` is excluded from this comparison outright, before grouping,
+  and bucketed as an "error" or "skipped" record respectively (RFC #169
+  section 4, ``error``: "a record with an error is never compared", same
+  for ``skipped``) -- read through ``exclusion_category``.
 - ``key``: the record is grouped with others only when this field's value
   (JSON-canonicalised for a list or object) is equal.
 - ``warn``: does not split the group; a warning names the field when the
-  group's members disagree on it, scoped to one implementation at a time
-  (RFC #169 section 4: ``impl`` is "key" for B1/B2 -- two implementations
-  legitimately choosing a different ``config.source``, for example, is
-  not a disagreement to warn about).
+  group's members disagree on it (scoped to one ``item`` value at a time,
+  above, when the comparison has one).
 - ``warn_if_false`` / ``warn_if_true`` / ``warn_if_unknown``: a per-record
   warning when the field's own value is that one value, regardless of
   whether other group members agree.
@@ -55,6 +70,10 @@ from hashing on its own:
 - ``warn_if_error``: a per-record warning when the field (``accuracy``)
   reports a failure, next to its own value, not because of a cross-record
   disagreement.
+
+``layout`` is read through ``record._layout_for_case`` (``_CANONICAL_PATHS``)
+rather than its raw value, since its own children are an extension point
+the schema does not declare and so cannot exclude from hashing on its own.
 """
 
 import json
@@ -145,17 +164,29 @@ def _hashable(v):
     return json.dumps(v, sort_keys=True) if isinstance(v, (dict, list)) else v
 
 
+def item_path(which):
+    """The one path ``ROW_PATHS`` carries the ``item`` token on for
+    comparison ``which`` -- RFC #169 section 4's "compared item"
+    (``impl`` today) -- or ``None`` when no path carries it. There is at
+    most one: every comparison varies over exactly one dimension."""
+    for path in ROW_PATHS:
+        if "item" in annotation(path, which):
+            return path
+    return None
+
+
 def group_key(rec, which):
     """The tuple of ``(path, value)`` pairs this record must match another
     record on to be placed in the same comparability group for comparison
     ``which`` -- every path annotated ``key`` or ``refuse_if_unknown``,
-    excluding ``impl`` (the compared item, never part of the group: its
-    "key" for B1/B2 instead scopes ``differing_warnings``, below)."""
+    excluding whichever path carries ``item`` (the compared item, never
+    part of the group regardless of its own literal token: its "key" for
+    B1/B2 instead scopes ``differing_warnings``, below)."""
     key = []
     for path in ROW_PATHS:
-        if path == ("impl",):
-            continue
         tokens = annotation(path, which)
+        if "item" in tokens:
+            continue
         if "key" in tokens or "refuse_if_unknown" in tokens:
             key.append((path, _hashable(get(rec, path))))
     return tuple(key)
@@ -163,28 +194,47 @@ def group_key(rec, which):
 
 def differing_warnings(records_in_group, which):
     """One warning per path annotated ``warn`` for ``which`` whose value
-    differs, scoped to one implementation at a time (RFC #169 section 4:
-    ``impl`` is "key" for B1/B2, so a ``warn`` field is compared only among
-    records of the *same* implementation, never across different ones --
-    two implementations naturally choosing a different ``config.source``
-    is not a real disagreement). Each warning names the case (its shape
-    id), the implementation and the field, so a warning that names only
-    the field cannot be mistaken for the same warning on a different
-    case."""
-    by_impl = {}
+    differs, scoped to one ``item`` value at a time when this comparison
+    has one (RFC #169 section 4: ``impl`` carries ``item`` and is "key"
+    for B1/B2, so a ``warn`` field is compared only among records of the
+    *same* implementation, never across different ones -- two
+    implementations naturally choosing a different ``config.source`` is
+    not a real disagreement). Each warning names the case (its shape id),
+    the item's own value and the field, so a warning that names only the
+    field cannot be mistaken for the same warning on a different case."""
+    path = item_path(which)
+    by_item = {}
     for r in records_in_group:
-        by_impl.setdefault(r.get("impl"), []).append(r)
+        by_item.setdefault(get(r, path) if path else None, []).append(r)
     warnings = []
-    for impl, members in sorted(by_impl.items(), key=str):
+    for item, members in sorted(by_item.items(), key=str):
         shape_id = (members[0].get("shape") or {}).get("id")
-        for path in ROW_PATHS:
-            if "warn" not in annotation(path, which):
+        for p in ROW_PATHS:
+            if "warn" not in annotation(p, which):
                 continue
-            values = {_hashable(get(r, path)) for r in members}
+            values = {_hashable(get(r, p)) for r in members}
             if len(values) > 1:
-                warnings.append(f"{shape_id} impl {impl}: {'.'.join(path)} differs: "
+                warnings.append(f"{shape_id} impl {item}: {'.'.join(p)} differs: "
                                 + ", ".join(str(v) for v in sorted(values, key=str)))
     return warnings
+
+
+def unit_key(rec, which="B1"):
+    """The finer-grained identity of ``rec`` *within* one ``which`` group
+    (RFC #169 section 4, ``interleave_group_id``, "ratios per group" for
+    (B1)): the value of every path annotated ``unit`` for ``which`` --
+    today exactly one, ``interleave_group_id`` -- so that two different
+    processes or devices pooled into the same group are still told apart
+    for ratio pairing and the unit-spread diagnostic, without that field
+    ever gating which records the group pools in the first place (grouping
+    itself ignores ``unit`` the same way it ignores ``info``). Falls back
+    to ``(run_id, replica, toolchain.name, mode)`` when every ``unit`` path
+    is empty -- the pre-RFC #169 identity, kept for a record that somehow
+    predates ``interleave_group_id``."""
+    values = [get(rec, path) for path in ROW_PATHS if "unit" in annotation(path, which)]
+    if any(values):
+        return values[0] if len(values) == 1 else tuple(values)
+    return (rec.get("run_id"), rec.get("replica"), (rec.get("toolchain") or {}).get("name"), rec.get("mode"))
 
 
 def accuracy_error(acc):
@@ -255,6 +305,31 @@ def refusal(rec, which):
             return f"{'.'.join(path)} is unknown"
         if "refuse_unless_true" in tokens and value is not True:
             return f"{'.'.join(path)} is {value!r}, not true"
+    return None
+
+
+# Which bucket a non-null value at an ``exclude_*``-annotated path sorts a
+# record into, before grouping even starts (RFC #169 section 4, ``error``
+# and ``skipped``: "a record with an error is never compared").
+_EXCLUDE_TOKENS = {"exclude_error": "errors", "exclude_skipped": "skipped"}
+
+
+def exclusion_category(rec, which):
+    """``"errors"``, ``"skipped"``, or ``None``: which bucket ``rec``
+    belongs in for comparison ``which`` before it is ever grouped, read
+    from whichever path carries ``exclude_error`` or ``exclude_skipped``
+    for ``which`` and is not ``null`` on this record. A record never
+    carries both at once (``record.validate`` already enforces that
+    ``error`` and ``skipped`` are not both set), so the first match found
+    is unambiguous."""
+    for path in ROW_PATHS:
+        tokens = annotation(path, which)
+        value = get(rec, path)
+        if value is None:
+            continue
+        for token, category in _EXCLUDE_TOKENS.items():
+            if token in tokens:
+                return category
     return None
 
 

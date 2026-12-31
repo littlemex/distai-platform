@@ -45,7 +45,7 @@ def test_migrate_one_record():
     old = legacy_record()
     [new] = migrate.migrate_records([old], attempt="att-1")
     record.check(new)
-    assert new["schema"] == "accelbench/v1alpha1"
+    assert new["record"] == "accelbench/v1alpha1"
     assert new["run_id"] == "run-1" and new["attempt"] == "att-1"
     assert new["record_id"] == "run-1/0/att-1/0"
     assert new["impl"] == "cublas" and new["ms_median"] == 1.0

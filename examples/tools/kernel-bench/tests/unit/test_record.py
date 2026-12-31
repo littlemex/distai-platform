@@ -35,7 +35,7 @@ def test_dumps_is_one_jsonl_line_that_round_trips(valid_record):
     line = record.dumps(valid_record)
     assert isinstance(line, str)
     assert "\n" not in line
-    assert line.startswith('{"schema": "accelbench/v1alpha1"')
+    assert line.startswith('{"record": "accelbench/v1alpha1"')
     assert json.loads(line) == valid_record
     assert record.parse_lines(["other log output", line]) == [valid_record]
 
@@ -250,7 +250,7 @@ def test_schema_warnings_names_an_unexpected_major_version(valid_record):
 
 
 def test_schema_warnings_names_an_unknown_field():
-    rec = {"schema": "accelbench/v1alpha1", "schema_version": {"major": 1, "minor": 0}, "record_id": "x/0/a/0",
+    rec = {"record": "accelbench/v1alpha1", "schema_version": {"major": 1, "minor": 0}, "record_id": "x/0/a/0",
           "future_field": 1}
     warnings = record.schema_warnings(rec)
     assert any("future_field" in w for w in warnings)
