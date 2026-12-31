@@ -1274,9 +1274,12 @@ def test_cli_export_batch_collects_known_values_across_separate_input_files(tmp_
     # Checking the message, not only SystemExit, matters here: an
     # unrecognized-argument error raises SystemExit too, and would make
     # this test pass for the wrong reason if the batch-wide check were
-    # never wired in at all.
+    # never wired in at all. --show-secrets names the actual value
+    # caught, proving it is really "ShadowOpsError" and not some other
+    # field flagged for an unrelated reason.
     with pytest.raises(SystemExit):
-        cli.main(["export", "--public", str(file_a), str(file_b), "--out", str(tmp_path / "together.jsonl")])
+        cli.main(["export", "--public", str(file_a), str(file_b), "--out", str(tmp_path / "together.jsonl"),
+                  "--show-secrets"])
     _out, err = capsys.readouterr()
     assert "ShadowOpsError" in err
 
@@ -1306,10 +1309,11 @@ def test_cli_deny_file_adds_operator_named_values_to_the_known_value_check(tmp_p
     # Checking the message, not only SystemExit, matters here: before
     # --deny-file exists as a recognized argument, argparse itself raises
     # SystemExit for the unrecognized flag, which would make this test
-    # pass without the deny list ever being consulted.
+    # pass without the deny list ever being consulted. --show-secrets
+    # names the actual value caught.
     with pytest.raises(SystemExit):
         cli.main(["export", "--public", str(infile), "--out", str(tmp_path / "denied.jsonl"),
-                  "--deny-file", str(deny_file)])
+                  "--deny-file", str(deny_file), "--show-secrets"])
     _out, err = capsys.readouterr()
     assert "ShadowOpsError" in err
 
