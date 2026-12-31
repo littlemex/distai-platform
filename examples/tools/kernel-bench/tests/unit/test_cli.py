@@ -127,7 +127,7 @@ def test_profile_keeps_the_timing_when_only_the_accuracy_check_failed(tmp_path, 
     assert status == 1
     assert rec["error"] is None
     assert rec["ms_median"] == 1.0
-    assert rec["profile"]["report_sha256"]
+    assert rec["artifacts"][0]["sha256"]
 
 
 def test_profile_without_a_report_is_an_error_without_timing(tmp_path, monkeypatch):
@@ -209,8 +209,8 @@ def test_profile_finds_the_ncu_report_under_either_extension(tmp_path, monkeypat
     assert profile.run(opts, writer) == 0
     (rec,) = writer.records
     assert rec["error"] is None
-    assert rec["profile"]["report"].endswith(ext)
-    assert rec["profile"]["report_bytes"] == len(b"report")
+    assert rec["artifacts"][0]["path"].endswith(ext)
+    assert rec["artifacts"][0]["bytes"] == len(b"report")
 
 
 def test_profile_names_every_ncu_report_it_looked_for(tmp_path, monkeypatch):

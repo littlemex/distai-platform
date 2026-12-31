@@ -195,6 +195,65 @@ def test_cut_off_record_lines_are_skipped_and_named(tmp_path, capsys):
     assert "could not be read" in err and "line 3, 5" in err
 
 
+def _known_clock_policy():
+    return {"mode": "default", "set_by": "cell owner", "evidence": ["declared default, no lock observed"],
+            "requested": [], "limits": [{"name": "power_limit_w", "value": 700.0, "unit": "W"}]}
+
+
+def test_compare_a_is_the_per_round_ratio_within_one_group():
+    records = [rec("cublas", [1.0, 2.0, 3.0]), rec("triton", [2.0, 2.0, 6.0])]
+    rows = compare.compare_a(records)
+    base_row = next(r for r in rows if r["impl"] == "cublas")
+    other_row = next(r for r in rows if r["impl"] == "triton")
+    assert base_row["ratios"] == [1.0, 1.0, 1.0]
+    assert other_row["ratios"] == pytest.approx([0.5, 1.0, 0.5])
+    assert base_row["interleave_group_id"] == other_row["interleave_group_id"]
+
+
+def test_compare_a_warns_on_unknown_clock_policy_and_unbalanced_order():
+    row = compare.compare_a([rec("cublas", [1.0, 1.0, 1.0])])[0]
+    assert any("clock_policy.mode is unknown" in w for w in row["warnings"])
+
+
+def test_compare_a_does_not_mix_different_interleave_groups():
+    records = [rec("cublas", [1.0, 1.0, 1.0], run_id="run-1"), rec("cublas", [2.0, 2.0, 2.0], run_id="run-2")]
+    rows = compare.compare_a(records)
+    assert len(rows) == 2
+    assert len({r["interleave_group_id"] for r in rows}) == 2
+
+
+def test_compare_b2_refuses_unknown_clock_policy():
+    records = [rec("cublas", [1.0, 1.0, 1.0]), rec("triton", [2.0, 2.0, 2.0])]
+    result = compare.compare_b2(records)
+    assert result["rows"] == []
+    assert len(result["warnings"]) == 2
+    assert all("clock_policy.mode is unknown" in w for w in result["warnings"])
+
+
+def test_compare_b2_compares_absolute_times_once_clock_policy_is_known():
+    a = rec("cublas", [1.0, 1.0, 1.0], run_id="run-1")
+    b = rec("cublas", [3.0, 3.0, 3.0], run_id="run-2")
+    for r in (a, b):
+        r["clock_policy"] = _known_clock_policy()
+    result = compare.compare_b2([a, b])
+    assert result["warnings"] == []
+    assert len(result["rows"]) == 1
+    row = result["rows"][0]
+    assert row["impl"] == "cublas" and row["n"] == 2
+    assert row["ms_median"] == 2.0
+
+
+def test_compare_b2_separates_rows_whose_toolchain_versions_differ():
+    a = rec("cublas", [1.0, 1.0, 1.0], run_id="run-1")
+    b = rec("cublas", [3.0, 3.0, 3.0], run_id="run-2")
+    for r in (a, b):
+        r["clock_policy"] = _known_clock_policy()
+    b["toolchain"]["versions"] = {"torch": "2.99.0"}
+    result = compare.compare_b2([a, b])
+    assert len(result["rows"]) == 2
+    assert {row["ms_median"] for row in result["rows"]} == {1.0, 3.0}
+
+
 def test_skipped_records_are_listed_apart_from_errors():
     s = compare.summarize([rec("cublas", [1.0, 1.0, 1.0]),
                            rec("triton-09-tma-persistent-ws", [], skipped="needs compute capability 9.0 or newer")])

@@ -45,17 +45,24 @@ for p in reversed(SEARCH_PATH):
 # of the others is imported inside the functions that need it, so that the
 # measurement logic can be tested here with fakes.
 CPU_MODULES = ("record", "schedule", "shapes", "stats", "inputs", "compare", "third_party",
-               "timing", "accuracy", "impls", "runner", "envinfo", "profile", "cli", "tuned_store", "clocks")
+               "timing", "accuracy", "impls", "runner", "envinfo", "profile", "cli", "tuned_store", "clocks",
+               "ids", "migrate")
 
-# The record fields issue #167 lists for every result, by their names in
-# the record: top-level fields, and (field, key) for nested ones.
+# The record fields RFC #169 (accelbench/v1alpha1) requires for every
+# result, by their names in the record: top-level fields, and (field, key)
+# for nested ones.
 EXPECTED_FIELDS = (
     "run_id",
+    "record_id",
+    "attempt",
+    "interleave_group_id",
     "accelerator",
     "toolchain",
     "impl",
     "op",
     "shape",
+    "shape_key",
+    "case_id",
     "dtype",
     "layout",
     "input",
@@ -66,15 +73,19 @@ EXPECTED_FIELDS = (
     "ms_p90",
     "tflops",
     "accuracy",
+    "clock_policy",
     "error",
 )
 EXPECTED_NESTED = (
     ("accelerator", "type"),
     ("accelerator", "name"),
     ("accelerator", "driver"),
-    ("toolchain", "packages"),
+    ("accelerator", "index"),
+    ("toolchain", "versions"),
     ("input", "distribution"),
     ("timing", "method"),
+    ("timing", "method_version"),
+    ("clock_policy", "mode"),
 )
 
 
@@ -86,25 +97,49 @@ def load(module):
         pytest.fail(f"cannot import kernel_bench.{module} from {SEARCH_PATH}: {e}", pytrace=False)
 
 
+def _order(impl_names, rounds):
+    schedule = load("schedule")
+    return schedule.order_record(impl_names, max(rounds, 1))
+
+
 @pytest.fixture
 def valid_record():
     record = load("record")
+    op, dtype = "gemm", "bf16"
+    shape = {"id": "GB1", "table": "paper", "dims": {"M": 8192, "N": 8192, "K": 1024}}
+    layout = {"a": {"stored": "MK"}, "b": {"stored": "NK"}}
+    dist_input = {"distribution": "normal", "params": {"mean": 0.0, "std": 1.0}, "seed": 0}
     return record.new_record(
+        record_id="20261225T000000Z-abcdef/0/attempt-1/0",
         run_id="20261225T000000Z-abcdef",
-        mode="bench",
         replica=0,
+        attempt="attempt-1",
+        interleave_group_id="ig-1",
+        mode="bench",
         time_utc="2026-12-25T00:00:00Z",
-        accelerator={"type": "nvidia-gpu", "name": "NVIDIA B200", "driver": "595.112.07"},
-        toolchain={"name": "upstream", "python": "3.12.3", "packages": {"torch": "2.16.0"}},
+        accelerator={"type": "nvidia-gpu", "name": "NVIDIA B200", "driver": "595.112.07", "index": 0,
+                     "details": {"uuid": "GPU-b200"}},
+        toolchain={"name": "upstream", "versions": {"torch": "2.16.0"}, "details": {"python": "3.12.3"}},
         impl="cublas",
         impl_source=None,
-        op="gemm",
-        shape={"id": "GB1", "table": "paper", "dims": {"M": 8192, "N": 8192, "K": 1024}},
-        dtype="bf16",
-        layout={"a": {"stored": "MK"}, "b": {"stored": "NK"}},
-        input={"distribution": "normal", "params": {"mean": 0.0, "std": 1.0}, "seed": 0},
+        op=op,
+        shape=shape,
+        shape_key=record.compute_shape_key(op, shape, dtype, layout),
+        case_id=record.compute_case_id(op, shape, dtype, layout, dist_input),
+        dtype=dtype,
+        layout=layout,
+        input=dist_input,
+        suite=None,
         config={"source": "library", "values": None},
-        timing={"method": "events", "rounds": 3, "launches_per_round": 10, "ms_rounds": [1.2, 1.25, 1.3]},
+        implementation={"provenance": None},
+        timing={
+            "method": "events", "method_version": "1", "interleaved": True, "rounds": 3,
+            "rounds_completed": 3, "launches_per_round": 10, "warmup_calls": 10, "discarded_calls": 0,
+            "l2": "warm: the same inputs back to back, L2 not cleared",
+            "order": _order(["cublas"], 3),
+            "ms_rounds": [1.2, 1.25, 1.3], "ms_min": 1.2, "ms_max": 1.3,
+            "cpu_issue_ms_rounds": None, "launch_bound": None, "sm_clock": None,
+        },
         ms_median=1.25,
         ms_p10=1.21,
         ms_p90=1.29,
@@ -113,33 +148,64 @@ def valid_record():
         tflops=110.0,
         accuracy={"reference": "float64", "outputs": {"c": {"max_abs": 1e-2, "mean_abs": 1.5e-4}}},
         warmup={"calls": 10, "first_call_error": None},
+        clock_policy={"mode": "unknown", "set_by": None, "evidence": [], "requested": [], "limits": []},
+        telemetry=None,
+        window=[],
         profile=None,
+        artifacts=[],
+        harness={"version": None, "commit": None, "plugins": []},
+        context={"instance_type": None, "namespace": None, "pod": None, "node": None, "env": {}},
+        origin=None,
         error=None,
+        skipped=None,
     )
 
 
 def make_record(impl, rounds, run_id="run-1", replica=0, uuid="GPU-a", toolchain="upstream", mode="bench",
                 accelerator_type="nvidia-gpu", accelerator_name="fake", op="gemm", accuracy=None,
-                launch_bound=None, error=None, skipped=None):
+                launch_bound=None, error=None, skipped=None, attempt="attempt-1", interleave_group_id=None):
     """A valid record of a GEMM on GS1 with the given per-round times
     (none for an error record)."""
-    record, stats = load("record"), load("stats")
+    record, stats, ids_mod = load("record"), load("stats"), load("ids")
+    shape = {"id": "GS1", "table": "smoke", "dims": {"M": 1024, "N": 1024, "K": 1024}}
+    dtype = "bf16"
+    layout = {"b": {"stored": "NK"}}
+    dist_input = {"distribution": "normal", "params": {"mean": 0.0, "std": 1.0}, "seed": 0}
+    group = interleave_group_id or f"ig-{run_id}-{replica}-{uuid}-{toolchain}-{mode}"
     values = dict(
-        run_id=run_id, mode=mode, replica=replica, time_utc="2026-12-25T00:00:00Z",
-        accelerator={"type": accelerator_type, "name": accelerator_name, "driver": "0",
-                     "uuid": uuid},
-        toolchain={"name": toolchain, "python": "3.12", "packages": {}},
-        impl=impl, op=op,
-        shape={"id": "GS1", "table": "smoke", "dims": {"M": 1024, "N": 1024, "K": 1024}},
-        dtype="bf16", layout={"b": {"stored": "NK"}},
-        input={"distribution": "normal", "params": {"mean": 0.0, "std": 1.0}, "seed": 0},
+        record_id=ids_mod.record_id(run_id, replica, attempt, 0),
+        run_id=run_id, mode=mode, replica=replica, attempt=attempt, interleave_group_id=group,
+        time_utc="2026-12-25T00:00:00Z",
+        accelerator={"type": accelerator_type, "name": accelerator_name, "driver": "0", "index": 0,
+                     "details": {"uuid": uuid}},
+        toolchain={"name": toolchain, "versions": {}, "details": {"python": "3.12"}},
+        impl=impl, impl_source=None, op=op,
+        shape=shape,
+        shape_key=record.compute_shape_key(op, shape, dtype, layout),
+        case_id=record.compute_case_id(op, shape, dtype, layout, dist_input),
+        dtype=dtype, layout=layout, input=dist_input, suite=None,
         config={"source": "library", "values": None},
-        timing={"method": "events", "rounds": len(rounds), "launches_per_round": 10, "ms_rounds": rounds,
-                "launch_bound": launch_bound},
-        flops=2 * 1024 ** 3, flops_convention="2*M*N*K", accuracy=accuracy, error=error, skipped=skipped,
+        implementation={"provenance": None},
+        timing={
+            "method": "events", "method_version": "1", "interleaved": True, "rounds": len(rounds),
+            "rounds_completed": len(rounds), "launches_per_round": 10, "warmup_calls": 10, "discarded_calls": 0,
+            "l2": "warm: the same inputs back to back, L2 not cleared",
+            "order": _order([impl], len(rounds)),
+            "ms_rounds": rounds, "ms_min": None, "ms_max": None,
+            "cpu_issue_ms_rounds": None, "launch_bound": launch_bound, "sm_clock": None,
+        },
+        flops=2 * 1024 ** 3, flops_convention="2*M*N*K",
+        ms_median=None, ms_p10=None, ms_p90=None, tflops=None,
+        accuracy=accuracy, warmup=None,
+        clock_policy={"mode": "unknown", "set_by": None, "evidence": [], "requested": [], "limits": []},
+        telemetry=None, window=[], profile=None, artifacts=[],
+        harness={"version": None, "commit": None, "plugins": []},
+        context={"instance_type": None, "namespace": None, "pod": None, "node": None, "env": {}},
+        origin=None, error=error, skipped=skipped,
     )
     if error is None and skipped is None:
         s = stats.summarize(rounds)
+        values["timing"]["ms_min"], values["timing"]["ms_max"] = s["ms_min"], s["ms_max"]
         values.update(ms_median=s["ms_median"], ms_p10=s["ms_p10"], ms_p90=s["ms_p90"],
                       tflops=2 * 1024 ** 3 / s["ms_median"] * 1e-9)
     r = record.new_record(**values)

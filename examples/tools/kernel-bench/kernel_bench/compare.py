@@ -32,6 +32,21 @@ Records of ``profile`` mode were timed under a profiler and are left out
 unless asked for. Two records of the same implementation in one unit are a
 duplicate: the first is kept and a warning is printed.
 
+``summarize``/``format_table`` above is comparison (B1) of RFC #169 section
+4 (per-group ratios placed side by side, including other replicas and GPUs
+of one run and other runs): a "unit" there is one ``interleave_group_id``
+(falling back to the pre-RFC #169 tuple above when a record has none). The
+RFC's own comparisons (A) and (B2) are ``compare_a`` and ``compare_b2``
+below: (A) is one interleave group's own per-round ratios, not yet pooled
+across groups; (B2) compares absolute times and TFLOPS directly, and is
+the strictest -- it refuses a record whose ``clock_policy.mode`` is
+``unknown`` (RFC #169 section 5), which every record this package writes
+has until step 8a, so ``compare_b2`` today always returns an empty set of
+rows and one warning per record it left out; its code is exercised with
+records a test gives a non-``unknown`` ``clock_policy`` directly.
+Comparisons (C) (``sustained``) and (D) (the sampler check) are RFC #169
+steps 8c/8d and are not implemented here.
+
 Imports nothing beyond the standard library.
 """
 
@@ -53,7 +68,8 @@ def accelerator_type(rec):
 
 def device_key(rec):
     acc = rec.get("accelerator") or {}
-    return acc.get("uuid") or f"replica-{rec.get('replica')}"
+    details = acc.get("details") or {}
+    return details.get("uuid") or f"replica-{rec.get('replica')}"
 
 
 def accelerator_name(rec):
@@ -65,9 +81,13 @@ def toolchain_name(rec):
 
 
 def unit_key(rec):
-    """One process on one device: the only scope inside which records are
-    divided into each other."""
-    return (rec.get("run_id"), rec.get("replica"), device_key(rec), toolchain_name(rec), rec.get("mode"))
+    """One process on one device in one attempt, following one schedule:
+    accelbench/v1alpha1's ``interleave_group_id`` (RFC #169 section 4) --
+    the only scope inside which comparison (A) divides records into each
+    other. Falls back to the pre-RFC #169 tuple (run_id, replica, device,
+    toolchain, mode) for a record that somehow has no group id."""
+    return rec.get("interleave_group_id") or (
+        rec.get("run_id"), rec.get("replica"), device_key(rec), toolchain_name(rec), rec.get("mode"))
 
 
 def case_key(rec):
@@ -331,3 +351,102 @@ def format_notes(summary):
         parts.append(f"\n{len(summary['warnings'])} warning(s):")
         parts.append("\n".join(summary["warnings"]))
     return "\n".join(parts)
+
+
+def _excluded(rec):
+    return rec.get("error") is not None or rec.get("skipped") is not None or rec.get("mode") == "profile"
+
+
+def compare_a(records, baseline=None):
+    """Comparison (A) (RFC #169 section 4): the per-round ratios between
+    each implementation and the baseline, inside one interleave group (one
+    process, one device, one attempt, one schedule) and one case -- not
+    yet pooled across groups, which is comparison (B1) (``summarize``
+    above). Returns a list of rows, one per (interleave group, case,
+    implementation): ``ratios`` are the paired per-round values themselves
+    (``[1.0] * rounds`` for the baseline against itself); ``warnings`` on a
+    row names an ``unknown`` ``clock_policy.mode`` (placed with a warning
+    for (A), RFC #169 section 5) and an unbalanced schedule
+    (``timing.order.balanced``)."""
+    groups = {}
+    for rec in records:
+        if _excluded(rec):
+            continue
+        groups.setdefault((unit_key(rec), case_key(rec)), {})[rec["impl"]] = rec
+    rows = []
+    for (group, case), unit in sorted(groups.items(), key=lambda kv: str(kv[0])):
+        acc_type, op = case[9], case[0]
+        try:
+            base = _baseline_for(acc_type, op, baseline)
+        except ValueError:
+            continue
+        if base not in unit:
+            continue
+        for name, rec in sorted(unit.items()):
+            warnings = []
+            if (rec.get("clock_policy") or {}).get("mode") == "unknown":
+                warnings.append(f"{_where(rec)}: clock_policy.mode is unknown; ratio placed with a warning")
+            if ((rec.get("timing") or {}).get("order") or {}).get("balanced") is False:
+                warnings.append(f"{_where(rec)}: timing.order.balanced is false")
+            rounds = len((rec.get("timing") or {}).get("ms_rounds") or [])
+            ratios = [1.0] * rounds if name == base else paired_ratios(unit[base], rec)
+            rows.append({
+                "interleave_group_id": group, "op": op, "shape": case[1], "impl": name, "baseline": base,
+                "ratios": ratios, "warnings": warnings,
+            })
+    return rows
+
+
+def _b2_key(rec):
+    """Every field comparison (B2) treats as ``key`` (RFC #169 section 4):
+    stricter than (B1) on ``toolchain.versions`` (equal, not just named
+    when it differs) and on ``clock_policy`` (equal; callers filter out
+    ``unknown`` before grouping, see ``compare_b2``)."""
+    tc = rec.get("toolchain") or {}
+    cp = rec.get("clock_policy") or {}
+    return (
+        case_key(rec),
+        rec.get("flops_convention"),
+        (rec.get("timing") or {}).get("method"), (rec.get("timing") or {}).get("method_version"),
+        tc.get("name"), json.dumps(tc.get("versions") or {}, sort_keys=True),
+        cp.get("mode"), json.dumps(cp.get("requested") or [], sort_keys=True),
+        json.dumps(cp.get("limits") or [], sort_keys=True),
+    )
+
+
+def compare_b2(records, baseline=None):
+    """Comparison (B2) (RFC #169 section 4): absolute times and TFLOPS
+    across interleave groups, the strictest comparison. A record whose
+    ``clock_policy.mode`` is ``unknown`` refuses this comparison outright
+    (RFC #169 section 5) rather than being placed with a warning as in (A)
+    or (B1); every record this package writes has ``mode: unknown`` until
+    step 8a, so this returns no rows and one warning per record left out
+    until then. Returns ``{"rows": [...], "warnings": [...]}``."""
+    groups, warnings = {}, []
+    for rec in records:
+        if _excluded(rec):
+            continue
+        if (rec.get("clock_policy") or {}).get("mode") == "unknown":
+            warnings.append(f"{_where(rec)}: clock_policy.mode is unknown; left out of comparison (B2)")
+            continue
+        groups.setdefault(_b2_key(rec), []).append(rec)
+    rows = []
+    for key, recs in sorted(groups.items(), key=lambda kv: str(kv[0])):
+        case, acc_type, op = key[0], key[0][9], key[0][0]
+        try:
+            base = _baseline_for(acc_type, op, baseline)
+        except ValueError:
+            continue
+        by_impl = {}
+        for rec in recs:
+            by_impl.setdefault(rec["impl"], []).append(rec)
+        for name, items in sorted(by_impl.items()):
+            medians = [r["ms_median"] for r in items if r.get("ms_median") is not None]
+            tflops = [r["tflops"] for r in items if r.get("tflops") is not None]
+            rows.append({
+                "op": op, "shape": case[1], "accelerator": case[10], "toolchain": key[4],
+                "impl": name, "baseline": base, "n": len(items),
+                "ms_median": percentile(medians, 50) if medians else None,
+                "tflops_median": percentile(tflops, 50) if tflops else None,
+            })
+    return {"rows": rows, "warnings": warnings}
