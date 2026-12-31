@@ -539,6 +539,27 @@ for path in files:
             fail(f"{rel}: {label}: {m.group(0)}")
 ok(f"scanned {len(files)} files for environment-specific values")
 
+# 7. No process-history language (which review round or finding something came
+#    from, what a file "used to" say) anywhere outside third_party/, which
+#    this project does not control. A description belongs in the PR body as
+#    the technical reason alone, not as a citation of how it was found.
+history_patterns = {
+    "REPORT.md/CONTRACT.md/RESULTSn/worker": r"REPORT\.md|CONTRACT\.md|RESULTS[0-9]|(?<!oci-)\bworker\b",
+    "finding N": r"finding [0-9]+",
+    "round N's / round N of|review": r"round [0-9]+'s|round [0-9]+ (?:of|review)",
+    "review round|finding": r"review (?:round|finding)",
+    "previous version / used to": r"previous version|used to ",
+}
+history_files = [p for p in files if "/third_party/" not in p.replace(os.sep, "/")]
+for path in sorted(history_files):
+    text = open(path, encoding="utf-8", errors="replace").read()
+    rel = os.path.relpath(path, base)
+    for label, pat in history_patterns.items():
+        for m in re.finditer(pat, text):
+            line_no = text.count("\n", 0, m.start()) + 1
+            fail(f"{rel}:{line_no}: process-history language ({label}): {m.group(0)!r}")
+ok(f"scanned {len(history_files)} files (excluding third_party/) for process-history language")
+
 sys.exit(1 if failures else 0)
 PYEOF
 check "image, requirements, pins, manifests and README" "$?"
