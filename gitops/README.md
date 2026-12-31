@@ -492,11 +492,15 @@ Issue [#162](https://github.com/littlemex/distai-platform/issues/162)
 GPU on the node regardless) is **not** closed by this advertiser's own
 `deviceListStrategy` setting alone: it needs `capacity-pool`'s own
 `EC2NodeClass.spec.userData` (`charts/capacity-pool/files/
-nvidia-toolkit-config.sh`) as well, rendered only for a pool that opts
-in (`accelerator.nvidiaToolkitConfig: true`) -- today the two real
-device-plugin-method pools, not a `dra`-method one: whether this same
-edit would help a DRA node too is not established, and is left for a
-follow-up that can test one. See `charts/capacity-pool`'s own README
+nvidia-toolkit-config.sh`) as well, which this chart renders for every
+device-plugin-method pool by default (`accelerator.nvidiaVisibility`,
+secure unless a pool explicitly opts out) -- today the two real
+device-plugin-method pools, not a `dra`-method one. A DRA node installs
+the same `nvidia-container-toolkit`, and that toolkit's own prestart
+hook does not care which allocation mechanism assigned the device, so a
+DRA node is likely still exposed to the same leak; this has not been
+tested, and closing it is left for a follow-up Issue rather than
+claimed either way here. See `charts/capacity-pool`'s own README
 for the full mechanism and why a boot-time file edit was chosen over a
 DaemonSet.
 
