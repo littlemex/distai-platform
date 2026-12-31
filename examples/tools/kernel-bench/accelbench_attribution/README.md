@@ -10,7 +10,33 @@ specific kernel is found this way, [`../README.md`](../README.md) (the
 
 Both extractors are CPU-only: they read a profiler's own output file
 after the fact and need no cluster, no GPU and no AWS credentials to run
-(only to have produced their input in the first place).
+(only to have produced their input in the first place). This package is
+separate from `kernel_bench/`, but imports `kernel_bench.ids` (for ids and
+derived-file paths) and `accelbench_step.nvtx_names` (so the two packages
+can never disagree on a domain name) -- copy both alongside it, or install
+this whole `kernel-bench` directory, rather than copying only
+`accelbench_attribution/` on its own.
+
+## Prerequisites
+
+```bash
+cd examples/tools/kernel-bench
+export PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}"
+```
+
+Tool versions checked, and what each one needs to run:
+
+| Tool | Version checked | Install | Permission needed |
+| --- | --- | --- | --- |
+| `nsys` (Nsight Systems) | 2025.6.3.541 | part of the CUDA toolkit, or [NVIDIA's own download](https://developer.nvidia.com/nsight-systems) | none beyond normal GPU access |
+| PyTorch | 2.14.0+cu130 | `pip install torch==2.14.0` (or your image's pin) | -- |
+| vLLM | 0.34.0 | `pip install vllm==0.34.0` | -- |
+| `perf` | 6.8.12 | distro package (for example `linux-tools-$(uname -r)` on Ubuntu); the distro wrapper script can refuse to run when the container image's `linux-tools` package does not match the *host* kernel version -- if so, find and call the real `perf` binary directly (commonly under `/usr/lib/linux-tools/<kernel-version>/perf`) | reading another process's events needs `CAP_SYS_PTRACE`/`CAP_SYS_ADMIN` (or root), and the kernel's `kernel.perf_event_paranoid` sysctl must allow it (`-1` is the most permissive; `2`, the common distro default, blocks per-process sampling) |
+| `py-spy` | 0.4.4 | `pip install py-spy==0.4.4` | `py-spy record --pid <other process>` needs the same ptrace access as `perf` above; on a kernel with Yama's `ptrace_scope` hardening (`/proc/sys/kernel/yama/ptrace_scope` > 0), run it as root or alongside `CAP_SYS_PTRACE` |
+
+A Kubernetes Pod needs both capabilities explicitly granted (a
+`restricted` Pod Security Standard denies them by default); see your
+cluster's Pod spec for how to add `SYS_PTRACE`/`SYS_ADMIN`.
 
 ## `nsys-step-attribution`
 
@@ -25,12 +51,25 @@ clock conversion is needed on the GPU side; see the module docstring of
 the exact SQLite tables and columns read, with their citation.
 
 ```bash
+cd examples/tools/kernel-bench
+export PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}"
+export ACCELBENCH_RUN_ID=run1 ACCELBENCH_RUN_KIND=workload ACCELBENCH_ATTEMPT=a1
+
 nsys profile -t cuda,nvtx -o profile.nsys-rep -- python train.py
 nsys export --type sqlite -o profile.sqlite profile.nsys-rep
 python -m accelbench_attribution attribute --extractor nsys \
-    --run-id "$ACCELBENCH_RUN_ID" --replica 0 --attempt 0 \
+    --run-id "$ACCELBENCH_RUN_ID" --attempt "$ACCELBENCH_ATTEMPT" \
     --out-dir /path/to/run/directory --sqlite profile.sqlite --report profile.nsys-rep
 ```
+
+`--replica` defaults to `0` for this extractor (there is no step file to
+read it from); give it explicitly (`--replica "$ACCELBENCH_REPLICA"`) when
+the training process itself ran with a non-default `ACCELBENCH_REPLICA`.
+`--attempt` has no such default -- it must match whatever
+`ACCELBENCH_ATTEMPT` the training process ran under (see
+[`../accelbench_step/README.md`](../accelbench_step/README.md#what-it-does-not-do)
+for why that is not the literal `"0"` by default), or this command reads
+the wrong run's (or no) step/phase information.
 
 NVTX tracing (`-t cuda,nvtx` or the Nsight Systems GUI's NVTX option) must
 be on: without it, the capture has no `accelbench.step`/
@@ -40,10 +79,9 @@ error instead of reporting every kernel as unattributed.
 ### Capturing a kernel's own PyTorch op and input shapes
 
 CUPTI's own kernel table has grid/block dimensions, not a GEMM's `M`/`N`/`K`
-or an attention call's `B`/`H`/`S`/`D` (RESULTS.md "Step 4": the real e2e
-run could not turn its own top kernel into a `kernel_bench bench` case for
-exactly this reason). `nsys profile --pytorch=autograd-shapes-nvtx` adds
-that: per the Nsight Systems User Guide's
+or an attention call's `B`/`H`/`S`/`D`. `nsys profile
+--pytorch=autograd-shapes-nvtx` adds that: per the Nsight Systems User
+Guide's
 ["PyTorch Profiling"](https://archive.docs.nvidia.com/nsight-systems/2025.6/UserGuide/index.html#pytorch-profiling)
 section (the version-pinned archive of 2025.6.3, the exact release this
 directory's `Dockerfile` pins), it is
@@ -70,47 +108,43 @@ extractor already uses for step/phase attribution) and, when the op is one
 and its packed, batch-less one -- `nsys_attribution.py`'s `_ATEN_OP_KINDS`
 is the one place this mapping is kept), a `case_suggestion`
 (`{"op", "shapes", "dtype", "layout"}`) ready to paste into
-`python -m kernel_bench bench --op ... --shapes ... --dtype ...`.
-`case_suggestion["dtype"]` is a best-effort read of the *kernel's own name*
-(for example `..._bf16_s16816gemm...`), not the PyTorch tensor's real dtype
-(the `emit_nvtx` text above does not carry one) -- `None` when the kernel's
-name does not plainly say `bf16`/`fp16` (`kernel_bench`'s own `--dtype`
-choices), with whatever token it did find under `observed_dtype` instead of
-being forced into one of those two. `case_suggestion["layout"]` is always
-`None`: nothing read here establishes `kernel_bench`'s own `--layout`
-(which memory layout the B matrix has) with any confidence, and a wrong
-layout guess is worse than none; see `nsys_attribution.py`'s
-`_case_suggestion` docstring and REPORT.md.
+`python -m kernel_bench bench --op ... --shapes ... --dtype ...` (see "How
+to read the derived file" below for the CLI that builds this command for
+you automatically). `case_suggestion["dtype"]` is a best-effort read of the
+*kernel's own name* (for example `..._bf16_s16816gemm...`), not the
+PyTorch tensor's real dtype (the `emit_nvtx` text above does not carry
+one) -- `None` when the kernel's name does not plainly say `bf16`/`fp16`
+(`kernel_bench`'s own `--dtype` choices), with whatever token it did find
+under `observed_dtype` instead of being forced into one of those two.
+`case_suggestion["layout"]` is always `None`: nothing read here establishes
+`kernel_bench`'s own `--layout` (which memory layout the B matrix has)
+with any confidence, and a wrong layout guess is worse than none; see
+`nsys_attribution.py`'s `_case_suggestion` docstring.
 
-Confirmed against a real capture (round 2's e2e run, issue #180,
-`e2e/RESULTS2.md`): PyTorch 2.14.0's real `emit_nvtx(record_shapes=True)`
-text is `"<op>[, seq = N], op_id = N, sizes = <shapes>, input_op_ids =
-<list>"` -- an `op_id` field always sits between the op name and `sizes`,
-and a trailing `input_op_ids` field always follows `sizes`, neither of
-which the original, PROVISIONAL `"<op>[, seq = N][, sizes = <shapes>]"`
-reading accounted for. `_parse_aten_text` now strips the scalar fields by
+Confirmed against a real capture: PyTorch 2.14.0's real
+`emit_nvtx(record_shapes=True)` text is `"<op>[, seq = N], op_id = N,
+sizes = <shapes>, input_op_ids = <list>"` -- an `op_id` field always sits
+between the op name and `sizes`, and a trailing `input_op_ids` field
+always follows `sizes`. `_parse_aten_text` strips the scalar fields by
 regex and finds `sizes`/`input_op_ids` by bracket-depth matching rather
-than a fixed-order one, so the three can appear in any combination;
+than a fixed field order, so the three can appear in any combination; see
 `tests/unit/test_nsys_attribution.py`'s
-`test_parse_aten_text_of_the_real_capture_text_quoted_in_results2` uses
-RESULTS2.md's own real text verbatim. A real vLLM attention kernel
-(`_vllm_fa2_C::varlen_fwd`, round 2's own capture's single largest kernel
-by total device time) is mapped onto `kernel_bench`'s `attention` op too,
-reading its own packed `[total_tokens, num_heads, head_dim]` shape as one
-packed sequence (`b=1`) rather than guessing where `cu_seqlens_q`/
+`test_parse_aten_text_of_the_real_capture_text_quoted_in_results2` for the
+real text this was checked against. A real vLLM attention kernel
+(`_vllm_fa2_C::varlen_fwd`) is mapped onto `kernel_bench`'s `attention` op
+too, reading its own packed `[total_tokens, num_heads, head_dim]` shape as
+one packed sequence (`b=1`) rather than guessing where `cu_seqlens_q`/
 `cu_seqlens_k` sit in the call's own argument list -- see
 `_case_suggestion`'s own comment for why. The repository has no literal
-captured sample of this op's own `emit_nvtx` text yet (only RESULTS2.md's
-prose description of the op's name and its real argument order from
-Dao-AILab/flash-attention's public `mha_varlen_fwd`); the next GPU run
-should save one to `tests/unit/fixtures/`, the same way this round's
-`real-train.sqlite.sql` replaced a hand-written nsys fixture.
+captured sample of this op's own `emit_nvtx` text yet (only a prose
+description of the op's name and its real argument order from
+Dao-AILab/flash-attention's public `mha_varlen_fwd`); a future capture
+should save a real sample to `tests/unit/fixtures/`.
 
 ### Known issue: capturing shapes under vLLM needs `--enforce-eager`
 
-Round 2's e2e run (`e2e/RESULTS2.md`, `e2e/round2/fixtures/README.md`)
-found that vLLM's default, `torch.compile`-based engine crashes at engine
-start (`EngineCoreProc.profile_run`/`_dummy_run`) under `nsys profile
+vLLM's default, `torch.compile`-based engine crashes at engine start
+(`EngineCoreProc.profile_run`/`_dummy_run`) under `nsys profile
 --pytorch=autograd-shapes-nvtx`:
 
 ```text
@@ -127,7 +161,11 @@ conflicts with Dynamo's dynamic-shape guard building. Passing
 the capture run; this is an interaction between vLLM, PyTorch Dynamo and
 Nsight Systems' own PyTorch profiling hook at these versions, not a defect
 in this repository's code, and future vLLM/PyTorch/nsys releases may no
-longer need it.
+longer need it. `--enforce-eager` also disables CUDA graphs, which changes
+the performance being measured -- decide, before capturing, whether you
+want "how fast is this engine in production" (graphs on; no shapes) or
+"what op produced this kernel" (graphs off, via `--enforce-eager`; shapes
+available) -- the two captures are not comparable to each other.
 
 ## `cpu-step-attribution`
 
@@ -138,47 +176,47 @@ clock through a sidecar file, read from `--pyspy-sidecar`) to one rank's
 step file by time, and reports the top CPU frames by sample count and
 share, per step and phase.
 
-Both profilers attach to the *same* training process (review's second
-round, finding 12: an earlier version of this example launched `python
-train.py` twice, once under each profiler -- two unrelated runs, not one
-run seen through two tools) and `perf script` is read with
-`-F comm,pid,tid,time,event,ip,sym,dso` (review's second round, finding
-3: without an explicit `-F`, `perf script`'s own default columns give a
-TID but no PID, so this extractor's `--pid` filter cannot tell this
-process's samples from another one's on the same host, and
-`unfiltered_samples` in the derived output -- see `cpu_attribution.
-attribute_perf`'s own docstring -- would be every sample instead of zero;
-`-g` on `perf record` is unrelated to this and optional -- call chains or
-not, the leading sample line is parsed the same way either way):
+Both profilers must attach to the *same* training process (launching
+`python train.py` twice, once under each profiler, gives two unrelated
+runs, not one run seen through two tools), and `perf script` must be read
+with `-F comm,pid,tid,time,event,ip,sym,dso` explicitly -- without it,
+`perf script`'s own default columns give a TID but no PID, so this
+extractor's `--pid` filter cannot tell this process's samples from
+another one's on the same host, and `unfiltered_samples` in the derived
+output (see `cpu_attribution.attribute_perf`'s own docstring) would be
+every sample instead of zero. (`-g` on `perf record` is unrelated to this
+and optional -- call chains or not, the leading sample line is parsed the
+same way either way.)
 
 ```bash
+cd examples/tools/kernel-bench
+export PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}"
+export ACCELBENCH_RUN_ID=run1 ACCELBENCH_RUN_KIND=workload ACCELBENCH_ATTEMPT=a1
+
 python train.py &
 train_pid=$!
 perf record -k CLOCK_MONOTONIC -g -p "$train_pid" -o perf.data &
 perf_pid=$!
-py-spy record --pid "$train_pid" --format chrometrace -o pyspy.json &
+python -m accelbench_step pyspy-sidecar --out pyspy.sidecar.json -- \
+    py-spy record --pid "$train_pid" --format chrometrace --output pyspy.json &
 pyspy_pid=$!
 wait "$train_pid"
 kill "$perf_pid" 2>/dev/null; wait "$perf_pid" 2>/dev/null
 wait "$pyspy_pid"
 perf script -i perf.data -F comm,pid,tid,time,event,ip,sym,dso > perf.script.txt
 python -m accelbench_attribution attribute --extractor cpu \
-    --run-id "$ACCELBENCH_RUN_ID" --replica 0 --attempt "$ACCELBENCH_ATTEMPT" \
+    --run-id "$ACCELBENCH_RUN_ID" --attempt "$ACCELBENCH_ATTEMPT" \
     --out-dir /path/to/run/directory \
     --steps "artifacts/0-$ACCELBENCH_ATTEMPT/steps-rank0.jsonl" \
     --perf perf.script.txt --pyspy pyspy.json --pyspy-sidecar pyspy.sidecar.json
 ```
 
-`--attempt` is not optional here the way `--replica 0` is (review's
-second round, finding 12): `accelbench_step` defaults an unset
-`ACCELBENCH_ATTEMPT` to a random id, not the literal `"0"` (review
-finding 9), so passing a literal `--attempt 0` on this command line when
-the step file was written under that random default would read the
-*wrong* rank's step file's own directory, or none at all -- give it the
-same `$ACCELBENCH_ATTEMPT` the training process itself ran under; the CLI
-also now checks this attempt (and `--run-id`/`--replica`) against the
-step file's own first line and refuses on a mismatch, rather than
-pairing a profile with the wrong rank's steps silently.
+Neither `--replica` nor `--attempt` is required on this command line: both
+default to whatever the step file's own first line says, and the CLI
+refuses with a specific error if a value you *did* pass disagrees with it
+-- pass them explicitly only when you want that check (for example
+`--attempt "$ACCELBENCH_ATTEMPT"` above, to fail loudly on a stale step
+file from a previous run rather than silently reading it).
 
 Only formats that keep per-sample times are accepted. An aggregated `perf
 report` summary, a folded/flamegraph stack text, or a non-chrometrace
@@ -188,9 +226,11 @@ split by step" (RFC #169 section 14).
 
 ### The `--pyspy-sidecar` file
 
-PROVISIONAL (see REPORT.md): cluster glue, not part of this change, would
-write this file when it launches `py-spy` next to a profiled workload.
-Its shape, read by `cpu_attribution.read_pyspy_sidecar`:
+`py-spy record` has no way to stamp the step-file clock onto its own
+capture, so this file records when `py-spy` was *started*, on the same
+clock the step file uses. `python -m accelbench_step pyspy-sidecar` (shown
+in the command block above) writes it for you; its shape, read by
+`cpu_attribution.read_pyspy_sidecar`:
 
 ```json
 {
@@ -201,28 +241,84 @@ Its shape, read by `cpu_attribution.read_pyspy_sidecar`:
 ```
 
 `capture_start_CLOCK_MONOTONIC_ns` is a `CLOCK_MONOTONIC` reading, on the
-same host and in the same clock domain as the step file, taken as close
-as possible to when `py-spy` started recording; `uncertainty_ns` is how
-far that reading could be from the true capture start (RFC #169 section
-14: "a sidecar records the capture start on the clock used by the step
-files, with its uncertainty"). Without one, a marker function visible in
-the profile is the RFC's documented alternative, not implemented here.
+same host and in the same clock domain as the step file, taken as close as
+possible to when `py-spy` started recording; `uncertainty_ns` is how far
+that reading could be from the true capture start. The shipped writer only
+bounds its own process-launch overhead, not `py-spy`'s internal attach
+latency (the time `py-spy` itself spends resolving the target's symbols
+before its first sample) -- treat `uncertainty_ns` as a lower bound on the
+true uncertainty, not an exact figure; see
+[`../accelbench_step/README.md`](../accelbench_step/README.md#writing-the-py-spy-sidecar).
 
-## CLI (PROVISIONAL)
+## CLI
 
 `python -m accelbench_attribution attribute --extractor {nsys,cpu} ...`
-is this issue's own choice of entry point name, not fixed by RFC #169
-section 14 itself (which only asks for "a CLI entry point for both
-extractors"); see `__main__.py`'s module docstring and REPORT.md. It
 writes `derived/<replica>-<attempt>/<n>/<extractor>-<extractor_version>.json`
-under `--out-dir` (`kernel_bench.ids.derived_path`, review finding 16),
-picking the next unused `<n>` unless `--n` is given, and prints the path
-it wrote.
+under `--out-dir` (`kernel_bench.ids.derived_path`), picking the next
+unused `<n>` unless `--n` is given. stdout prints exactly one line per
+derived file written: the path -- this is the stable, scriptable part of
+the contract. Everything described below goes to stderr instead, so a
+script that only wants the path can still pipe stdout without filtering.
+
+### How to read the derived file
+
+Right after writing the path, the CLI also prints a short, human-readable
+summary of the same data to stderr -- pass `--no-summary` to suppress it.
+For `nsys-step-attribution`, it looks like this (shortened):
+
+```text
+nsys-step-attribution summary
+
+step 3 / phase forward:
+  wall=42.100ms kernel=31.550ms non_kernel_gap_per_execution=0.012ms calls=1
+    18.200ms x1 aten::mm aten_op=gemm shapes=[2048, 4096]x[4096, 4096]
+    9.400ms x1 _vllm_fa2_C::varlen_fwd aten_op=attention shapes=[3072, 32, 128]
+
+step 3 / phase backward:
+  wall=55.300ms kernel=48.020ms non_kernel_gap_per_execution=0.009ms calls=1
+    ...
+
+Try the highest-time suggested kernel in isolation (step 3 / phase forward, aten::mm):
+  python -m kernel_bench bench --op gemm --shapes [2048, 4096]x[4096, 4096] --dtype bf16
+```
+
+For `cpu-step-attribution` reading a `py-spy` capture, the same shape but
+with sampled CPU time and frames instead of kernel time:
+
+```text
+pyspy-step-attribution summary
+
+step 3 / phase forward:
+  sampled=12.400ms
+  top CPU frames (leaf, by sampled time):
+    8.100ms (65.3%) forward (model.py)
+    2.300ms (18.5%) <built-in method torch._C._nn.linear>
+```
+
+To pull the same numbers straight out of the derived JSON file yourself
+(for example in a script, or when `--no-summary` was passed), the top
+kernels for one step/phase are under `.data.per_interval[]`:
+
+```bash
+jq '.data.per_interval | sort_by(-.wall_time_ms) | .[0:5] |
+    .[] | {step, phase, wall_time_ms, kernel_time_ms}' derived-file.json
+```
+
+The suggested `kernel_bench bench` command line is built from the single
+kernel with the highest total time across the whole capture that has a
+`case_suggestion` (there may be none, for example when `--pytorch
+=autograd-shapes-nvtx` was not used, or when no captured kernel mapped
+onto an op `kernel_bench` has). When `case_suggestion["dtype"]` is `None`
+(the kernel's name did not plainly say `bf16`/`fp16`), the printed command
+omits `--dtype` and adds a note instead, naming `observed_dtype` when one
+was found in the kernel's name -- `kernel_bench`'s own CLI default
+(`bf16`) then applies, which may not be the dtype that kernel actually
+ran. See [`summary.py`](summary.py) for the renderer, and
+`nsys_attribution.py`'s `_case_suggestion` docstring for how shapes and
+dtypes are read.
 
 ## Known issues
 
 | Issue | What happens | What to do |
 | --- | --- | --- |
-| CUDA graph replay attribution is not checked on real hardware | `nsys-step-attribution` assumes CUPTI attributes a graph-replayed kernel's own `correlationId` to the specific replay's own launch call (`cudaGraphLaunch`), not to the capture-time launch; this issue ran no `nsys` capture of a CUDA-graph-using workload (no GPU run, see REPORT.md's GPU plan) | Verify against a real capture of a workload that uses CUDA graphs (for example vLLM's `enforce_eager=False`) before relying on this for such a workload; a kernel whose graph replay is *not* attributed this way would show up as `unattributed` with a non-trivial `kernel_time_ms`, which is itself a visible signal that this assumption needs revisiting |
-| `--pyspy-sidecar` has no writer in this repository yet | Nothing under `examples/` launches `py-spy` next to a profiled workload | A later change (RFC #169 section 13 step 10, cluster glue) writes it when `py-spy` is launched |
-| The NVTX payload fallback (`nvtx_compat.py`) is read by name-parsing a message string | When the installed `nvtx` binding's `annotate()` has no `payload=` keyword, the step number is read back from text instead of the `int64Value` column | Install an `nvtx` release whose `annotate()` accepts `payload=`; `_step_number` in `nsys_attribution.py` falls back automatically either way |
+| CUDA graph replay attribution is not checked on real hardware | `nsys-step-attribution` assumes CUPTI attributes a graph-replayed kernel's own `correlationId` to the specific replay's own launch call (`cudaGraphLaunch`), not to the capture-time launch; this has not been checked against a real `nsys` capture of a CUDA-graph-using workload | Verify against a real capture of a workload that uses CUDA graphs (for example vLLM's `enforce_eager=False`) before relying on this for such a workload; a kernel whose graph replay is *not* attributed this way would show up as `unattributed` with a non-trivial `kernel_time_ms`, which is itself a visible signal that this assumption needs revisiting |

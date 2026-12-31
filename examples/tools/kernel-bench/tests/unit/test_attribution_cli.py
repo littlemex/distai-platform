@@ -84,6 +84,39 @@ def test_cli_nsys_writes_a_derived_envelope(tmp_path):
     assert env["data"]["per_interval"][0]["step"] == 1
 
 
+def test_cli_nsys_prints_a_human_readable_summary_to_stderr_not_stdout(tmp_path, capsys):
+    # Review's third round, direction a: stdout keeps its documented,
+    # scriptable contract (exactly the path written); the summary is a
+    # second, human-facing stream, not a replacement for it.
+    sqlite_path = tmp_path / "profile.sqlite"
+    _nsys_sqlite(str(sqlite_path))
+    report_path = tmp_path / "profile.nsys-rep"
+    report_path.write_bytes(b"not a real report, just hashed")
+    out_dir = tmp_path / "run"
+    status = main(["attribute", "--extractor", "nsys", "--run-id", "run-1", "--replica", "0",
+                    "--attempt", "0", "--out-dir", str(out_dir), "--sqlite", str(sqlite_path),
+                    "--report", str(report_path)])
+    assert status == 0
+    captured = capsys.readouterr()
+    written = out_dir / "derived" / "0-0" / "0" / "nsys-step-attribution-2.json"
+    assert captured.out.strip() == str(written)
+    assert "nsys-step-attribution summary" in captured.err
+    assert "step 1" in captured.err
+
+
+def test_cli_no_summary_suppresses_the_stderr_summary(tmp_path, capsys):
+    sqlite_path = tmp_path / "profile.sqlite"
+    _nsys_sqlite(str(sqlite_path))
+    report_path = tmp_path / "profile.nsys-rep"
+    report_path.write_bytes(b"not a real report, just hashed")
+    out_dir = tmp_path / "run"
+    status = main(["attribute", "--extractor", "nsys", "--run-id", "run-1", "--replica", "0",
+                    "--attempt", "0", "--out-dir", str(out_dir), "--sqlite", str(sqlite_path),
+                    "--report", str(report_path), "--no-summary"])
+    assert status == 0
+    assert capsys.readouterr().err == ""
+
+
 def test_cli_nsys_refuses_without_report(tmp_path):
     # Review finding 16: without --report, the derived file's sha256
     # would silently name the SQLite export instead of the real report.
@@ -178,6 +211,56 @@ def test_cli_cpu_rejects_an_attempt_that_disagrees_with_the_step_file(tmp_path):
     with pytest.raises(SystemExit):
         main(["attribute", "--extractor", "cpu", "--run-id", "run-1", "--attempt", "not-0",
               "--out-dir", str(tmp_path / "run"), "--steps", str(steps_path), "--perf", str(perf_path)])
+
+
+def test_cli_cpu_takes_replica_from_the_step_file_when_not_given(tmp_path):
+    # Review's third round, finding 10: --replica's old CLI default, the
+    # literal "0" `argparse` filled in on its own, was indistinguishable
+    # from a caller who explicitly asked for replica 0 -- a rank running
+    # as replica 1 that simply omitted --replica got silently paired
+    # with replica 0's own directory instead of its own. Left unset, the
+    # CLI must read it from the step file's own first interval line, the
+    # same way it already does for --attempt.
+    steps_path = tmp_path / "steps-rank0.jsonl"
+    steps_path.write_text(
+        '{"schema": "accelbench/steps/v1alpha1", "kind": "clock_pair", "CLOCK_MONOTONIC_ns": 0, '
+        '"CLOCK_REALTIME_ns": 0, "uncertainty_ns": 0}\n'
+        '{"schema": "accelbench/steps/v1alpha1", "run_id": "run-1", "replica": "1", '
+        '"attempt": "0", "rank": 0, "pid": 1, "step": 1, "phase": null, "start_ns": 0, '
+        '"end_ns": 2000000000, "clock": "CLOCK_MONOTONIC"}\n')
+    perf_path = tmp_path / "perf.script.txt"
+    perf_path.write_text("python 1/2 [000]  0.500000000:  1 cycles:  7f00 my_function (/bin/x)\n\n")
+    out_dir = tmp_path / "run"
+    status = main(["attribute", "--extractor", "cpu", "--run-id", "run-1", "--out-dir", str(out_dir),
+                    "--steps", str(steps_path), "--perf", str(perf_path)])
+    assert status == 0
+    written = out_dir / "derived" / "1-0" / "0" / "cpu-step-attribution-2.json"
+    assert written.exists()
+    assert json.loads(written.read_text())["record_id"] == "run-1/1/0/0"
+
+
+def test_cli_cpu_rejects_a_replica_that_disagrees_with_the_step_file(tmp_path):
+    steps_path = tmp_path / "steps-rank0.jsonl"
+    _steps_file(steps_path, pid=1)  # writes replica "0"
+    perf_path = tmp_path / "perf.script.txt"
+    perf_path.write_text("python 1/2 [000]  0.500000000:  1 cycles:  7f00 mine (/bin/x)\n\n")
+    with pytest.raises(SystemExit):
+        main(["attribute", "--extractor", "cpu", "--run-id", "run-1", "--replica", "not-0",
+              "--out-dir", str(tmp_path / "run"), "--steps", str(steps_path), "--perf", str(perf_path)])
+
+
+def test_cli_nsys_defaults_replica_to_0_without_a_step_file(tmp_path):
+    # nsys has no step file to read --replica from; it must still
+    # default to "0" rather than being left unresolved.
+    sqlite_path = tmp_path / "profile.sqlite"
+    _nsys_sqlite(str(sqlite_path))
+    report_path = tmp_path / "profile.nsys-rep"
+    report_path.write_bytes(b"not a real report, just hashed")
+    out_dir = tmp_path / "run"
+    status = main(["attribute", "--extractor", "nsys", "--run-id", "run-1", "--attempt", "0",
+                    "--out-dir", str(out_dir), "--sqlite", str(sqlite_path), "--report", str(report_path)])
+    assert status == 0
+    assert (out_dir / "derived" / "0-0" / "0" / "nsys-step-attribution-2.json").exists()
 
 
 def test_cli_cpu_refuses_ambiguous_report_with_both_sources(tmp_path):
@@ -285,3 +368,37 @@ def test_cli_rejects_a_bad_replica_or_attempt(tmp_path):
     with pytest.raises(SystemExit):
         main(["attribute", "--extractor", "cpu", "--run-id", "run-1", "--attempt", "-bad-",
               "--out-dir", str(tmp_path / "run"), "--steps", str(tmp_path / "missing.jsonl")])
+
+
+# ---- review's third round, finding 12: common mistakes are a message, --
+
+def test_cli_cpu_reports_a_missing_perf_file_instead_of_a_raw_traceback(tmp_path, capsys):
+    steps_path = tmp_path / "steps-rank0.jsonl"
+    _steps_file(steps_path, pid=1)
+    status = main(["attribute", "--extractor", "cpu", "--run-id", "run-1", "--out-dir", str(tmp_path / "run"),
+                    "--steps", str(steps_path), "--perf", str(tmp_path / "does-not-exist.txt")])
+    assert status == 1
+    assert "could not open a required input" in capsys.readouterr().err
+
+
+def test_cli_cpu_reports_a_bad_pyspy_sidecar_schema_instead_of_a_raw_traceback(tmp_path, capsys):
+    steps_path = tmp_path / "steps-rank0.jsonl"
+    _steps_file(steps_path, pid=1)
+    pyspy_path = tmp_path / "pyspy.chrometrace.json"
+    pyspy_path.write_text(json.dumps({"traceEvents": [
+        {"ph": "X", "ts": 0, "dur": 10, "name": "f", "pid": 1, "tid": 1}]}))
+    sidecar_path = tmp_path / "pyspy.sidecar.json"
+    sidecar_path.write_text(json.dumps({"schema": "not-the-right-schema"}))
+    status = main(["attribute", "--extractor", "cpu", "--run-id", "run-1", "--out-dir", str(tmp_path / "run"),
+                    "--steps", str(steps_path), "--pyspy", str(pyspy_path), "--pyspy-sidecar", str(sidecar_path)])
+    assert status == 1
+    assert "a required input could not be read" in capsys.readouterr().err
+
+
+def test_cli_nsys_reports_a_sqlite_path_that_is_not_a_database_instead_of_a_raw_traceback(tmp_path, capsys):
+    sqlite_path = tmp_path / "profile.nsys-rep"  # the report, not its `nsys export` output -- a common mistake
+    sqlite_path.write_bytes(b"this is not a sqlite database")
+    status = main(["attribute", "--extractor", "nsys", "--run-id", "run-1", "--replica", "0", "--attempt", "0",
+                    "--out-dir", str(tmp_path / "run"), "--sqlite", str(sqlite_path), "--report", str(sqlite_path)])
+    assert status == 1
+    assert "not readable as a SQLite database" in capsys.readouterr().err

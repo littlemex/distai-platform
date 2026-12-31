@@ -148,6 +148,25 @@ def test_step_file_writer_rejects_reopening_under_a_different_identity(tmp_path)
         StepFileWriter(str(path), "run-2", "0", "0", 0)
 
 
+def test_step_file_writer_rejects_reopening_under_the_same_ids_but_a_different_pid(tmp_path, monkeypatch):
+    # Review's third round, finding 9: the writer's own identity check
+    # used to compare only (run_id, replica, attempt, rank), the same
+    # four fields stepfiles.read_step_file also checks on every later
+    # line -- but the reader checks a fifth, pid (review's second
+    # round, finding 11), so a second, unrelated process sharing this
+    # run's ids (for example two runs that both left ACCELBENCH_ATTEMPT
+    # at its default) was let through *here* and only caught by the
+    # reader once the whole run had finished and the file was already
+    # mixed. The writer must refuse immediately, at construction time.
+    path = tmp_path / "steps-rank0.jsonl"
+    w = StepFileWriter(str(path), "run-1", "0", "0", 0)
+    w.write_interval(1, None, 100, 200)
+    w.close()
+    monkeypatch.setattr(os, "getpid", lambda: w.pid + 1)
+    with pytest.raises(ValueError, match="pid"):
+        StepFileWriter(str(path), "run-1", "0", "0", 0)
+
+
 def test_step_file_writer_pid_is_read_fresh_per_line(tmp_path, monkeypatch):
     # Review's second round, finding 11: a cached `self.pid` would stamp
     # every line with the pid that constructed the writer, even one
@@ -440,24 +459,7 @@ class _FakeAnnotate:
         return False
 
 
-class _FakeAnnotateNoPayload:
-    """Simulates an older ``nvtx`` binding whose ``annotate`` raises
-    ``TypeError`` on an unknown ``payload=`` keyword."""
-    calls = []
-
-    def __init__(self, message=None, domain=None, payload=None):
-        if payload is not None:
-            raise TypeError("annotate() got an unexpected keyword argument 'payload'")
-        _FakeAnnotateNoPayload.calls.append(message)
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, exc_type, exc, tb):
-        return False
-
-
-def test_annotate_passes_the_payload_through_when_supported(monkeypatch):
+def test_annotate_passes_the_payload_through(monkeypatch):
     _FakeAnnotate.calls.clear()
     monkeypatch.setattr(nvtx_compat, "_nvtx", types.SimpleNamespace(annotate=_FakeAnnotate))
     with nvtx_compat.annotate("accelbench.step", "step", payload=3):
@@ -465,15 +467,11 @@ def test_annotate_passes_the_payload_through_when_supported(monkeypatch):
     assert _FakeAnnotate.calls == [{"message": "step", "domain": "accelbench.step", "payload": 3}]
 
 
-def test_annotate_falls_back_to_the_message_when_payload_unsupported(monkeypatch):
-    _FakeAnnotateNoPayload.calls.clear()
-    monkeypatch.setattr(nvtx_compat, "_nvtx", types.SimpleNamespace(annotate=_FakeAnnotateNoPayload))
-    with nvtx_compat.annotate("accelbench.step", "step", payload=3):
-        pass
-    assert _FakeAnnotateNoPayload.calls == ["step payload=3"]
-
-
-def test_annotate_without_payload_does_not_use_the_fallback_wrapper(monkeypatch):
+def test_annotate_without_payload_passes_none_through(monkeypatch):
+    # Review's third round, finding 15: nvtx_compat no longer branches on
+    # whether a payload was given (that used to pick between a direct
+    # call and the now-deleted fallback wrapper) -- both calls go through
+    # the same, single code path, with `payload=None` the default.
     _FakeAnnotate.calls.clear()
     monkeypatch.setattr(nvtx_compat, "_nvtx", types.SimpleNamespace(annotate=_FakeAnnotate))
     with nvtx_compat.annotate("accelbench.phase.forward", "forward"):
@@ -482,13 +480,13 @@ def test_annotate_without_payload_does_not_use_the_fallback_wrapper(monkeypatch)
 
 
 def test_annotate_does_not_catch_a_typeerror_raised_inside_the_with_body(monkeypatch):
-    # Review finding 7, at the nvtx_compat layer directly: the fallback's
-    # try/except TypeError covers only entering the range, never the
-    # caller's own `with` body.
+    # Review finding 7: entering the range and running the caller's own
+    # `with` body must never share one try/except -- a TypeError raised
+    # by the caller's own code must propagate unchanged.
     monkeypatch.setattr(nvtx_compat, "_nvtx", types.SimpleNamespace(annotate=_FakeAnnotate))
-    with pytest.raises(TypeError, match="not the payload fallback"):
+    with pytest.raises(TypeError, match="from the caller"):
         with nvtx_compat.annotate("accelbench.step", "step", payload=1):
-            raise TypeError("not the payload fallback")
+            raise TypeError("from the caller")
 
 
 # ---- step/phase message and payload wiring (review finding 10) ------------

@@ -170,6 +170,21 @@ def test_kernel_whose_correlation_id_has_no_matching_runtime_row_is_unattributed
     assert data["unattributed"]["device_ops"] == 1
 
 
+def test_attribute_without_a_kernel_table_reports_zero_kernels_instead_of_raising():
+    # Review's third round, finding 12: a capture with no GPU kernels at
+    # all has no CUPTI_ACTIVITY_KIND_KERNEL table (nsys omits a table it
+    # recorded nothing into, the same as it already does for memcpy and
+    # memset), and this must report zero kernels, not raise a raw
+    # sqlite3.OperationalError ("no such table").
+    conn = _base_fixture()
+    conn.execute("DROP TABLE CUPTI_ACTIVITY_KIND_KERNEL")
+    data = attribute(conn)
+    assert data["unattributed"]["device_ops"] == 0
+    by_bucket = {(row["step"], row["phase"]): row for row in data["per_interval"]}
+    assert by_bucket[(7, None)]["device_ops"] == 0
+    assert by_bucket[(7, "forward")]["device_ops"] == 0
+
+
 # ---- review finding 4: the whole-step row is inclusive of a nested phase --
 
 def test_nested_phase_vs_whole_step_bucket_checks_wall_kernel_and_gap_values():
@@ -189,7 +204,7 @@ def test_nested_phase_vs_whole_step_bucket_checks_wall_kernel_and_gap_values():
     assert forward["executions"] == 1
     assert forward["device_ops"] == 1
     assert forward["kernel_time_ms"] == pytest.approx(300 / 1e6)
-    assert forward["non_kernel_gap_ms"] == pytest.approx((1000 - 300) / 1e6)
+    assert forward["non_kernel_gap_per_execution_ms"] == pytest.approx((1000 - 300) / 1e6)
 
     whole_step = by_bucket[(7, None)]
     assert whole_step["wall_time_ms"] == pytest.approx(4000 / 1e6)
@@ -198,7 +213,7 @@ def test_nested_phase_vs_whole_step_bucket_checks_wall_kernel_and_gap_values():
     # own kernel (300ns) count toward the step's own row.
     assert whole_step["device_ops"] == 2
     assert whole_step["kernel_time_ms"] == pytest.approx((100 + 300) / 1e6)
-    assert whole_step["non_kernel_gap_ms"] == pytest.approx((4000 - 400) / 1e6)
+    assert whole_step["non_kernel_gap_per_execution_ms"] == pytest.approx((4000 - 400) / 1e6)
 
 
 # ---- review's second round, finding 4: inclusive at every nesting level --
@@ -228,9 +243,48 @@ def test_a_kernel_in_a_three_level_nested_phase_credits_every_level():
         assert row["device_ops"] == 1, phase
         assert row["kernel_time_ms"] == pytest.approx(6.0), phase
     assert by_bucket[(9, "forward")]["wall_time_ms"] == pytest.approx(8.0)
-    assert by_bucket[(9, "forward")]["non_kernel_gap_ms"] == pytest.approx(2.0)  # 8ms - 6ms, not 8ms - 0ms
-    assert by_bucket[(9, "attention")]["non_kernel_gap_ms"] == pytest.approx(0.0)
-    assert by_bucket[(9, None)]["non_kernel_gap_ms"] == pytest.approx(4.0)  # 10ms - 6ms
+    assert by_bucket[(9, "forward")]["non_kernel_gap_per_execution_ms"] == pytest.approx(2.0)  # 8ms - 6ms, not 8ms - 0ms
+    assert by_bucket[(9, "attention")]["non_kernel_gap_per_execution_ms"] == pytest.approx(0.0)
+    assert by_bucket[(9, None)]["non_kernel_gap_per_execution_ms"] == pytest.approx(4.0)  # 10ms - 6ms
+
+
+# ---- review's third round, finding 1: step numbers repeat across epochs -
+
+def test_a_phase_tagged_with_a_step_number_that_repeats_across_epochs():
+    # A training loop that restarts step numbering every epoch (``for i,
+    # batch in enumerate(data_loader): with step(i)``) can tag a phase
+    # with a step number more than one step interval shares. Picking the
+    # *first* interval with that number (as an earlier version of this
+    # function did) clips every later epoch's phase against the first
+    # epoch's own, long-closed interval instead of the one it actually
+    # ran inside -- here, epoch 1's step 0 is [0, 1ms) and epoch 2's step
+    # 0 is [2ms, 3ms); a "forward" phase tagged step=0 at [2.2ms, 2.4ms)
+    # (200us, entirely inside epoch 2's step) must be credited to epoch
+    # 2's step, with its own 200us of wall time, not clipped to zero
+    # against epoch 1's stale [0, 1ms) range.
+    conn = _connect()
+    _strings(conn, {1: "accelbench.step", 2: "accelbench.phase.forward", 3: "kernelA"})
+    _domain_create(conn, 100, 1)
+    _domain_create(conn, 200, 2)
+    _nvtx_range(conn, 100, 0, 1_000_000, int64_value=0)                      # epoch 1, step 0
+    _nvtx_range(conn, 100, 2_000_000, 3_000_000, int64_value=0)              # epoch 2, step 0 (same number)
+    _nvtx_range(conn, 200, 2_200_000, 2_400_000, int64_value=0, text="forward")  # inside epoch 2 only
+    _runtime_call(conn, correlation_id=1, start=2_300_000, end=2_300_010)
+    _kernel(conn, correlation_id=1, start=0, end=50_000, name_string_id=3)
+    data = attribute(conn)
+    by_bucket = {(row["step"], row["phase"]): row for row in data["per_interval"]}
+    forward = by_bucket[(0, "forward")]
+    assert forward["wall_time_ms"] == pytest.approx(200_000 / 1e6)
+    assert forward["executions"] == 1
+    assert forward["device_ops"] == 1
+    # The whole-step bucket is shared by step number alone (both epochs'
+    # occurrences are step 0): its wall time is the sum of both epochs'
+    # 1ms spans, and the kernel launched during epoch 2 still counts
+    # toward it (review finding 4's inclusiveness), not toward epoch 1's.
+    whole_step = by_bucket[(0, None)]
+    assert whole_step["executions"] == 2
+    assert whole_step["wall_time_ms"] == pytest.approx(2_000_000 / 1e6)
+    assert whole_step["device_ops"] == 1
 
 
 # ---- review's second round, finding 14: a phase's own step tag, not time -
@@ -287,7 +341,7 @@ def test_a_phase_tagged_with_a_step_opened_after_that_step_already_ended():
 # ---- review finding 5: the gap's divisor is executions, and a copy is -----
 # ---- not a kernel ----------------------------------------------------------
 
-def test_non_kernel_gap_ms_divides_by_executions_not_device_op_count():
+def test_non_kernel_gap_per_execution_ms_divides_by_executions_not_device_op_count():
     conn = _connect()
     _strings(conn, {1: "accelbench.step", 2: "kernelA", 3: "kernelB"})
     _domain_create(conn, 100, 1)
@@ -304,7 +358,7 @@ def test_non_kernel_gap_ms_divides_by_executions_not_device_op_count():
     # (wall_ms / executions) - (kernel_ms / executions) = (10 / 1) - (3 / 1) = 7.0,
     # not (10 / 2) - (3 / 2) = 3.5 (the device-op count is not a "call":
     # RFC #169 section 8, "a call is not a kernel launch").
-    assert row["non_kernel_gap_ms"] == pytest.approx(7.0)
+    assert row["non_kernel_gap_per_execution_ms"] == pytest.approx(7.0)
 
 
 def test_memcpy_and_memset_time_is_kept_out_of_kernel_time_and_the_gap():
@@ -325,7 +379,7 @@ def test_memcpy_and_memset_time_is_kept_out_of_kernel_time_and_the_gap():
     assert row["copy_time_ms"] == pytest.approx(4.0)
     assert row["device_ops"] == 2
     # Still (wall / executions) - (kernel / executions), unaffected by the copy.
-    assert row["non_kernel_gap_ms"] == pytest.approx(10.0 - 2.0)
+    assert row["non_kernel_gap_per_execution_ms"] == pytest.approx(10.0 - 2.0)
 
 
 # ---- review finding 6: a repeated (step, phase) is summed, not replaced ---
@@ -352,7 +406,7 @@ def test_a_phase_entered_twice_in_one_step_sums_wall_time_and_executions():
     assert forward["kernel_time_ms"] == pytest.approx((100_000 + 200_000) / 1e6)
 
 
-def test_non_kernel_gap_ms_equals_full_wall_time_without_any_attributed_kernel():
+def test_non_kernel_gap_per_execution_ms_equals_full_wall_time_without_any_attributed_kernel():
     # Every known interval is seeded (even one that attributed no device
     # op of its own), so this is a defined gap -- the whole interval was
     # non-kernel time -- not `None`.
@@ -361,7 +415,7 @@ def test_non_kernel_gap_ms_equals_full_wall_time_without_any_attributed_kernel()
     row = data["per_interval"][0]
     assert row["device_ops"] == 0
     assert row["kernel_time_ms"] == pytest.approx(0.0)
-    assert row["non_kernel_gap_ms"] == pytest.approx(row["wall_time_ms"])
+    assert row["non_kernel_gap_per_execution_ms"] == pytest.approx(row["wall_time_ms"])
 
 
 # ---- top_kernels count is device ops sharing a name, not unique names ----

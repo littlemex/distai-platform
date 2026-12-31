@@ -1,0 +1,168 @@
+"""CPU-only unit tests for accelbench_step.vllm_hook (review's third
+round, finding 4 / direction c): a real, tested vLLM serving hook,
+replacing the fictional ``engine.scheduler.next_step_stage()``
+accelbench_step/README.md used to show. No vllm installation is needed:
+``patch_engine_core_step``/``_stage_for`` are tested directly against a
+fake ``EngineCore``-shaped class, and ``install()`` itself is tested by
+injecting fake ``vllm``/``vllm.v1.engine.core`` modules through
+``sys.modules``."""
+
+import sys
+import types
+
+import pytest
+
+from accelbench_step.vllm_hook import (
+    CHECKED_VLLM_VERSIONS,
+    VllmVersionError,
+    _stage_for,
+    install,
+    patch_engine_core_step,
+)
+
+
+class _FakeScheduler:
+    def __init__(self, waiting):
+        self.waiting = waiting
+
+
+class _FakeEngineCore:
+    """Stands in for vllm.v1.engine.core.EngineCore: a ``step`` method
+    that takes no arguments beyond ``self`` and returns a sentinel, and
+    an optional ``scheduler.waiting`` attribute, exactly the shape
+    ``patch_engine_core_step``/``_stage_for`` read."""
+
+    def __init__(self, waiting=()):
+        self.scheduler = _FakeScheduler(waiting)
+        self.calls = 0
+
+    def step(self):
+        self.calls += 1
+        return f"step-{self.calls}"
+
+
+class _RecordingCm:
+    """A no-op context manager that records what it was opened with, in
+    ``log`` (shared across every instance built from one ``_Recorder``)."""
+
+    def __init__(self, log, tag, value):
+        self.log = log
+        self.tag = tag
+        self.value = value
+
+    def __enter__(self):
+        self.log.append((self.tag, self.value))
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def _recorder(log, tag):
+    return lambda value: _RecordingCm(log, tag, value)
+
+
+# ---- _stage_for -----------------------------------------------------------
+
+def test_stage_for_is_prefill_when_the_scheduler_has_a_waiting_request():
+    engine = _FakeEngineCore(waiting=["req-1"])
+    assert _stage_for(engine) == "prefill"
+
+
+def test_stage_for_is_decode_when_nothing_is_waiting():
+    engine = _FakeEngineCore(waiting=[])
+    assert _stage_for(engine) == "decode"
+
+
+def test_stage_for_is_decode_when_the_engine_has_no_scheduler_at_all():
+    engine = types.SimpleNamespace()
+    assert _stage_for(engine) == "decode"
+
+
+# ---- patch_engine_core_step (the fake EngineCore class direction c asks for) -
+
+def test_patch_engine_core_step_wraps_step_with_an_increasing_step_number():
+    log = []
+    patch_engine_core_step(_FakeEngineCore, _recorder(log, "step"), _recorder(log, "phase"))
+    engine = _FakeEngineCore(waiting=[])
+    assert engine.step() == "step-1"
+    assert engine.step() == "step-2"
+    # One (step, phase) pair per call, numbered 0 then 1 -- not the
+    # fake's own internal call counter, which starts at 1.
+    assert [entry for entry in log if entry[0] == "step"] == [("step", 0), ("step", 1)]
+
+
+def test_patch_engine_core_step_opens_the_phase_matching_the_scheduler_queue():
+    log = []
+    patch_engine_core_step(_FakeEngineCore, _recorder(log, "step"), _recorder(log, "phase"))
+    prefill_engine = _FakeEngineCore(waiting=["req-1"])
+    prefill_engine.step()
+    decode_engine = _FakeEngineCore(waiting=[])
+    decode_engine.step()
+    phases = [entry[1] for entry in log if entry[0] == "phase"]
+    assert phases == ["prefill", "decode"]
+
+
+def test_patch_engine_core_step_is_idempotent():
+    log = []
+    first = patch_engine_core_step(_FakeEngineCore, _recorder(log, "step"), _recorder(log, "phase"))
+    second = patch_engine_core_step(_FakeEngineCore, _recorder(log, "step"), _recorder(log, "phase"))
+    assert first is True
+    assert second is False  # already wrapped; a second call must not wrap the wrapper itself
+    engine = _FakeEngineCore(waiting=[])
+    engine.step()
+    assert len([e for e in log if e[0] == "step"]) == 1
+
+
+def test_patch_engine_core_step_preserves_the_original_return_value_and_args():
+    class _WithArgs:
+        def step(self, n, extra=None):
+            return (n, extra)
+
+    log = []
+    patch_engine_core_step(_WithArgs, _recorder(log, "step"), _recorder(log, "phase"))
+    assert _WithArgs().step(5, extra="x") == (5, "x")
+
+
+# ---- install() --------------------------------------------------------
+
+def _fake_vllm_module(version):
+    mod = types.ModuleType("vllm")
+    mod.__version__ = version
+    return mod
+
+
+def test_install_raises_when_vllm_is_not_importable(monkeypatch):
+    monkeypatch.setitem(sys.modules, "vllm", None)  # import vllm -> ImportError, the None-sentinel convention
+    with pytest.raises(VllmVersionError, match="not importable"):
+        install()
+
+
+def test_install_raises_on_an_unchecked_vllm_version(monkeypatch):
+    monkeypatch.setitem(sys.modules, "vllm", _fake_vllm_module("0.1.0"))
+    with pytest.raises(VllmVersionError, match="0.1.0"):
+        install()
+
+
+def test_install_patches_a_checked_vllm_version(monkeypatch, tmp_path):
+    checked_version = CHECKED_VLLM_VERSIONS[0]
+    monkeypatch.setitem(sys.modules, "vllm", _fake_vllm_module(checked_version))
+    core_mod = types.ModuleType("vllm.v1.engine.core")
+    core_mod.EngineCore = _FakeEngineCore
+    monkeypatch.setitem(sys.modules, "vllm.v1.engine.core", core_mod)
+    monkeypatch.setitem(sys.modules, "vllm.v1", types.ModuleType("vllm.v1"))
+    monkeypatch.setitem(sys.modules, "vllm.v1.engine", types.ModuleType("vllm.v1.engine"))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("ACCELBENCH_RUN_ID", "run-1")
+    monkeypatch.setenv("ACCELBENCH_REPLICA", "0")
+    monkeypatch.setenv("ACCELBENCH_ATTEMPT", "a1")
+    monkeypatch.setenv("RANK", "0")
+    try:
+        install()
+        engine = core_mod.EngineCore(waiting=[])
+        assert engine.step() == "step-1"
+        assert core_mod.EngineCore.step._accelbench_wrapped is True
+    finally:
+        import accelbench_step
+
+        accelbench_step.close()

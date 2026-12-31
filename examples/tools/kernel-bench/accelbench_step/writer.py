@@ -11,14 +11,22 @@ from .nvtx_names import STEPS_FILE_SCHEMA as SCHEMA
 
 
 def _existing_identity(path):
-    """``(run_id, replica, attempt, rank)`` recorded by whichever interval
-    line (not the schema's own ``clock_pair`` line, which carries no
-    identity fields at all) was written first to an existing step file at
-    ``path``, or ``None`` when the file does not exist, is empty, or has
-    no interval line yet (only a ``clock_pair`` line). Review's second
-    round, finding 11: used by ``StepFileWriter.__init__`` to refuse
-    silently appending under a *different* identity than whatever is
-    already in the file."""
+    """``(run_id, replica, attempt, rank, pid)`` recorded by whichever
+    interval line (not the schema's own ``clock_pair`` line, which
+    carries no identity fields at all) was written first to an existing
+    step file at ``path``, or ``None`` when the file does not exist, is
+    empty, or has no interval line yet (only a ``clock_pair`` line).
+    Review's second round, finding 11: used by ``StepFileWriter.__init__``
+    to refuse silently appending under a *different* identity than
+    whatever is already in the file. ``pid`` joined the compared fields
+    in review's third round, finding 9: this function used to return
+    only the four fields ``stepfiles.read_step_file`` also checks on
+    every *later* line, while the reader checks five (including ``pid``,
+    review's second round, finding 11) -- a second, unrelated process
+    that happens to share this run's ``(run_id, replica, attempt, rank)``
+    (for example both left ``ACCELBENCH_ATTEMPT`` at the same value) was
+    let through here and only caught by the reader after the whole run
+    had finished and the file was already mixed."""
     try:
         with open(path, encoding="utf-8") as f:
             for line in f:
@@ -28,7 +36,8 @@ def _existing_identity(path):
                 obj = json.loads(line)
                 if obj.get("kind") == "clock_pair":
                     continue
-                return obj.get("run_id"), obj.get("replica"), obj.get("attempt"), obj.get("rank")
+                return (obj.get("run_id"), obj.get("replica"), obj.get("attempt"), obj.get("rank"),
+                        obj.get("pid"))
     except (FileNotFoundError, ValueError):
         pass
     return None
@@ -75,16 +84,15 @@ class StepFileWriter:
         is_new = not os.path.exists(path) or os.path.getsize(path) == 0
         if not is_new:
             existing = _existing_identity(path)
-            this_identity = (run_id, replica, attempt, rank)
+            this_identity = (run_id, replica, attempt, rank, self.pid)
             if existing is not None and existing != this_identity:
                 raise ValueError(
                     f"{path} already has step/phase lines written under "
-                    f"(run_id, replica, attempt, rank) = {existing!r}, not this writer's own "
-                    f"{this_identity!r} (review's second round, finding 11: two unrelated runs "
-                    f"sharing one ACCELBENCH_ATTEMPT -- for example both leaving it at the "
-                    f"literal \"0\" -- must not merge their step files silently; RFC #169 "
-                    f"section 7 requires one writer per Pod attempt). Give this run its own "
-                    f"ACCELBENCH_ATTEMPT.")
+                    f"(run_id, replica, attempt, rank, pid) = {existing!r}, not this writer's "
+                    f"own {this_identity!r}: two unrelated runs sharing one ACCELBENCH_ATTEMPT "
+                    f"-- for example both leaving it at the literal \"0\" -- must not merge "
+                    f"their step files silently (RFC #169 section 7 requires one writer per "
+                    f"Pod attempt). Give this run its own ACCELBENCH_ATTEMPT.")
         self._fh = open(path, "a", encoding="utf-8")
         if is_new:
             self._write_clock_pair()

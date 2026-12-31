@@ -87,16 +87,43 @@ def _default_attempt():
         return _state["default_attempt"]
 
 
+def _env_replica(environ):
+    """``ACCELBENCH_REPLICA`` (section 14), read directly rather than
+    through ``kernel_bench.ids.env_run_identity`` (which carries only
+    ``run_id``/``run_kind``/``attempt`` now -- its own docstring says a
+    caller that needs replica or rank reads the corresponding ``ENV_*``
+    variable itself). Mirrors ``kernel_bench.cli.py``'s own reading of the
+    same variable: ``None`` when unset, and a clear error on anything
+    that is not a non-negative integer, rather than a silent fallback."""
+    raw = environ.get(kb_ids.ENV_REPLICA)
+    if raw is None:
+        return None
+    if not raw.isdigit():
+        raise kb_ids.RunIdentityError(f"{kb_ids.ENV_REPLICA}={raw!r} is not a non-negative integer")
+    return int(raw)
+
+
+def _env_rank(environ):
+    """``RANK`` (torch.distributed's own variable, section 14), read
+    directly for the step file's own ``rank`` field and its
+    ``steps-rank<rank>.jsonl`` path. Falls back to 0 on anything absent or
+    not an integer: an untracked rank is still one rank, not an error."""
+    try:
+        return int(environ.get(kb_ids.ENV_RANK))
+    except (TypeError, ValueError):
+        return 0
+
+
 def _writer_for(environ):
-    # kernel_bench.ids.env_run_identity (schema branch's own second-round
-    # review finding 1) reads the environment "without judging whether any
-    # of it is even well-formed" and defers validation to "each caller...
-    # at the point it decides to return it" -- accelbench_step is exactly
-    # such a caller for run_id and attempt (both share the Pod-label-safe
-    # id rule, kernel_bench.ids.validate_run_id's own docstring), so both
-    # are validated here, once, before either is used to open a writer or
-    # build a path.
-    raw = kb_ids.env_run_identity(os.environ if environ is None else environ)
+    # kernel_bench.ids.env_run_identity reads the environment "without
+    # judging whether any of it is even well-formed" and defers
+    # validation to "each caller... at the point it decides to return
+    # it" -- accelbench_step is exactly such a caller for run_id and
+    # attempt (both share the Pod-label-safe id rule, kernel_bench.ids.
+    # validate_run_id's own docstring), so both are validated here, once,
+    # before either is used to open a writer or build a path.
+    environ = os.environ if environ is None else environ
+    raw = kb_ids.env_run_identity(environ)
     if raw["run_id"] is None:
         raise kb_ids.RunIdentityError(
             "ACCELBENCH_RUN_ID is not set; accelbench_step needs it to write the step file's "
@@ -104,15 +131,12 @@ def _writer_for(environ):
     kb_ids.validate_run_id(raw["run_id"])
     attempt = raw["attempt"] if raw["attempt"] is not None else _default_attempt()
     kb_ids.validate_run_id(attempt)
+    replica = _env_replica(environ)
     identity = {
         "run_id": raw["run_id"],
-        # kernel_bench.ids.env_run_identity's replica is an int or None;
-        # the steps schema now agrees (schema review finding 15 made it
-        # "integer", matching the record schema's own replica field, not
-        # the "string" it used to require) -- no adapter needed.
-        "replica": raw["replica"] if raw["replica"] is not None else 0,
+        "replica": replica if replica is not None else 0,
         "attempt": attempt,
-        "rank": raw["rank"],
+        "rank": _env_rank(environ),
     }
     with _lock:
         if _state["writer"] is not None and _state["writer"].pid != os.getpid():

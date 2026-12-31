@@ -40,7 +40,7 @@ def _valid_derived():
         "extractor": "nsys-step-attribution",
         "extractor_version": "1",
         "details_schema": "accelbench/details/nsys-step-attribution/v1alpha1",
-        "data": {"non_kernel_gap_ms": 0.12},
+        "data": {"non_kernel_gap_per_execution_ms": 0.12},
     }
 
 

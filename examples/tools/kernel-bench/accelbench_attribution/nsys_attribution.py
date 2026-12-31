@@ -56,7 +56,7 @@ own pin is updated, and update this citation together with it):
   activity has neither), same shape as the kernel table for the columns
   used here (``start``, ``end``, ``correlationId``, ``globalPid`` when the
   export has it), reported as their own device-op kind instead of a
-  kernel name, and kept **out of** ``kernel_time_ms``/``non_kernel_gap_ms``
+  kernel name, and kept **out of** ``kernel_time_ms``/``non_kernel_gap_per_execution_ms``
   (review finding 5: a copy is not a kernel; their time is reported
   separately, under ``copy_time_ms``).
 - ``CUPTI_ACTIVITY_KIND_RUNTIME`` -- one row per CUDA runtime API call on
@@ -109,7 +109,7 @@ runs ``globalPid`` through ``_pid_of`` exactly like a ``globalTid``,
 below; nothing in this module ever compares a raw ``globalPid`` against a
 decoded pid again.
 
-``non_kernel_gap_ms`` (RFC #169 section 8): "the event time of an
+``non_kernel_gap_per_execution_ms`` (RFC #169 section 8): "the event time of an
 interval per call minus the time of the kernels launched in that
 interval per call" -- "that interval" is read inclusively here (review
 finding 4): the whole-step row (``phase: None``) counts every kernel
@@ -200,20 +200,16 @@ def _table_has_column(conn, table, column):
     return any(row[1] == column for row in conn.execute(f"PRAGMA table_info({table})"))
 
 
-def _step_number(text, int64_value):
+def _step_number(int64_value):
     """The step number carried by an ``accelbench.step`` or
-    ``accelbench.phase.*`` range: the NVTX int64 payload when present,
-    else parsed back out of the fallback message ``nvtx_compat.annotate``
-    writes when the installed binding has no ``payload=`` keyword
-    (``"step N"`` or ``"... payload=N"``)."""
-    if int64_value is not None:
-        return int(int64_value)
-    if text:
-        parts = text.replace("payload=", " ").split()
-        for tok in reversed(parts):
-            if tok.lstrip("-").isdigit():
-                return int(tok)
-    return None
+    ``accelbench.phase.*`` range: its NVTX int64 payload, or ``None``
+    when the range carries none at all (an older capture written before
+    ``accelbench_step``'s own message-text fallback was deleted -- review's
+    third round, finding 15: that fallback, and the matching text-parsing
+    half of this function, are gone now that ``nvtx>=0.2.10`` is pinned
+    and always accepts ``payload=``; see ``accelbench_step/nvtx_compat.
+    py``)."""
+    return int(int64_value) if int64_value is not None else None
 
 
 def load_step_phase_intervals(conn):
@@ -248,9 +244,9 @@ def load_step_phase_intervals(conn):
 
     intervals_by_pid = {}
     rows = conn.execute(
-        "SELECT start, end, domainId, textId, text, int64Value, globalTid FROM NVTX_EVENTS "
+        "SELECT start, end, domainId, int64Value, globalTid FROM NVTX_EVENTS "
         "WHERE eventType = ? AND end IS NOT NULL", (push_pop,))
-    for start, end, domain_id, text_id, text, int64_value, global_tid in rows:
+    for start, end, domain_id, int64_value, global_tid in rows:
         pid = _pid_of(global_tid)
         # Domain 0 is always "Default" (no NvtxDomainCreate row of its
         # own); every other domain id is looked up in this same process's
@@ -258,8 +254,7 @@ def load_step_phase_intervals(conn):
         name = "Default" if domain_id == 0 else domain_names.get(pid, {}).get(domain_id)
         if name is None:
             continue
-        resolved_text = strings.get(text_id) if text_id is not None else text
-        step_n = _step_number(resolved_text, int64_value)
+        step_n = _step_number(int64_value)
         # ``intervals_by_pid.setdefault(pid, [])`` must not run for a
         # range in some other, unrelated NVTX domain: an empty list is
         # still a key, and the "no accelbench ranges at all" check below
@@ -294,13 +289,22 @@ def _device_ops(conn, strings):
     capture's launches, when there is exactly one -- see ``attribute``).
     Memcpy/memset rows have no name of their own and are reported by kind
     instead."""
-    has_global_pid = _table_has_column(conn, "CUPTI_ACTIVITY_KIND_KERNEL", "globalPid")
-    pid_col = "globalPid" if has_global_pid else "NULL"
-    for raw_pid, start, end, corr, demangled, short in conn.execute(
-            f"SELECT {pid_col}, start, end, correlationId, demangledName, shortName "
-            "FROM CUPTI_ACTIVITY_KIND_KERNEL"):
-        name = strings.get(demangled) or strings.get(short) or "(unknown kernel)"
-        yield _pid_of(raw_pid), start, end, corr, name, "kernel"
+    # Review's third round, finding 12: unlike the memcpy/memset tables
+    # just below, this one was queried unconditionally -- a capture with
+    # no GPU kernels at all (for example a trace that only moved data,
+    # or one taken while the workload happened to issue none) has no
+    # CUPTI_ACTIVITY_KIND_KERNEL table, and the query raised a raw
+    # sqlite3.OperationalError ("no such table") instead of this module
+    # simply reporting zero kernels, the way it already does for an
+    # absent memcpy/memset table.
+    if _table_exists(conn, "CUPTI_ACTIVITY_KIND_KERNEL"):
+        has_global_pid = _table_has_column(conn, "CUPTI_ACTIVITY_KIND_KERNEL", "globalPid")
+        pid_col = "globalPid" if has_global_pid else "NULL"
+        for raw_pid, start, end, corr, demangled, short in conn.execute(
+                f"SELECT {pid_col}, start, end, correlationId, demangledName, shortName "
+                "FROM CUPTI_ACTIVITY_KIND_KERNEL"):
+            name = strings.get(demangled) or strings.get(short) or "(unknown kernel)"
+            yield _pid_of(raw_pid), start, end, corr, name, "kernel"
     for table, kind in (("CUPTI_ACTIVITY_KIND_MEMCPY", "memcpy"), ("CUPTI_ACTIVITY_KIND_MEMSET", "memset")):
         if not _table_exists(conn, table):
             continue
@@ -318,7 +322,7 @@ def _runtime_launch_times(conn):
     by process first. ``globalTid`` (the launching thread) is kept
     alongside the interval so a kernel's enclosing PyTorch op can be
     looked up on the same thread it was launched from (see
-    ``_narrowest_enclosing_aten_op``, below)."""
+    ``_sweep_aten_ranges``, below)."""
     if not _table_exists(conn, "CUPTI_ACTIVITY_KIND_RUNTIME"):
         raise NsysAttributionError("no CUPTI_ACTIVITY_KIND_RUNTIME table in this export")
     out = {}
@@ -373,13 +377,16 @@ def _runtime_launch_times(conn):
 # round, finding 5's `addmm` example: `[[512], [64, 128], [128, 512], [],
 # []]`, five entries for a three-tensor-argument call).
 #
-# PROVISIONAL (not checked against a real `--pytorch=autograd-shapes-nvtx`
-# capture by this change; the e2e run that found the gap this answers
-# profiled without it -- see REPORT.md): the shape above is this module's
-# best-effort reading of PyTorch's own, long-stable NVTX text format, not
-# a literal fixture. ../README.md "Capturing a kernel's own PyTorch op
-# and input shapes" asks for a confirmed sample the next time a GPU run
-# is available.
+# Confirmed against a real capture (round 2's e2e run, issue #180,
+# e2e/RESULTS2.md; review's third round, finding 14: an earlier version
+# of this comment said "PROVISIONAL (not checked against a real
+# --pytorch=autograd-shapes-nvtx capture)" after that confirmation had
+# already landed -- see ../README.md "Capturing a kernel's own PyTorch
+# op and input shapes" for the real text and what `_parse_aten_text`
+# changed once it was seen). What remains PROVISIONAL is only
+# `_vllm_fa2_C::varlen_fwd`'s own text (../README.md's same section):
+# this module has RESULTS2.md's prose description of that op's argument
+# order, not a literal captured sample of its `emit_nvtx` text yet.
 _ATEN_SCALAR_FIELD_RE = re.compile(r", (?:seq|op_id) = -?\d+")
 
 # kernel_bench's own op vocabulary this maps an ATen (or, for attention, a
@@ -532,35 +539,72 @@ def _load_aten_shape_ranges(conn, strings):
     return out
 
 
-def _narrowest_enclosing_aten_op(ranges, ns):
-    """The narrowest ATen range (of ``_load_aten_shape_ranges``' own list
-    for one ``(pid, tid)``) containing ``ns``, or ``None``: the same
-    "narrowest wins" rule ``IntervalIndex.phase_at`` uses for nested
-    phases, since ATen ops nest too (``addmm`` calling into ``mm``), and
-    the innermost one is the one that actually issued the kernel launch
-    this is being asked about."""
-    containing = [r for r in ranges if r["start_ns"] <= ns < r["end_ns"]]
-    if not containing:
-        return None
-    return min(containing, key=lambda r: r["end_ns"] - r["start_ns"])
-
-
-def _narrowest_mappable_enclosing_aten_op(ranges, ns):
-    """Like ``_narrowest_enclosing_aten_op``, restricted to ranges whose
-    own ``op`` is one ``_case_suggestion`` can map onto a ``kernel_bench``
-    op (``_MAPPABLE_ATEN_OPS``). Review's second round, finding 5:
+def _sweep_aten_ranges(ranges, ns_sorted):
+    """For each ``ns`` in ``ns_sorted`` (ascending), the narrowest and the
+    narrowest *mappable* (``_MAPPABLE_ATEN_OPS``) ATen range of ``ranges``
+    (one thread's own list from ``_load_aten_shape_ranges``, already
+    sorted by ``start_ns``) enclosing it, as a list of ``(narrowest,
+    mappable)`` pairs in the same order as ``ns_sorted``. "Narrowest"
+    is the same rule ``IntervalIndex.phase_at`` uses for nested phases,
+    since ATen ops nest too (``addmm`` calling into ``mm``), and the
+    innermost one is the one that actually issued the kernel launch
+    being asked about; "mappable" is restricted to ranges whose own
+    ``op`` is one ``_case_suggestion`` can map onto a ``kernel_bench``
+    op, because review's second round, finding 5, found that
     ``aten::scaled_dot_product_attention`` dispatches to an inner,
     unmapped op such as ``aten::_scaled_dot_product_flash_attention``,
     whose own range is the narrowest *overall* but is never in
-    ``_case_suggestion``'s mapping, so a suggestion built from the
-    narrowest range alone is always ``None`` for every attention call.
-    This walks outward past such inner ops to the nearest *mappable*
-    ancestor instead -- only for the suggestion; ``aten_op``/
-    ``aten_shapes`` (the row's own display fields) still come from the
-    true narrowest range via ``_narrowest_enclosing_aten_op``, since that
-    is the more precise, more informative answer to "what op actually
-    issued this kernel" even when it is not one this module maps."""
-    return _narrowest_enclosing_aten_op([r for r in ranges if r["op"] in _MAPPABLE_ATEN_OPS], ns)
+    ``_case_suggestion``'s mapping -- a suggestion built from the
+    narrowest range alone is always ``None`` for every attention call,
+    so the mappable search walks outward past such inner ops to the
+    nearest mappable ancestor instead, while the narrowest range (for
+    the row's own ``aten_op``/``aten_shapes`` display fields) still
+    comes from the true narrowest range, since that is the more
+    precise, more informative answer to "what op actually issued this
+    kernel" even when it is not one this module maps.
+
+    Review's third round, finding 8: scanning every range per kernel,
+    twice, once per kernel, is an O(ranges) scan per kernel, so a real
+    capture with ``~10**5`` kernels and ``~10**6`` ATen ranges
+    (``--pytorch=autograd-shapes-nvtx`` on a model with many small ops)
+    can mean ``~10**11`` comparisons. NVTX push/pop ranges on one
+    thread are always properly nested (never partially overlap -- a
+    range's parent never closes before it does), so the ranges
+    enclosing a given ``ns`` are exactly the stack of ranges opened and
+    not yet closed when a left-to-right sweep reaches ``ns``: the
+    narrowest is the top of that stack, and the narrowest mappable one
+    is the nearest mappable entry at or below it. One O(ranges) sweep,
+    with an O(1) amortized lookup per query, replaces the two
+    O(ranges) scans per kernel."""
+    if not ranges:
+        return [(None, None) for _ in ns_sorted]
+    events = []
+    for r in ranges:
+        events.append((r["start_ns"], 1, r))  # push: processed after a pop at the same ns
+        events.append((r["end_ns"], 0, r))  # pop: a range ending exactly at ns is not active at ns
+    events.sort(key=lambda e: (e[0], e[1]))
+    stack = []
+    ei, n_events = 0, len(events)
+    out = []
+    for ns in ns_sorted:
+        while ei < n_events and events[ei][0] <= ns:
+            _, kind, r = events[ei]
+            if kind == 1:
+                stack.append(r)
+            else:
+                for j in range(len(stack) - 1, -1, -1):
+                    if stack[j] is r:
+                        del stack[j]
+                        break
+            ei += 1
+        narrowest = stack[-1] if stack else None
+        mappable = None
+        for r in reversed(stack):
+            if r["op"] in _MAPPABLE_ATEN_OPS:
+                mappable = r
+                break
+        out.append((narrowest, mappable))
+    return out
 
 
 def _dtype_hint(kernel_name):
@@ -691,7 +735,7 @@ def _new_bucket():
     # most total device time", both for the ``aten_op``/``aten_shapes``
     # display fields (the narrowest enclosing op, whatever it is) and,
     # from the separate ``by_name_case`` (the narrowest *mappable*
-    # ancestor -- see ``_narrowest_mappable_enclosing_aten_op``), for
+    # ancestor -- see ``_sweep_aten_ranges``), for
     # ``case_suggestion``.
     return {"kernel_time_ns": 0, "copy_time_ns": 0, "device_ops": 0, "executions": 0, "wall_ns": 0,
             "by_name_time": Counter(), "by_name_calls": Counter(), "by_name_aten": {}, "by_name_case": {}}
@@ -713,9 +757,9 @@ def attribute(conn):
     (kernel device time only, launched anywhere inside this interval,
     inclusive of any nested phase for a whole-step row -- review finding
     4), ``copy_time_ms`` (memcpy/memset device time, kept out of
-    ``kernel_time_ms``/``non_kernel_gap_ms`` -- review finding 5),
+    ``kernel_time_ms``/``non_kernel_gap_per_execution_ms`` -- review finding 5),
     ``device_ops`` (total kernel+memcpy+memset count, reported for
-    visibility only -- it is not the gap's divisor), ``non_kernel_gap_ms``
+    visibility only -- it is not the gap's divisor), ``non_kernel_gap_per_execution_ms``
     (``wall_time_ms / executions - kernel_time_ms / executions``),
     ``top_kernels`` (up to ``TOP_KERNELS`` rows of ``{"name", "kind",
     "count", "time_ms", "aten_op", "aten_shapes", "case_suggestion"}``, by
@@ -764,7 +808,31 @@ def attribute(conn):
             # step merely *overlaps* the phase's start, which is not
             # always the step the phase was actually opened under.
             if i.get("step") is not None:
-                enclosing = next((s for s in index.steps if s["step"] == i["step"]), None)
+                candidates = [s for s in index.steps if s["step"] == i["step"]]
+                if not candidates:
+                    enclosing = None
+                elif len(candidates) == 1:
+                    enclosing = candidates[0]
+                else:
+                    # The step number can repeat across epochs (``for i,
+                    # batch in enumerate(loader): with step(i)`` restarts
+                    # at 0 every epoch) -- review's third round, finding
+                    # 1. Picking the *first* step with this number clips
+                    # every later epoch's phases against epoch 0's stale
+                    # interval. Pick the candidate this phase overlaps the
+                    # most instead; when it overlaps none of them (the
+                    # phase's own step range already closed by the time
+                    # this phase opened), fall back to the candidate that
+                    # ended most recently before the phase started.
+                    def _overlap_ns(s, _i=i):
+                        return max(0, min(_i["end_ns"], s["end_ns"]) - max(_i["start_ns"], s["start_ns"]))
+
+                    best = max(candidates, key=_overlap_ns)
+                    if _overlap_ns(best) > 0:
+                        enclosing = best
+                    else:
+                        preceding = [s for s in candidates if s["end_ns"] <= i["start_ns"]]
+                        enclosing = max(preceding, key=lambda s: s["end_ns"]) if preceding else candidates[0]
             else:
                 enclosing = next((s for s in index.steps if s["start_ns"] <= i["start_ns"] < s["end_ns"]), None)
             if enclosing is None:
@@ -815,19 +883,32 @@ def attribute(conn):
         for op, (step_n, phase_names) in zip(ops, index.attribute_many(launch_times)):
             op["step_n"], op["phase_names"] = step_n, phase_names
 
+    # One sweep per (pid, tid) (review's third round, finding 8) instead
+    # of one O(ranges) scan per kernel, twice: see ``_sweep_aten_ranges``.
+    aten_groups = {}
+    for r in resolved:
+        launch = r["launch"]
+        if launch is not None and r["kind"] == "kernel":
+            aten_groups.setdefault((r["pid"], _tid_of(launch[2])), []).append(r)
+    for (pid, tid), ops in aten_groups.items():
+        ops.sort(key=lambda op: op["launch"][0])
+        thread_ranges = aten_by_thread.get((pid, tid), ())
+        for op, (enclosing, mappable) in zip(
+                ops, _sweep_aten_ranges(thread_ranges, [op["launch"][0] for op in ops])):
+            op["aten_enclosing"], op["aten_mappable"] = enclosing, mappable
+
     for r in resolved:
         pid, duration_ns, name, kind, launch = r["pid"], r["duration_ns"], r["name"], r["kind"], r["launch"]
         aten_op, aten_shapes, case_op, case_shapes = (None, None, None, None)
         if launch is not None and kind == "kernel":
-            thread_ranges = aten_by_thread.get((pid, _tid_of(launch[2])), ())
-            enclosing = _narrowest_enclosing_aten_op(thread_ranges, launch[0])
+            enclosing = r.get("aten_enclosing")
             if enclosing is not None:
                 aten_op, aten_shapes = enclosing["op"], enclosing["shapes"]
             # The narrowest *mappable* ancestor can differ from the
             # narrowest range above (review's second round, finding 5:
             # `scaled_dot_product_attention`'s own inner op is never
-            # mappable) -- see `_narrowest_mappable_enclosing_aten_op`.
-            mappable = _narrowest_mappable_enclosing_aten_op(thread_ranges, launch[0])
+            # mappable) -- see ``_sweep_aten_ranges``.
+            mappable = r.get("aten_mappable")
             if mappable is not None:
                 case_op, case_shapes = mappable["op"], mappable["shapes"]
         if launch is None or r["step_n"] is None:
@@ -904,7 +985,7 @@ def attribute(conn):
             "pid": pid, "step": step_n, "phase": phase_n, "wall_time_ms": wall_ms,
             "executions": executions, "kernel_time_ms": kernel_ms,
             "copy_time_ms": agg["copy_time_ns"] / 1e6, "device_ops": agg["device_ops"],
-            "non_kernel_gap_ms": gap_ms,
+            "non_kernel_gap_per_execution_ms": gap_ms,
             "top_kernels": top_kernels(
                 agg["by_name_time"], agg["by_name_calls"], agg["by_name_aten"], agg["by_name_case"]),
         })
@@ -920,13 +1001,3 @@ def attribute(conn):
                 unattributed["by_name_aten"], unattributed["by_name_case"]),
         },
     }
-
-
-def attribute_file(sqlite_path):
-    """``attribute()`` on the database at ``sqlite_path`` (opened
-    read-only)."""
-    conn = sqlite3.connect(f"file:{sqlite_path}?mode=ro", uri=True)
-    try:
-        return attribute(conn)
-    finally:
-        conn.close()

@@ -202,6 +202,26 @@ def test_parse_pyspy_chrometrace_keeps_threads_independent():
     assert {s["frame"] for s in spans} == {"a", "b"}
 
 
+def test_parse_pyspy_chrometrace_closes_an_unmatched_b_event_at_the_last_seen_timestamp():
+    # Review's third round, finding 7: a capture that stops mid-frame
+    # (py-spy was killed, or the process exited, before every open
+    # frame got its own "E") used to drop that frame's span entirely
+    # instead of reporting its real, if truncated, sampled time.
+    obj = {"traceEvents": [
+        {"ph": "B", "ts": 0, "name": "f", "pid": 1, "tid": 1},       # never closed
+        {"ph": "B", "ts": 1000, "name": "g", "pid": 1, "tid": 1},
+        {"ph": "E", "ts": 4000, "name": "g", "pid": 1, "tid": 1},    # the capture's own last event
+    ]}
+    spans = parse_pyspy_chrometrace(obj, capture_start_ns=0)
+    by_frame = {s["frame"]: s for s in spans}
+    assert by_frame["g"]["forced_close"] is False
+    f = by_frame["f"]
+    assert f["forced_close"] is True
+    assert f["start_ns"] == 0
+    assert f["end_ns"] == 4_000_000  # closed at the thread's own last timestamp (g's "E"), not dropped
+    assert f["self_ranges"] == [(0, 1_000_000)]  # [0, g's own start): the only part of f not inside g
+
+
 def test_parse_pyspy_chrometrace_refuses_speedscope_shape():
     with pytest.raises(AggregatedFormatError, match="speedscope"):
         parse_pyspy_chrometrace({"shared": {}, "profiles": []}, capture_start_ns=0)
@@ -308,7 +328,7 @@ def test_attribute_pyspy_splits_a_span_across_a_step_boundary():
     ])
     spans = [{"frame": "f", "start_ns": 0, "end_ns": 10_000_000, "self_ranges": [(0, 10_000_000)]}]
     data = attribute_pyspy(index, spans)
-    by_step = {row["step"]: row["inclusive_ms"] for row in data["per_interval"]}
+    by_step = {row["step"]: row["sampled_ms"] for row in data["per_interval"]}
     assert by_step[1] == pytest.approx(5.0)
     assert by_step[2] == pytest.approx(5.0)
 
@@ -349,7 +369,7 @@ def test_attribute_pyspy_boundary_uncertainty_is_distance_not_piece_length():
     data = attribute_pyspy(index, short_far_from_boundary, uncertainty_ns=500_000)  # 0.5ms uncertainty
     assert data["boundary_uncertain_inclusive_ms"] == 0
     assert data["boundary_uncertain_leaf_ms"] == 0
-    assert data["per_interval"][0]["inclusive_ms"] == pytest.approx(0.3)
+    assert data["per_interval"][0]["sampled_ms"] == pytest.approx(0.3)
 
     index2 = IntervalIndex([
         {"step": 1, "phase": None, "start_ns": 0, "end_ns": 50_000_000},
@@ -365,7 +385,7 @@ def test_attribute_pyspy_boundary_uncertainty_is_distance_not_piece_length():
     # uncertainty) or, with a shorter uncertainty than this, flagged
     # nothing near the boundary at all.
     assert data2["boundary_uncertain_inclusive_ms"] == pytest.approx(2.0)
-    by_step = {row["step"]: row["inclusive_ms"] for row in data2["per_interval"]}
+    by_step = {row["step"]: row["sampled_ms"] for row in data2["per_interval"]}
     assert by_step[1] == pytest.approx(49.0)   # 50ms piece minus its own 1ms uncertain margin
     assert by_step[2] == pytest.approx(49.0)   # 50ms piece minus its own 1ms uncertain margin
 
@@ -386,7 +406,7 @@ def test_attribute_pyspy_inclusive_share_is_against_leaf_total_not_sum_of_inclus
     ]
     data = attribute_pyspy(index, spans)
     row = data["per_interval"][0]
-    assert row["inclusive_ms"] == pytest.approx(10.0)  # the bucket's own total sampled time
+    assert row["sampled_ms"] == pytest.approx(10.0)  # the bucket's own total sampled time
     shares = {f["frame"]: f["share"] for f in row["top_frames_inclusive"]}
     assert shares["f"] == pytest.approx(1.0)
     assert shares["g"] == pytest.approx(0.3)
@@ -429,7 +449,55 @@ def test_attribute_pyspy_unattributed_time_outside_every_step():
     spans = [{"frame": "f", "start_ns": 2000, "end_ns": 3000, "self_ranges": [(2000, 3000)]}]
     data = attribute_pyspy(index, spans)
     assert data["per_interval"] == []
-    assert data["unattributed"]["inclusive_ms"] == pytest.approx(1000 / 1e6)
+    assert data["unattributed"]["sampled_ms"] == pytest.approx(1000 / 1e6)
+
+
+def test_attribute_pyspy_does_not_merge_two_threads_concurrently_in_the_same_frame():
+    # Review's third round, finding 6: two threads each running their own
+    # 10ms occurrence of a frame called "wait", fully overlapping in
+    # time, are two real, concurrently-running 10ms spans -- 20ms of
+    # real wall-clock work -- not one recursive call merged down to
+    # 10ms. Merging by bare frame name alone (ignoring which thread a
+    # span came from) used to collapse them into one 10ms inclusive
+    # range while leaf time (credited per span occurrence, already
+    # thread-safe) still summed to 20ms -- inclusive *smaller* than
+    # leaf, a contradiction, since every leaf sample of a frame is by
+    # definition also inside that frame's own inclusive time.
+    index = IntervalIndex([{"step": 1, "phase": None, "start_ns": 0, "end_ns": 10_000_000}])
+    spans = [
+        {"frame": "wait", "thread": (1, 101), "start_ns": 0, "end_ns": 10_000_000,
+         "self_ranges": [(0, 10_000_000)]},
+        {"frame": "wait", "thread": (1, 102), "start_ns": 0, "end_ns": 10_000_000,
+         "self_ranges": [(0, 10_000_000)]},
+    ]
+    data = attribute_pyspy(index, spans)
+    row = data["per_interval"][0]
+    inc_by_frame = {f["frame"]: f["time_ms"] for f in row["top_frames_inclusive"]}
+    leaf_by_frame = {f["frame"]: f["time_ms"] for f in row["top_frames_leaf"]}
+    assert leaf_by_frame["wait"] == pytest.approx(20.0)
+    assert inc_by_frame["wait"] == pytest.approx(20.0)  # not 10.0, and never less than the leaf total above
+
+
+def test_attribute_pyspy_qualifies_two_same_named_frames_from_different_files():
+    # Two functions that happen to share a name but live in different
+    # files must not be merged into one row either (the same grouping
+    # key finding 6's fix needs also keeps filenames apart).
+    index = IntervalIndex([{"step": 1, "phase": None, "start_ns": 0, "end_ns": 10_000_000}])
+    spans = [
+        {"frame": "forward", "filename": "a.py", "start_ns": 0, "end_ns": 4_000_000,
+         "self_ranges": [(0, 4_000_000)]},
+        {"frame": "forward", "filename": "b.py", "start_ns": 4_000_000, "end_ns": 10_000_000,
+         "self_ranges": [(4_000_000, 10_000_000)]},
+        # py-spy's own placeholder filename for a synthetic frame is never appended.
+        {"frame": "<module>", "filename": "<string>", "start_ns": 0, "end_ns": 1000,
+         "self_ranges": [(0, 1000)]},
+    ]
+    data = attribute_pyspy(index, spans)
+    row = data["per_interval"][0]
+    leaf_by_frame = {f["frame"]: f["time_ms"] for f in row["top_frames_leaf"]}
+    assert set(leaf_by_frame) == {"forward (a.py)", "forward (b.py)", "<module>"}
+    assert leaf_by_frame["forward (a.py)"] == pytest.approx(4.0)
+    assert leaf_by_frame["forward (b.py)"] == pytest.approx(6.0)
 
 
 # ---- real captures (review findings 1, 2, 22) -----------------------
@@ -485,5 +553,5 @@ def test_real_pyspy_chrometrace_capture_attributes_against_a_covering_step():
     data = attribute_pyspy(index, spans, uncertainty_ns=uncertainty_ns)
     assert data["source"] == "pyspy"
     assert data["per_interval"][0]["step"] == 1
-    assert data["per_interval"][0]["inclusive_ms"] > 0
+    assert data["per_interval"][0]["sampled_ms"] > 0
     assert data["per_interval"][0]["top_frames_leaf"]

@@ -37,12 +37,11 @@ piece of a py-spy span shorter than the sidecar's own uncertainty is
 itself within the margin of error of a step/phase boundary, so it is
 reported separately (``boundary_uncertain_ms``) instead of being
 attributed to either side with false confidence.
-``stepfiles.monotonic_to_realtime_ns`` is the general ``CLOCK_MONOTONIC``
-<-> ``CLOCK_REALTIME`` conversion CONTRACT.md #3's ``clock_pair`` line
-exists for; neither accepted format in this module needs it (``perf``
-already shares the step file's clock, and the sidecar is itself read on
-that same clock), so it is not called from here, only tested directly
-(``test_stepfiles.py``) against a hand-computed example.
+Neither accepted format in this module needs the step file's own
+``CLOCK_REALTIME`` reading (``clock_pair``'s other half): ``perf``
+already shares the step file's ``CLOCK_MONOTONIC`` clock directly, and
+the sidecar is itself read on that same clock, so nothing here converts
+between the two.
 
 Only formats that keep per-sample times are accepted; this module raises
 ``AggregatedFormatError`` with a specific reason for a ``perf report``
@@ -50,19 +49,23 @@ summary, a folded/flamegraph stack text, or a non-chrometrace ``py-spy``
 JSON shape (for example speedscope) -- "an aggregated flame graph cannot
 be split by step" (RFC #169 section 14).
 
-PROVISIONAL (not run against a real ``py-spy`` capture by this issue; see
-REPORT.md): the chrometrace parsing below follows review finding 1's own
+The chrometrace parsing below follows review finding 1's own
 specification literally (paired ``"B"``/``"E"`` events per thread, plus
 ``"X"`` complete events using their own ``dur``), and reconstructs, from
 the resulting call-stack nesting, both *inclusive* time (every frame on
 the stack while it was open) and *leaf* ("self") time (the span's own
 time range with every directly nested child span's range subtracted out)
-per frame -- but the exact shape of a real ``py-spy record --format
-chrometrace`` capture (whether siblings ever overlap, whether every event
-carries ``pid``/``tid``, whether ``"X"`` events ever nest) has not been
-checked against one. Swap in a real capture (see ``e2e/fixtures/`` and
-REPORT.md) before trusting this against anything but the review's own
-worked examples.
+per frame. Confirmed against a real capture (round 2's e2e run, issue
+#180): a real ``py-spy record --format chrometrace`` capture of a vLLM
+``EngineCore`` writes paired ``"B"``/``"E"`` events, not ``"X"`` complete
+events, every event carries ``pid``/``tid``, and a real ``<module>``
+frame's own ``filename`` is the literal string ``"<string>"`` (py-spy's
+own placeholder, not a real path) -- see ``tests/unit/fixtures/
+real-vllm-pyspy.sample.json`` and its README. Whether sibling spans on
+one thread ever overlap, and whether ``"X"`` events ever nest, remain
+unchecked against a real capture (no such capture has been seen yet);
+``test_cpu_attribution.py``'s own worked examples cover both cases so
+the code does not assume either way.
 
 Imports nothing beyond the standard library.
 """
@@ -199,18 +202,35 @@ def _pyspy_spans_for_thread(events, capture_start_ns):
     (review finding 1: an earlier version of this module read only
     ``"X"`` events and ignored ``dur`` entirely, crediting every frame
     the same flat weight regardless of how long it ran). Returns a list
-    of spans, each ``{"frame", "start_ns", "end_ns", "self_ranges"}``:
-    ``self_ranges`` is ``[start_ns, end_ns)`` with every direct child
-    span's own range removed, the "self"/leaf time distinguished from
-    the span's "inclusive" ``[start_ns, end_ns)`` (review finding 12)."""
+    of spans, each ``{"frame", "filename", "start_ns", "end_ns",
+    "self_ranges", "forced_close"}``: ``self_ranges`` is ``[start_ns,
+    end_ns)`` with
+    every direct child span's own range removed, the "self"/leaf time
+    distinguished from the span's "inclusive" ``[start_ns, end_ns)``
+    (review finding 12).
+
+    A ``"B"`` event still open on the stack when ``events`` runs out
+    (the capture stopped mid-frame -- review's third round, finding 7)
+    used to be dropped silently instead of becoming a span at all,
+    discarding real, if truncated, sampled time. It is now closed at
+    this thread's own last seen timestamp, innermost frame first (the
+    same order a real ``"E"`` would have closed them in), with
+    ``forced_close`` set to ``True`` so a caller can report how many
+    spans were truncated this way instead of it being invisible."""
     spans = []
     # Stack of open frames: each entry tracks its own direct children so
     # that, once popped, self time can be computed as [start, end) minus
     # the union of (already disjoint, by call-stack nesting) children.
     stack = []
+    last_ts_ns = capture_start_ns
 
-    def finish(frame, start_ns, end_ns):
-        span = {"frame": frame, "start_ns": start_ns, "end_ns": end_ns, "children": []}
+    def _filename(event):
+        args = event.get("args")
+        return args.get("filename") if isinstance(args, dict) else None
+
+    def finish(frame, filename, start_ns, end_ns, forced_close=False):
+        span = {"frame": frame, "filename": filename, "start_ns": start_ns, "end_ns": end_ns,
+                "children": [], "forced_close": forced_close}
         spans.append(span)
         if stack:
             stack[-1]["children"].append(span)
@@ -219,19 +239,32 @@ def _pyspy_spans_for_thread(events, capture_start_ns):
     for event in events:
         ph = event.get("ph")
         if ph == "B":
-            stack.append({"frame": event.get("name"), "start_ns": capture_start_ns + int(round(event["ts"] * 1000)),
-                           "children": []})
+            start_ns = capture_start_ns + int(round(event["ts"] * 1000))
+            last_ts_ns = max(last_ts_ns, start_ns)
+            stack.append({"frame": event.get("name"), "filename": _filename(event),
+                           "start_ns": start_ns, "children": []})
         elif ph == "E":
+            end_ns = capture_start_ns + int(round(event["ts"] * 1000))
+            last_ts_ns = max(last_ts_ns, end_ns)
             if not stack:
                 continue
             opened = stack.pop()
-            end_ns = capture_start_ns + int(round(event["ts"] * 1000))
-            span = finish(opened["frame"], opened["start_ns"], end_ns)
+            span = finish(opened["frame"], opened["filename"], opened["start_ns"], end_ns)
             span["children"] = opened["children"]
         elif ph == "X" and "dur" in event:
             start_ns = capture_start_ns + int(round(event["ts"] * 1000))
             end_ns = start_ns + int(round(event["dur"] * 1000))
-            finish(event.get("name"), start_ns, end_ns)
+            last_ts_ns = max(last_ts_ns, end_ns)
+            finish(event.get("name"), _filename(event), start_ns, end_ns)
+
+    # Any frame still open when the events ran out never got a matching
+    # "E": close it at the last timestamp this thread's own events
+    # reached, popping from the top (innermost) down, exactly the order
+    # a real "E" for each would have arrived in.
+    while stack:
+        opened = stack.pop()
+        span = finish(opened["frame"], opened["filename"], opened["start_ns"], last_ts_ns, forced_close=True)
+        span["children"] = opened["children"]
 
     out = []
     for span in spans:
@@ -244,8 +277,8 @@ def _pyspy_spans_for_thread(events, capture_start_ns):
             cursor = max(cursor, child["end_ns"])
         if cursor < span["end_ns"]:
             self_ranges.append((cursor, span["end_ns"]))
-        out.append({"frame": span["frame"], "start_ns": span["start_ns"], "end_ns": span["end_ns"],
-                     "self_ranges": self_ranges})
+        out.append({"frame": span["frame"], "filename": span["filename"], "start_ns": span["start_ns"],
+                     "end_ns": span["end_ns"], "self_ranges": self_ranges, "forced_close": span["forced_close"]})
     return out
 
 
@@ -259,8 +292,9 @@ def parse_pyspy_chrometrace(obj, capture_start_ns):
     ``obj`` is either a bare list of trace events, or a dict with a
     ``"traceEvents"`` list -- a real ``py-spy record --format
     chrometrace`` capture (checked against one real EngineCore capture
-    from issue #180's e2e run, ``e2e/fixtures/vllm-pyspy.sample.json`` --
-    see its README) writes the bare list; the Trace Event Format spec's
+    from issue #180's e2e run, ``tests/unit/fixtures/
+    real-vllm-pyspy.sample.json`` -- see its README) writes the bare
+    list; the Trace Event Format spec's
     own JSON Object Format (``{"traceEvents": [...], ...}``) is accepted
     too, since nothing rules out some other py-spy version, or another
     tool producing the same documented input shape, writing that instead.
@@ -293,8 +327,10 @@ def parse_pyspy_chrometrace(obj, capture_start_ns):
         raise AggregatedFormatError("no complete (\"ph\": \"X\" with \"dur\") or paired "
                                      "(\"ph\": \"B\"/\"E\") events found in traceEvents")
     spans = []
-    for thread_events in by_thread.values():
-        spans.extend(_pyspy_spans_for_thread(thread_events, capture_start_ns))
+    for thread_key, thread_events in by_thread.items():
+        for span in _pyspy_spans_for_thread(thread_events, capture_start_ns):
+            span["thread"] = thread_key  # review's third round, finding 6: see attribute_pyspy
+            spans.append(span)
     return spans
 
 
@@ -397,6 +433,23 @@ def _merge_ranges(ranges):
     return [(s, e) for s, e in merged]
 
 
+def _qualify_frame(frame, filename):
+    """``frame``, with its own ``filename`` appended when ``filename`` is
+    a real path -- not ``None`` (a test fixture, or a span from a py-spy
+    version/mode that does not report one) and not py-spy's own
+    placeholder for a synthetic frame such as ``<module>`` (seen as the
+    literal string ``"<string>"`` in a real capture, see
+    ``tests/unit/fixtures/real-vllm-pyspy.sample.json``). Two different
+    functions that happen to share a name (for example ``forward`` in
+    two different modules) must not be merged into one row -- review's
+    third round, finding 6's own remedy for merging across threads also
+    needs this, since two threads' spans are only "the same frame" when
+    their file agrees too."""
+    if not filename or filename.startswith("<"):
+        return frame
+    return f"{frame} ({filename})"
+
+
 def attribute_pyspy(index, spans, uncertainty_ns=0):
     """Attribute py-spy's spans (``[span, ...]``, as returned by
     ``parse_pyspy_chrometrace``) against ``index``, splitting each span's
@@ -427,10 +480,12 @@ def attribute_pyspy(index, spans, uncertainty_ns=0):
     Returns ``{"source": "pyspy", "per_interval": [...], "unattributed":
     {...}, "boundary_uncertain_inclusive_ms": float,
     "boundary_uncertain_leaf_ms": float, "uncertainty_ns": int}``. Each
-    ``per_interval`` row: ``step``, ``phase``, ``inclusive_ms`` (this
-    bucket's total *leaf* (sampled) wall time -- the actual elapsed time
-    any frame was running, which every enclosing frame's own inclusive
-    time is a subset of), ``top_frames_inclusive`` and ``top_frames_leaf``
+    ``per_interval`` row: ``step``, ``phase``, ``sampled_ms`` (review's
+    third round, finding 13: named ``inclusive_ms`` before this, which
+    this bucket's total *leaf* (sampled) wall time is not -- it is the
+    actual elapsed time any frame was running, which every enclosing
+    frame's own inclusive time is a subset of, not a sum of inclusive
+    times), ``top_frames_inclusive`` and ``top_frames_leaf``
     (up to ``TOP_FRAMES`` rows of ``{"frame", "time_ms", "share"}`` each).
     ``share`` in ``top_frames_leaf`` is against that row's own leaf total
     (leaf ranges are disjoint by construction, so they already sum to it);
@@ -481,17 +536,31 @@ def attribute_pyspy(index, spans, uncertainty_ns=0):
                     target = counters_for(step_n, phase_n) if step_n is not None else counters_for(None, None)
                     target[frame] += seg_end - seg_start
 
-    # Inclusive ranges are merged per frame name before crediting (review's
-    # second round, finding 8's "count recursive frames once"); self
-    # (leaf) ranges are already disjoint by construction -- a frame's own
-    # self time never overlaps another span's, recursive or not -- and
-    # are credited per span occurrence exactly as before.
-    inclusive_ranges_by_frame = {}
+    # Inclusive ranges are merged per (thread, frame, filename) before
+    # crediting (review's second round, finding 8's "count recursive
+    # frames once"), not per bare frame name alone: two threads each
+    # running their own, independent 10ms in a frame called "wait" are
+    # two real, concurrently-running 10ms spans, not one recursive
+    # occurrence of the same call -- merging them by name alone gave a
+    # 10ms "total" for 20ms of real, concurrent work, and made
+    # `sampled_ms` (itself a sum of *leaf* time, see this function's
+    # own docstring) come out smaller than that frame's own inclusive
+    # total, a contradiction (review's third round, finding 6). Self
+    # (leaf) ranges are already disjoint by construction -- a frame's
+    # own self time never overlaps another span's, recursive or not,
+    # on its own thread -- and are credited per span occurrence exactly
+    # as before; both are displayed under the same, filename-qualified
+    # name (``_qualify_frame``) so the two tables pair up a frame's
+    # inclusive and leaf rows consistently, summed across every thread.
+    inclusive_ranges_by_group = {}
     for span in spans:
-        inclusive_ranges_by_frame.setdefault(span["frame"], []).append((span["start_ns"], span["end_ns"]))
-        credit(span["self_ranges"], span["frame"], leaf_for, "leaf")
-    for frame, ranges in inclusive_ranges_by_frame.items():
-        credit(_merge_ranges(ranges), frame, inc_for, "inclusive")
+        display = _qualify_frame(span["frame"], span.get("filename"))
+        group_key = (span.get("thread"), span["frame"], span.get("filename"))
+        inclusive_ranges_by_group.setdefault(group_key, (display, []))[1].append(
+            (span["start_ns"], span["end_ns"]))
+        credit(span["self_ranges"], display, leaf_for, "leaf")
+    for display, ranges in inclusive_ranges_by_group.values():
+        credit(_merge_ranges(ranges), display, inc_for, "inclusive")
 
     def rows(counter, total_ns=None):
         if total_ns is None:
@@ -506,13 +575,13 @@ def attribute_pyspy(index, spans, uncertainty_ns=0):
     for step_n, phase_n in keys:
         leaf_total_ns, leaf_top = rows(leaf.get((step_n, phase_n), Counter()))
         _, inc_top = rows(inclusive.get((step_n, phase_n), Counter()), total_ns=leaf_total_ns)
-        per_interval.append({"step": step_n, "phase": phase_n, "inclusive_ms": leaf_total_ns / 1e6,
+        per_interval.append({"step": step_n, "phase": phase_n, "sampled_ms": leaf_total_ns / 1e6,
                               "top_frames_inclusive": inc_top, "top_frames_leaf": leaf_top})
     unattr_leaf_total, unattr_leaf_top = rows(leaf.get((None, None), Counter()))
     _, unattr_inc_top = rows(inclusive.get((None, None), Counter()), total_ns=unattr_leaf_total)
     return {
         "source": "pyspy", "per_interval": per_interval,
-        "unattributed": {"inclusive_ms": unattr_leaf_total / 1e6, "top_frames_inclusive": unattr_inc_top,
+        "unattributed": {"sampled_ms": unattr_leaf_total / 1e6, "top_frames_inclusive": unattr_inc_top,
                           "top_frames_leaf": unattr_leaf_top},
         "boundary_uncertain_inclusive_ms": boundary_uncertain_inclusive_ns / 1e6,
         "boundary_uncertain_leaf_ms": boundary_uncertain_leaf_ns / 1e6,

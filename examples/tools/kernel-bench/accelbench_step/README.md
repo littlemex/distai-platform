@@ -10,21 +10,51 @@ It reads the `ACCELBENCH_*` environment variables, opens NVTX ranges in the
 `accelbench.step` / `accelbench.phase.<phase>` domains, and appends one
 line per finished step or phase to this rank's step file,
 `artifacts/<replica>-<attempt>/steps-rank<rank>.jsonl`. It is a separate
-package from `kernel_bench/` (the stdlib-only core of this directory): its
-only dependency is NVTX bindings, and it keeps writing the step file --
+package from `kernel_bench/` (the stdlib-only core of this directory), but
+it does import from it (`kernel_bench.ids`, for the default ids below) --
+copying only this directory's `accelbench_step/` subdirectory into a
+training image is not enough; copy `kernel_bench/` alongside it, or install
+this whole `kernel-bench` directory as a package. Its only *external*
+dependency is NVTX bindings, and it keeps writing the step file --
 correctly, just without GPU-visible NVTX ranges -- when they are not
 installed, so adding it to a training or inference loop never adds a hard
-new dependency.
+new one.
 
 ## Installing
 
 ```bash
-pip install nvtx
+cd examples/tools/kernel-bench   # this directory; `python -m accelbench_step`
+                                  # and `from accelbench_step import ...` both
+                                  # need it on PYTHONPATH
+export PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}"
+pip install "nvtx>=0.2.10"
 ```
 
-Optional. Without it, `step`/`phase` still measure with
+`nvtx` is optional: without it, `step`/`phase` still measure with
 `time.monotonic_ns()` and still write the step file; only the NVTX ranges
-(visible in an `nsys` capture) are skipped.
+(visible in an `nsys` capture) are skipped. `0.2.10` is the version this
+was checked against; it is the first to accept the `payload=` keyword that
+carries the step number into the capture (older `nvtx` releases either
+reject the keyword outright or accept it and silently drop it -- there is
+no reliable fallback, so this is a hard minimum, not a suggestion).
+
+## Environment variables
+
+Every run needs these set before the first `step()`/`phase()` call (an
+unset `ACCELBENCH_RUN_ID` raises `RunIdentityError` immediately):
+
+```bash
+export ACCELBENCH_RUN_ID=run1        # required; identifies this training/serving run
+export ACCELBENCH_RUN_KIND=workload  # required; a short label for what kind of run this is
+export ACCELBENCH_REPLICA=0          # optional; defaults to 0 off-cluster
+export ACCELBENCH_ATTEMPT=a1         # optional off-cluster; see "What it does not do" below
+```
+
+The step file this process writes lands under the *training process's own
+current working directory* (`./artifacts/<replica>-<attempt>/
+steps-rank<rank>.jsonl` by default) -- run the training script from the
+same directory every time, or note the path it actually used, since the
+attribution CLI (below) needs that exact path later.
 
 ## The two building blocks
 
@@ -83,63 +113,53 @@ for i in range(num_iterations):
 
 ## Wrapping a vLLM engine step (prefill / decode)
 
-A vLLM-style engine step batches requests at different stages; "phase"
-here is the stage the step as a whole is in, not a per-request split
-(RFC #169 section 14: "In serving, a request normally spans many engine
-steps: each engine step is its own span with `accelbench.step`").
+`accelbench_step/vllm_hook.py` ships one tested hook, built from a real
+production wrapper for vLLM's offline/online `EngineCore.step()` loop:
 
 ```python
-from accelbench_step import step, phase
+import accelbench_step.vllm_hook as vllm_hook
 
-engine_step_n = 0
-while engine.has_unfinished_requests():
-    with step(engine_step_n):
-        # The stage must be known *before* calling engine.step(), from the
-        # scheduler's own queue state, so that `phase` wraps the call that
-        # actually does the prefill or decode compute -- not a zero-width
-        # range opened after engine.step() has already returned and every
-        # one of its kernels has already been launched and attributed to
-        # (engine_step_n, None) instead (review finding 18).
-        stage = engine.scheduler.next_step_stage()  # version-specific; see below
-        if stage is not None:
-            with phase(stage):
-                output = engine.step()
-        else:
-            # The stage cannot be read ahead of the call on this engine
-            # version: omit the phase rather than write one that would
-            # mislead a reader into thinking it measured something.
-            output = engine.step()
-    engine_step_n += 1
+vllm_hook.install()   # call once, before the engine's first step()
 ```
 
-`engine.scheduler.next_step_stage()` above is illustrative, not a real
-vLLM method: whether (and how) the stage of the *next* `engine.step()`
-call can be read from the scheduler's own queue state before making the
-call is specific to a serving engine's exact version, and is a separate
-change to `examples/inference/vllm/` (RFC #169 section 13, step 10:
-"adding it to existing training and inference examples is a separate
-issue") -- not part of this package. Wrapping `engine.step()` itself in
-`phase(stage)` only once that lookup exists is the one correct shape
-(review finding 18's fix); a `with phase(stage): pass` written around no
-code, as an earlier version of this README showed, is not -- it reports
-the kind of step this *was* without ever covering the time or the
-kernels that made it one.
+```python
+from accelbench_step.vllm_hook import CHECKED_VLLM_VERSIONS
+print(CHECKED_VLLM_VERSIONS)   # the only vllm versions this was checked against
+```
+
+`install()` raises `VllmVersionError` with a clear message on any other
+`vllm` version rather than silently patching something that may not exist
+or behave differently there -- check the message against the installed
+`vllm.__version__` before reporting it as a bug. It wraps `EngineCore.step`
+only (one `step(engine_step_n)` NVTX range per engine step, tagged
+`"prefill"` when the scheduler's waiting queue is non-empty going into the
+call, else `"decode"`); it does not open a `phase()` range, since which
+compute inside one `step()` call is prefill versus decode is not visible
+from outside vLLM's own scheduler. There is currently no supported hook
+for the older `LLMEngine`/`AsyncLLMEngine` classes.
+
+`--enforce-eager` changes the performance being measured (it disables
+CUDA graphs): decide, before capturing, whether the question is "how fast
+is this engine in production" (graphs on, the default) or "what do the
+individual kernels look like" (graphs off, needed for some profilers to
+see kernel boundaries at all) -- the two captures are not comparable to
+each other.
 
 ## What it does not do
 
 It does not decide `run_id`, `replica` or `attempt`; those come from the
 environment (cluster glue sets them on a Job, per RFC #169 section 7).
 Off-cluster, `replica` defaults to `0` and `run_id` must still be set
-explicitly, but `attempt` does **not** default to the literal `"0"`
-(review's second round, finding 11/12: two unrelated runs that both left
-it at a fixed `"0"` collided on one step file path and merged silently) --
-it defaults to a random id, generated once per process and reused for
-every step/phase write in that process (`kernel_bench.ids.
-default_attempt`), so the step file path itself is only as stable as one
-process's lifetime off-cluster, by design. A reader of that same process's
-step file (`accelbench_attribution`'s CLI, below) takes its own
-`run_id`/`replica`/`attempt` from the step file's own first interval line
-rather than guessing a default of its own, for exactly this reason -- see
+explicitly, but `attempt` does **not** default to the literal `"0"` --
+two unrelated runs that both left it at a fixed `"0"` would collide on one
+step file path and merge silently -- it defaults to a random id, generated
+once per process and reused for every step/phase write in that process
+(`kernel_bench.ids.default_attempt`), so the step file path itself is only
+as stable as one process's lifetime off-cluster, by design. A reader of
+that same process's step file (`accelbench_attribution`'s CLI, below)
+takes its own `run_id`/`replica`/`attempt` from the step file's own first
+interval line rather than guessing a default of its own, for exactly this
+reason -- see
 [`../accelbench_attribution/README.md`](../accelbench_attribution/README.md).
 It does not write the run record of
 [RFC #118](https://github.com/littlemex/distai-platform/issues/118) or the
@@ -147,3 +167,25 @@ GPU core dump environment variables of RFC #169 section 14 -- both stay
 cluster glue's job. It does not read or interpret step files; see
 [`../accelbench_attribution/README.md`](../accelbench_attribution/README.md)
 for the tools that do.
+
+## Writing the py-spy sidecar
+
+`py-spy record` has no way to stamp the step-file clock onto its own
+capture, so a sidecar JSON file records when this process *started*
+py-spy, on the same clock the step file uses. Ship this instead of writing
+it by hand:
+
+```bash
+python -m accelbench_step pyspy-sidecar --out pyspy.sidecar.json -- \
+    py-spy record --pid "$TARGET_PID" --format chrometrace --output pyspy.chrometrace.json
+```
+
+This brackets its own `subprocess.Popen()` call with two clock readings and
+writes the midpoint plus half the spread as `capture_start_ns` and
+`uncertainty_ns`. It is honest about what it does and does not bound: it
+measures *this tool's own* launch overhead, not py-spy's internal attach
+latency (the time py-spy itself spends resolving the target's symbols
+before its first sample) -- `uncertainty_ns` is a lower bound on the true
+uncertainty, not an exact figure. See
+[`../accelbench_attribution/README.md`](../accelbench_attribution/README.md)
+for how `--pyspy-sidecar` consumes this file.

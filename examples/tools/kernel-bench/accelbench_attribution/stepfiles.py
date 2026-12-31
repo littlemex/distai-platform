@@ -5,6 +5,7 @@ that an extractor can attribute samples against.
 Imports nothing beyond the standard library.
 """
 
+import bisect
 import json
 
 from accelbench_step.nvtx_names import STEPS_FILE_SCHEMA as SCHEMA
@@ -81,25 +82,26 @@ def read_step_file(path_or_lines):
     return clock_pair, [obj for _, obj in intervals]
 
 
-def monotonic_to_realtime_ns(clock_pair, monotonic_ns):
-    """Convert a ``CLOCK_MONOTONIC`` nanosecond reading taken in the same
-    process as ``clock_pair`` into ``CLOCK_REALTIME`` nanoseconds, using the
-    pair's own readings as the offset (RFC #169 section 14, "CPU
-    profiles")."""
-    offset = clock_pair["CLOCK_REALTIME_ns"] - clock_pair["CLOCK_MONOTONIC_ns"]
-    return monotonic_ns + offset
-
-
 class IntervalIndex:
     """Step and phase intervals of one rank, ready for point containment
     lookups by ``start_ns``/``end_ns`` (both ``CLOCK_MONOTONIC`` nanoseconds,
-    the step file's own clock). Linear scan: a rank's step file is small
-    enough (one line per step/phase, not per sample) that this needs no
-    interval tree."""
+    the step file's own clock). ``step_at``/``phase_at``/``attribute`` are a
+    linear scan each: a rank's step file is small enough (one line per
+    step/phase, not per sample) that one call needs no interval tree.
+    ``split`` (below) is called once per CPU sample span by
+    ``cpu_attribution``, so its own boundary lookup is backed by the
+    ``_boundaries`` sorted list precomputed here instead, turning an
+    O(intervals) scan per call into one ``bisect`` slice (review's third
+    round, finding 8)."""
 
     def __init__(self, intervals):
         self.steps = sorted((i for i in intervals if i.get("phase") is None), key=lambda i: i["start_ns"])
         self.phases = sorted((i for i in intervals if i.get("phase") is not None), key=lambda i: i["start_ns"])
+        bounds = set()
+        for i in self.steps + self.phases:
+            bounds.add(i["start_ns"])
+            bounds.add(i["end_ns"])
+        self._boundaries = sorted(bounds)
 
     def step_at(self, ns):
         """The step interval containing ``ns``, or ``None``."""
@@ -207,18 +209,9 @@ class IntervalIndex:
         piece's own duration credited to its own interval, not the whole
         span credited to whichever interval its first instant happened to
         land in."""
-        boundaries = {start_ns, end_ns}
-        for i in self.steps:
-            if start_ns < i["start_ns"] < end_ns:
-                boundaries.add(i["start_ns"])
-            if start_ns < i["end_ns"] < end_ns:
-                boundaries.add(i["end_ns"])
-        for i in self.phases:
-            if start_ns < i["start_ns"] < end_ns:
-                boundaries.add(i["start_ns"])
-            if start_ns < i["end_ns"] < end_ns:
-                boundaries.add(i["end_ns"])
-        points = sorted(boundaries)
+        lo = bisect.bisect_right(self._boundaries, start_ns)
+        hi = bisect.bisect_left(self._boundaries, end_ns)
+        points = sorted({start_ns, end_ns, *self._boundaries[lo:hi]})
         for a, b in zip(points, points[1:]):
             if a >= b:
                 continue

@@ -6,7 +6,6 @@ import pytest
 from accelbench_attribution.stepfiles import (
     IntervalIndex,
     StepFileError,
-    monotonic_to_realtime_ns,
     read_step_file,
 )
 
@@ -25,21 +24,6 @@ def _interval_line(step, phase, start, end, run_id="run-1", replica="0", attempt
         "attempt": attempt, "rank": rank, "pid": pid, "step": step, "phase": phase,
         "start_ns": start, "end_ns": end, "clock": "CLOCK_MONOTONIC",
     })
-
-
-# ---- clock-pair conversion ---------------------------------------------
-
-def test_monotonic_to_realtime_ns_hand_computed():
-    # CLOCK_REALTIME_ns - CLOCK_MONOTONIC_ns = 1699999999000000000 (the
-    # offset read at the clock_pair's own two readings); applying that
-    # same offset to a later CLOCK_MONOTONIC reading from the same
-    # process must give the corresponding CLOCK_REALTIME reading.
-    clock_pair = {"CLOCK_MONOTONIC_ns": 1_000_000_000, "CLOCK_REALTIME_ns": 1_700_000_000_000_000_000,
-                  "uncertainty_ns": 500}
-    offset = 1_700_000_000_000_000_000 - 1_000_000_000
-    assert monotonic_to_realtime_ns(clock_pair, 1_000_000_000) == 1_700_000_000_000_000_000
-    assert monotonic_to_realtime_ns(clock_pair, 1_000_000_500) == 1_700_000_000_000_000_000 + 500
-    assert monotonic_to_realtime_ns(clock_pair, 2_000_000_000) == 2_000_000_000 + offset
 
 
 # ---- read_step_file -----------------------------------------------------
