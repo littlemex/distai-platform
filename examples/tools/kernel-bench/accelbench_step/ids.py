@@ -1,62 +1,63 @@
 """Run identity from the environment (RFC #169 section 14, CONTRACT.md #1).
 
-PROVISIONAL: CONTRACT.md names this contract's owner as the "schema" worker's
-``kernel_bench/ids.py`` (``env_run_identity(environ) -> dict``,
-``validate_run_id(str)``), to be consumed with ``feat/accelbench-schema``
-merged in and imported from there. That branch did not exist on GitHub yet
-when this module was written (see REPORT.md), so this is a local copy of the
-same two functions, kept deliberately small, so the helper of section 14 is
-not blocked on it. Delete this module and import the real one once the merge
-in CONTRACT.md's own instructions happens; nothing else in this package
-needs to change (only the one ``from . import ids`` line in
-``accelbench_step/__init__.py``).
+CONTRACT.md names the schema worker's ``kernel_bench/ids.py`` as the owner
+of ``env_run_identity(environ) -> dict`` and ``validate_run_id(str)``, now
+that ``feat/accelbench-schema`` has merged into this branch (see
+REPORT.md's PROVISIONAL decision 1, which said deleting this module and
+changing one import line would be enough). That turned out not to be
+quite right: ``kernel_bench.ids.env_run_identity`` leaves ``replica`` and
+``attempt`` as ``None`` when the corresponding ``ACCELBENCH_*`` variable is
+unset (its own CLI supplies ``--replica``/``--attempt`` defaults itself,
+so the shared function does not need to), and it does not check
+``ACCELBENCH_RUN_KIND`` membership or that ``RANK`` is an integer (its own
+callers, ``resolve_run_id`` and the CLI, decide separately whether an
+unpaired or malformed value is an error). This package has no CLI and no
+other caller standing between it and the environment, so it needs both:
+the "0" default CONTRACT.md's step file path
+(``artifacts/<replica>-<attempt>/...``) depends on, and the eager
+validation this module's callers and tests already rely on (an invalid
+``ACCELBENCH_RUN_KIND`` or non-integer ``RANK`` should fail the first
+``step``/``phase`` use, not silently default).
+
+This module is therefore a thin adapter over ``kernel_bench.ids``, not a
+re-export of it: ``validate_run_id`` is used as is (no default to apply),
+``env_run_identity`` calls the real one and then applies the two defaults
+and the two extra checks above, and ``InvalidRunIdentity`` is this
+module's own name for ``kernel_bench.ids.RunIdentityError`` (kept so
+existing call sites in this package, and its tests, do not need the
+schema side's exception class name).
 """
 
-import re
+from kernel_bench import ids as _kernel_bench_ids
 
-# Pod-label safe: at most 63 characters, alphanumeric at both ends, "-_."
-# inside (RFC #169 section 9).
-_RUN_ID_RE = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9_.-]{0,61}[A-Za-z0-9])?$")
-
-RUN_KINDS = ("workload", "bench")
-
-
-class InvalidRunIdentity(ValueError):
-    """The environment does not describe a valid accelbench run identity."""
-
-
-def validate_run_id(value):
-    """True when ``value`` is Pod-label safe (RFC #169 section 9): a string
-    of at most 63 characters, alphanumeric at both ends, with ``-_.``
-    allowed inside."""
-    return isinstance(value, str) and bool(_RUN_ID_RE.match(value))
+RUN_KINDS = _kernel_bench_ids.RUN_KINDS
+InvalidRunIdentity = _kernel_bench_ids.RunIdentityError
+validate_run_id = _kernel_bench_ids.validate_run_id
 
 
 def env_run_identity(environ):
-    """``{"run_id", "run_kind", "replica", "attempt", "rank"}`` read from
-    ``ACCELBENCH_RUN_ID``, ``ACCELBENCH_RUN_KIND``, ``ACCELBENCH_REPLICA``,
-    ``ACCELBENCH_ATTEMPT`` and ``RANK`` (CONTRACT.md #1). ``rank`` falls back
-    to ``0`` when ``RANK`` (set by ``torch.distributed``) is absent;
-    ``replica`` and ``attempt`` fall back to ``"0"`` so the helper also works
-    off-cluster, outside a Job. Raises ``InvalidRunIdentity`` when
-    ``ACCELBENCH_RUN_ID`` is set but not Pod-label safe, when
-    ``ACCELBENCH_RUN_KIND`` is set to anything other than ``"workload"`` or
-    ``"bench"``, or when ``RANK`` is set but not an integer."""
-    run_id = environ.get("ACCELBENCH_RUN_ID")
-    if run_id is not None and not validate_run_id(run_id):
-        raise InvalidRunIdentity(f"ACCELBENCH_RUN_ID {run_id!r} is not Pod-label safe")
+    """``kernel_bench.ids.env_run_identity`` (CONTRACT.md #1), adapted for a
+    caller with no CLI of its own: ``replica``/``attempt`` default to
+    ``"0"`` (as strings -- ``kernel_bench.ids`` reads ``replica`` back as
+    an ``int`` or ``None``; this package treats both fields as the opaque
+    path components CONTRACT.md's step file path uses) when the matching
+    environment variable is absent, ``ACCELBENCH_RUN_KIND`` is checked
+    against ``RUN_KINDS`` when set, and ``RANK`` is checked to be an
+    integer when set. Raises ``InvalidRunIdentity`` for any of: an
+    ``ACCELBENCH_RUN_ID`` or ``ACCELBENCH_ATTEMPT`` that is not Pod-label
+    safe (checked by ``kernel_bench.ids`` itself), an
+    ``ACCELBENCH_RUN_KIND`` not in ``RUN_KINDS``, or a ``RANK`` that is not
+    an integer."""
+    identity = _kernel_bench_ids.env_run_identity(environ)
     run_kind = environ.get("ACCELBENCH_RUN_KIND")
     if run_kind is not None and run_kind not in RUN_KINDS:
         raise InvalidRunIdentity(f"ACCELBENCH_RUN_KIND {run_kind!r} is not one of {RUN_KINDS}")
-    rank_raw = environ.get("RANK", "0")
-    try:
-        rank = int(rank_raw)
-    except (TypeError, ValueError):
-        raise InvalidRunIdentity(f"RANK {rank_raw!r} is not an integer") from None
-    return {
-        "run_id": run_id,
-        "run_kind": run_kind,
-        "replica": environ.get("ACCELBENCH_REPLICA", "0"),
-        "attempt": environ.get("ACCELBENCH_ATTEMPT", "0"),
-        "rank": rank,
-    }
+    rank_raw = environ.get("RANK")
+    if rank_raw is not None:
+        try:
+            int(rank_raw)
+        except (TypeError, ValueError):
+            raise InvalidRunIdentity(f"RANK {rank_raw!r} is not an integer") from None
+    identity["replica"] = "0" if identity["replica"] is None else str(identity["replica"])
+    identity["attempt"] = "0" if identity["attempt"] is None else identity["attempt"]
+    return identity

@@ -71,6 +71,30 @@ def test_env_run_identity_rejects_non_integer_rank():
         ids.env_run_identity({"RANK": "not-a-number"})
 
 
+def test_ids_is_an_adapter_over_kernel_bench_ids_not_a_second_copy():
+    """Regression test for REPORT.md's PROVISIONAL decision 1: this module
+    is a thin adapter over the schema worker's ``kernel_bench.ids`` (now
+    merged in), not a second, independent implementation of the same
+    contract. ``validate_run_id`` must be the exact same function object
+    (not a look-alike regex), and the class aliased as
+    ``InvalidRunIdentity`` must be ``kernel_bench.ids``'s own exception
+    class, so that an error raised inside ``kernel_bench.ids`` (for
+    example by its own ``validate_run_id`` call on a bad
+    ``ACCELBENCH_ATTEMPT``) is catchable by callers that only know this
+    module's name for it."""
+    from kernel_bench import ids as kernel_bench_ids
+
+    assert ids.validate_run_id is kernel_bench_ids.validate_run_id
+    assert ids.InvalidRunIdentity is kernel_bench_ids.RunIdentityError
+
+
+def test_env_run_identity_rejects_bad_attempt():
+    # kernel_bench.ids.env_run_identity validates ACCELBENCH_ATTEMPT the
+    # same way as ACCELBENCH_RUN_ID; this adapter must not swallow that.
+    with pytest.raises(ids.InvalidRunIdentity):
+        ids.env_run_identity({"ACCELBENCH_ATTEMPT": "-bad-"})
+
+
 # ---- writer.py ----------------------------------------------------------
 
 def test_read_clock_pair_brackets_realtime_with_monotonic():
