@@ -245,7 +245,7 @@ def test_the_leak_scanner_validates_ipv4_octets():
     # 0-255, so a four-part version/label string is not misidentified as
     # an IPv4 address just because it has the same dotted-quad shape.
     assert export.find_internal_leaks({"field": "999.999.999.999"}) == []
-    assert export.find_internal_leaks({"field": "10.20.30.40"}) != []
+    assert export.find_internal_leaks({"field": _FAKE_PRIVATE_IP}) != []
 
 
 # -- a clean record exports with no leak warnings (no false positives) ----
