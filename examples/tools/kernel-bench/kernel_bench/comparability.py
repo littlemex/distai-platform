@@ -1,16 +1,14 @@
 """One machine-readable comparability table, read from the record schema's
 own ``x-compare`` annotations (RFC #169 section 4), that comparisons (A),
 (B1) and (B2) all read instead of each hand-writing its own set of key and
-warn fields (review finding 17: "Comparability lives in both x-compare and
-hand-written keys in compare.py. Nothing reads x-compare, and the two
-already disagree").
+warn fields.
 
-``ROW_PATHS`` is derived by walking ``record.SCHEMA`` itself (review finding
-10, round 2: "Comparability still has two definitions that disagree" --
-``schema_version`` used to be treated as one path even though ``major`` and
-``minor`` carry different annotations, and ``profile.ncu_set``/
-``timing.l2`` were never listed at all because nothing kept the hand-typed
-list in step with a schema that grows). A node with declared ``properties``
+``ROW_PATHS`` is derived by walking ``record.SCHEMA`` itself, so it cannot
+drift out of step with a schema that grows: ``schema_version``'s ``major``
+and ``minor`` carry different annotations and so are two separate paths,
+not one, and every leaf the schema declares (including
+``profile.ncu_set``/``timing.l2``) is listed without a hand-typed list to
+keep in step by hand. A node with declared ``properties``
 recurses into each *child*'s own path, since a child's own annotation can
 differ from its container's (``shape`` is a whole-object ``key``, but its
 own ``table``/``source`` children are ``info`` -- RFC #169 section 4) --
@@ -27,24 +25,24 @@ declared) always contributes its own path.
 
 Token vocabulary, read from the schema's own annotation values and shared
 across every field, with two named exceptions: ``impl`` is excluded from
-``group_key`` by name (its "key" annotation for B1/B2 instead scopes
-``differing_warnings``, below, not the group itself), and ``layout`` is
-read through ``record._layout_for_case`` (``_CANONICAL_PATHS``) rather
-than its raw value, since its own children are an extension point the
-schema does not declare and so cannot exclude from hashing on its own:
+``group_key`` by name, for every comparison -- its own A annotation is
+``info`` (the RFC's own table calls it "the compared item" there, in
+prose, not one of the four values ``x-compare`` actually defines: it is
+the dimension (A) varies over, one row per distinct value, so it cannot
+also be part of what makes two records the same group) -- and its B1/B2
+``key`` annotation instead scopes ``differing_warnings``, below, not the
+group itself. ``layout`` is read through ``record._layout_for_case``
+(``_CANONICAL_PATHS``) rather than its raw value, since its own children
+are an extension point the schema does not declare and so cannot exclude
+from hashing on its own:
 
 - ``key``: the record is grouped with others only when this field's value
   (JSON-canonicalised for a list or object) is equal.
 - ``warn``: does not split the group; a warning names the field when the
   group's members disagree on it, scoped to one implementation at a time
-  (RFC #169 section 4: ``impl`` is "key" for B1/B2, review finding 7, round
-  2 -- two implementations legitimately choosing a different
-  ``config.source``, for example, is not a disagreement to warn about).
-- ``compared_item``: excluded from the group key; this is the dimension the
-  comparison varies over (one row per distinct value), used only for
-  ``impl``'s (A) column -- the RFC calls it "the compared item" there and
-  literally "key" for (B1)/(B2) (the scope ``warn`` fields are compared
-  within, not a grouping key in the generic sense: see ``differing_warnings``).
+  (RFC #169 section 4: ``impl`` is "key" for B1/B2 -- two implementations
+  legitimately choosing a different ``config.source``, for example, is
+  not a disagreement to warn about).
 - ``warn_if_false`` / ``warn_if_true`` / ``warn_if_unknown``: a per-record
   warning when the field's own value is that one value, regardless of
   whether other group members agree.
@@ -53,8 +51,7 @@ schema does not declare and so cannot exclude from hashing on its own:
   before grouping; also participates in the key for the records that remain.
 - ``refuse_unless_true``: a record whose value for this field is not
   literally ``True`` is excluded from the comparison outright, with a
-  warning (RFC #169 section 4, ``timing.interleaved``: "key (true)"; review
-  finding 12, round 2).
+  warning (RFC #169 section 4, ``timing.interleaved``: "key (true)").
 - ``warn_if_error``: a per-record warning when the field (``accuracy``)
   reports a failure, next to its own value, not because of a cross-record
   disagreement.
@@ -87,17 +84,16 @@ def _iter_paths(node, path=()):
     ``node`` (``record.SCHEMA`` at the top). A container with declared
     ``properties`` recurses into its children, each contributing its *own*
     annotation (``shape`` is a whole-object ``key``, but its own
-    ``table``/``source`` children are ``info`` -- RFC #169 section 4,
-    review finding 7) -- *unless* none of those children carry a token the
-    engine reads at all, in which case recursing would lose the
-    container's own signal for no gain, and the container itself, hashed
-    as a whole, is the comparability unit instead (review finding 10,
-    round 2: ``config.cache``'s own ``warn`` would otherwise vanish,
-    because every one of its declared children -- ``store``, ``key``,
-    ``hit``, ``reason`` -- is ``info``). A node with no declared
-    ``properties`` at all (a true leaf, or an extension point such as
-    ``layout``/``accelerator.details`` whose content is not individually
-    declared) is always the comparability unit."""
+    ``table``/``source`` children are ``info`` -- RFC #169 section 4)
+    -- *unless* none of those children carry a token the engine reads at
+    all, in which case recursing would lose the container's own signal
+    for no gain, and the container itself, hashed as a whole, is the
+    comparability unit instead (``config.cache``'s own ``warn`` would
+    otherwise vanish, because every one of its declared children --
+    ``store``, ``key``, ``hit``, ``reason`` -- is ``info``). A node with
+    no declared ``properties`` at all (a true leaf, or an extension point
+    such as ``layout``/``accelerator.details`` whose content is not
+    individually declared) is always the comparability unit."""
     props = node.get("properties")
     if props:
         if path and not any(_actionable(child.get("x-compare")) for child in props.values()):
@@ -116,9 +112,8 @@ ROW_PATHS = tuple(_iter_paths(record.SCHEMA))
 # schema at all (RFC #169 section 3's extension-point convention), so
 # walking to leaves cannot exclude ``outputs`` the way it naturally excludes
 # ``shape.table``/``shape.source`` (both individually declared, ``info``).
-# This is the one remaining hand-written canonicalisation; it is read here,
-# not duplicated, from ``record._layout_for_case`` (review finding 7, kept
-# PROVISIONAL per REPORT.md).
+# This is the one remaining hand-written canonicalisation; it is read
+# here, not duplicated, from ``record._layout_for_case``.
 _CANONICAL_PATHS = {("layout",): record._layout_for_case}
 
 
@@ -171,12 +166,11 @@ def differing_warnings(records_in_group, which):
     differs, scoped to one implementation at a time (RFC #169 section 4:
     ``impl`` is "key" for B1/B2, so a ``warn`` field is compared only among
     records of the *same* implementation, never across different ones --
-    review finding 7, round 2: two implementations naturally choosing a
-    different ``config.source`` used to be reported as "config differs",
-    which is not a real disagreement). Each warning names the case (its
-    shape id), the implementation and the field (review finding 9, round 2:
-    a warning that names only the field cannot be told apart from the same
-    warning on a different case)."""
+    two implementations naturally choosing a different ``config.source``
+    is not a real disagreement). Each warning names the case (its shape
+    id), the implementation and the field, so a warning that names only
+    the field cannot be mistaken for the same warning on a different
+    case."""
     by_impl = {}
     for r in records_in_group:
         by_impl.setdefault(r.get("impl"), []).append(r)
@@ -212,20 +206,19 @@ def per_record_warnings(rec, which):
     ``warn_if_false``, ``warn_if_true`` and ``warn_if_error`` name the case
     (shape id and implementation, the same style ``differing_warnings``
     uses), so once ``dedupe_counted`` collapses repeats of the identical
-    text into one line with a count, the cases are still named, not lost
-    (round 3 review finding 10: "timing.order.balanced is false (60
-    records)" named no case and gave no action). ``timing.order.balanced``
-    also gets one actionable suggestion when the case ran exactly two
-    implementations, since the current rotate-by-one schedule can only be
-    balanced for two with an even ``--rounds`` (never for three or more).
+    text into one line with a count, the cases are still named, not lost.
+    ``timing.order.balanced`` also gets one actionable suggestion when the
+    case ran exactly two implementations, since the current rotate-by-one
+    schedule can only be balanced for two with an even ``--rounds``
+    (never for three or more).
 
     ``warn_if_unknown`` is the opposite: it stays one fixed sentence that
     does not name the case, because every record says the same thing for
     the same reason (``clock_policy.mode`` is ``unknown`` on every record
     this version writes, RFC #169 section 5 step 8a). Naming the case
-    would stop ``dedupe_counted`` from collapsing an always-identical
-    warning into one line (round 3 finding 10: "appears on every run" and
-    drowns out the warnings that actually differ)."""
+    would stop ``dedupe_counted`` from collapsing this always-identical
+    warning into one line, and it would otherwise drown out the warnings
+    that actually differ."""
     warnings = []
     shape_id = (rec.get("shape") or {}).get("id")
     impl = rec.get("impl")
@@ -267,10 +260,10 @@ def refusal(rec, which):
 
 def dedupe_counted(messages):
     """``messages`` with identical strings collapsed into one, a count
-    suffix added when it occurred more than once, first-seen order kept
-    (review finding 7, round 2, "aggregate repeats": a per-record warning
-    such as "clock_policy.mode is unknown" used to repeat once per record
-    and hide the warnings that actually differ)."""
+    suffix added when it occurred more than once, first-seen order kept:
+    a per-record warning such as "clock_policy.mode is unknown" would
+    otherwise repeat once per record and hide the warnings that actually
+    differ."""
     counts = Counter(messages)
     seen = set()
     out = []

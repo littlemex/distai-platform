@@ -142,9 +142,8 @@ def test_the_sampler_is_stopped_when_the_rounds_raise(monkeypatch):
 
 def _with_clock(rec, median, slowdown=(), top=1980.0):
     # compare.clock_below_max reads the maximum SM clock from
-    # clock_policy.limits, a common field, never accelerator.details
-    # (review finding 18) -- the same shape runner.Context._clock_policy
-    # itself writes.
+    # clock_policy.limits, a common field, never accelerator.details --
+    # the same shape runner.Context._clock_policy itself writes.
     rec["clock_policy"]["limits"] = list(rec["clock_policy"].get("limits") or []) + [
         {"name": "clocks_max_sm_mhz", "value": top, "unit": "MHz"}]
     rec["timing"]["sm_clock"] = {"source": "nvidia-smi", "sm_mhz_median": median, "slowdown": list(slowdown)}
@@ -184,10 +183,10 @@ def _with_distribution(rec, seed):
 
 
 def test_compare_counts_cases_by_case_id_not_the_deleted_case_key():
-    # Round 3 finding 4: case_key's fields (op, shape, dtype, layout) did
-    # not include the input distribution, so three distributions of one
-    # shape, all throttled, in one unit undercounted as "1 case(s)" --
-    # rec["case_id"] (which does hash the input) must report 3.
+    # Counting by op/shape/dtype/layout alone, without the input
+    # distribution, would undercount three distributions of one shape,
+    # all throttled, in one unit as "1 case(s)" -- rec["case_id"]
+    # (which does hash the input) must report 3.
     recs = [_with_clock(_with_distribution(make_record("cublas", [1.0, 1.1, 0.9]), seed), 1290.0)
             for seed in (0, 1, 2)]
     (w,) = [w for w in compare.summarize(recs)["warnings"] if "SM clock" in w]

@@ -4,9 +4,9 @@ both ``x-compare`` and ``x-public`` (RFC #169 section 4, section 9, step 2:
 unannotated field"). Walks every schema node reachable through
 ``properties`` (recursively, including array ``items`` whose own schema
 declares ``properties``) and fails when either annotation is missing, or
-(review finding 21) when a value is not one of the allowed tokens, and
-pins a sample of the RFC's own table (section 4) and its internal-data
-rules (section 9) to their actual values, not just their presence."""
+when a value is not one of the allowed tokens, and pins a sample of the
+RFC's own table (section 4) and its internal-data rules (section 9) to
+their actual values, not just their presence."""
 
 import pytest
 
@@ -14,19 +14,18 @@ from conftest import load
 
 record = load("record")
 
-# Review finding 21: "x-public: 'banana'" or "changing context.pod to
-# keep" used to pass -- find_unannotated only checked that the key
-# existed. x-compare's allowed tokens come from comparability.py's own
-# vocabulary (the one place that reads these values), so a typo here and
-# a typo there cannot quietly agree with each other.
+# Checking only that the x-public/x-compare keys exist would let
+# "x-public: 'banana'" or "changing context.pod to keep" pass silently.
+# x-compare's allowed tokens come from comparability.py's own vocabulary
+# (the one place that reads these values), so a typo here and a typo
+# there cannot quietly agree with each other.
 _ALLOWED_X_PUBLIC = {"keep", "drop", "replace"}
 
 
 # The token vocabulary comparability.py's own module docstring documents
 # as the only ones the comparison engine understands.
-_ALLOWED_X_COMPARE_TOKENS = {"key", "warn", "result", "info", "compared_item", "ratios_per_group",
-                             "never_compared", "warn_if_false", "warn_if_true", "warn_if_unknown",
-                             "refuse_if_unknown", "refuse_unless_true", "warn_if_error"}
+_ALLOWED_X_COMPARE_TOKENS = {"key", "warn", "result", "info", "warn_if_false", "warn_if_true",
+                             "warn_if_unknown", "refuse_if_unknown", "refuse_unless_true", "warn_if_error"}
 
 
 def _allowed_x_compare_tokens():
@@ -124,9 +123,8 @@ def test_every_top_level_required_field_is_declared():
     assert required <= set(record.SCHEMA["properties"])
 
 
-# -- pinned RFC #169 section 4/9 assignments (review finding 21: "it also
-# never loads the derived schema" -- the two sibling schema files are
-# loaded and checked here too, not only accelbench-v1alpha1.json) --
+# -- pinned RFC #169 section 4/9 assignments -- the two sibling schema
+# files are loaded and checked here too, not only accelbench-v1alpha1.json --
 
 @pytest.mark.parametrize("path,which,expected", [
     (("op",), "A", "key"),
@@ -137,14 +135,16 @@ def test_every_top_level_required_field_is_declared():
     (("schema_version", "minor"), "B1", "info"),
     (("clock_policy", "mode"), "B2", ["key", "refuse_if_unknown"]),
     (("clock_policy", "mode"), "B1", ["warn", "warn_if_unknown"]),
-    (("impl",), "A", "compared_item"),
-    # Review finding 7, round 2: the RFC's own table (section 4) spells
-    # impl literally "key" for (B1)/(B2) -- not "the compared item", which
-    # it reserves for (A) -- and that "key"-ness is what licenses scoping
-    # differing_warnings to one implementation at a time.
+    (("impl",), "A", "info"),
+    # The RFC's own table (section 4) spells impl literally "key" for
+    # (B1)/(B2) -- not "the compared item" (prose, reserved for (A)) --
+    # and that "key"-ness is what licenses scoping differing_warnings to
+    # one implementation at a time.
     (("impl",), "B1", "key"),
     (("impl",), "B2", "key"),
-    (("interleave_group_id",), "B1", "ratios_per_group"),
+    (("interleave_group_id",), "B1", "info"),
+    (("error",), "A", "info"),
+    (("skipped",), "B2", "info"),
     (("shape", "id"), "B1", "info"),
     (("timing", "interleaved"), "A", ["key", "refuse_unless_true"]),
 ])
@@ -168,18 +168,18 @@ def test_pinned_x_public_assignments(path, expected):
 
 
 def test_derived_schema_loads_and_is_annotated():
-    # Package data, not a path relative to this repository (round 3
-    # finding 1) -- the same read record._load_schema itself uses.
+    # Package data, not a path relative to this repository -- the same
+    # read record._load_schema itself uses.
     schema = record._load_schema("derived-v1alpha1.json")
     assert schema["title"] == "accelbench/derived/v1alpha1"
     problems = [f"{k}: missing x-public" for k, v in schema["properties"].items() if "x-public" not in v]
     assert problems == []
 
 
-# Review finding 21, round 2: "it also never checks x-compare at all" --
-# the derived envelope's own x-compare is simpler than the record schema's
-# (no A/B1/B2 split, just one token), so it is pinned to its actual
-# value, not only checked for presence, the same as x-public below.
+# The derived envelope's own x-compare is simpler than the record
+# schema's (no A/B1/B2 split, just one token), so it is pinned to its
+# actual value, not only checked for presence, the same as x-public
+# below.
 _DERIVED_X_COMPARE = {
     "schema": "key", "record_id": "key", "sha256": "info", "extractor": "key",
     "extractor_version": "key", "details_schema": "key", "data": "info",

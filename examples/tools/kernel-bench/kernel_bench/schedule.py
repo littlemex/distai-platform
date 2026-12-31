@@ -56,13 +56,13 @@ def is_balanced(impls, rounds):
     same number of times (a carry-over balanced design; RFC #169 section 6,
     F8). Trivially true for zero or one implementation (no pair to
     balance); the rotate-by-one order used until step 3 is not balanced
-    for two or more -- review finding 5: counting only "is each
-    implementation preceded equally often by the *other* implementations
-    it was ever preceded by" (the previous check) is vacuous for exactly
-    two implementations, since each has only one possible predecessor
-    whatever its count, and ``is_balanced(["a", "b"], 1)`` returned
-    ``True`` although ``b`` followed ``a`` once and ``a`` never followed
-    ``b``; counting every ordered pair over the schedule actually run
+    for two or more. Counting only "is each implementation preceded
+    equally often by the *other* implementations it was ever preceded
+    by" is vacuous for exactly two implementations, since each has only
+    one possible predecessor whatever its count -- that check alone
+    would call ``is_balanced(["a", "b"], 1)`` ``True`` although ``b``
+    followed ``a`` once and ``a`` never followed ``b``; counting every
+    ordered pair over the schedule actually run
     (not the first ``rounds`` of an assumed, unbroken schedule) also fixes
     an odd round count for two implementations (15 rounds split 8 versus
     7, not balanced either)."""
