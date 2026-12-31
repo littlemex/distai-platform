@@ -59,9 +59,33 @@ def test_csv_safe_cell(cell, expected):
     ("back`tick", "back\\`tick"),
     ("[link](evil)", "\\[link\\](evil)"),
     ("back\\slash", "back\\\\slash"),
+    # Review round 2 finding 13: "*", "_" and "~" are GFM emphasis/
+    # strikethrough markers, escaped the same way "[", "]" and "`" are.
+    ("*bold*", "\\*bold\\*"),
+    ("a_b_c", "a\\_b\\_c"),
+    ("~strike~", "\\~strike\\~"),
+    # Review round 2 finding 13: GFM autolinks "www.", "scheme://" and
+    # "@name" with no markdown syntax of its own -- each trigger is cut
+    # by a zero-width space (invisible once rendered) right after its
+    # first character, so none of them autolinks on its own.
+    ("see www.example.com", "see w\u200bww.example.com"),
+    ("http://evil", "http:\u200b//evil"),
+    ("ask @someone", "ask @\u200bsomeone"),
 ])
 def test_md_safe_cell(cell, expected):
     assert compare._md_safe_cell(cell) == expected  # noqa: SLF001 - the function under test
+
+
+def test_csv_quotes_every_field_so_a_semicolon_locale_reader_cannot_split_a_cell():
+    # Review round 2 finding 13: a reader configured for ";" as its field
+    # separator (a semicolon-locale Excel) splits on a literal ";" even
+    # though this writer uses ",". A cell like "a;=1+1" has no comma for
+    # _csv_safe_cell's own prefix-only check to catch, but still reaches
+    # such a reader as two unquoted fields, the second one a formula.
+    # QUOTE_ALL makes every field -- including this one -- one double-
+    # quoted token no separator character splits.
+    table = compare._render_rows(["col"], [["a;=1+1"]], "csv")  # noqa: SLF001
+    assert '"a;=1+1"' in table
 
 
 # -- source_run_ids: a column, not a footer (review findings 6/12/13) -----
@@ -167,6 +191,65 @@ def test_format_table_a_md_reduces_warnings_to_a_count():
 
 
 # -- the generated CSV is actually valid RFC 4180, not a footer-as-comment
+
+# -- finding 3: a published table never carries more than export would --
+
+def test_published_shape_cell_is_the_same_substitute_export_record_would_produce():
+    # Review round 2 finding 1 reclassified shape.id from "keep" to
+    # "replace": export --public always substitutes it now, regardless of
+    # whether a given id happens to look internal. A published (md/csv)
+    # table must show exactly that substitute -- never the fixture's own
+    # raw "GS1" -- in every one of the three comparisons, confirming
+    # format_table/_a/_b2 run each row's own record through
+    # export.export_record before reading its shape cell (review round 2
+    # finding 3), the same guarantee a direct 'kernel-bench export
+    # --public' call already has.
+    export_mod = load("export")
+    records = [rec("cublas", [1.0, 1.0, 1.0], run_id="run-iota")]
+    expected = export_mod.export_record(records[0], export_mod.ExportState())["shape"]["id"]
+    assert expected != "GS1"
+
+    summary = compare.summarize(records)
+    table = compare.format_table(summary["rows"], "md")
+    assert "GS1" not in table
+    assert expected in table
+
+    a_result = compare.compare_a(records)
+    a_table = compare.format_table_a(a_result["rows"], "csv")
+    assert "GS1" not in a_table
+    assert expected in a_table
+
+    b2_records = [_known_clock(rec("cublas", [1.0], run_id="run-iota"))]
+    b2_result = compare.compare_b2(b2_records)
+    b2_table = compare.format_table_b2(b2_result["rows"], "md")
+    assert "GS1" not in b2_table
+    assert expected in b2_table
+
+
+def test_format_table_a_and_b2_md_text_keep_the_raw_shape_id():
+    # --format text is for this run's own operator, not for publishing
+    # (the same rule test_format_table_a_text_keeps_the_raw_run_id
+    # already checks for run_id).
+    records = [rec("cublas", [1.0, 1.0, 1.0], run_id="run-kappa")]
+    a_result = compare.compare_a(records)
+    assert "GS1" in compare.format_table_a(a_result["rows"])
+
+    b2_records = [_known_clock(rec("cublas", [1.0], run_id="run-kappa"))]
+    b2_result = compare.compare_b2(b2_records)
+    assert "GS1" in compare.format_table_b2(b2_result["rows"])
+
+
+def test_compare_a_and_b2_still_compute_from_the_real_record_for_md():
+    # The comparison itself (medians, ratios, accuracy) must keep reading
+    # the real record even when the table that follows is published --
+    # only the display columns export_record replaces are redacted, not
+    # the numbers this module computes from the raw timing data.
+    records = [rec("cublas", [1.0, 1.0, 1.0], run_id="run-lambda")]
+    a_result = compare.compare_a(records)
+    assert a_result["rows"][0]["ratios"] == [1.0, 1.0, 1.0]  # unredacted, even though the table will be md/csv.
+    compare.format_table_a(a_result["rows"], "md")  # does not raise, does not change a_result's own rows.
+    assert a_result["rows"][0]["ratios"] == [1.0, 1.0, 1.0]
+
 
 def test_csv_round_trips_through_the_standard_library_reader():
     records = [rec("cublas", [1.0, 1.0, 1.0], run_id="run-theta"),

@@ -516,6 +516,26 @@ def main(argv=None):
         comparison_fn = {"ratios": compare.summarize, "per-group": compare.compare_a,
                         "absolute": compare.compare_b2}[opts.comparison]
         fn_kwargs = {"include_profile": opts.include_profile} if opts.comparison == "ratios" else {}
+        # Review round 2 finding 3: a published (md/csv) table used to
+        # build its rows straight from the raw records and redact only a
+        # few hand-picked fields (run_id, replica, layout, accuracy error,
+        # warnings) at render time -- every other cell (input, impl,
+        # accelerator, toolchain, shape, ...) carried whatever the raw
+        # record held, with no rule of its own. The comparison itself
+        # (ratios, medians, accuracy, ...) still runs on the real records
+        # -- those numbers are not secret, and an aggregate like a pooled
+        # median has no single record to run through export.export_record
+        # in the first place -- but every one of ``table_fn``'s own
+        # formatters (format_table/_a/_b2) now runs each row's own record
+        # through export.export_record, with one ExportState shared across
+        # the table, before reading the shape/accelerator/toolchain/input
+        # cell off it (see compare.py's ``_export_sample``); a row built
+        # straight from the raw record is kept too (``_sample``) so a
+        # library caller of compare_a/compare_b2/summarize who never goes
+        # through this CLI still gets the same guarantee. A record that
+        # export --public would itself refuse (unknown schema major, a
+        # leak the safety net below catches, or one that fails validation)
+        # is caught where table_fn runs it, below.
         try:
             result = comparison_fn(records, opts.baseline, **fn_kwargs)
         except ValueError as e:
@@ -540,7 +560,13 @@ def main(argv=None):
             # --json) instead of after the table on standard out, where a
             # publishing pipeline would otherwise capture them as if they
             # were part of the published artifact.
-            print(table_fn(result["rows"], opts.format))
+            from . import export as export_mod
+            try:
+                table_text = table_fn(result["rows"], opts.format)
+            except (export_mod.UnknownSchemaVersion, export_mod.PublicExportLeak, record.InvalidRecord) as e:
+                p.error(f"--format {opts.format} publishes a table, so every record behind it must itself "
+                        f"pass 'kernel-bench export --public': {e}")
+            print(table_text)
             notes = compare.format_notes(result)
             if notes:
                 print(notes.lstrip("\n"), file=sys.stderr)

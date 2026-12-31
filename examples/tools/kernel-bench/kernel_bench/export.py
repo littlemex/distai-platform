@@ -389,6 +389,18 @@ def _leak_matches(value):
         yield label, m.group(0)
 
 
+def scan_text_for_leaks(text):
+    """Every ``_LEAK_PATTERNS`` category found in one free-text string, as
+    ``"label: match"`` strings; empty when nothing matched. Unlike
+    ``find_internal_leaks``, this takes no schema and grants no IPv4
+    exemption -- for a caller with no schema path of its own to match
+    against a field name (``kernel_bench.compare``'s own finished, already-
+    rendered md/csv table cells, review round 2 finding 3's "then scan the
+    finished cells": a last-resort net over the whole rendered text, after
+    every record that built it already went through ``export_record``)."""
+    return [f"{label}: {match}" for label, match in _leak_matches(text)]
+
+
 # The only field names this scanner ever exempts from the IPv4-address
 # leak category specifically (review round 2 finding 1's own suggested
 # fix: "exempt only enum/const fields, plus version fields for the IPv4

@@ -411,6 +411,14 @@ def _row(sample, base, name, units, warnings, toolchain, collisions=None):
         "accuracy_failed": acc_failed,
         "launch_bound": launch_bound,
         "run_ids": sorted(run_ids),
+        # Review round 2 finding 3: the one real record a published table
+        # would otherwise read "shape"/"input"/"accelerator"/"toolchain"
+        # straight off of, with no rule of its own -- kept so a publishing
+        # caller can run it through export_record first instead of a
+        # second, restated set of per-column rules. Never read by
+        # anything that is not publishing (format_table's own "text"/
+        # "json" paths already use the plain cells above).
+        "_sample": sample, "_collided_ids": collided_ids,
     }
 
 
@@ -485,6 +493,39 @@ def _publish_warnings_cell(warnings):
     return f"{len(warnings)} warning(s)" if warnings else "-"
 
 
+def _export_sample(row, state):
+    """The one real record a row's own ``"_sample"``/``"_record"`` names
+    (``_row``/``compare_a``/``compare_b2``, review round 2 finding 3),
+    scrubbed through ``export.export_record`` with the caller's shared
+    ``state`` -- the same rule every other publishing helper in this
+    module already applies to a run_id or a layout cell, extended to the
+    columns none of them covered (``shape``, ``input``, ``accelerator``,
+    ``toolchain``): a published table reads those straight off this
+    result instead of off the raw record, so it can never carry more
+    than ``export --public`` would. Raises the same exceptions
+    ``export_record`` does (``UnknownSchemaVersion``, ``PublicExportLeak``,
+    ``record.InvalidRecord``); the caller (``cli.py``) turns those into a
+    clean error instead of a published row built from a record that
+    export itself would have refused."""
+    sample = row.get("_sample") or row.get("_record")
+    return export_mod.export_record(sample, state)
+
+
+def _published_shape_cell(exported_sample, collided_ids, state):
+    """``shape`` the same way ``format_table*`` already built it from the
+    raw sample (the sample's own id, plus any shape.id collision this row
+    also names, deduplicated and joined with "+") -- read off the
+    exported sample for the sample's own id, and opaqued under the exact
+    field name (``"shape.id"``) ``export_record`` itself would use for a
+    collided id that is not the sample's own, so every id on this row
+    gets the same per-export substitute a direct ``export_record`` call
+    on its own record would."""
+    ids_ = [exported_sample["shape"]["id"]] + [state.opaque("shape.id", cid) for cid in (collided_ids or [])]
+    return "+".join(dict.fromkeys(ids_))
+
+
+
+
 _CSV_FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
 
 
@@ -516,18 +557,60 @@ def _csv_safe_cell(cell):
 _MD_CELL_ESCAPE = str.maketrans({
     "\\": "\\\\", "|": "\\|", "<": "&lt;", ">": "&gt;",
     "&": "&amp;", "`": "\\`", "[": "\\[", "]": "\\]",
+    # Review round 2 finding 13: GFM emphasis/strikethrough markers, so a
+    # cell like "*impl*" or "a_b_c" never changes how the surrounding
+    # cells of the same row render.
+    "*": "\\*", "_": "\\_", "~": "\\~",
 })
+
+# Review round 2 finding 13: GFM autolinks a bare "www." prefix, a
+# "scheme://" and an "@" the same way it autolinks "https://...", with no
+# "[...]" of its own to escape -- a cell starting a sentence this way
+# becomes a clickable link (and, on GitHub specifically, "@name" becomes
+# an issue/PR mention) even though the table itself is plain data, never
+# markdown source. Each trigger is broken with a zero-width space (U+200B,
+# invisible once rendered) immediately after its first character, which
+# keeps the cell's own text unchanged to a reader while the substring GFM
+# matches no longer appears.
+_MD_AUTOLINK_TRIGGERS = ("www.", "://", "@")
+
+
+def _md_break_autolinks(cell):
+    for trigger in _MD_AUTOLINK_TRIGGERS:
+        cell = cell.replace(trigger, trigger[0] + "\u200b" + trigger[1:])
+    return cell
 
 
 def _md_safe_cell(cell):
     """One cell, safe inside a GitHub-flavoured markdown table: a carriage
     return or newline inside a cell ends the table row and renders
     whatever follows as its own markdown, not as table data (collapsed to
-    a space first). Backslash, pipe, angle brackets, ampersand, backtick
-    and square brackets are then escaped so a cell can never close the
-    table cell, open an HTML tag, or start a markdown link/image/autolink."""
+    a space first). Backslash, pipe, angle brackets, ampersand, backtick,
+    square brackets and the emphasis/strikethrough markers are then
+    escaped so a cell can never close the table cell, open an HTML tag,
+    or start a markdown link/image/emphasis; "www.", "://" and "@" are
+    separately broken (not escaped -- GFM's autolink rule has no marker
+    character of its own to put a backslash in front of) so none of them
+    autolinks on its own."""
     cell = cell.replace("\r\n", " ").replace("\r", " ").replace("\n", " ")
+    cell = _md_break_autolinks(cell)
     return cell.translate(_MD_CELL_ESCAPE)
+
+
+def _scan_rendered_cells_for_leaks(header, body):
+    """Review round 2 finding 3's second half, "then scan the finished
+    cells": a last-resort net over every cell of a published table, after
+    every record that built it already went through ``export_record``
+    (``cli.py``'s own compare path). Catches a leak this module's own
+    aggregation introduces that no single record field carries on its own
+    -- a warning string built from several fields' text, for example --
+    not just a leak carried straight through from one record."""
+    found = []
+    for row in [header, *body]:
+        for cell in row:
+            for leak in export_mod.scan_text_for_leaks(cell):
+                found.append(f"{cell!r}: {leak}")
+    return found
 
 
 def _render_rows(header, body, fmt):
@@ -537,7 +620,14 @@ def _render_rows(header, body, fmt):
     its job, not a hand-rolled join); ``fmt="text"`` (the default) is the
     pre-existing, fixed-width-column rendering. Every cell of a published
     (md/csv) table is escaped here, in one place, rather than by each
-    caller, so a future column needs no escaping code of its own."""
+    caller, so a future column needs no escaping code of its own. Scanned
+    for a leak (``_scan_rendered_cells_for_leaks``) before escaping, since
+    the published formats below only change how a cell renders, never
+    what it says."""
+    if fmt in ("md", "csv"):
+        leaks = _scan_rendered_cells_for_leaks(header, body)
+        if leaks:
+            raise export_mod.PublicExportLeak("; ".join(leaks))
     if fmt == "md":
         header = [_md_safe_cell(c) for c in header]
         body = [[_md_safe_cell(c) for c in row] for row in body]
@@ -548,7 +638,18 @@ def _render_rows(header, body, fmt):
         header = [_csv_safe_cell(c) for c in header]
         body = [[_csv_safe_cell(c) for c in row] for row in body]
         buf = io.StringIO()
-        writer = csv.writer(buf, lineterminator="\n")
+        # Review round 2 finding 13: an unquoted field is only a formula
+        # risk in a comma-delimited reader when it starts with one of
+        # _CSV_FORMULA_START (handled by _csv_safe_cell above), but a
+        # semicolon-locale reader (Excel configured for ";" as the field
+        # separator) treats the *comma* itself as plain text and instead
+        # splits on a literal ";", so a cell such as "a;=1+1" -- no comma,
+        # nothing _csv_safe_cell's own prefix-only check catches -- still
+        # reaches that reader as two unquoted fields, the second one a
+        # formula. QUOTE_ALL always quotes every field, which such a
+        # reader treats as one opaque text value regardless of what
+        # separator character it is configured to split on.
+        writer = csv.writer(buf, lineterminator="\n", quoting=csv.QUOTE_ALL)
         writer.writerow(header)
         writer.writerows(body)
         return buf.getvalue().rstrip("\n")
@@ -571,8 +672,11 @@ def format_table(rows, fmt="text"):
         header = header + ["source_run_ids"]
     body = []
     for r in rows:
-        inp = r["input"]
-        params = ",".join(f"{v}" for v in inp.get("params", {}).values())
+        exported = _export_sample(r, state) if publish else None
+        shape_cell = r["shape"] if not publish else _published_shape_cell(exported, r.get("_collided_ids"), state)
+        accelerator_cell = str(r["accelerator"]) if not publish else accelerator_name(exported)
+        toolchain_cell = str(r["toolchain"]) if not publish else toolchain_name(exported)
+        input_cell = _input_cell(r["input"]) if not publish else _input_cell(exported["input"])
         speed = (f"{_fmt(r['speedup_median'], '.3f')} ({_fmt(r['speedup_round_p10'], '.3f')}-"
                  f"{_fmt(r['speedup_round_p90'], '.3f')}) [{_fmt(r['speedup_unit_min'], '.3f')}-"
                  f"{_fmt(r['speedup_unit_max'], '.3f')}]")
@@ -580,10 +684,10 @@ def format_table(rows, fmt="text"):
             " launch-bound" if r["launch_bound"] else "")
         layout_cell = _opaque_layout_cell(r["layout"], state) if publish else (r["layout"] or "-")
         row = [
-            str(r["accelerator"]), r["shape"], r["phase"] or "-",
+            accelerator_cell, shape_cell, r["phase"] or "-",
             "-" if r["causal"] is None else ("causal" if r["causal"] else "full"),
-            r["dtype"], layout_cell, inp["distribution"] + (f"({params})" if params else ""),
-            str(r["toolchain"]), impl, str(r["units"]),
+            r["dtype"], layout_cell, input_cell,
+            toolchain_cell, impl, str(r["units"]),
             f"{_fmt(r['ms_median'], '.4f')} ({_fmt(r['ms_p10'], '.4f')}-{_fmt(r['ms_p90'], '.4f')})",
             _fmt(r["tflops_median"], ".0f"), speed,
             _fmt(r["unit_spread"] * 100, ".1f") + "%", _error_cell(r),
@@ -705,11 +809,16 @@ def format_table_a(rows, fmt="text"):
         layout_cell = _opaque_layout_cell(r["layout"], state) if publish else (r["layout"] or "-")
         acc_error_cell = _publish_error_cell(r["accuracy_error"]) if publish else (r["accuracy_error"] or "-")
         warnings_cell = _publish_warnings_cell(r["warnings"]) if publish else ("; ".join(r["warnings"]) or "-")
-        body.append([run_cell, replica_cell, str(r["accelerator"]), str(r["toolchain"]),
-                     r["shape"], r["dtype"] or "-", layout_cell,
+        exported = _export_sample(r, state) if publish else None
+        shape_cell = r["shape"] if not publish else _published_shape_cell(exported, r.get("_collided_ids"), state)
+        accelerator_cell = str(r["accelerator"]) if not publish else accelerator_name(exported)
+        toolchain_cell = str(r["toolchain"]) if not publish else toolchain_name(exported)
+        input_cell = _input_cell(r["input"]) if not publish else _input_cell(exported["input"])
+        body.append([run_cell, replica_cell, accelerator_cell, toolchain_cell,
+                     shape_cell, r["dtype"] or "-", layout_cell,
                      ("-" if r["phase"] is None else r["phase"]) + ("" if r["causal"] is None else
                       ("/causal" if r["causal"] else "/full")),
-                     _input_cell(r["input"]), r["timer"] or "-",
+                     input_cell, r["timer"] or "-",
                      r["impl"] + (" (base)" if r["impl"] == r["baseline"] else ""),
                      ratio_cell, "yes" if r["launch_bound"] else "-", acc_error_cell, warnings_cell])
     return _render_rows(header, body, fmt)
@@ -761,10 +870,15 @@ def format_table_b2(rows, fmt="text"):
         run_ids_cell = _opaque_run_ids(r["run_ids"], state) if publish else (",".join(r["run_ids"]) or "-")
         acc_error_cell = _publish_error_cell(r.get("accuracy_error")) if publish \
             else (r.get("accuracy_error") or "-")
-        body.append([str(r["accelerator"]), r["shape"], r["dtype"] or "-", layout_cell,
+        exported = _export_sample(r, state) if publish else None
+        shape_cell = r["shape"] if not publish else _published_shape_cell(exported, r.get("_collided_ids"), state)
+        accelerator_cell = str(r["accelerator"]) if not publish else accelerator_name(exported)
+        toolchain_cell = str(r["toolchain"]) if not publish else toolchain_name(exported)
+        input_cell = _input_cell(r["input"]) if not publish else _input_cell(exported["input"])
+        body.append([accelerator_cell, shape_cell, r["dtype"] or "-", layout_cell,
                      ("-" if r["phase"] is None else r["phase"]) + ("" if r["causal"] is None else
                       ("/causal" if r["causal"] else "/full")),
-                     _input_cell(r["input"]), str(r["toolchain"]), versions_cell,
+                     input_cell, toolchain_cell, versions_cell,
                      r["impl"] + (" (base)" if r["impl"] == r["baseline"] else ""), str(r["n"]),
                      run_ids_cell, _fmt(r["ms_median"], ".4f"), _fmt(r["tflops_median"], ".0f"),
                      acc_error_cell, str(r.get("nonfinite") or "-")])
@@ -884,6 +998,8 @@ def compare_a(records, baseline=None):
                 "launch_bound": (rec.get("timing") or {}).get("launch_bound"),
                 "accuracy_error": comparability.accuracy_error(rec.get("accuracy")),
                 "warnings": row_warnings,
+                # Review round 2 finding 3 (see _row's own comment above).
+                "_sample": rec, "_collided_ids": collisions.get((key, name), []),
             })
     return {"rows": rows, "warnings": comparability.dedupe_counted(warnings), "errors": errors,
             "skipped": skipped, "accuracy_failures": accuracy_failures, "excluded_profile": excluded_profile}
@@ -975,6 +1091,9 @@ def compare_b2(records, baseline=None):
                 "ms_median": percentile(medians, 50) if medians else None,
                 "tflops_median": percentile(tflops, 50) if tflops else None,
                 "accuracy_error": "; ".join(acc_errors) or None, "nonfinite": nonfinite,
+                # Review round 2 finding 3 (see _row's own comment above);
+                # (B2) tracks no shape.id collision of its own.
+                "_sample": sample, "_collided_ids": [],
             })
     return {"rows": rows, "warnings": comparability.dedupe_counted(warnings), "errors": errors,
             "skipped": skipped, "accuracy_failures": accuracy_failures, "excluded_profile": excluded_profile}
