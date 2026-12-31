@@ -1080,7 +1080,7 @@ def test_cli_refuses_a_second_export_into_a_derived_out_dir_an_earlier_export_al
     assert not out_b.exists()
 
 
-def test_cli_export_batch_collects_known_values_across_separate_input_files(tmp_path):
+def test_cli_export_batch_collects_known_values_across_separate_input_files(tmp_path, capsys):
     # item 4: collection used to be per record, so a value that leaked
     # from one record's own "drop"/"replace" field was never checked
     # against a *different* record of the same export batch.
@@ -1101,11 +1101,17 @@ def test_cli_export_batch_collects_known_values_across_separate_input_files(tmp_
     # record A and B together: A's own "layout" (wholesale "replace")
     # puts "team-shadow-ops" into the batch-wide known set, which must
     # then also catch it surfacing raw in B's own unrelated "keep" field.
+    # Checking the message, not only SystemExit, matters here: an
+    # unrecognized-argument error raises SystemExit too, and would make
+    # this test pass for the wrong reason if the batch-wide check were
+    # never wired in at all.
     with pytest.raises(SystemExit):
         cli.main(["export", "--public", str(file_a), str(file_b), "--out", str(tmp_path / "together.jsonl")])
+    _out, err = capsys.readouterr()
+    assert "team-shadow-ops" in err
 
 
-def test_cli_deny_file_adds_operator_named_values_to_the_known_value_check(tmp_path):
+def test_cli_deny_file_adds_operator_named_values_to_the_known_value_check(tmp_path, capsys):
     # item 4: a name the operator knows is internal but no field of this
     # schema ever holds -- added on top of what the check already
     # collects from this record's own "drop"/"replace" fields.
@@ -1122,9 +1128,15 @@ def test_cli_deny_file_adds_operator_named_values_to_the_known_value_check(tmp_p
 
     deny_file = tmp_path / "deny.txt"
     deny_file.write_text("team-shadow-ops\n", encoding="utf-8")
+    # Checking the message, not only SystemExit, matters here: before
+    # --deny-file exists as a recognized argument, argparse itself raises
+    # SystemExit for the unrecognized flag, which would make this test
+    # pass without the deny list ever being consulted.
     with pytest.raises(SystemExit):
         cli.main(["export", "--public", str(infile), "--out", str(tmp_path / "denied.jsonl"),
                   "--deny-file", str(deny_file)])
+    _out, err = capsys.readouterr()
+    assert "team-shadow-ops" in err
 
 
 def test_cli_requires_derived_out_dir_when_a_derived_file_is_given(tmp_path):
