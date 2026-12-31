@@ -88,11 +88,22 @@ def _default_attempt():
 
 
 def _writer_for(environ):
+    # kernel_bench.ids.env_run_identity (schema branch's own second-round
+    # review finding 1) reads the environment "without judging whether any
+    # of it is even well-formed" and defers validation to "each caller...
+    # at the point it decides to return it" -- accelbench_step is exactly
+    # such a caller for run_id and attempt (both share the Pod-label-safe
+    # id rule, kernel_bench.ids.validate_run_id's own docstring), so both
+    # are validated here, once, before either is used to open a writer or
+    # build a path.
     raw = kb_ids.env_run_identity(os.environ if environ is None else environ)
     if raw["run_id"] is None:
         raise kb_ids.RunIdentityError(
             "ACCELBENCH_RUN_ID is not set; accelbench_step needs it to write the step file's "
             "run_id field (RFC #169 section 14)")
+    kb_ids.validate_run_id(raw["run_id"])
+    attempt = raw["attempt"] if raw["attempt"] is not None else _default_attempt()
+    kb_ids.validate_run_id(attempt)
     identity = {
         "run_id": raw["run_id"],
         # kernel_bench.ids.env_run_identity's replica is an int or None;
@@ -100,7 +111,7 @@ def _writer_for(environ):
         # "integer", matching the record schema's own replica field, not
         # the "string" it used to require) -- no adapter needed.
         "replica": raw["replica"] if raw["replica"] is not None else 0,
-        "attempt": raw["attempt"] if raw["attempt"] is not None else _default_attempt(),
+        "attempt": attempt,
         "rank": raw["rank"],
     }
     with _lock:
