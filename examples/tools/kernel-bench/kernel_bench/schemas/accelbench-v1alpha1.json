@@ -150,14 +150,13 @@
     },
     "interleave_group_id": {
       "type": "string",
-      "description": "Opaque id for one process's schedule on one device in one attempt (RFC #169 section 4); never derived from a GPU UUID or Pod name. ids.new_interleave_group_id()'s own uuid4().hex shape.",
+      "description": "Opaque id for one process's schedule on one device in one attempt (RFC #169 section 4); never derived from a GPU UUID or Pod name by the one place that creates it (ids.new_interleave_group_id()), but not schema-bounded either (tests build their own descriptive, human-readable values here) -- export still never trusts it raw (export fails closed), and replaces it with a per-export-consistent opaque substitute the same as run_id.",
       "x-compare": {
         "A": "key",
         "B1": "ratios_per_group",
         "B2": "info"
       },
-      "x-public": "keep",
-      "pattern": "^[0-9a-f]{32}$"
+      "x-public": "replace"
     },
     "mode": {
       "type": "string",
