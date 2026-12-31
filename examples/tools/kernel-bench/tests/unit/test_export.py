@@ -80,7 +80,7 @@ def test_realistic_internal_values_do_not_survive_export(valid_record):
                                 "hit": True}}
     rec["implementation"] = {"provenance": {
         "source_uri": f"https://{_FAKE_ACCOUNT_ID}.dkr.ecr.us-west-2.amazonaws.com/kernel-bench/image",
-        "commit": "deadbeef", "library_sha256": "b" * 64, "compiler_version": "12.4",
+        "commit": "deadbeefcafefeed0011223344556677889900aa", "library_sha256": "b" * 64, "compiler_version": "12.4",
         "compiler_flags": ["-I/home/svc-kernelbench/include"], "target_architecture": "sm_90",
     }}
     rec["artifacts"] = [{"path": f"/results/run-7f8d/profile-{_FAKE_EC2_NODE}.nsys-rep", "sha256": "c" * 64,
@@ -184,15 +184,17 @@ def test_is_bounded_accepts_scalars_enums_and_patterns():
 
 
 def test_a_record_whose_own_value_does_not_match_its_declared_pattern_is_refused(valid_record):
-    # shape.id is bounded by a safe-label pattern (review finding 14,
-    # round 2's own reasoning: it is provenance, chosen by whoever wrote
-    # the suite row); a value that does not actually match that pattern --
-    # a path smuggled in despite the schema's own claim -- is refused by
-    # record_mod.check (finding 9's validate-before-scrub) before export
-    # even has a chance to decide whether to trust it, let alone publish
-    # it: the record never reaches _walk at all.
+    # toolchain.name is bounded by a safe-label pattern; a value that
+    # does not actually match that pattern -- a path smuggled in despite
+    # the schema's own claim -- is refused by record_mod.check (finding
+    # 9's validate-before-scrub) before export even has a chance to
+    # decide whether to trust it, let alone publish it: the record never
+    # reaches _walk at all. (shape.id carried this same example before
+    # review round 2 finding 1 reclassified it to "replace" -- its own
+    # pattern is still enforced by record_mod.check regardless of
+    # x-public, but it no longer demonstrates the "keep" path below.)
     rec = copy.deepcopy(valid_record)
-    rec["shape"] = dict(rec["shape"], id="/home/svc-kernelbench/.config/private-shapes.json")
+    rec["toolchain"] = dict(rec["toolchain"], name="/home/svc-kernelbench/.config/private-toolchain.json")
     with pytest.raises(record.InvalidRecord):
         export.export_record(rec, export.ExportState())
 
@@ -208,13 +210,38 @@ def test_a_keep_field_whose_value_does_not_match_its_own_pattern_is_opaqued_not_
     # still never crosses raw. Defence in depth: this is the layer that
     # would catch the leak even if record_mod.check's own pattern
     # enforcement were ever out of sync with export.is_bounded's.
-    shape_id_schema = record.SCHEMA["properties"]["shape"]["properties"]["id"]
-    assert export.is_bounded(shape_id_schema)  # it has a pattern -- is_bounded trusts the schema's claim.
+    # toolchain.name is still x-public: "keep" after review round 2 (it
+    # was not one of the fields that finding 1 reclassified).
+    name_schema = record.SCHEMA["properties"]["toolchain"]["properties"]["name"]
+    assert name_schema["x-public"] == "keep"
+    assert export.is_bounded(name_schema)  # it has a pattern -- is_bounded trusts the schema's claim.
     state = export.ExportState()
     out = export._walk(  # noqa: SLF001 - the function under test
-        "/home/svc-kernelbench/.config/private-shapes.json", shape_id_schema, "shape.id", state, {})
-    assert out != "/home/svc-kernelbench/.config/private-shapes.json"
+        "/home/svc-kernelbench/.config/private-toolchain.json", name_schema, "toolchain.name", state, {})
+    assert out != "/home/svc-kernelbench/.config/private-toolchain.json"
     assert "svc-kernelbench" not in out
+
+
+@pytest.mark.parametrize("instance_type,accepted", [
+    ("p5.48xlarge", True),  # a plain family, no hyphen.
+    ("p6-b200.48xlarge", True),  # review round 2 finding 6's own example: a hyphenated
+    # NodePool-family name (this repository's own README GPU_NODEPOOL convention), the
+    # target hardware the old `^[a-z0-9]+\.[a-z0-9]+$` pattern refused outright.
+    ("p6-b300.metal-24xl", True),
+    ("g5.xlarge", True),
+    ("t3.nano", True),
+    ("gpu07.corp", False),  # finding 6's companion: a bare hostname must not be mistaken
+    # for an instance type just because it has the same "word.word" shape.
+    ("p6-b200.48xlarge.corp", False),
+])
+def test_context_instance_type_pattern_matches_ec2_sizes_not_hostnames(valid_record, instance_type, accepted):
+    rec = copy.deepcopy(valid_record)
+    rec["context"] = dict(rec["context"], instance_type=instance_type)
+    if accepted:
+        export.export_record(rec, export.ExportState())  # must not raise record.InvalidRecord
+    else:
+        with pytest.raises(record.InvalidRecord):
+            export.export_record(rec, export.ExportState())
 
 
 def test_drop_wins_over_an_override_prepared_for_the_same_path():
@@ -286,16 +313,19 @@ def test_a_four_part_package_version_under_an_additional_properties_scope_is_not
     # Finding 20's own failing input, exactly as named: a package version
     # under toolchain.versions (an additionalProperties: {pattern: ...}
     # scope, not a directly declared property like accelerator.driver).
-    # _proven_safe_paths adds this scope as "toolchain.versions.<*>", but
-    # the real key ("nvidia-cudnn-cu12") was never actually collapsed to
-    # "<*>" before being compared against that set -- every real package
-    # name left this scope unexempted, so a perfectly valid four-octet
-    # version number here still aborted the whole export.
-    assert export.find_internal_leaks({"toolchain": {"versions": {"nvidia-cudnn-cu12": "9.5.1.17"}}}) == []
+    # The scanner (round 2's _scan_for_leaks) walks the value and the
+    # schema together and recognises this scope by its own key name
+    # ("versions", in _VERSION_DICT_NAMES) rather than a reconstructed
+    # path string, so every real package key is exempted from the IPv4
+    # check here regardless of what that key's own text looks like --
+    # "nvidia-cudnn-cu13" is one of envinfo.PACKAGES's own 12 names (round
+    # 2 finding 2's propertyNames enum on toolchain.versions), so it is
+    # also the one key this exact test can still reach _walk through.
+    assert export.find_internal_leaks({"toolchain": {"versions": {"nvidia-cudnn-cu13": "9.5.1.17"}}}) == []
     rec = _small_record("run-a", 0, "att-1")
-    rec["toolchain"]["versions"]["nvidia-cudnn-cu12"] = "9.5.1.17"
+    rec["toolchain"]["versions"]["nvidia-cudnn-cu13"] = "9.5.1.17"
     out = export.export_record(rec, export.ExportState())
-    assert out["toolchain"]["versions"]["nvidia-cudnn-cu12"] == "9.5.1.17"
+    assert out["toolchain"]["versions"]["nvidia-cudnn-cu13"] == "9.5.1.17"
 
 
 def test_the_leak_scanner_catches_file_and_cache_uris_and_dict_keys():
@@ -310,6 +340,46 @@ def test_the_leak_scanner_catches_file_and_cache_uris_and_dict_keys():
     assert export.find_internal_leaks({"config": {"values": {"/home/alice/kernel.cu": 1}}}) != []
     # A legitimate public URL is still not a false positive.
     assert export.find_internal_leaks({"field": "https://github.com/org/repo"}) == []
+
+
+@pytest.mark.parametrize("path,bad_key", [
+    # Review round 2 finding 2's own failing inputs: a dict whose values
+    # are bounded by additionalProperties but whose keys were not,
+    # before propertyNames closed this on every one of these six fields.
+    (("accuracy", "outputs"), "s3://team-shadow-ops-tuned/b200"),
+    (("toolchain", "versions"), "team-shadow-ops-kernels"),
+    (("toolchain", "versions"), "results/team-shadow-ops/x.json"),
+    (("shape", "dims"), "team-shadow-ops"),
+    (("input", "params"), "team-shadow-ops"),
+])
+def test_an_unbounded_dictionary_key_is_refused_before_export(path, bad_key):
+    rec = _small_record("run-a", 0, "att-1")
+    node = rec
+    for key in path[:-1]:
+        node = node[key]
+    leaf = path[-1]
+    if leaf == "outputs":
+        node[leaf] = {bad_key: {"max_abs": 1e-2, "mean_abs": 1.5e-4}}
+    elif leaf == "versions":
+        node[leaf] = {bad_key: "1.0"}
+    elif leaf == "dims":
+        node[leaf] = {bad_key: 1}
+    else:
+        node[leaf] = {bad_key: 1.0}
+    with pytest.raises(record.InvalidRecord):
+        export.export_record(rec, export.ExportState())
+
+
+def test_timing_order_positions_and_predecessors_keys_are_also_bounded():
+    # positions/predecessors share the safe-label pattern (not an enum,
+    # since implementation names are open-ended), keyed by impl name
+    # (schedule.py); a key that is not itself a safe label -- a path
+    # smuggled in as a fake implementation name -- is refused the same
+    # way the enum-bounded dict keys above are.
+    rec = _small_record("run-a", 0, "att-1")
+    rec["timing"]["order"]["positions"] = {"/home/alice/x": 0}
+    with pytest.raises(record.InvalidRecord):
+        export.export_record(rec, export.ExportState())
 
 
 def test_layout_and_clock_policy_evidence_survive_export_as_their_own_declared_type():
@@ -421,7 +491,7 @@ def test_accelerator_details_drops_everything_undeclared_except_uuid():
 def test_source_uri_on_an_allowlisted_host_survives():
     rec = _small_record("run-a", 0, "att-1")
     rec["implementation"] = {"provenance": {
-        "source_uri": "https://github.com/facebookexperimental/triton", "commit": "deadbeef",
+        "source_uri": "https://github.com/facebookexperimental/triton", "commit": "deadbeefcafefeed0011223344556677889900aa",
         "library_sha256": "b" * 64, "compiler_version": "12.4", "compiler_flags": ["-O3"],
         "target_architecture": "sm_90",
     }}
@@ -433,7 +503,7 @@ def test_source_uri_on_an_allowlisted_host_survives():
 def test_source_uri_on_an_internal_host_is_replaced():
     rec = _small_record("run-a", 0, "att-1")
     rec["implementation"] = {"provenance": {
-        "source_uri": "https://gitlab.internal.example.corp/team/repo", "commit": "deadbeef",
+        "source_uri": "https://gitlab.internal.example.corp/team/repo", "commit": "deadbeefcafefeed0011223344556677889900aa",
         "library_sha256": "b" * 64, "compiler_version": "12.4", "compiler_flags": ["-O3"],
         "target_architecture": "sm_90",
     }}
@@ -452,7 +522,7 @@ def test_source_uri_on_an_internal_host_is_replaced():
 def test_source_uri_is_replaced_despite_looking_like_an_allowed_host(uri):
     rec = _small_record("run-a", 0, "att-1")
     rec["implementation"] = {"provenance": {
-        "source_uri": uri, "commit": "deadbeef", "library_sha256": "b" * 64, "compiler_version": "12.4",
+        "source_uri": uri, "commit": "deadbeefcafefeed0011223344556677889900aa", "library_sha256": "b" * 64, "compiler_version": "12.4",
         "target_architecture": "sm_90",
     }}
     out = export.export_record(rec, export.ExportState())
@@ -466,7 +536,7 @@ def test_source_uri_on_an_allowlisted_host_drops_the_query_string_and_fragment()
     rec = _small_record("run-a", 0, "att-1")
     rec["implementation"] = {"provenance": {
         "source_uri": "https://raw.githubusercontent.com/org/repo/main/file.py?token=GHSAT0AAAA#L10",
-        "commit": "deadbeef", "library_sha256": "b" * 64, "compiler_version": "12.4",
+        "commit": "deadbeefcafefeed0011223344556677889900aa", "library_sha256": "b" * 64, "compiler_version": "12.4",
         "target_architecture": "sm_90",
     }}
     out = export.export_record(rec, export.ExportState())
@@ -491,7 +561,18 @@ def test_source_uri_on_an_allowlisted_host_drops_the_query_string_and_fragment()
     # suffix at all was mistaken for an exception type.
     ("Pod kb-run-7f8d9 on gpu-b200-07: RuntimeError: CUDA OOM", "(redacted error text)"),
     ("TeamShadowOps", "(redacted error text)"),
-    ("mymodule.CustomError: bad input", "mymodule.CustomError"),
+    # Review round 2 finding 4: runner._err builds every error field from
+    # `type(e).__name__`, which is always a bare, dot-free identifier
+    # (confirmed by reading runner.py directly) -- a real exception type
+    # name this package writes is never dotted. A dotted name ahead of
+    # the Error/Exception suffix is therefore never a legitimate module
+    # qualifier, only ever free text spliced directly onto it (a
+    # hostname here, a package path elsewhere); only the segment after
+    # the last dot is kept, exactly the way "mymodule.CustomError" and
+    # "gpu07.corp.internal.ConnectError" -- indistinguishable by shape
+    # alone -- are now both reduced to their bare exception name.
+    ("mymodule.CustomError: bad input", "CustomError"),
+    ("gpu07.corp.internal.ConnectError: connection refused", "ConnectError"),
 ])
 def test_exception_type_only(raw, expected):
     assert export.exception_type_only(raw) == expected

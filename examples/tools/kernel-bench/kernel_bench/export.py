@@ -109,6 +109,7 @@ Imports nothing beyond the standard library (and this package's own
 ``ids``/``record``).
 """
 
+import hashlib
 import json
 import os
 import re
@@ -713,6 +714,23 @@ def _replace_error_text(value, state, path):  # noqa: ARG001 - uniform replacer 
     return exception_type_only(value)
 
 
+def _replace_as_hex_digest(value, state, path):
+    """``shape_key``/``case_id`` (review round 2 finding 9): each one's
+    own schema still requires a 64-character hex string, so the generic
+    opaque substitute (a bare ``"shape_key-0"``-shaped token) would fail
+    that same field's own ``pattern`` the moment it is not also "keep" --
+    the same type-mismatch problem ``_wrap_opaque_token`` fixes for
+    object/array fields, just for a string field whose shape is narrower
+    than "any string". SHA-256 of the *opaque token's own text*, never of
+    ``value`` itself or anything derived from it: hashing the original
+    low-entropy input (a candidate layout guess) is exactly the weak,
+    recomputable commitment finding 9 reports, so the only thing fed to
+    this hash is already a per-export-consistent, otherwise-meaningless
+    token with no relation an outside reader could exploit."""
+    token = state.opaque(path, value)
+    return None if token is None else hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
 # Per-field substitution mechanics for a "replace" field this module knows
 # something specific about; every other "replace" field (RFC #169 section
 # 9's "replaced" leaves, minus the ones overridden wholesale below, for
@@ -728,13 +746,16 @@ def _replace_error_text(value, state, path):  # noqa: ARG001 - uniform replacer 
 # per field the way ``layout``/``clock_policy.evidence`` used to need).
 # ``implementation.provenance.source_uri`` still needs its own entry
 # because its substitute depends on the value itself (kept unchanged on
-# an allow-listed host); replica, accelerator.index and
-# accelerator.details are also "replace" with a non-string type, but each
-# already gets a type-correct substitute through ``overrides`` instead,
-# computed from other fields of the same record, so they never reach
-# this table at all.
+# an allow-listed host); ``shape_key``/``case_id`` need the hex-digest
+# wrapper above because their own pattern is narrower than "any string"
+# (finding 9); replica, accelerator.index and accelerator.details are
+# also "replace" with a non-string type, but each already gets a
+# type-correct substitute through ``overrides`` instead, computed from
+# other fields of the same record, so they never reach this table at all.
 _REPLACERS = {
     "implementation.provenance.source_uri": _replace_source_uri,
+    "shape_key": _replace_as_hex_digest,
+    "case_id": _replace_as_hex_digest,
 }
 
 
