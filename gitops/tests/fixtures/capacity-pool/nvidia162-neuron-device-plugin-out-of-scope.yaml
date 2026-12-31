@@ -1,0 +1,23 @@
+# Static-check input (0.static.sh), issue #162:
+# a device-plugin-method pool whose methodLabel.key names a different
+# vendor (Neuron, not NVIDIA), same shape as the real
+# cells/dp-a19-trn-r3/capacity-pool/trn.yaml cell. accelerator.methodLabel.value
+# is "device-plugin" here too (#19 Decision 2's own shared opt-in value,
+# not an NVIDIA-specific one), but methodLabel.key is
+# "distai.dev/neuron-method", not "distai.dev/nvidia-gpu-method" --
+# templates/_helpers.tpl's own "capacity-pool.nvidia162" must tell these
+# apart by key, not only by value, or this pool would wrongly get the
+# "whole-fixed" label, a second "-nvfixed" EC2NodeClass carrying the
+# NVIDIA toolkit script, and drift replacement of its own nodes for a
+# device it does not have. Must render exactly one EC2NodeClass (named
+# "accel-team-trn", no userData), the plain methodLabel on the NodePool,
+# and no "nvidia.com/device-plugin.config" label anywhere.
+clusterName: static-check-cluster
+nodeRole: static-check-node-role
+pool:
+  name: accel-team-trn
+accelerator:
+  resourceName: aws.amazon.com/neuron
+  methodLabel:
+    key: distai.dev/neuron-method
+    value: device-plugin

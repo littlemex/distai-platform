@@ -145,13 +145,22 @@ templates/nodepool.yaml and templates/ec2nodeclass.yaml call this helper
 and `fromJson` its output, so there is exactly one place this is derived,
 never two independently-maintained copies that could disagree.
 
-Scope is exactly accelerator.methodLabel.value == "device-plugin" (#19
-Decision 2's own opt-in method label) -- a CPU, Neuron or DRA-method pool,
-or this chart's own static-check-method test fixture, is untouched:
-isDevicePlugin is false, nvidiaVisibility must be unset, and every other
-field below is irrelevant to those pools (ec2nodeclass.yaml and
-nodepool.yaml both render their pre-#162 shape whenever isDevicePlugin is
-false, independent of these other fields).
+Scope is exactly accelerator.methodLabel.key ==
+"distai.dev/nvidia-gpu-method" AND .value == "device-plugin" -- both,
+never the value alone. A Neuron pool's own method label
+(accelerator.methodLabel.key: distai.dev/neuron-method) also carries
+value: device-plugin (#19 Decision 2's own opt-in value, shared by every
+vendor's method label), so checking .value in isolation would also match
+every Neuron-method pool and wrongly put it in scope for an NVIDIA-only
+fix: the Trainium cell's own key (distai.dev/neuron-method) is what this
+chart must tell apart from the NVIDIA cells' key
+(distai.dev/nvidia-gpu-method), not the shared value both carry. With
+both checked, a CPU, Neuron or DRA-method pool, or this chart's own
+static-check-method test fixture, is untouched: isDevicePlugin is false,
+nvidiaVisibility must be unset, and every other field below is
+irrelevant to those pools (ec2nodeclass.yaml and nodepool.yaml both
+render their pre-#162 shape whenever isDevicePlugin is false, independent
+of these other fields).
 
 For a device-plugin-method pool, this chart fails the render instead of
 guessing for any combination it cannot derive cleanly:
@@ -213,13 +222,13 @@ only once "-nvfixed" pushes it past that limit.
 {{- define "capacity-pool.nvidia162" -}}
 {{- $acc := default (dict) .Values.accelerator -}}
 {{- $methodLabel := default (dict) $acc.methodLabel -}}
-{{- $isDevicePlugin := eq (toString $methodLabel.value) "device-plugin" -}}
+{{- $isDevicePlugin := and (eq (toString $methodLabel.key) "distai.dev/nvidia-gpu-method") (eq (toString $methodLabel.value) "device-plugin") -}}
 {{- $rawVisibility := toString (default "" $acc.nvidiaVisibility) -}}
 {{- if not (has $rawVisibility (list "" "fixed" "legacy")) -}}
 {{- fail (printf "capacity-pool: accelerator.nvidiaVisibility must be \"\", \"fixed\" or \"legacy\" (got %q)" $rawVisibility) -}}
 {{- end -}}
 {{- if and (not $isDevicePlugin) (ne $rawVisibility "") -}}
-{{- fail (printf "capacity-pool: accelerator.nvidiaVisibility (%q) only has meaning when accelerator.methodLabel.value is \"device-plugin\" (got methodLabel.value %q) -- leave it unset for any other method" $rawVisibility (toString $methodLabel.value)) -}}
+{{- fail (printf "capacity-pool: accelerator.nvidiaVisibility (%q) only has meaning when accelerator.methodLabel.key is \"distai.dev/nvidia-gpu-method\" and .value is \"device-plugin\" (got methodLabel.key %q, methodLabel.value %q -- a Neuron-method pool also carries value \"device-plugin\" with a different key, and is not in scope) -- leave it unset for any other method" $rawVisibility (toString $methodLabel.key) (toString $methodLabel.value)) -}}
 {{- end -}}
 {{- $out := dict "isDevicePlugin" $isDevicePlugin -}}
 {{- if $isDevicePlugin -}}

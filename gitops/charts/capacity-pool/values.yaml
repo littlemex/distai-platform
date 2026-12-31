@@ -210,8 +210,12 @@ placementGroup:
 #                   sharingLabel.key = "nvidia.com/device-plugin.config",
 #                   sharingLabel.value = the chosen config name (for
 #                   example "mps-2"). For a device-plugin-method pool
-#                   (accelerator.methodLabel.value == "device-plugin"),
-#                   issue #162 changes who picks the final label value
+#                   (accelerator.methodLabel.key ==
+#                   "distai.dev/nvidia-gpu-method" and .value ==
+#                   "device-plugin" -- both, never value alone, since a
+#                   Neuron-method pool's own method label also carries
+#                   value: device-plugin), issue #162 changes who picks
+#                   the final label value
 #                   and who writes it: a pool's own sharingLabel.value is
 #                   always the un-suffixed base name (for example
 #                   "mps-2", never "mps-2-fixed" -- the chart fails the
@@ -299,8 +303,8 @@ accelerator:
   # same nvidia-container-toolkit, and its prestart hook does not care
   # which allocation mechanism assigned the device, so a DRA node is
   # likely still exposed to the same leak -- untested on a real DRA
-  # node, tracked as a separate follow-up Issue, not applied here on a
-  # guess.
+  # node, not applied here on a guess. A follow-up Issue describing this
+  # gap exists as a draft only; it has not yet been filed.
   nvidiaVisibility: ""
 
 # Optional team-exclusive taint (#22 Decision 3), rendered exactly like
