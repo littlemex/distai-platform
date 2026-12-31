@@ -773,7 +773,17 @@ def main(argv=None):
         # earlier failure path in this function, rather than an
         # uncaught traceback. FileExistsError (a subclass of OSError) is
         # still caught first, and more specifically, at the one point
-        # below that treats it as its own distinct outcome.
+        # below that treats it as its own distinct outcome. Any other
+        # exception -- an operator's own Ctrl-C (KeyboardInterrupt, a
+        # BaseException, not an Exception/OSError) mid-write, or a bug
+        # this function did not anticipate -- is not a clean, nameable
+        # CLI error the way an OSError is: it still removes every piece
+        # of partial output the same way, below, but is re-raised as
+        # itself afterward rather than turned into a p.error(...) exit,
+        # since swallowing an interrupt or an unexpected exception into
+        # "exit 2" would hide what actually happened and would still
+        # look like an ordinary argument error to a caller's own exit-
+        # code check.
         written_derived_paths = []
         created_derived_dirs = []
 
@@ -879,6 +889,14 @@ def main(argv=None):
         except OSError as e:
             _cleanup_failed_write()
             p.error(f"writing the export failed: {e}")
+        except BaseException:
+            # KeyboardInterrupt and every other non-OSError exception:
+            # cleaned up the same as an OSError, then re-raised as
+            # itself -- never converted to a p.error(...) exit, which
+            # would misreport an interrupt or an unanticipated bug as an
+            # ordinary argument error.
+            _cleanup_failed_write()
+            raise
         print(f"kernel-bench: exported {len(exported_records)} record(s) to {opts.out}"
               + (f" and {len(exported_derived)} derived file(s) to {opts.derived_out_dir}" if derived_in else "")
               + (f" (mapping: {opts.map_out})" if opts.map_out else ""),

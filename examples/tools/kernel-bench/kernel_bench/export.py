@@ -124,13 +124,17 @@ module knows -- never a best-effort scrub of a shape it has not seen (RFC
 #169 section 9).
 
 Imports nothing beyond the standard library and this package's own
-``ids``/``record``/``shapes``/``third_party``: ``shapes`` only for
-``shapes.OPS``/``shapes.PHASES``, two small closed vocabularies the
+``ids``/``record``/``shapes``/``third_party``/``envinfo``: ``shapes`` only
+for ``shapes.OPS``/``shapes.PHASES``, two small closed vocabularies the
 known-value check exempts (see ``_PUBLIC_TAXONOMY_WORDS``); ``third_party``
 only to read ``third_party/sources.tsv``'s own ``repository`` column, the
 closed list of organisation/repository prefixes a kept
 ``implementation.provenance.source_uri`` must itself start with on an
-allow-listed host (see ``_replace_source_uri``).
+allow-listed host (see ``_replace_source_uri``); ``envinfo`` only for
+``envinfo.PACKAGES``, the closed set of distribution names a kept
+``source_uri`` on pypi.org/files.pythonhosted.org is ever allowed to name
+(see ``_pypi_allowed_package_names``) -- none of these four imports, nor
+anything else in this file, touches ``torch`` or CUDA.
 """
 
 import builtins
@@ -294,18 +298,23 @@ def _has_unbounded_digit_or_ipv4_shape(value):
     well-formed string). It does not apply to ``shape_key``/``case_id``,
     which this module replaces with a hash-shaped opaque token instead
     of ever publishing their own original text at all, or to every
-    field whose own ``x-public-allow`` is a fixed, unrelated
-    64-hex-character pattern instead of one of this check's four named
+    field whose own ``x-public-allow`` is a fixed, unrelated hex-digit
+    length ``pattern`` instead of one of this check's four named
     formats -- ``implementation.provenance.library_sha256``,
     ``artifacts[].sha256``, ``suite.sha256`` and a ``derived/`` file's
-    own ``sha256`` -- each already a hex digest computed outside this
-    module, crossing raw once it matches that pattern, never hashed
-    again and never run through this check either: replacing a real
-    digest would be actively harmful (it is the one thing a reader
-    checks a file against), and a real SHA-256 contains a run of ten or
-    more hex digits often enough, by chance alone, that this check
-    would otherwise misfire on an ordinary digest far more often than it
-    would ever catch a real account id or address hiding inside one.
+    own ``sha256`` (64 hex characters), and ``implementation.provenance.
+    commit``/``harness.commit`` (40 hex characters, a full git commit
+    sha) -- each already a hex digest or a commit sha computed outside
+    this module, crossing raw once it matches that fixed pattern (via
+    ``_allow_matches``'s own ``"pattern"`` branch, which never calls
+    this function at all), never hashed again and never run through
+    this check either: replacing a real digest or a real commit sha
+    would be actively harmful (it is the one thing a reader checks a
+    file or a pinned revision against), and a real hex digest/sha
+    contains a run of ten or more hex digits often enough, by chance
+    alone, that this check would otherwise misfire on an ordinary one
+    far more often than it would ever catch a real account id or
+    address hiding inside one.
     ``value`` is first normalised with Unicode NFKC, which rewrites a
     full-width digit (``"\uff11\uff12\uff13"``) to its ordinary ASCII
     form, so the ASCII-only digit classes below still find it; both

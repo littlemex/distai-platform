@@ -336,6 +336,45 @@ def test_every_schema_node_has_an_explicit_x_public():
     walk(export.DERIVED_SCHEMA, "")
 
 
+def test_every_x_public_value_is_one_of_keep_drop_replace():
+    """Every ``x-public`` this schema declares is spelled exactly
+    "keep", "drop" or "replace" -- a typo such as "dropp" is otherwise
+    refused only at runtime, the moment ``export._xpublic`` reaches that
+    exact field (``test_walk_raises_on_an_unrecognized_x_public_value``
+    below), never by a static check reachable before a record happens to
+    exercise that field. This test closes that gap for every node of
+    both schema files at once, regardless of whether any test input ever
+    touches it."""
+
+    def walk(node, path):
+        if not isinstance(node, dict):
+            return
+        if "x-public" in node:
+            assert node["x-public"] in ("keep", "drop", "replace"), \
+                f"{path}: x-public is {node['x-public']!r}, not one of keep/drop/replace"
+        for key, sub in (node.get("properties") or {}).items():
+            walk(sub, f"{path}.{key}" if path else key)
+        addl = node.get("additionalProperties")
+        if isinstance(addl, dict):
+            walk(addl, f"{path}.<*>" if path else "<*>")
+        items = node.get("items")
+        if isinstance(items, dict):
+            walk(items, f"{path}[]" if path else "[]")
+
+    walk(record.SCHEMA, "")
+    walk(export.DERIVED_SCHEMA, "")
+
+
+def test_walk_raises_on_an_unrecognized_x_public_value():
+    """A misspelled x-public (``test_every_x_public_value_is_one_of_
+    keep_drop_replace`` above proves neither real schema has one) is
+    still refused the moment ``_walk`` itself reaches it, not silently
+    treated as "keep" or "drop"."""
+    with pytest.raises(ValueError, match="x-public"):
+        export._walk(  # noqa: SLF001 - the function under test
+            "a value", {"type": "string", "x-public": "dropp"}, "a_field", export.ExportState(), {})
+
+
 def test_walk_raises_on_a_schema_node_with_no_x_public_at_all():
     """A new field with no annotation must raise at the point ``_walk``
     reaches it, not default to "keep"."""
@@ -2386,6 +2425,62 @@ def test_cli_write_failure_in_write_after_a_successful_derived_file_create_still
     assert cli.main(args) == 0  # the same arguments, unpatched, now succeed.
 
 
+def test_cli_a_keyboardinterrupt_mid_write_still_cleans_up_and_is_reraised_as_itself(tmp_path, monkeypatch):
+    # The write phase's own except clauses are ordered OSError first,
+    # then a broad "except BaseException" second -- so only a non-
+    # OSError exception (a KeyboardInterrupt from an operator's own
+    # Ctrl-C, or any other unanticipated exception) ever reaches the
+    # second one. Both run the same _cleanup_failed_write(), but the
+    # second re-raises the real exception unchanged instead of calling
+    # p.error(...): an interrupt must propagate as a KeyboardInterrupt,
+    # not get reported as an ordinary argument error (exit 2), which
+    # would misrepresent what actually happened to a caller checking the
+    # exit code. Same two-record, two-derived-file setup as the OSError
+    # version above (test_cli_write_failure_partway_through_derived_
+    # files_removes_out_and_already_written_derived_files), with the
+    # second derived file's own exclusive create raising
+    # KeyboardInterrupt instead of OSError.
+    cli = load("cli")
+    record_a = _small_record("run-a", 0, "att-1")
+    record_b = _small_record("run-b", 0, "att-2")
+    record_path = tmp_path / "records.jsonl"
+    record_path.write_text(record.dumps(record_a) + "\n" + record.dumps(record_b) + "\n", encoding="utf-8")
+    derived_a = _derived(ids.record_id("run-a", 0, "att-1", 0))
+    derived_b = _derived(ids.record_id("run-b", 0, "att-2", 0))
+    derived_path = tmp_path / "derived.jsonl"
+    derived_path.write_text(json.dumps(derived_a) + "\n" + json.dumps(derived_b) + "\n", encoding="utf-8")
+    derived_out_dir = tmp_path / "derived-out"
+    out_path = tmp_path / "public.jsonl"
+    map_out_path = tmp_path / "map.json"
+    args = ["export", "--public", str(record_path), str(derived_path), "--out", str(out_path),
+            "--derived-out-dir", str(derived_out_dir), "--map-out", str(map_out_path)]
+
+    real_open = builtins.open
+    exclusive_creates = []
+
+    def flaky_open(path, mode="r", *args_, **kwargs):
+        if mode == "x":
+            exclusive_creates.append(path)
+            if len(exclusive_creates) == 2:
+                assert os.path.exists(exclusive_creates[0])
+                raise KeyboardInterrupt
+        return real_open(path, mode, *args_, **kwargs)
+
+    monkeypatch.setattr(builtins, "open", flaky_open)
+    with pytest.raises(KeyboardInterrupt):  # not SystemExit: the interrupt itself must reach the caller.
+        cli.main(args)
+    assert len(exclusive_creates) == 2
+    assert not out_path.exists()
+    assert not map_out_path.exists()  # the --map-out reservation is released too, same as the OSError case.
+    leftover_files = [p for p in derived_out_dir.rglob("*") if p.is_file()] if derived_out_dir.exists() else []
+    assert leftover_files == []
+    leftover_dirs = [p for p in derived_out_dir.rglob("*") if p.is_dir()] if derived_out_dir.exists() else []
+    assert leftover_dirs == []
+
+    monkeypatch.undo()  # restore the real builtins.open before the retry below.
+    assert cli.main(args) == 0  # the same arguments, unpatched, now succeed: nothing was left behind to refuse them.
+
+
 def test_collect_sensitive_values_subtracts_this_schemas_own_vocabulary():
     # config.candidates (tune mode only: free-form per implementation,
     # wholesale "replace") can hold a key literally named "config" --
@@ -2781,6 +2876,105 @@ def test_a_canary_never_crosses_raw_in_any_strict_format(valid_record, label, ca
     # it had survived export raw -- the containment check below means
     # nothing against that canary without this.
     assert canary not in json.dumps(exported, ensure_ascii=False), label
+
+
+# commit/library_sha256's own documented limit (the comment above
+# _NON_HEX_SHAPED_CANARIES): an account-id-shaped digit run, padded with
+# trailing zeros to the field's exact hex length, really does cross raw.
+# Deliberately not one of the _T1_CASES above (those prove the opposite
+# outcome -- a canary that is *not* this field's own expected shape gets
+# replaced -- a mix of "must replace" and "must cross raw" rows in one
+# parametrized list would make _T1_CASES' own single assertion, "the
+# canary never crosses raw", false for exactly these two rows).
+_ACCOUNT_ID_PADDED_HEX_DIGEST_CASES = [
+    ("implementation.provenance.commit", "commit", 40),
+    ("implementation.provenance.library_sha256", "library_sha256", 64),
+]
+
+
+@pytest.mark.parametrize("label,field,length", _ACCOUNT_ID_PADDED_HEX_DIGEST_CASES)
+def test_an_account_id_shaped_digit_run_padded_to_a_hex_digest_crosses_raw(valid_record, label, field, length):
+    """``commit``/``library_sha256`` carry no record-level pattern at
+    all (``record.check`` accepts any string there) and their own
+    export-only ``x-public-allow`` is a plain hex-length ``pattern``,
+    never one of the four ``"format"`` validators
+    ``_has_unbounded_digit_or_ipv4_shape`` is wired into -- so the
+    digit-shape gate never runs on them in the first place. A value
+    made of the account-id canary padded with trailing zeros to the
+    field's exact hex length is still a valid hex string of the right
+    length, so it crosses raw. The record-level leak scanner does not
+    catch it either: ``_LEAK_PATTERNS["12-digit account id"]`` requires
+    the 12-digit run to be bordered by a non-alphanumeric character (or
+    a string edge) on *both* sides, which a digit run padded with more
+    hex digits on at least one side never satisfies -- proving this is
+    not merely an untested gap in the primary gate, but a value this
+    module's own second, independent safety net also cannot see."""
+    rec = copy.deepcopy(valid_record)
+    canary = _CANARY_ACCOUNT_ID + "0" * (length - len(_CANARY_ACCOUNT_ID))
+    rec["implementation"] = {"provenance": _provenance(**{field: canary})}
+    record.check(rec)  # a 40-/64-character all-decimal string is still valid hex at the recording side.
+    exported = export.export_record(rec, export.ExportState(), reveal=True)  # must not raise.
+    assert exported["implementation"]["provenance"][field] == canary, label
+    assert export.find_internal_leaks(exported) == [], label
+
+
+def test_flops_and_bytes_are_exempt_from_the_account_id_pattern_at_exactly_twelve_digits(valid_record):
+    """``flops``/``bytes`` are plain JSON numbers, not one of the four
+    string-typed formats the digit-shape gate is wired into, so that
+    gate is never reached for them at all; the leak scanner's own
+    independent "12-digit account id" pattern is the one check that
+    could still catch a value this shape, and
+    ``_ACCOUNT_ID_EXEMPT_LEAF_NAMES`` exempts these two fields from it
+    by name (export.py: an 8192x8192x1024 GEMM's own doubled multiply-
+    add count is ordinarily exactly twelve digits long). A different
+    "keep" field with no such exemption (``input.seed``, already proven
+    elsewhere in this file to cross raw completely ungoverned) must
+    still be caught at the very same twelve-digit value, proving the
+    exemption is scoped to these two field names, not to integers in
+    general."""
+    twelve_digit_value = 123456789012
+    rec = copy.deepcopy(valid_record)
+    rec["flops"] = twelve_digit_value
+    rec["artifacts"] = [{"path": "report.json", "sha256": "e" * 64, "bytes": twelve_digit_value,
+                          "kind": "profile-report", "tool": "nsys", "tool_version": "1.0"}]
+    record.check(rec)
+    exported = export.export_record(rec, export.ExportState(), reveal=True)  # must not raise.
+    assert exported["flops"] == twelve_digit_value
+    assert exported["artifacts"][0]["bytes"] == twelve_digit_value
+    assert export.find_internal_leaks(exported) == []
+
+    rec["input"]["seed"] = twelve_digit_value
+    record.check(rec)
+    assert export.find_internal_leaks({"input": {"seed": twelve_digit_value}}) != []
+
+
+def test_collect_sensitive_values_min_len_six_boundary():
+    """A string shorter than ``min_len`` (default 6) is never collected
+    into the known-sensitive-value set, however it is dropped/replaced
+    -- too common at five characters or fewer to mean a verbatim match
+    elsewhere is actually the same information (export.py's own
+    ``_collect_sensitive_values`` docstring). Proven directly at the
+    boundary: a five-character dropped value is skipped, a six-
+    character one is collected, with every other input held identical
+    so only the length differs."""
+    rec = {"context": {"namespace": "ab123", "pod": None, "node": None, "env": {}}}
+    schema = {"type": "object", "x-public": "keep",
+              "properties": {"context": {
+                  "type": "object", "x-public": "keep",
+                  "properties": {
+                      "namespace": {"type": ["string", "null"], "x-public": "drop"},
+                      "pod": {"type": ["string", "null"], "x-public": "drop"},
+                      "node": {"type": ["string", "null"], "x-public": "drop"},
+                      "env": {"type": "object", "x-public": "drop", "additionalProperties": True},
+                  }}}}
+    found = set()
+    export._collect_sensitive_values(rec, schema, found)  # noqa: SLF001 - the function under test
+    assert "ab123" not in found  # five characters: below the default min_len=6.
+
+    rec["context"]["namespace"] = "ab1234"
+    found = set()
+    export._collect_sensitive_values(rec, schema, found)  # noqa: SLF001
+    assert "ab1234" in found  # six characters: at the default min_len=6.
 
 
 # -- the digit-run threshold's own boundary -------------------------------
