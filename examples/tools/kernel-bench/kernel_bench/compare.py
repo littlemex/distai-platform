@@ -337,24 +337,32 @@ def _row(sample, base, name, units, warnings, toolchain, collisions=None):
     """One table row: one case, one implementation, one toolchain (the
     caller already filtered ``units`` to the records of ``toolchain``).
     ``sample`` is only a representative of the *group* (B1 does not key
-    on toolchain), so the row's own toolchain column must be the
-    caller's ``toolchain`` argument, not anything read off ``sample``.
-    ``collisions``, when given, maps ``(unit_key, impl)`` to the extra
-    shape ids a shape.id collision found for that unit and implementation
-    (``group_key`` does not key on shape.id, so two shapes with different
-    ids but identical case-defining fields can land in the same group and
-    unit) -- every id involved is then named on this one row's own
-    ``shape`` field, instead of only the one that happened to be kept."""
+    on toolchain, and groups every impl/toolchain of one case together),
+    so the row's own toolchain column must be the caller's ``toolchain``
+    argument, not anything read off ``sample`` -- and (item 6)
+    ``sample`` itself is not necessarily one of this row's own
+    contributing records either, only some record of the same case;
+    publishing reads its identity cells from the first entry of
+    ``contributing`` (every unit's own record for ``name``, collected
+    below) instead, and validates every other one through
+    ``_export_sample``'s own "_units" path. ``collisions``, when given,
+    maps ``(unit_key, impl)`` to the extra shape ids a shape.id collision
+    found for that unit and implementation (``group_key`` does not key on
+    shape.id, so two shapes with different ids but identical
+    case-defining fields can land in the same group and unit) -- every id
+    involved is then named on this one row's own ``shape`` field, instead
+    of only the one that happened to be kept."""
     medians_by_device, pooled, unit_ratios, tflops = {}, [], [], []
     p10s, p90s, errs = [], [], []
     nonfinite, acc_failed, launch_bound, n_units = 0, False, False, 0
-    collided_ids, run_ids = [], set()
+    collided_ids, run_ids, contributing = [], set(), []
     for ukey, unit in units.items():
         rec = unit.get(name)
         if rec is None:
             continue
         n_units += 1
         run_ids.add(str(rec.get("run_id")))
+        contributing.append(rec)
         collided_ids.extend((collisions or {}).get((ukey, name), []))
         # ``ukey`` is the same interleave-group-based unit identity
         # comparison (A) groups by. Keyed by ``ukey`` for exactly the
@@ -413,12 +421,20 @@ def _row(sample, base, name, units, warnings, toolchain, collisions=None):
         "accuracy_failed": acc_failed,
         "launch_bound": launch_bound,
         "run_ids": sorted(run_ids),
-        # The one real record a published table reads "shape"/"input"/
-        # "accelerator"/"toolchain" off of, run through export_record
-        # first, instead of a second, restated set of per-column rules.
-        # Never read by anything that is not publishing (format_table's
-        # own "text"/"json" paths already use the plain cells above).
-        "_sample": sample, "_collided_ids": collided_ids,
+        # item 6: every real record actually pooled into this row (not
+        # the group-wide "sample" above, which can be any record of the
+        # case -- including one of a *different* impl/toolchain than
+        # this row's own -- since one case produces several rows). A
+        # published table reads "shape"/"input"/"accelerator"/
+        # "toolchain" off the first one's own export_record, and every
+        # other one is still run through export_record for its leak
+        # check and schema validation alone, so 'kernel-bench compare
+        # --format md/csv' really can promise every record behind a row
+        # passed 'export --public', not only the one record it happened
+        # to read cells from. Never read by anything that is not
+        # publishing (format_table's own "text"/"json" paths already use
+        # the plain cells above, built from "sample").
+        "_units": contributing, "_collided_ids": collided_ids,
     }
 
 
@@ -492,19 +508,35 @@ def _publish_warnings_cell(warnings):
 
 
 def _export_sample(row, state):
-    """The one real record a row's own ``"_sample"``/``"_record"`` names
-    (``_row``/``compare_a``/``compare_b2``), scrubbed through
-    ``export.export_record`` with the caller's shared
-    ``state`` -- the same rule every other publishing helper in this
-    module already applies to a run_id or a layout cell, extended to the
+    """The real record(s) a row's own ``"_units"``/``"_sample"``/
+    ``"_record"`` name (``_row``'s own ``contributing`` list for (B1),
+    ``compare_a``/``compare_b2``'s single record for (A)/(B2)), scrubbed
+    through ``export.export_record`` with the caller's shared ``state``
+    -- the same rule every other publishing helper in this module
+    already applies to a run_id or a layout cell, extended to the
     columns none of them covered (``shape``, ``input``, ``accelerator``,
-    ``toolchain``): a published table reads those straight off this
-    result instead of off the raw record, so it can never carry more
-    than ``export --public`` would. Raises the same exceptions
-    ``export_record`` does (``UnknownSchemaVersion``, ``PublicExportLeak``,
-    ``record.InvalidRecord``); the caller (``cli.py``) turns those into a
-    clean error instead of a published row built from a record that
-    export itself would have refused."""
+    ``toolchain``): a published table reads those straight off the
+    *first* exported record instead of off the raw record, so it can
+    never carry more than ``export --public`` would. Returns that one
+    export_record result for the caller's own cell-building; every
+    further record in ``"_units"`` (item 6: (B1) pools more than one
+    record into a row, and every one of them, not only the first, must
+    itself pass export) is also run through export_record here, for its
+    own leak check and schema validation alone -- so 'kernel-bench
+    compare --format md/csv' can promise every record behind a row
+    passed 'export --public', not only the one record it reads cells
+    from. Raises the same exceptions export_record does
+    (``UnknownSchemaVersion``, ``PublicExportLeak``, ``record.InvalidRecord``)
+    for any one of them; the caller (``cli.py``) turns those into a clean
+    error instead of a published row built from a record that export
+    itself would have refused."""
+    units = row.get("_units")
+    if units is not None:
+        exported, *rest = units
+        out = export_mod.export_record(exported, state)
+        for rec in rest:
+            export_mod.export_record(rec, state)
+        return out
     sample = row.get("_sample") or row.get("_record")
     return export_mod.export_record(sample, state)
 
@@ -1049,7 +1081,10 @@ def compare_a(records, baseline=None):
                 "launch_bound": (rec.get("timing") or {}).get("launch_bound"),
                 "accuracy_error": comparability.accuracy_error(rec.get("accuracy")),
                 "warnings": row_warnings,
-                # See _row's own "_sample"/"_collided_ids" comment above.
+                # (A) pools nothing -- one row is one real record, unlike
+                # (B1)'s own "_units" list -- so _export_sample's
+                # "_sample"/"_record" fallback runs export_record on this
+                # one record directly; no second record to validate.
                 "_sample": rec, "_collided_ids": collisions.get((key, name), []),
             })
     return {"rows": rows, "warnings": comparability.dedupe_counted(warnings), "errors": errors,
@@ -1142,9 +1177,14 @@ def compare_b2(records, baseline=None):
                 "ms_median": percentile(medians, 50) if medians else None,
                 "tflops_median": percentile(tflops, 50) if tflops else None,
                 "accuracy_error": "; ".join(acc_errors) or None, "nonfinite": nonfinite,
-                # See _row's own "_sample"/"_collided_ids" comment above;
-                # (B2) tracks no shape.id collision of its own.
-                "_sample": sample, "_collided_ids": [],
+                # item 6, same as (B1): "items" is every record pooled
+                # into this row for this impl, not only "sample" (the
+                # whole group's first record, which may be a different
+                # impl than this row's own); _export_sample's "_units"
+                # path validates every one of them through export_record,
+                # not only the first. (B2) tracks no shape.id collision
+                # of its own.
+                "_units": items, "_collided_ids": [],
             })
     return {"rows": rows, "warnings": comparability.dedupe_counted(warnings), "errors": errors,
             "skipped": skipped, "accuracy_failures": accuracy_failures, "excluded_profile": excluded_profile}

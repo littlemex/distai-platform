@@ -538,13 +538,15 @@ def main(argv=None):
         # formatters (format_table/_a/_b2) now runs each row's own record
         # through export.export_record, with one ExportState shared across
         # the table, before reading the shape/accelerator/toolchain/input
-        # cell off it (see compare.py's ``_export_sample``); a row built
-        # straight from the raw record is kept too (``_sample``) so a
-        # library caller of compare_a/compare_b2/summarize who never goes
-        # through this CLI still gets the same guarantee. A record that
-        # export --public would itself refuse (unknown schema major, a
-        # leak the safety net below catches, or one that fails validation)
-        # is caught where table_fn runs it, below.
+        # cell off it (see compare.py's ``_export_sample``); the raw
+        # record(s) behind a row are kept too (``_sample``/``_units``) so
+        # a library caller of compare_a/compare_b2/summarize who never
+        # goes through this CLI still gets the same guarantee -- for
+        # (B1)/(B2), every record pooled into a row, not only the one a
+        # cell happens to be read from. A record that export --public
+        # would itself refuse (unknown schema major, a leak the safety
+        # net below catches, or one that fails validation) is caught
+        # where table_fn runs it, below.
         try:
             result = comparison_fn(records, opts.baseline, **fn_kwargs)
         except ValueError as e:
@@ -555,11 +557,12 @@ def main(argv=None):
         table_fn = {"ratios": compare.format_table, "per-group": compare.format_table_a,
                     "absolute": compare.format_table_b2}[opts.comparison]
         if opts.json:
-            # Every row carries "_sample"/"_record"/"_collided_ids" --
-            # the one real record a published table's own formatters
-            # read before scrubbing it, and bookkeeping for those same
-            # formatters -- internal to compare.py, never part of
-            # --json's own row shape; stripped the same way regardless
+            # Every row carries "_sample"/"_units"/"_record"/
+            # "_collided_ids" -- the real record(s) a published table's
+            # own formatters read before scrubbing them, and bookkeeping
+            # for those same formatters -- internal to compare.py, never
+            # part of --json's own row shape; stripped the same way
+            # regardless
             # of whether this row's own comparison even reduces a real
             # record to a cell at all (an aggregate row has none).
             for row in result["rows"]:
