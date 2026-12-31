@@ -184,15 +184,19 @@ make_run_id = ids.make_run_id
 
 
 def new_record(**values):
-    """A record with every field present, ``schema`` first, unknown keys
-    refused."""
+    """A record with every field present, ``schema`` and ``schema_version``
+    stamped by this function itself (not something every caller should have
+    to pass), unknown keys refused."""
     unknown = set(values) - set(FIELDS)
     if unknown:
         raise KeyError(f"unknown record fields: {sorted(unknown)}")
     rec = {name: None for name in FIELDS}
     rec["schema"] = SCHEMA_ID
+    rec["schema_version"] = dict(SCHEMA_VERSION)
     rec.update(values)
     rec["schema"] = SCHEMA_ID
+    if rec["schema_version"] is None:
+        rec["schema_version"] = dict(SCHEMA_VERSION)
     return rec
 
 

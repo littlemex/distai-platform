@@ -148,7 +148,7 @@ def clock_below_max(rec):
     median = c.get("sm_mhz_median")
     if median is None:
         return None
-    top = (rec.get("accelerator") or {}).get("clocks_max_sm_mhz")
+    top = ((rec.get("accelerator") or {}).get("details") or {}).get("clocks_max_sm_mhz")
     slowdown = c.get("slowdown") or []
     if slowdown or (top and median < CLOCK_FRACTION * top):
         return median, top, slowdown
