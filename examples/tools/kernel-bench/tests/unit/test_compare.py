@@ -188,8 +188,8 @@ def test_a_mean_abs_integer_too_large_for_a_float_degrades_to_no_mean_not_a_cras
     # itself ever produces); a Python int can be arbitrarily large, and
     # math.isfinite converts its argument through a C double internally
     # -- an int too big for that conversion raises OverflowError rather
-    # than returning False, which used to crash this function instead of
-    # giving the same "no mean could be computed" outcome a non-numeric
+    # than returning False; this function catches it and gives
+    # the same "no mean could be computed" outcome a non-numeric
     # mean_abs already gets. A ~400-digit integer is nowhere near a real
     # accuracy error, but a malformed record's own mean_abs can hold any
     # integer at all.

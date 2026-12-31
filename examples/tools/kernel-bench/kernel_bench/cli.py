@@ -713,8 +713,7 @@ def main(argv=None):
                 # problem -- any failure other than the file already
                 # existing. Named here, with the underlying OSError's own
                 # text, rather than left to propagate as an uncaught
-                # traceback the way an --out into a missing directory
-                # used to.
+                # traceback.
                 p.error(f"--map-out {opts.map_out!r} could not be created: {e}")
         # Any FileExistsError here refuses outright, with no fallback
         # that reopens and re-checks the existing file's size: a file a
