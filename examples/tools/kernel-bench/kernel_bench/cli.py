@@ -52,6 +52,8 @@ def _add_case_args(p, mode):
     p.add_argument("--target-ms", type=float, default=20.0)
     p.add_argument("--timer", choices=("events", "do_bench"), default="events")
     p.add_argument("--accuracy", choices=("fp64", "off"), default="fp64")
+    p.add_argument("--no-clock-samples", dest="clock_samples", action="store_false",
+                   help="do not poll the SM clock with nvidia-smi while the rounds run")
     p.add_argument("--run-id", default=None, help="default: a new ID from the UTC time and random digits")
     p.add_argument("--replica", type=int, default=None, help="default: $JOB_COMPLETION_INDEX when set")
     p.add_argument("--out", default=None, help="append records to this JSONL file (they also go to stdout)")
