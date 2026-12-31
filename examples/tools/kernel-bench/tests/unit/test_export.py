@@ -153,7 +153,7 @@ def test_record_check_accepts_every_value_publication_limits_must_not_block(vali
     ]
     for field, patch in cases:
         rec = copy.deepcopy(valid_record)
-        rec[field] = dict(rec[field], **patch)
+        rec[field] = dict(rec[field] or {}, **patch)
         record.check(rec)  # must not raise
 
 
@@ -169,14 +169,18 @@ def test_neither_schema_file_declares_propertynames():
 def test_every_schema_node_has_an_explicit_x_public():
     """Every node either schema declares a shape for carries its own
     explicit ``x-public`` -- never a silent default to "keep" for one
-    that omits it (item 11)."""
+    that omits it (item 11). The root document itself (``path == ""``) is
+    the one exception: it is a structural container, never a field with
+    its own publication decision, and ``export._walk`` never consults an
+    ``x-public`` there either (it always recurses into the root's
+    declared children directly)."""
 
     def walk(node, path):
         if not isinstance(node, dict):
             return
         has_shape = "type" in node or "enum" in node or "const" in node
-        if has_shape:
-            assert "x-public" in node, f"{path or '<root>'}: no x-public annotation at all"
+        if has_shape and path != "":
+            assert "x-public" in node, f"{path}: no x-public annotation at all"
         for key, sub in (node.get("properties") or {}).items():
             walk(sub, f"{path}.{key}" if path else key)
         addl = node.get("additionalProperties")

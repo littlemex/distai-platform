@@ -294,12 +294,13 @@ _LEAK_PATTERNS = {
                             r"[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b"),
     # An s3:// URI -- the bucket name alone can already name a team.
     "s3 URI": re.compile(r"\bs3://[\w.-]+(?:/[\w./-]*)?"),
-    # A plain internal hostname or domain: three or more dot-separated
-    # labels, at least one of which has a letter -- this excludes an
-    # all-numeric dotted string (a version like "9.5.1.17"), which the
-    # IPv4 pattern above, not this one, is responsible for.
+    # A plain internal hostname or domain: two or more dot-separated
+    # labels. Whether at least one of them has a letter is checked in
+    # _leak_matches, not here, the same way the IPv4 octet range is --
+    # this excludes an all-numeric dotted string (a version like
+    # "9.5.1.17" or "2.16.0") without needing a second pattern for it.
     "internal hostname": re.compile(
-        r"\b(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.){2,}"
+        r"\b(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.){1,}"
         r"(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)\b"),
     # A leading "/" not itself preceded by a word character, ":" or
     # another "/" -- a bare filesystem path ("/home/user/secret"), never
@@ -326,12 +327,21 @@ def _leak_matches(value):
         for m in pattern.finditer(value):
             if label == "IPv4 address" and not _ipv4_octets_ok(m.group(0)):
                 continue
-            # The only way a real hostname reaches final output at all is
-            # implementation.provenance.source_uri kept raw on one of
-            # ALLOWED_PUBLIC_PROVENANCE_HOSTS (_replace_source_uri); that
-            # host is intentionally public, not a leak.
-            if label == "internal hostname" and m.group(0).lower() in ALLOWED_PUBLIC_PROVENANCE_HOSTS:
-                continue
+            if label == "internal hostname":
+                # An all-numeric dotted string ("9.5.1.17", "2.16.0") is a
+                # version, not a hostname -- the IPv4 pattern above is
+                # responsible for the subset of those that are also
+                # IPv4-shaped, and plain dotted versions are not a leak at
+                # all, so this label only ever fires on a label with a
+                # letter in it.
+                if not re.search(r"[A-Za-z]", m.group(0)):
+                    continue
+                # The only way a real hostname reaches final output at all
+                # is implementation.provenance.source_uri kept raw on one
+                # of ALLOWED_PUBLIC_PROVENANCE_HOSTS (_replace_source_uri);
+                # that host is intentionally public, not a leak.
+                if m.group(0).lower() in ALLOWED_PUBLIC_PROVENANCE_HOSTS:
+                    continue
             yield label, m.group(0)
 
 
@@ -972,7 +982,18 @@ def _walk(value, schema_node, path, state, overrides):
     checked next, so it still wins over the generic "keep"/"replace"
     handling below it, just never over a schema's own "drop". Returns
     ``_DROP`` when the caller must leave this key out of the enclosing
-    object entirely."""
+    object entirely.
+
+    ``path == ""`` is the top-level record or ``derived/`` envelope
+    document itself -- a structural container, not a field with its own
+    publication decision -- so it always recurses into its declared
+    children the same way a "keep" object does, with no ``x-public`` of
+    its own to check: ``record.SCHEMA``/``DERIVED_SCHEMA``'s root node is
+    the one schema node item 11's "every node carries an explicit
+    x-public" rule does not apply to, by definition, since it is never
+    itself kept, replaced or dropped as a whole."""
+    if path == "":
+        return _walk_declared_object(value, schema_node, path, state, overrides)
     xpublic = _xpublic(schema_node, path)
     if xpublic == "drop":
         return _DROP
