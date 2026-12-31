@@ -565,6 +565,13 @@ review_patterns = {
     "Before <clause>, <past-tense history>": r"\bBefore\s+[\w\s]{1,60},\s*(?:[\w']+\s+){0,4}(?:was|were|had\s+been|used\s+to)\b",
     "the fix above/this fix": r"\bthe\s+fix\s+above\b|\bthis\s+fix\s+(?:must|above)\b",
     "the gap that let": r"\bthe\s+gap\s+that\s+let\b",
+    "only ever saw/handled ... before": r"\bonly\s+ever\s+(?:saw|handled|accepted|supported)\b[\w\s]{0,60}\bbefore\b",
+    "the exact gap ... opened": r"\bthe\s+exact\s+gap\b",
+    "this list/regex/check replaced": r"\bthis\s+(?:list|regex|pattern|check|function)\s+replaced\b",
+    "no longer demonstrates": r"\bno\s+longer\s+demonstrates?\b",
+    "never actually run": r"\bnever\s+actually\s+run\b",
+    "the EC2 runner's own filesystem": r"\bEC2\s+runner'?s?\s+own\s+filesystem\b",
+    "before <arg> exists as a recognized argument": r"\bbefore\s+\S+\s+exists\s+as\s+a\s+recognized\s+(?:argument|option|flag)\b",
 }
 review_files = [p for p in files if "/third_party/" not in p.replace(os.sep, "/")
                 and not p.replace(os.sep, "/").endswith("tests/0.static.sh")]

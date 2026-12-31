@@ -845,30 +845,42 @@ def format_errors(errors):
     return "\n".join(f"{_where(e)}: {e['error']}" for e in errors)
 
 
-def format_report(summary, fmt="text"):
-    """The table followed by the errors, accuracy failures and warnings.
-    ``fmt`` is "text" only here: a published (md/csv) table's notes are
-    not table data, so the CLI sends them to standard error instead of
-    calling this with anything but "text" (RFC #169 section 4, finding
-    F4)."""
+def format_report(summary):
+    """The table followed by the errors, accuracy failures and warnings,
+    always in "text" form: this function always appends ``format_notes``'
+    own unredacted notes straight onto the table, including a real
+    run_id and replica on every error/skip/accuracy-failure line
+    (``_where``) -- safe only for "text", never meant for publishing in
+    the first place. A published (md/csv) table's notes are not table
+    data at all, and need the redacted form instead (``format_notes_
+    redacted``), so the CLI builds an md/csv table through ``format_table``
+    directly and sends its own notes to standard error separately,
+    rather than ever calling this function with anything but the
+    implicit "text" (RFC #169 section 4, finding F4). There used to be an
+    ``fmt`` parameter here for a caller to request md/csv directly; it is
+    removed rather than kept, since a caller who did pass it would get a
+    published table with raw, unredacted notes appended -- exactly the
+    leak this module's own CLI path takes two separate steps to avoid."""
     notes = format_notes(summary)
-    return format_table(summary["rows"], fmt) + ("\n" + notes if notes else "")
+    return format_table(summary["rows"], "text") + ("\n" + notes if notes else "")
 
 
-def format_report_a(result, fmt="text"):
+def format_report_a(result):
     """Like ``format_report``, for (A)'s own table: ``compare_a``'s
     ``errors``, ``skipped``, ``accuracy_failures`` and
     ``excluded_profile`` are the same four extra keys ``summarize``
     returns, so one shared ``format_notes`` reports all three the same
-    way."""
+    way. Always "text", for the same reason ``format_report`` is -- see
+    its own docstring."""
     notes = format_notes(result)
-    return format_table_a(result["rows"], fmt) + ("\n" + notes if notes else "")
+    return format_table_a(result["rows"], "text") + ("\n" + notes if notes else "")
 
 
-def format_report_b2(result, fmt="text"):
-    """Like ``format_report``, for (B2)'s own table."""
+def format_report_b2(result):
+    """Like ``format_report``, for (B2)'s own table. Always "text", for
+    the same reason ``format_report`` is -- see its own docstring."""
     notes = format_notes(result)
-    return format_table_b2(result["rows"], fmt) + ("\n" + notes if notes else "")
+    return format_table_b2(result["rows"], "text") + ("\n" + notes if notes else "")
 
 
 def format_notes(summary):

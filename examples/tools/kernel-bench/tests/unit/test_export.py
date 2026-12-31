@@ -637,7 +637,7 @@ def test_shape_key_and_case_id_hashes_actually_change_across_different_inputs(va
     # These four are shaped exactly like a real instance type (a known-
     # looking prefix, a dot, a size suffix) but name no family this
     # schema's own closed list (_INSTANCE_FAMILIES) actually lists --
-    # the free-shape regex this list replaced would have accepted every
+    # a shape-only check with no explicit family list would accept every
     # one of them merely because the prefix looked plausible.
     ("p5-acme.large", False),
     ("ops1-shadowteam.metal", False),
@@ -1666,11 +1666,12 @@ def test_cli_refuses_an_out_and_map_out_pair_that_collide_only_by_letter_case(tm
     # that is only a matter of letter case on a case-insensitive
     # filesystem (the macOS default): --map-out is reserved first under
     # one case-spelling (empty so far; its own content is written only
-    # at the very end), so --out's own exclusive open under the other
-    # case-spelling finds that same file already present, reopens it
-    # non-exclusively since it is still empty, and only the later
-    # os.path.samefile check -- not the open itself -- catches that it
-    # is really --map-out's own reserved file. Skipped outright on a
+    # at the very end), so --out's own exclusive (O_CREAT|O_EXCL) open
+    # under the other case-spelling finds that same inode already
+    # present and raises FileExistsError immediately -- caught and
+    # refused on the spot, with the already-reserved --map-out file
+    # cleaned up first, rather than ever reopening the path
+    # non-exclusively to look closer at it. Skipped outright on a
     # case-sensitive filesystem, where the two paths below are
     # genuinely two different files and this scenario cannot occur.
     if not _filesystem_is_case_insensitive(tmp_path):
@@ -1690,14 +1691,14 @@ def test_cli_refuses_an_out_and_map_out_pair_that_collide_only_by_letter_case(tm
 
 
 def test_cli_refuses_an_out_and_map_out_pair_os_path_samefile_says_collide(tmp_path, monkeypatch):
-    # The real case-only-collision test above only ever runs on a
-    # case-insensitive filesystem (the only one where "out.jsonl" and
-    # "OUT.jsonl" can genuinely be the same inode); the EC2 runner's own
-    # filesystem is case-sensitive, so that test always skips there and
-    # the os.path.samefile branch it means to exercise has never
-    # actually run on any passing test. Monkeypatching os.path.samefile
-    # itself exercises that exact branch unconditionally, on any
-    # filesystem, rather than depending on one the CI happens to run on.
+    # The real case-only-collision test above only ever exercises the
+    # os.path.samefile branch on a case-insensitive filesystem (the only
+    # one where "out.jsonl" and "OUT.jsonl" can genuinely be the same
+    # inode); on a case-sensitive filesystem that test skips outright and
+    # this exact branch is never exercised by it at all. Monkeypatching
+    # os.path.samefile itself exercises that exact branch unconditionally,
+    # on any filesystem, rather than depending on which one a given test
+    # run happens to use.
     cli = load("cli")
     infile = tmp_path / "records.jsonl"
     infile.write_text(record.dumps(_small_record("run-a", 0, "att-1")) + "\n", encoding="utf-8")
@@ -1779,14 +1780,43 @@ def test_cli_refuses_an_out_file_that_already_has_content(tmp_path):
     assert len(outfile.read_text(encoding="utf-8").splitlines()) == 1
 
 
-def test_cli_allows_an_out_path_that_exists_but_is_empty(tmp_path):
+def test_cli_refuses_an_out_path_that_exists_even_when_it_is_empty(tmp_path):
+    # An existing-but-empty --out used to be specially allowed; it no
+    # longer is. A concurrent export's own freshly-created file is also
+    # empty until its first flush, so "empty" is never evidence this
+    # path is safe to reuse -- only evidence that whatever created it
+    # has not written anything yet.
     cli = load("cli")
     infile = tmp_path / "records.jsonl"
     infile.write_text(record.dumps(_small_record("run-a", 0, "att-1")) + "\n", encoding="utf-8")
     outfile = tmp_path / "public.jsonl"
     outfile.write_text("", encoding="utf-8")
-    assert cli.main(["export", "--public", str(infile), "--out", str(outfile)]) == 0
-    assert len(outfile.read_text(encoding="utf-8").splitlines()) == 1
+    with pytest.raises(SystemExit):
+        cli.main(["export", "--public", str(infile), "--out", str(outfile)])
+    assert outfile.read_text(encoding="utf-8") == ""
+
+
+def test_cli_refuses_an_out_file_created_in_the_gap_before_the_exclusive_open(tmp_path, monkeypatch):
+    # The upfront os.path.exists(opts.out) check and the exclusive
+    # (O_CREAT | O_EXCL) open below it are two separate syscalls, with a
+    # window between them in which a concurrent writer could create
+    # --out first. Monkeypatching os.path.exists to always report "does
+    # not exist" simulates exactly that race: the early check sees
+    # nothing there (as if taken a moment before the file appeared), but
+    # the file already exists, empty, on disk by the time the exclusive
+    # open itself runs -- the one thing a real race can produce and the
+    # early check alone can never close the window on. The exclusive
+    # open, not the early check, is what must still catch this and
+    # refuse cleanly, with nothing written.
+    cli = load("cli")
+    infile = tmp_path / "records.jsonl"
+    infile.write_text(record.dumps(_small_record("run-a", 0, "att-1")) + "\n", encoding="utf-8")
+    outfile = tmp_path / "public.jsonl"
+    outfile.write_text("", encoding="utf-8")  # already exists, empty, as if just created by a racer.
+    monkeypatch.setattr(os.path, "exists", lambda path: False)
+    with pytest.raises(SystemExit):
+        cli.main(["export", "--public", str(infile), "--out", str(outfile)])
+    assert outfile.read_text(encoding="utf-8") == ""
 
 
 def test_cli_rejects_a_file_whose_schema_field_is_neither_record_nor_derived(tmp_path):
@@ -1921,56 +1951,50 @@ def test_cli_export_batch_collects_known_values_across_separate_input_files(tmp_
     # one record's own "drop"/"replace" field must also be checked
     # against a *different* record of the same export batch, even one
     # that is otherwise completely legitimate to publish on its own.
-    # "RuntimeError" no longer demonstrates this: it is a real, allowed
-    # exception type name, and an allowed exception name is now governed
-    # (_governed_safe) wherever it turns up, so it can never collide
-    # with a batch-collected value at all -- by design, the same as a
-    # schema const or enum member. implementation.provenance.source_uri
-    # has no such exemption: it carries no "x-public-allow" annotation
-    # of its own (its own allow list lives in code, _replace_source_uri,
-    # never in a schema annotation _governed_safe's checks could ever
-    # match), and an allowed host's own URL is not a schema const/enum
-    # or an allowed exception name either -- so record B's own
-    # source_uri crossing raw this way is not governed by any exemption,
-    # and the known-value check is a wholly separate, second layer of
-    # defence that must still catch it the moment the exact same text
-    # also turns up, for an unrelated reason, buried inside a
-    # *different* record's own free-form "layout" (wholesale "replace")
-    # field of the same batch.
+    #
+    # A pinned, public repository URL cannot demonstrate this any more:
+    # an already-rebuilt, already-approved source_uri
+    # (_published_source_uri_is_approved) is itself governed wherever it
+    # turns up, by design, the same as a schema const/enum member or an
+    # allowed exception type name -- so it can never collide with a
+    # batch-collected value at all. This test needs a value that is
+    # really internal, in a field with no allow-list of its own to ever
+    # exempt it: input.seed is "keep" with no "x-public-allow", no
+    # "const" and no "enum" at all (a seed is an arbitrary integer
+    # chosen per run, with no closed vocabulary to allow-list), so it
+    # crosses raw completely ungoverned, the same way the text a
+    # different record's own free-form "layout" (wholesale "replace")
+    # field holds is completely ungoverned once it is collected.
     cli = load("cli")
-    url = "https://github.com/facebookexperimental/triton"
+    internal_seed = 73510429  # 8 digits: not 12 (the account-id leak shape) and not IPv4-shaped.
     rec_a = _small_record("run-a", 0, "att-1")
-    rec_a["layout"] = {"b": {"note": url}}
+    rec_a["layout"] = {"b": {"note": str(internal_seed)}}
     rec_b = _small_record("run-b", 0, "att-2")
-    rec_b["implementation"] = {"provenance": {
-        "source_uri": url,
-        "commit": "deadbeefcafefeed0011223344556677889900aa", "library_sha256": "b" * 64,
-        "compiler_version": "12.4", "target_architecture": "sm_90",
-    }}
+    rec_b["input"]["seed"] = internal_seed
     file_a, file_b = tmp_path / "a.jsonl", tmp_path / "b.jsonl"
     file_a.write_text(record.dumps(rec_a) + "\n", encoding="utf-8")
     file_b.write_text(record.dumps(rec_b) + "\n", encoding="utf-8")
 
-    # record B alone: the allowed host/org/repo crosses raw and nothing
-    # in this one record's own fields marks it sensitive -- it only
-    # becomes known because of record A, which is not part of this
+    # record B alone: input.seed crosses raw (nothing governs it) and
+    # nothing in this one record's own fields marks it sensitive -- it
+    # only becomes known because of record A, which is not part of this
     # export call.
     assert cli.main(["export", "--public", str(file_b), "--out", str(tmp_path / "b-alone.jsonl")]) == 0
 
     # record A and B together: A's own "layout" (wholesale "replace")
-    # puts the URL into the batch-wide known set, which must then also
-    # catch it surfacing raw in B's own, otherwise entirely legitimate,
-    # exported source_uri. Checking the message, not only SystemExit,
-    # matters here: an unrecognized-argument error raises SystemExit
-    # too, and would make this test pass for the wrong reason if the
-    # batch-wide check were never wired in at all. --show-secrets names
-    # the actual value caught, proving it is really this URL and not
-    # some other field flagged for an unrelated reason.
+    # puts the seed's own text into the batch-wide known set, which must
+    # then also catch it surfacing raw in B's own, otherwise entirely
+    # legitimate, exported input.seed. Checking the message, not only
+    # SystemExit, matters here: an unrecognized-argument error raises
+    # SystemExit too, and would make this test pass for the wrong reason
+    # if the batch-wide check were never wired in at all. --show-secrets
+    # names the actual value caught, proving it is really this seed and
+    # not some other field flagged for an unrelated reason.
     with pytest.raises(SystemExit):
         cli.main(["export", "--public", str(file_a), str(file_b), "--out", str(tmp_path / "together.jsonl"),
                   "--show-secrets"])
     _out, err = capsys.readouterr()
-    assert url in err
+    assert str(internal_seed) in err
 
 
 def test_cli_deny_file_checks_every_field_even_an_allow_listed_one(tmp_path, capsys):
@@ -1996,11 +2020,10 @@ def test_cli_deny_file_checks_every_field_even_an_allow_listed_one(tmp_path, cap
 
     deny_file = tmp_path / "deny.txt"
     deny_file.write_text("NVIDIA B200\n", encoding="utf-8")
-    # Checking the message, not only SystemExit, matters here: before
-    # --deny-file exists as a recognized argument, argparse itself raises
-    # SystemExit for the unrecognized flag, which would make this test
-    # pass without the deny list ever being consulted. --show-secrets
-    # names the actual value caught.
+    # Checking the message, not only SystemExit, matters here: an
+    # unrecognized-argument error also raises SystemExit, which would
+    # make this test pass without the deny list ever actually being
+    # consulted. --show-secrets names the actual value caught.
     with pytest.raises(SystemExit):
         cli.main(["export", "--public", str(infile), "--out", str(tmp_path / "denied.jsonl"),
                   "--deny-file", str(deny_file), "--show-secrets"])
@@ -2033,6 +2056,220 @@ def test_cli_exports_a_derived_file_under_its_rebuilt_path(tmp_path):
     assert scrubbed_derived["data"] == {}
     scrubbed_record = json.loads(outfile.read_text(encoding="utf-8").splitlines()[0])
     assert scrubbed_derived["record_id"] == scrubbed_record["record_id"]
+
+
+# -- T1: a canary never crosses raw in any strict format (class test) ----
+
+# The four canaries round 7's review asked for, reused from the module-
+# level constants above wherever the shape already matches (an account
+# id, a private IPv4) -- built at runtime there, never as one contiguous
+# literal, for the same tests/0.static.sh reason explained above. The
+# hostname and team-name canaries are already used as plain literals
+# elsewhere in this same file (for example the "gpu07.corp.internal"/
+# "team-shadow-ops" parametrize cases above), so tests/0.static.sh's own
+# scanner (12-digit account id, private IPv4, EC2-style node name,
+# resource id, ECR host -- never a bare hostname or team name shape) does
+# not flag them either way.
+_CANARY_ACCOUNT_ID = _FAKE_ACCOUNT_ID
+_CANARY_IPV4 = _FAKE_PRIVATE_IP
+_CANARY_HOSTNAME = "gpu07.corp.internal"
+_CANARY_TEAM = "team-shadow-ops"
+_ALL_CANARIES = (_CANARY_ACCOUNT_ID, _CANARY_IPV4, _CANARY_HOSTNAME, _CANARY_TEAM)
+# shape_key/case_id/commit/library_sha256 all carry their own *recording*-
+# side hex pattern (record.check itself refuses anything else), so only a
+# canary made entirely of hex characters can even be embedded in one of
+# them without the record being invalid to begin with -- the account id
+# (all decimal digits, a subset of hex) is the only one of the four.
+_HEX_SAFE_CANARIES = (_CANARY_ACCOUNT_ID,)
+
+
+def _provenance(**over):
+    base = {"source_uri": None, "commit": None, "library_sha256": None, "compiler_version": None,
+            "compiler_flags": None, "target_architecture": None}
+    base.update(over)
+    return base
+
+
+# (label, applicable canaries, build(rec, canary) -> None) -- build sets
+# exactly one field to a value that embeds canary at the digit-run or
+# name position this field's own strict format actually has. Every field
+# below is one of round 7's own named strict formats (version, driver,
+# compiler_version, instance_type, target_architecture, time_utc,
+# source_uri, cache key) or representative of "any other" (commit,
+# library_sha256 -- both export-only hex-pattern "x-public-allow"
+# fields, the same shape of rule as every field named explicitly).
+_T1_CASES = [
+    ("version (harness.version), whole value", _ALL_CANARIES,
+     lambda rec, c: rec["harness"].__setitem__("version", c)),
+    ("version (harness.version), build-metadata local part", _ALL_CANARIES,
+     lambda rec, c: rec["harness"].__setitem__("version", f"2.7.0+{c}")),
+    ("driver (accelerator.driver), whole value", _ALL_CANARIES,
+     lambda rec, c: rec["accelerator"].__setitem__("driver", c)),
+    ("driver (accelerator.driver), build-metadata local part", _ALL_CANARIES,
+     lambda rec, c: rec["accelerator"].__setitem__("driver", f"570.0.0+{c}")),
+    ("compiler_version (implementation.provenance), whole value", _ALL_CANARIES,
+     lambda rec, c: rec.__setitem__("implementation", {"provenance": _provenance(compiler_version=c)})),
+    ("compiler_version (implementation.provenance), build-metadata local part", _ALL_CANARIES,
+     lambda rec, c: rec.__setitem__(
+         "implementation", {"provenance": _provenance(compiler_version=f"12.4.1+{c}")})),
+    ("instance_type (context.instance_type), size-suffix digit run", _ALL_CANARIES,
+     lambda rec, c: rec["context"].__setitem__("instance_type", f"p5.{c}xlarge")),
+    ("instance_type (context.instance_type), metal size-suffix digit run", _ALL_CANARIES,
+     lambda rec, c: rec["context"].__setitem__("instance_type", f"p5.metal-{c}xl")),
+    ("instance_type (context.instance_type), whole value", _ALL_CANARIES,
+     lambda rec, c: rec["context"].__setitem__("instance_type", c)),
+    ("target_architecture (implementation.provenance), digit run", _ALL_CANARIES,
+     lambda rec, c: rec.__setitem__(
+         "implementation", {"provenance": _provenance(target_architecture=f"sm_{c}")})),
+    ("time_utc, fractional-second digit run", _ALL_CANARIES,
+     lambda rec, c: rec.__setitem__("time_utc", f"2026-12-25T00:00:00.{c}Z")),
+    ("time_utc, whole value", _ALL_CANARIES,
+     lambda rec, c: rec.__setitem__("time_utc", c)),
+    ("source_uri, org name position (github.com)", _ALL_CANARIES,
+     lambda rec, c: rec.__setitem__(
+         "implementation", {"provenance": _provenance(source_uri=f"https://github.com/{c}/triton")})),
+    ("source_uri, repo name position (github.com)", _ALL_CANARIES,
+     lambda rec, c: rec.__setitem__(
+         "implementation",
+         {"provenance": _provenance(source_uri=f"https://github.com/facebookexperimental/{c}")})),
+    ("source_uri, host position", _ALL_CANARIES,
+     lambda rec, c: rec.__setitem__(
+         "implementation",
+         {"provenance": _provenance(source_uri=f"https://{c}/facebookexperimental/triton")})),
+    ("source_uri, PyPI project-path name position", _ALL_CANARIES,
+     lambda rec, c: rec.__setitem__(
+         "implementation", {"provenance": _provenance(source_uri=f"https://pypi.org/project/{c}/")})),
+    ("source_uri, extra path segment after an approved PyPI package", _ALL_CANARIES,
+     lambda rec, c: rec.__setitem__(
+         "implementation",
+         {"provenance": _provenance(source_uri=f"https://pypi.org/project/torch/{c}/")})),
+    ("source_uri, hash-prefixed storage directory before a real wheel filename", _ALL_CANARIES,
+     lambda rec, c: rec.__setitem__(
+         "implementation", {"provenance": _provenance(
+             source_uri=f"https://files.pythonhosted.org/packages/{c}/"
+                        "torch-2.7.0-cp311-cp311-manylinux.whl")})),
+    ("source_uri, suffix appended to a real wheel's own package name", _ALL_CANARIES,
+     lambda rec, c: rec.__setitem__(
+         "implementation",
+         {"provenance": _provenance(source_uri=f"https://files.pythonhosted.org/packages/torch-{c}.whl")})),
+    ("cache key (shape_key), hex-safe digit run", _HEX_SAFE_CANARIES,
+     lambda rec, c: rec.__setitem__("shape_key", c + "0" * (64 - len(c)))),
+    ("cache key (case_id), hex-safe digit run", _HEX_SAFE_CANARIES,
+     lambda rec, c: rec.__setitem__("case_id", c + "0" * (64 - len(c)))),
+    ("any other strict format (implementation.provenance.commit), hex-safe digit run", _HEX_SAFE_CANARIES,
+     lambda rec, c: rec.__setitem__(
+         "implementation", {"provenance": _provenance(commit=c + "0" * (40 - len(c)))})),
+    ("any other strict format (implementation.provenance.library_sha256), hex-safe digit run",
+     _HEX_SAFE_CANARIES,
+     lambda rec, c: rec.__setitem__(
+         "implementation", {"provenance": _provenance(library_sha256=c + "0" * (64 - len(c)))})),
+]
+
+
+@pytest.mark.parametrize("label,canary,build", [
+    (label, canary, build) for label, canaries, build in _T1_CASES for canary in canaries
+])
+def test_a_canary_never_crosses_raw_in_any_strict_format(valid_record, label, canary, build):
+    """One canary (a 12-digit account id, a private IPv4 address, a
+    corp-internal-shaped hostname, or an internal team name) inserted
+    into every digit-run or name position of a valid example of every
+    strict export-only format this schema declares (version, driver,
+    compiler_version, instance_type, target_architecture, time_utc,
+    source_uri, a cache key, and a representative "any other" hex-pattern
+    field): the published record never contains the canary. A clean
+    opaque substitute and an outright refusal (PublicExportLeak -- the
+    pattern scanner's own defence in depth, when a format's own allow
+    check alone was fooled by a coincidentally version-/pattern-shaped
+    value) are both acceptable outcomes; the raw canary surviving into
+    the published text is the one outcome this test exists to catch."""
+    rec = copy.deepcopy(valid_record)
+    build(rec, canary)
+    record.check(rec)  # the mutated record must still be a valid *input* to export.
+    try:
+        exported = export.export_record(rec, export.ExportState(), reveal=True)
+    except (export.PublicExportLeak, export.UnknownSchemaVersion, record.InvalidRecord, ValueError):
+        return  # a refusal is an acceptable outcome -- see the docstring above.
+    assert canary not in json.dumps(exported), label
+
+
+# -- T2: ordinary values of every strict format export without refusal ---
+
+_T2_CASES = [
+    ("CUDA 13 cuBLAS, a real four-part version", "nvidia-cublas", "13.0.0.19"),
+    ("cuDNN 9.x, a real four-part version", "nvidia-cudnn-cu13", "9.5.1.17"),
+    ("rc version", "torch", "2.7.0rc1"),
+    ("dev-dated version", "torch", "2.7.0.dev20250101"),
+    ("post-release version", "torch", "2.7.0.post1"),
+    ("git-pinned local version", "torch", "2.7.0+git1a2b3c4"),
+]
+
+
+@pytest.mark.parametrize("label,package,version", _T2_CASES)
+def test_toolchain_versions_ordinary_values_export_without_refusal(valid_record, label, package, version):
+    rec = copy.deepcopy(valid_record)
+    rec["toolchain"] = dict(rec["toolchain"], versions={package: version})
+    record.check(rec)
+    exported = export.export_record(rec, export.ExportState(), reveal=True)  # must not raise.
+    assert exported["toolchain"]["versions"][package] == version, label
+
+
+def test_compiler_version_12_4_1_2_exports_without_refusal(valid_record):
+    # implementation.provenance.compiler_version, not toolchain.versions:
+    # a real compiler release with exactly four numeric parts, the same
+    # shape as a dotted-quad IPv4 address with no package name in scope
+    # to exempt it by -- this field is never refused, only ever degraded
+    # to the generic opaque substitute, per _is_safe_version_string's own
+    # unconditional IPv4-shape rejection.
+    rec = copy.deepcopy(valid_record)
+    rec["implementation"] = {"provenance": _provenance(compiler_version="12.4.1.2")}
+    record.check(rec)
+    exported = export.export_record(rec, export.ExportState(), reveal=True)  # must not raise.
+    assert exported is not None
+
+
+@pytest.mark.parametrize("instance_type", ["p5.48xlarge", "p6-b200.48xlarge", "trn2.metal-48xl", "g6e.xlarge"])
+def test_real_instance_types_export_without_refusal(valid_record, instance_type):
+    rec = copy.deepcopy(valid_record)
+    rec["context"] = dict(rec["context"], instance_type=instance_type)
+    record.check(rec)
+    exported = export.export_record(rec, export.ExportState(), reveal=True)  # must not raise.
+    assert exported["context"]["instance_type"] == instance_type
+
+
+def test_a_real_pypi_project_url_exports_without_refusal(valid_record):
+    rec = copy.deepcopy(valid_record)
+    rec["implementation"] = {"provenance": _provenance(source_uri="https://pypi.org/project/torch/")}
+    record.check(rec)
+    exported = export.export_record(rec, export.ExportState(), reveal=True)  # must not raise.
+    assert exported["implementation"]["provenance"]["source_uri"] == "https://pypi.org/project/torch/"
+
+
+@pytest.mark.parametrize("namespace", ["launch", "policy"])
+def test_namespace_values_equal_to_schema_property_names_export_without_refusal(
+        valid_record, namespace, tmp_path):
+    # "launch" collides, as a substring, with the real schema property
+    # name "launch_bound" (timing.launch_bound); "policy" collides the
+    # same way with the real top-level property "clock_policy" --
+    # neither is sensitive data merely because it is also schema
+    # vocabulary.
+    cli = load("cli")
+    rec = copy.deepcopy(valid_record)
+    rec["context"] = dict(rec["context"], namespace=namespace)
+    infile = tmp_path / "records.jsonl"
+    infile.write_text(record.dumps(rec) + "\n", encoding="utf-8")
+    assert cli.main(["export", "--public", str(infile), "--out", str(tmp_path / "out.jsonl")]) == 0
+
+
+def test_run_id_artifact_exports_without_refusal(tmp_path):
+    cli = load("cli")
+    rec = _small_record("run-a", 0, "att-1")
+    rec["run_id"] = "artifact"
+    rec["record_id"] = ids.record_id("artifact", 0, "att-1", 0)
+    rec["artifacts"] = [{"path": "/results/a.nsys-rep", "sha256": "c" * 64, "bytes": 10,
+                          "kind": "profile-report", "tool": "nsys", "tool_version": "2026.4"}]
+    infile = tmp_path / "records.jsonl"
+    infile.write_text(record.dumps(rec) + "\n", encoding="utf-8")
+    assert cli.main(["export", "--public", str(infile), "--out", str(tmp_path / "out.jsonl")]) == 0
 
 
 # -- helper --------------------------------------------------------------

@@ -142,10 +142,11 @@ def test_format_table_b2_md_does_not_abort_on_a_real_four_part_library_version()
     # A real cuDNN version ("9.5.1.17") has exactly four
     # dot-separated numeric parts, each 0-255, so it parses exactly like
     # an IPv4 address to a scanner with no column context -- export
-    # itself already exempts a version field from this same false
-    # positive (_VERSION_EXEMPT_LEAF_NAMES/_VERSION_DICT_PATHS); the
-    # rendered "versions (differing only)" column needs the identical
-    # exemption, or the whole table aborts on an ordinary record export
+    # itself already exempts this exact package/major-version pair from
+    # this same false positive (export._four_part_version_exempt,
+    # keyed by export._FOUR_PART_VERSION_MAJOR_VERSIONS); the rendered
+    # "versions (differing only)" column needs the identical exemption,
+    # or the whole table aborts on an ordinary record export itself
     # would accept without complaint.
     one = _known_clock(rec("cublas", [1.0], run_id="run-one"))
     one["toolchain"] = dict(one["toolchain"], versions={"nvidia-cudnn-cu13": "9.5.1.17"})
@@ -162,11 +163,12 @@ def test_format_table_b2_md_does_not_abort_on_a_prerelease_or_dev_dated_version(
     # "2.7.0.dev20250101") has at least two dots and a letter after the
     # last digit run -- the exact shape the generic "internal hostname"
     # pattern looks for. export's own leak scanner already exempts
-    # toolchain.versions' own children by value (_version_release_shaped,
-    # not by package name the way the IPv4 exemption above is scoped);
-    # the rendered "versions (differing only)" column needs the same
-    # per-value exemption, or the whole table aborts on an ordinary
-    # record export itself would accept without complaint.
+    # toolchain.versions' own children by value (export._VERSION_RELEASE_RE's
+    # release-shape match, not by package name the way the IPv4
+    # exemption above is scoped); the rendered "versions (differing
+    # only)" column needs the same per-value exemption, or the whole
+    # table aborts on an ordinary record export itself would accept
+    # without complaint.
     one = _known_clock(rec("cublas", [1.0], run_id="run-one"))
     one["toolchain"] = dict(one["toolchain"], versions={"torch": "3.3.0rc1"})
     two = _known_clock(rec("cublas", [1.0], run_id="run-two"))

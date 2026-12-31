@@ -142,13 +142,19 @@ def _walk(value, schema, path, problems, root=None, reveal=True):
     ``$defs`` it points into across two different root documents).
     ``reveal`` (default ``True``, the right default for every one of
     this module's own callers, which validate the caller's *own* local
-    record and want to see exactly what is wrong) only ever changes the
-    one message an undeclared key produces: with ``reveal=False``, the
-    key itself -- not a value this schema declared or governed in any
-    way, so there is nothing else about it to check -- is never printed,
-    since the key's own text is the one thing a caller crossing a public
-    boundary (``export.py``, with ``--show-secrets`` as its own gate)
-    must not put in an error message by default."""
+    record and want to see exactly what is wrong) gates every message
+    below that would otherwise print a real, operator-controlled value:
+    the undeclared-key message (the key itself, not a value this schema
+    declared or governed in any way, so there is nothing else about it
+    to check), and the ``const``/``enum``/``pattern`` mismatch messages
+    (the value itself, which can be anything from a malformed
+    ``run_id`` to a value an attacker chose specifically to appear in an
+    error message). With ``reveal=False`` none of these print the raw
+    text, since it is the one thing a caller crossing a public boundary
+    (``export.py``, with ``--show-secrets`` as its own gate) must not put
+    in an error message by default. The type-mismatch and minimum-check
+    messages are not gated: a type name and a measurement number are
+    never identity-revealing the way an arbitrary string value is."""
     root = schema if root is None else root
     if "$ref" in schema:
         schema = _resolve_ref(schema["$ref"], root)
@@ -165,14 +171,26 @@ def _walk(value, schema, path, problems, root=None, reveal=True):
         problems.append(f"{path}: expected type {schema.get('type')!r}, got {type(value).__name__}")
         return
     if "const" in schema and value != schema["const"]:
-        problems.append(f"{path}: expected {schema['const']!r}, got {value!r}")
+        if reveal:
+            problems.append(f"{path}: expected {schema['const']!r}, got {value!r}")
+        else:
+            problems.append(f"{path}: does not match the expected constant "
+                            "(pass --show-secrets to see it)")
     if "enum" in schema and value is not None and value not in schema["enum"]:
-        problems.append(f"{path}: {value!r} is not one of {schema['enum']}")
+        if reveal:
+            problems.append(f"{path}: {value!r} is not one of {schema['enum']}")
+        else:
+            problems.append(f"{path}: is not one of this field's allowed values "
+                            "(pass --show-secrets to see it)")
     if isinstance(value, str) and "pattern" in schema and not re.fullmatch(schema["pattern"], value):
         # fullmatch, not match: match only anchors the start, so "$" in a
         # pattern would match right before a trailing newline and a
         # value like "<64 hex chars>\n" would pass.
-        problems.append(f"{path}: {value!r} does not match {schema['pattern']!r}")
+        if reveal:
+            problems.append(f"{path}: {value!r} does not match {schema['pattern']!r}")
+        else:
+            problems.append(f"{path}: does not match this field's required pattern "
+                            "(pass --show-secrets to see it)")
     if isinstance(value, (int, float)) and not isinstance(value, bool) and "minimum" in schema \
             and value < schema["minimum"]:
         problems.append(f"{path}: {value!r} is below the minimum {schema['minimum']!r}")

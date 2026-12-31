@@ -858,8 +858,8 @@
               },
               "x-public": "keep",
               "x-public-allow": {
-                "pattern": "^sm_[0-9]+[a-z]?$",
-                "description": "CUDA's own virtual-architecture naming convention (for example sm_90, sm_100a); export-only."
+                "pattern": "^sm_[0-9]{2,3}[a-z]?$",
+                "description": "CUDA's own virtual-architecture naming convention (for example sm_90, sm_100a); export-only. The digit run is bounded to 2-3 digits, the range every real compute capability actually falls in, so an organisation- or account-chosen number cannot be smuggled in behind the 'sm_' prefix."
               }
             }
           }

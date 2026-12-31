@@ -17,13 +17,25 @@ export. A field's own ``x-public`` says what happens to it:
   still gets its own treatment, and an *undeclared* key of a declared
   object -- one this module's schema does not expect at all -- is always
   dropped, whether or not that object's own ``additionalProperties`` says
-  ``true``. An *open* "keep" object or array (no declared ``properties``/
-  ``additionalProperties``-as-schema/``items`` at all, for example
-  ``shape.dims`` or ``layout``) crosses whole, unchanged: its keys and
-  values come only from this package's own code (a shape's own dimension
-  names, a package's own version string), never from a person typing a
-  team or host name into a free field, so there is nothing there for a
-  publication limit to bound. A "keep" *scalar* whose own schema node also
+  ``true``. An *open* "keep" dict (no declared ``properties`` at all,
+  only ``additionalProperties``-as-schema, governed instead through its
+  own ``x-public-allow-keys``/``x-public-value-format`` annotation or one
+  of this module's own per-path key/value transforms -- ``shape.dims``,
+  ``toolchain.versions``, ``timing.order.positions``/``predecessors``)
+  still has every one of its keys and values checked against that
+  narrower governance before crossing: an unlisted key is dropped
+  (``shape.dims``' own ``x-public-allow-keys`` enum), a non-numeric value
+  is dropped (``shape.dims``' own ``x-public-value-format``), and a
+  package's local build metadata is substituted when it is not a known-
+  public tag (``toolchain.versions``, ``_replace_version_local_part``) --
+  never "whole, unchanged" the way a scalar with no annotation at all is.
+  A field whose own schema instead annotates the *whole* object/array
+  "replace" (``layout``, ``accelerator.details``, ``artifacts``) is never
+  "keep" in the first place, whatever shape its own content has: it gets
+  this module's own per-field substitute (a generic opaque token for
+  ``layout``; a dedicated function for the handful of fields this module
+  knows something specific about), the same as any other "replace"
+  scalar. A "keep" *scalar* whose own schema node also
   carries an ``"x-public-allow"`` annotation (a small object with its own
   ``enum``, the export-only allow list this field's real, closed set of
   values is grounded in -- ``impl``, ``toolchain.name`` and every
@@ -274,28 +286,63 @@ _INSTANCE_FAMILIES = frozenset({
 })
 _INSTANCE_FAMILY_RE = "(?:" + "|".join(
     sorted((re.escape(f) for f in _INSTANCE_FAMILIES), key=len, reverse=True)) + ")"
+# The size suffix's own digit runs are bounded the same way a version's
+# are: a real "Nxlarge" is always 1-3 digits ("2xlarge", "48xlarge"), and
+# a real "metal-Nxl" is always 1-3 digits too ("metal-24xl") -- an
+# unbounded \d+ let a 12-digit account id ride through disguised as
+# "p5.123456789012xlarge"/"p5.metal-123456789012xl".
 _INSTANCE_TYPE_RE = re.compile(
-    r"^(?:ml\.)?" + _INSTANCE_FAMILY_RE + r"\.(?:nano|micro|small|medium|large|(?:\d+)?xlarge|"
-    r"metal(?:-\d+xl)?)$", re.IGNORECASE)
-_ISO_TIME_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$")
+    r"^(?:ml\.)?" + _INSTANCE_FAMILY_RE + r"\.(?:nano|micro|small|medium|large|(?:\d{1,3})?xlarge|"
+    r"metal(?:-\d{1,3}xl)?)$", re.IGNORECASE)
+# The fractional-seconds run is bounded too: a real timestamp's own
+# sub-second precision never exceeds nanoseconds (9 digits); an unbounded
+# \.\d+ let a 12-digit account id ride through disguised as
+# "2026-12-25T00:00:00.123456789012Z".
+_ISO_TIME_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$")
 # Every digit run is bounded: an organisation- or account-chosen number
 # smuggled into an otherwise version-shaped string (a 12-digit account id
 # after "cu" or "post") must fail this grammar outright rather than cross
 # raw just because *some* digits followed the right keyword. A real CUDA
-# tag is 2-3 digits ("cu121", "cu128"); a real post-release counter is
-# 1-4 digits; a real date-stamped dev build is an 8-digit YYYYMMDD.
-_VERSION_RELEASE_RE = re.compile(r"^\d+(?:\.\d+)*(?:(?:a|b|rc)\d+)?(?:\.post\d{1,4})?(?:\.dev\d{8})?$")
+# tag is 2-3 digits ("cu121", "cu128"); a real pre-release/epoch counter
+# ("a0", "b1", "rc1") is 1-3 digits; a real post-release counter is 1-4
+# digits; a real date-stamped dev build is an 8-digit YYYYMMDD.
+_VERSION_RELEASE_RE = re.compile(r"^\d+(?:\.\d+)*(?:(?:a|b|rc)\d{1,3})?(?:\.post\d{1,4})?(?:\.dev\d{8})?$")
 # A build-metadata ("local version") segment that is itself a known public
 # convention naming a CUDA/cuDNN/ROCm build, the CPU-only build, or a
 # short git commit hash pinning a dev build -- "cu128", "cu130", "cudnn",
 # "rocm62", "cpu", "git1234abc" -- rather than something an organisation
 # chose to stamp into its own internal build. Case-insensitive: pip's own
-# normalisation lower-cases these anyway. "cu" is bounded to 2-3 digits
-# (a real CUDA minor/patch tag, never a longer number smuggled in behind
-# it); the git hash is bounded to 7-12 hex characters, the range `git
-# rev-parse --short` actually produces.
+# normalisation lower-cases these anyway. "cu" is bounded to 2-3 digits (a
+# real CUDA minor/patch tag), "cudnn" to 0-5 digits (bare, or a real
+# cuDNN major like "cudnn9"), "rocm" to 1-4 digits -- each bounded so a
+# longer, organisation-chosen number cannot be smuggled in behind the
+# right keyword; the git hash is bounded to 7-12 hex characters, the
+# range `git rev-parse --short` actually produces, but a run of that
+# length made up of decimal digits alone is indistinguishable from an
+# organisation-chosen number of the same length and is rejected
+# separately by ``_known_public_local_part_ok`` below, since a regex
+# character class alone cannot require "at least one real hex letter".
 _KNOWN_PUBLIC_LOCAL_PART_RE = re.compile(
-    r"^(?:cu\d{2,3}|cudnn\d*|rocm\d+|cpu|cuda|git[0-9a-f]{7,12})$", re.IGNORECASE)
+    r"^(?:cu\d{2,3}|cudnn\d{0,5}|rocm\d{1,4}|cpu|cuda|git[0-9a-f]{7,12})$", re.IGNORECASE)
+
+
+def _known_public_local_part_ok(local):
+    """``local`` (a ``toolchain.versions`` entry's own build-metadata
+    segment, after the ``+``) is a genuine known-public build tag:
+    matches ``_KNOWN_PUBLIC_LOCAL_PART_RE``, and, when it is a
+    ``git``-prefixed hash, is not made up of decimal digits alone. A
+    7-12 character hex string is also a valid 7-12 digit decimal number
+    whenever every one of its characters happens to be ``0``-``9`` --
+    exactly as plausible a shape for an organisation- or account-chosen
+    number stamped into this same position as it is for a real
+    ``git rev-parse --short`` hash, so at least one genuine hex letter
+    (``a``-``f``) is required before a ``git...`` local part is treated
+    as known-public."""
+    if not _KNOWN_PUBLIC_LOCAL_PART_RE.fullmatch(local):
+        return False
+    if local[:3].lower() == "git" and local[3:].isdigit():
+        return False
+    return True
 
 
 def _version_release_shaped(value):
@@ -317,6 +364,26 @@ def _version_release_shaped(value):
     return bool(_VERSION_RELEASE_RE.fullmatch(release))
 
 
+def _ipv4_shaped_release(release):
+    """``release`` (a version string's own segment before any ``+``) is
+    shaped exactly like a dotted-quad IPv4 address: four dot-separated,
+    all-decimal parts, each ``0``-``255``. A real four-part package
+    version (cuDNN's own ``"9.5.1.17"``, a compiler's own ``"12.4.1.2"``)
+    is indistinguishable by shape alone from an organisation- or
+    host-chosen private address written into the same field instead --
+    this check is the shared test both ``_is_safe_version_string`` (which
+    rejects the shape outright, for the fields that go through it) and
+    ``_four_part_version_exempt`` (which re-admits it, but only for a
+    package whose own real major version is known to use this shape) key
+    off of."""
+    if not isinstance(release, str):
+        return False
+    parts = release.split(".")
+    if len(parts) != 4 or not all(p.isdigit() for p in parts):
+        return False
+    return all(0 <= int(p) <= 255 for p in parts)
+
+
 def _is_safe_version_string(value):
     """``value`` is shaped like a real release version end to end: a loose
     PEP 440/semver release segment (``_VERSION_RELEASE_RE``), optionally
@@ -330,11 +397,24 @@ def _is_safe_version_string(value):
     which keep the release segment raw and only ever substitute an unsafe
     local part, never the whole string, so two entries that genuinely
     differ only in their local part still differ after export -- a
-    published comparison must never merge what was different)."""
+    published comparison must never merge what was different).
+
+    A release segment shaped exactly like a dotted-quad IPv4 address
+    (``_ipv4_shaped_release``) is rejected here unconditionally, even
+    though a real four-part package version (``compiler_version``'s own
+    ``"12.4.1.2"``) has exactly this shape: this function has no package
+    name in scope to tell a genuine four-part version apart from a
+    private address written into the same field, so the whole value
+    degrades to the generic opaque substitute the same way an actual
+    private address would, rather than crossing raw and being refused
+    later by the leak scanner (the field never aborts the export; it is
+    simply replaced, same as any other value this check turns down)."""
     if not isinstance(value, str):
         return False
     release, sep, local = value.partition("+")
     if not _VERSION_RELEASE_RE.fullmatch(release):
+        return False
+    if _ipv4_shaped_release(release):
         return False
     return not sep or bool(_KNOWN_PUBLIC_LOCAL_PART_RE.fullmatch(local))
 
@@ -652,9 +732,37 @@ _VERSION_EXEMPT_LEAF_NAMES = frozenset({"tool_version", "version", "extractor_ve
 # it parses as an IPv4 address, and torch's own real versions are never
 # four parts. The exemption below is granted only to the specific
 # package names (by key, not by parent) whose own real upstream
-# versioning genuinely uses four dot-separated numeric parts.
+# versioning genuinely uses four dot-separated numeric parts -- and, for
+# each of those packages, only to the handful of major versions that
+# package itself has actually shipped as four parts. Checking the
+# package name alone let a real package name with a *fabricated* major
+# version exempt itself ("nvidia-cudnn-cu13": "10.20.30.40" is not a
+# cuDNN release that has ever existed, but the name-only check let it
+# cross raw as though it were); checking name and major version together
+# closes that without re-refusing a genuine release.
 _VERSION_DICT_PATHS = frozenset({"toolchain.versions"})
-_FOUR_PART_VERSION_PACKAGE_NAMES = frozenset({"cudnn", "nvidia-cudnn-cu13"})
+_FOUR_PART_VERSION_MAJOR_VERSIONS = {
+    "cudnn": frozenset({"8", "9"}),
+    "nvidia-cudnn-cu13": frozenset({"8", "9"}),
+    "nvidia-cublas": frozenset({"12", "13"}),
+}
+
+
+def _four_part_version_exempt(key, release):
+    """``release`` (a ``toolchain.versions`` entry's own release segment,
+    before any ``+``) is a genuine four-part version of package ``key``:
+    shaped like a dotted quad (``_ipv4_shaped_release``), for a package
+    name ``_FOUR_PART_VERSION_MAJOR_VERSIONS`` lists, *and* its own
+    leading part is one of the major versions that package has actually
+    shipped as four parts. A real package name paired with a major
+    version it has never shipped (a fabricated ``"nvidia-cublas":
+    "99.0.0.1"``) is exactly as plausible a private address as any other
+    four-part value, and is not exempted."""
+    majors = _FOUR_PART_VERSION_MAJOR_VERSIONS.get(key)
+    if not majors or not _ipv4_shaped_release(release):
+        return False
+    major = release.split(".", 1)[0]
+    return major in majors
 
 # flops and bytes are real measurement fields whose own magnitude is
 # unbounded by design (a large GEMM's own FLOP count, a large profile's
@@ -671,21 +779,15 @@ _FOUR_PART_VERSION_PACKAGE_NAMES = frozenset({"cudnn", "nvidia-cudnn-cu13"})
 # there is exactly as suspicious as it would be in a string field.
 _ACCOUNT_ID_EXEMPT_LEAF_NAMES = frozenset({"flops", "bytes"})
 
-# source_uri has no "x-public-allow" of its own at all (it is "replace",
-# governed entirely by _replace_source_uri's own host/org/repo/package-
-# name allow list in code); a real wheel or package path on an allowed
-# host ordinarily has several dots and letters in its own filename
-# ("torch-2.7.0-cp311-cp311-manylinux.whl") and would otherwise be
-# re-rejected by the generic "internal hostname" shape, and a real
-# four-part wheel version inside that same filename
-# ("nvidia_cudnn_cu13-9.5.1.17-py3-none-...") parses exactly like an
-# IPv4 address, the moment _replace_source_uri has already approved the
-# host (and, for pypi.org/files.pythonhosted.org, the package name) the
-# value sits on -- the same pair of exemptions a "version"-format field
-# gets, granted here by field name since source_uri's own allow list
-# lives in code, not in a schema format.
-_HOSTNAME_EXEMPT_LEAF_NAMES = frozenset({"source_uri"})
-_IPV4_EXEMPT_LEAF_NAMES = frozenset({"source_uri"})
+# source_uri carries no hostname/IPv4 exemption at all: _replace_source_uri
+# never returns the path half of an allowed URL any more (only
+# "https://{repo-host}/{org}/{repo}" or "https://pypi.org/project/{name}/",
+# both rebuilt from the approved org/repo/package name, never the
+# original free-text path), so there is no longer a wheel filename or a
+# package-nested four-part version string in the published value for
+# either exemption to have ever been protecting.
+_HOSTNAME_EXEMPT_LEAF_NAMES = frozenset()
+_IPV4_EXEMPT_LEAF_NAMES = frozenset()
 
 def _scan_for_leaks(value, schema_node, path, exempt, found, reveal=False):
     """``find_internal_leaks``'s own recursion, walking ``value`` and
@@ -703,17 +805,18 @@ def _scan_for_leaks(value, schema_node, path, exempt, found, reveal=False):
     frozenset of leak-category labels this one field is exempt from (for
     example ``{"IPv4 address"}`` for a version field), decided only by
     ``_VERSION_EXEMPT_LEAF_NAMES`` (by field name) or, for
-    ``toolchain.versions``' own children, by ``_FOUR_PART_VERSION_PACKAGE_NAMES``
-    (by package name, scoped to ``_VERSION_DICT_PATHS``) -- never "this
-    field has a pattern", with two exceptions: a field whose own schema
-    names a strict ``"x-public-allow"`` ``"format"`` (``instance-type``,
-    ``version``) is exempt from the "internal hostname" category too,
-    since that format validator, not this generic shape check, is what
-    decided the value could stay raw at all; and ``source_uri``, which
-    has its own host/org/repo allow list in code
-    (``_replace_source_uri``) rather than a schema format, is granted
-    the same "internal hostname" exemption by name
-    (``_HOSTNAME_EXEMPT_LEAF_NAMES``). ``reveal`` defaults
+    ``toolchain.versions``' own children, by ``_four_part_version_exempt``
+    (by package name and major version together, scoped to
+    ``_VERSION_DICT_PATHS``) -- never "this field has a pattern", with one
+    exception: a field whose own schema names a strict
+    ``"x-public-allow"`` ``"format"`` (``instance-type``, ``version``) is
+    exempt from the "internal hostname" category too, since that format
+    validator, not this generic shape check, is what decided the value
+    could stay raw at all. ``source_uri`` carries no exemption of its own
+    any more: ``_replace_source_uri`` only ever returns a rebuilt
+    ``org/repo``/``pypi.org/project/<name>`` URL now, never the original
+    free-text path, so there is nothing left in it for either exemption
+    to protect. ``reveal`` defaults
     to false: the appended text is only ``"path: label (key)"``/``"path:
     label"``, never the matched text itself, so a refusal is not a second
     place the secret it complains about gets written down; pass
@@ -760,19 +863,22 @@ def _scan_for_leaks(value, schema_node, path, exempt, found, reveal=False):
             elif path in _VERSION_DICT_PATHS:
                 # An undeclared key under toolchain.versions' own open
                 # dictionary. The IPv4 exemption is granted per *package
-                # name* here, not inherited from the enclosing "versions"
-                # field itself -- only the handful of real packages whose
-                # own upstream versioning genuinely uses four numeric
-                # parts. The "internal hostname" exemption, unlike IPv4,
-                # is granted per *value*: a pre-release or dev-dated
-                # version ("3.3.0rc1", "2.7.0.dev20250101") is exactly as
+                # name and major version together* here
+                # (``_four_part_version_exempt``), not inherited from the
+                # enclosing "versions" field itself and not granted to a
+                # real package name paired with a major version it has
+                # never actually shipped as four parts. The "internal
+                # hostname" exemption, unlike IPv4, is granted per
+                # *value*: a pre-release or dev-dated version
+                # ("3.3.0rc1", "2.7.0.dev20250101") is exactly as
                 # version-shaped as any other entry under this same
                 # field, whichever package it names, so it would be
-                # arbitrary to grant it only to two hand-picked packages
-                # the way the four-part/IPv4 case must be.
+                # arbitrary to grant it only to the hand-picked packages
+                # the four-part/IPv4 case must name.
                 child_schema = addl if isinstance(addl, dict) else {}
                 child_exempt = set()
-                if key in _FOUR_PART_VERSION_PACKAGE_NAMES:
+                release = sub.partition("+")[0] if isinstance(sub, str) else sub
+                if _four_part_version_exempt(key, release):
                     child_exempt.add("IPv4 address")
                 if _version_release_shaped(sub):
                     child_exempt.add("internal hostname")
@@ -800,8 +906,9 @@ def _scan_for_leaks(value, schema_node, path, exempt, found, reveal=False):
     elif isinstance(value, (int, float)) and not isinstance(value, bool):
         # A number is scanned as text too (an account-id-shaped seed, or
         # a dims/params value typed in as the account number itself): the
-        # scalar branch above only ever saw a Python ``str``, so a JSON
-        # number never reached ``_leak_matches`` at all. ``exempt`` is the
+        # scalar branch above only handles a Python ``str``, so a JSON
+        # number needs its own branch to ever reach ``_leak_matches`` at
+        # all. ``exempt`` is the
         # same per-field set a string at this same position would use --
         # ``flops``/``bytes`` carry the one extra "12-digit account id"
         # exemption added by the dict branch above, since their own
@@ -1102,7 +1209,17 @@ def _collect_open_dict_entry(key, sub, schema_node, path, found, min_len):
             if not _VERSION_RELEASE_RE.fullmatch(release):
                 if len(sub) >= min_len:
                     found.add(sub)
-            elif sep and not _KNOWN_PUBLIC_LOCAL_PART_RE.fullmatch(local) and len(local) >= min_len:
+            elif _ipv4_shaped_release(release) and not _four_part_version_exempt(key, release):
+                # The real export path (_replace_version_local_part)
+                # opaques this whole value wholesale once it is
+                # IPv4-shaped but not exempt for this exact package and
+                # major version -- mirrored here the same way, rather
+                # than only ever collecting the local part, so this
+                # exact whole value is still caught as a known internal
+                # value if it reappears raw anywhere else in the batch.
+                if len(sub) >= min_len:
+                    found.add(sub)
+            elif sep and not _known_public_local_part_ok(local) and len(local) >= min_len:
                 found.add(local)
 
 
@@ -1184,7 +1301,38 @@ def _known_value_pattern(term):
     return re.compile(r"(?<![A-Za-z0-9])" + re.escape(term) + r"(?![A-Za-z0-9])", re.IGNORECASE)
 
 
-def _find_known_values(exported, auto_known, deny_known=(), schema=None, reveal=False):
+def _published_source_uri_is_approved(value):
+    """``True`` when ``value`` is exactly one of the two shapes
+    ``_replace_source_uri`` itself ever rebuilds an approved
+    ``source_uri`` into -- ``https://<repo-host>/<org>/<repo>`` for an
+    ``org/repo`` ``_source_uri_allowed_repos`` lists, or
+    ``https://pypi.org/project/<name>/`` for a ``name``
+    ``_pypi_allowed_package_names`` lists -- never a looser check on the
+    host alone: an already-published, already-approved ``source_uri``
+    governed this way is not a known-value leak merely because some
+    unrelated, dropped field of the same record happens to hold the same
+    org/repo or package name, but a value that is merely *on* an allowed
+    host, without matching the exact rebuilt shape, is not vouched for by
+    this check at all."""
+    if not isinstance(value, str):
+        return False
+    try:
+        parsed = urllib.parse.urlparse(value)
+    except ValueError:
+        return False
+    if parsed.scheme != "https" or parsed.username or parsed.password:
+        return False
+    host = (parsed.hostname or "").lower()
+    segments = [s for s in parsed.path.split("/") if s]
+    if host in _SOURCE_URI_REPO_HOSTS:
+        return len(segments) == 2 and "/".join(segments).lower() in _source_uri_allowed_repos()
+    if host == "pypi.org":
+        return (len(segments) == 2 and segments[0] == "project"
+                and segments[1].lower().replace("_", "-") in _pypi_allowed_package_names())
+    return False
+
+
+def _find_known_values(exported, auto_known, deny_known=(), schema=None, reveal=False, self_generated=()):
     """``exported`` checked against two separate buckets of known values,
     one whole-word case-insensitive match at a time
     (``_known_value_pattern``):
@@ -1209,14 +1357,33 @@ def _find_known_values(exported, auto_known, deny_known=(), schema=None, reveal=
 
     ``schema`` (when given) is walked alongside ``exported`` the same way
     ``_scan_for_leaks`` does, only to evaluate the ``auto_known``
-    exemption above. Refusal text never includes the matched value
-    itself unless ``reveal`` is true -- only the field path (with a
-    matched *key* itself redacted to ``<key>``, never printed, since the
-    key is exactly the secret the match found) and that a known value
-    matched -- so a refusal is not a second place the secret it
-    complains about gets written down."""
+    exemption above. ``self_generated`` is a third, narrower exemption
+    from the ``auto_known`` bucket only (the same way the allow-list
+    exemption above is): text this module's own code generated, never
+    derived from any part of the original record (``ExportState``'s own
+    opaque tokens and every other value it has published, for example
+    the hardcoded ``f"artifact-{i}"`` filename stem) is not a leak merely
+    because it happens to collide with an unrelated dropped field's real
+    value elsewhere in the batch (``--run-id artifact`` colliding with
+    the generated ``"artifact-0...` filename is exactly this case, not a
+    leak). A schema-declared property name is governed the same way, but
+    unconditionally rather than through ``self_generated``: a key that is
+    itself real schema vocabulary of its own enclosing object (``timing``'s
+    own ``launch_bound``, matched as a *substring* by a shorter collected
+    value such as ``"launch"``, since ``_known_value_pattern`` treats
+    ``_`` as a non-word boundary on purpose) is never sensitive data, so
+    it is checked against ``schema_node``'s own declared ``properties``
+    directly in ``_scan`` below, not folded into this set.
+
+    Refusal text never includes the matched value itself unless
+    ``reveal`` is true -- only the field path (with a matched *key*
+    itself redacted to ``<key>``, never printed, since the key is exactly
+    the secret the match found) and that a known value matched -- so a
+    refusal is not a second place the secret it complains about gets
+    written down."""
     auto_patterns = {kv: _known_value_pattern(kv) for kv in auto_known if kv}
     deny_patterns = {kv: _known_value_pattern(kv) for kv in deny_known if kv}
+    self_generated = frozenset(self_generated)
     found = []
 
     def _child_schema(schema_node, key):
@@ -1228,7 +1395,7 @@ def _find_known_values(exported, auto_known, deny_known=(), schema=None, reveal=
         addl = schema_node.get("additionalProperties")
         return addl if isinstance(addl, dict) else {}
 
-    def _governed_safe(value, schema_node, allow_key):
+    def _governed_safe(value, schema_node, allow_key, path=""):
         if not isinstance(schema_node, dict):
             return False
         allow = schema_node.get(allow_key)
@@ -1252,6 +1419,14 @@ def _find_known_values(exported, auto_known, deny_known=(), schema=None, reveal=
                 return True
             if isinstance(value, str) and value in _ALLOWED_EXCEPTION_TYPE_NAMES:
                 return True
+            # An already-rebuilt, already-approved source_uri (never the
+            # original free-text path -- see _replace_source_uri) is
+            # governed the same way: the field's own path, not its
+            # schema node, says which leaf this is, since source_uri has
+            # no "x-public-allow" of its own at all (its allow list lives
+            # in code).
+            if path.rsplit(".", 1)[-1] == "source_uri" and _published_source_uri_is_approved(value):
+                return True
         return False
 
     def _report(path, kv, suffix, is_key=False):
@@ -1270,9 +1445,12 @@ def _find_known_values(exported, auto_known, deny_known=(), schema=None, reveal=
 
     def _scan(value, schema_node, path):
         if isinstance(value, dict):
+            props = schema_node.get("properties") if isinstance(schema_node, dict) else None
+            props = props or {}
             for key, v in value.items():
                 sub_path = f"{path}.{key}" if path else key
-                governed = _governed_safe(key, schema_node, "x-public-allow-keys")
+                governed = (_governed_safe(key, schema_node, "x-public-allow-keys", sub_path)
+                            or key in props or key in self_generated)
                 for kv, pattern in deny_patterns.items():
                     if pattern.search(key):
                         _report(sub_path, kv, " (key)", is_key=True)
@@ -1286,7 +1464,8 @@ def _find_known_values(exported, auto_known, deny_known=(), schema=None, reveal=
             for i, v in enumerate(value):
                 _scan(v, items_schema or {}, f"{path}[{i}]")
         elif isinstance(value, str):
-            governed = _governed_safe(value, schema_node, "x-public-allow")
+            governed = (_governed_safe(value, schema_node, "x-public-allow", path)
+                        or value in self_generated)
             for kv, pattern in deny_patterns.items():
                 if pattern.search(value):
                     _report(path, kv, "")
@@ -1298,10 +1477,11 @@ def _find_known_values(exported, auto_known, deny_known=(), schema=None, reveal=
             # A deny term (an operator's own exact digit string, for
             # example a seed value they already know is sensitive) is
             # just as much a known internal value sitting in a JSON
-            # number as it would be sitting in a string -- this branch
-            # only ever saw a Python str before, so an integer or
-            # integral float field was silently exempt from every known-
-            # value check regardless of what it equalled. Only the
+            # number as it would be sitting in a string -- without this
+            # branch, an integer or integral float field would be
+            # silently exempt from every known-value check regardless of
+            # what it equalled, since the branches above handle only
+            # ``dict``/``list``/``str``. Only the
             # integer part of a float is ever checked, the same "never
             # the fractional digits" rule _scan_for_leaks' own number
             # branch applies, and a non-finite float has no integer part
@@ -1454,11 +1634,27 @@ def _check_no_leaks(original, exported, schema, state, batch_known=(), extra_kno
     auto_known = set()
     _collect_sensitive_values(original, schema, auto_known, path="")
     auto_known |= set(batch_known)
+    # Every value this module's own code generated, never derived from
+    # any part of the original record: ExportState's own opaque-token
+    # tables (``_opaque``), and every other value it has published
+    # (``_published`` -- covers a value a replacer writes directly
+    # through ``record_published`` without ever calling ``opaque()``
+    # itself, for example the hardcoded ``f"artifact-{i}"`` filename
+    # stem). Subtracting both from ``auto_known`` here catches the case
+    # where a generated value happens to exactly equal a collected term;
+    # passing the same set through as ``self_generated`` below also
+    # catches the different case ``--run-id artifact`` exposed, where
+    # the collected term ("artifact") is only a *substring* of a longer
+    # generated value ("artifact-0.nsys-rep") that the exported record
+    # legitimately still contains -- no exact-equality subtraction can
+    # ever catch that, since the two strings are not equal.
     generated = {token for table in state._opaque.values() for token in table.values()}  # noqa: SLF001
+    generated |= {token for table in state._published.values() for token in table.values()}  # noqa: SLF001
     auto_known -= generated
     auto_known -= _schema_declared_strings(schema)
     auto_known -= _PUBLIC_TAXONOMY_WORDS
-    leaks += _find_known_values(exported, auto_known, set(extra_known), schema, reveal)
+    leaks += _find_known_values(exported, auto_known, set(extra_known), schema, reveal,
+                                 self_generated=generated)
     if leaks:
         raise PublicExportLeak("; ".join(leaks))
     return exported
@@ -1650,8 +1846,9 @@ def _has_dot_segment_or_percent_encoding(raw_path):
     ``urllib.parse`` never resolves on its own) or any percent-encoded
     byte: either one can walk a kept, already-approved org/repo or
     package path to somewhere this field's own allow list never
-    approved, the exact gap a literal ``..`` or an encoded ``%2e%2e``
-    segment in ``implementation.provenance.source_uri`` opened."""
+    approved, so a literal ``..`` or an encoded ``%2e%2e`` segment in
+    ``implementation.provenance.source_uri`` must refuse the whole value
+    rather than being resolved or kept literally."""
     if "%" in raw_path:
         return True
     return any(seg in (".", "..") for seg in raw_path.split("/"))
@@ -1688,10 +1885,18 @@ def _replace_source_uri(value, state, path):
     which have no org/repo path at all, the equivalent restriction is by
     package name instead: the path's (or, on files.pythonhosted.org,
     the wheel/sdist filename's) own distribution name must be one of
-    ``envinfo.PACKAGES`` -- the full path (hash-prefixed storage
-    directories included) is kept once that check passes, since those
-    hashes name pypi.org's own storage layout, never anything this
-    package wrote."""
+    ``envinfo.PACKAGES``. Unlike the repo-host branch above, the kept
+    value here is never any part of the original path at all -- always
+    the rebuilt, canonical ``https://pypi.org/project/<name>/``,
+    whichever of the two input hosts the value named: the path half of a
+    pypi.org/files.pythonhosted.org URL (a ``/simple/...`` index path, a
+    hash-prefixed storage directory, a wheel filename with its own
+    compiler tags) is free text this module's own code never wrote, so
+    nothing in it past the package name itself was ever safe to publish
+    once that one check passed -- the earlier behaviour kept the whole
+    path unchanged the moment the package name matched, which let a
+    second, unapproved path segment, or a four-part version string
+    inside a wheel filename, ride along to the published value."""
     try:
         parsed = urllib.parse.urlparse(value)
     except ValueError:
@@ -1711,14 +1916,19 @@ def _replace_source_uri(value, state, path):
             return state.opaque(path, value)
         return f"https://{host}/{segments[0]}/{segments[1]}"
     # pypi.org / files.pythonhosted.org: no org/repo path, so the
-    # equivalent restriction is by package name instead.
+    # equivalent restriction is by package name instead. The kept value
+    # is always rebuilt as the canonical pypi.org project URL, never any
+    # part of the original path on either host: once the package name is
+    # approved, nothing else in the path (an index path, a storage
+    # directory, a wheel filename and its own compiler tags/version) has
+    # any business surviving into the published value.
     segments = [s for s in parsed.path.split("/") if s]
     name = _pypi_path_package_name(parsed.path)
     if name is None and segments:
         name = _pypi_filename_package_name(segments[-1])
     if name not in _pypi_allowed_package_names():
         return state.opaque(path, value)
-    return f"https://{host}{parsed.path}"
+    return f"https://pypi.org/project/{name}/"
 
 
 def _replace_error_text(value, state, path):  # noqa: ARG001 - uniform replacer signature
@@ -1749,13 +1959,13 @@ def _replace_as_hex_digest(value, state, path):
     return digest
 
 
-def _replace_version_local_part(value, state, path):
+def _replace_version_local_part(value, state, path, key):
     """A ``toolchain.versions`` entry (for example ``"2.6.0+team-shadow-
     ops"``) with only its local part (after a literal ``+``) substituted,
     never the release segment in front of it and never the whole string:
     a package's own official release version (``"2.6.0"``) is not
     internal and crosses raw, a known-public local part (``"cu128"``,
-    ``"cudnn9"``, ``"cpu"`` -- ``_KNOWN_PUBLIC_LOCAL_PART_RE``) crosses
+    ``"cudnn9"``, ``"cpu"`` -- ``_known_public_local_part_ok``) crosses
     raw too, and only an organisation- or host-chosen local part
     (``"team-shadow-ops"``) is ever substituted -- with a per-value
     consistent opaque token, not deleted outright, so two toolchains
@@ -1769,13 +1979,26 @@ def _replace_version_local_part(value, state, path):
     not restrict), is opaqued wholesale instead, the same way any other
     unrecognised scalar degrades, since nothing about either one can be
     trusted to be a release number in the first place -- never returned
-    unchanged merely because it fails ``isinstance(value, str)``."""
+    unchanged merely because it fails ``isinstance(value, str)``.
+
+    ``key`` is ``value``'s own dict key, the real package name
+    (``"nvidia-cublas"``, ``"cudnn"``) -- needed here because a release
+    segment shaped like a dotted-quad IPv4 address (``"10.20.30.40"``) is
+    exactly as plausible a private address as it is a real four-part
+    package version, and only this function has the package name in
+    scope to tell the two apart (``_four_part_version_exempt``). A
+    release that is IPv4-shaped but not exempt for this package and
+    major version is opaqued wholesale, the same as a release with no
+    version shape at all, rather than kept raw and left for the leak
+    scanner to abort the whole export over later."""
     if not isinstance(value, str):
         return state.opaque(path, value)
     release, sep, local = value.partition("+")
     if not _VERSION_RELEASE_RE.fullmatch(release):
         return state.opaque(path, value)
-    if not sep or _KNOWN_PUBLIC_LOCAL_PART_RE.fullmatch(local):
+    if _ipv4_shaped_release(release) and not _four_part_version_exempt(key, release):
+        return state.opaque(path, value)
+    if not sep or _known_public_local_part_ok(local):
         return value
     return f"{release}+{state.opaque(f'{path}.local', local)}"
 
@@ -1837,7 +2060,7 @@ def _impl_substitute(value, state, path=None):  # noqa: ARG001 - uniform transfo
     return state.opaque("impl", value)
 
 
-def _substitute_predecessor_list(value, state, path):  # noqa: ARG001 - uniform transform signature
+def _substitute_predecessor_list(value, state, path, key):  # noqa: ARG001 - uniform transform signature
     """``timing.order.predecessors``' own value: one entry per round,
     each either another implementation name or ``None`` -- substituted
     element by element through the exact same ``_impl_substitute`` every
@@ -1851,7 +2074,12 @@ def _substitute_predecessor_list(value, state, path):  # noqa: ARG001 - uniform 
     else shares its list, and the per-round structure itself is lost
     inside one token. A non-list value (defensive only -- this field's
     own schema has no ``type`` declared, so a hand-edited record could
-    still hold a bare string here) is substituted the same way, unwrapped."""
+    still hold a bare string here) is substituted the same way, unwrapped.
+    ``key`` (the real round-name, here) is unused: unlike
+    ``_replace_version_local_part``, this transform has no package-name-
+    dependent exemption to apply, and is accepted only so every entry of
+    ``_VALUE_TRANSFORMS`` shares one calling convention with ``_walk``'s
+    open-dict loop."""
     if isinstance(value, list):
         return [_impl_substitute(v, state) for v in value]
     return _impl_substitute(value, state)
@@ -2010,19 +2238,22 @@ def _walk(value, schema_node, path, state, overrides):
     # first, built only from this field's own path and this export's own
     # nonce, never from any part of the mismatched value itself. An
     # object/array with a declared shape then recurses into it
-    # structurally; an open object (no declared properties/
-    # additionalProperties-as-schema/items at all, governed instead
-    # through "x-public-allow-keys"/"x-public-value-format" or one of
-    # this module's own per-path key/value transforms) crosses whole,
-    # unchanged -- its content comes only from this package's own code,
-    # never from free text a person wrote (see the module docstring),
-    # *except* a key an "x-public-allow-keys" annotation does not list,
-    # which is dropped: record.check accepts any key here, so a future
-    # backend's own new package name is never refused at recording time,
-    # but export only publishes the keys this module's own code is known
-    # to ever write, the same safety "keys are bounded by their own
-    # code" gives for free when nothing adversarial reaches this field
-    # through the normal path, and still gives when something does. A
+    # structurally; an open dict (no declared properties at all, only
+    # additionalProperties-as-schema, governed instead through
+    # "x-public-allow-keys"/"x-public-value-format" or one of this
+    # module's own per-path key/value transforms) has every one of its
+    # keys and values checked against that narrower governance below,
+    # never crossed whole -- a key an "x-public-allow-keys" annotation
+    # does not list is dropped (record.check accepts any key here, so a
+    # future backend's own new package name is never refused at
+    # recording time, but export only publishes the keys this module's
+    # own code is known to ever write, the same safety "keys are bounded
+    # by their own code" gives for free when nothing adversarial reaches
+    # this field through the normal path, and still gives when
+    # something does); a value an "x-public-value-format" annotation
+    # rejects is dropped the same way; and a value transform (see
+    # _replace_version_local_part) substitutes whatever part of its own
+    # value is not a known-public convention. A
     # scalar with its own "x-public-allow" crosses raw only when it is
     # one of that allow list's members, and degrades to the generic
     # opaque substitute otherwise; every other scalar crosses unchanged
@@ -2094,7 +2325,7 @@ def _walk(value, schema_node, path, state, overrides):
             # ``_impl_substitute`` already opaque anything that is not
             # an allow-listed implementation name or ``None``, whatever
             # its type).
-            out[new_key] = v if value_transform is None else value_transform(v, state, path)
+            out[new_key] = v if value_transform is None else value_transform(v, state, path, k)
         return out
     # shape == "scalar". An object or array reaching a node whose own
     # rule was written for a scalar (an "x-public-allow" enum, the
@@ -2259,9 +2490,29 @@ def _export_accuracy_outputs(outputs, state):
     support at all, since no shipped schema needs it -- adding a new use
     of it here just to cover this one field would leave every per-op
     value ungoverned the same way a plain open dict does, with none of
-    the per-key numeric checks above."""
+    the per-key numeric checks above.
+
+    A non-finite float (``NaN``/``inf``/``-inf``) is silently dropped,
+    the same as any other disallowed shape, rather than kept raw: this
+    free-form field is read straight from ``json.loads`` on an
+    operator-supplied input, which happily parses the non-standard
+    tokens ``NaN``/``Infinity``/``-Infinity`` into exactly these Python
+    floats, and the later ``json.dumps(..., allow_nan=False)`` that
+    writes ``--out`` refuses them outright -- keeping one here would let
+    the refusal happen mid-write, after some earlier lines of the batch
+    may already be flushed to disk, instead of before any output exists
+    at all. An ordinary finite float (including one with no significant
+    fractional digits) is unaffected."""
     if not isinstance(outputs, dict):
         return {}
+
+    def _finite_numeric_or_none(v):
+        if v is None:
+            return True
+        if isinstance(v, bool) or not isinstance(v, (int, float)):
+            return False
+        return not isinstance(v, float) or math.isfinite(v)
+
     out = {}
     for name, entry in outputs.items():
         pub_name = name if name in _ACCURACY_OUTPUT_NAMES else state.opaque("accuracy.outputs", name)
@@ -2272,7 +2523,7 @@ def _export_accuracy_outputs(outputs, state):
             if key not in entry:
                 continue
             v = entry[key]
-            if v is None or (isinstance(v, (int, float)) and not isinstance(v, bool)):
+            if _finite_numeric_or_none(v):
                 pub_entry[key] = v
         rounding = entry.get("ref_rounding")
         if isinstance(rounding, dict):
@@ -2281,7 +2532,7 @@ def _export_accuracy_outputs(outputs, state):
                 if key not in rounding:
                     continue
                 v = rounding[key]
-                if v is None or (isinstance(v, (int, float)) and not isinstance(v, bool)):
+                if _finite_numeric_or_none(v):
                     pub_rounding[key] = v
             if pub_rounding:
                 pub_entry["ref_rounding"] = pub_rounding
@@ -2406,9 +2657,9 @@ def export_record(rec, state, batch_known=(), extra_known=(), reveal=False):
                 f"knows major {record_mod.SCHEMA_VERSION['major']!r} (RFC #169 section 9: refuse rather "
                 "than guess how an unknown shape should be scrubbed)")
         raise UnknownSchemaVersion(
-            f"this record has schema_version.major {major!r}; this export only knows major "
-            f"{record_mod.SCHEMA_VERSION['major']!r} (RFC #169 section 9: refuse rather than guess how "
-            "an unknown shape should be scrubbed; pass --show-secrets to see the record_id)")
+            "this record's schema_version.major does not match the one major version this export "
+            f"knows ({record_mod.SCHEMA_VERSION['major']!r}) (RFC #169 section 9: refuse rather than "
+            "guess how an unknown shape should be scrubbed; pass --show-secrets to see the value)")
     record_mod.check(rec, reveal)
     _check_record_id_agrees(rec, reveal)
     new_run_id = state.opaque("run_id", rec.get("run_id"))

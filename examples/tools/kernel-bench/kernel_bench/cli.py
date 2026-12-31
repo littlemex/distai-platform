@@ -415,14 +415,19 @@ def main(argv=None):
     if opts.mode == "export":
         from . import export as export_mod
 
-        if os.path.exists(opts.out) and os.path.getsize(opts.out) > 0:
+        if os.path.exists(opts.out):
             # Two separate "export --out existing.jsonl" invocations each
             # start a fresh ExportState, so two different real runs could
             # each become, for example, run_id-0 and collide under the
             # very same opaque substitute; refuse rather than risk that,
             # instead of trying to make substitutes consistent across two
-            # separate calls.
-            p.error(f"--out {opts.out!r} already exists and is not empty; write one export to one new file")
+            # separate calls. An existing but still-empty file is refused
+            # too, never specially allowed: a concurrent export's own
+            # freshly-created file is also empty until its first flush,
+            # so "empty" is never evidence this path is safe to reuse,
+            # only evidence that whatever created it has not written
+            # anything yet.
+            p.error(f"--out {opts.out!r} already exists; write one export to one new file")
         map_out_fd = None
         if opts.map_out:
             # --map-out must never resolve to the same file as --out, or
@@ -625,25 +630,32 @@ def main(argv=None):
         # the early, non-atomic existence check above cannot by itself
         # prevent (that check and this open are two separate syscalls,
         # with a window between them).
-        # An existing, but already-confirmed-*empty*, --out is still
-        # allowed (one export into a file a caller already touched),
-        # so a bare O_EXCL open that FileExistsErrors on *any* existing
-        # path is retried once, O_WRONLY only, re-checking emptiness on
-        # the open file descriptor itself -- never on the path a second
-        # time, which would reopen the exact same TOCTOU window.
+        # Any FileExistsError here refuses outright, with no fallback
+        # that reopens and re-checks the existing file's size: a file a
+        # concurrent export has just created is also empty until its
+        # first flush, so "the existing file happens to be empty right
+        # now" is never evidence this process is the only writer --
+        # retrying the open on that basis would let both processes write
+        # from offset 0 and corrupt or interleave the output. There is
+        # exactly one writer of exactly one new file, or a clean refusal;
+        # nothing in between.
         try:
             out_fd = os.open(opts.out, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
-            out_is_new = True
         except FileExistsError:
-            out_is_new = False
-            try:
-                out_fd = os.open(opts.out, os.O_WRONLY)
-            except OSError as e:
-                p.error(f"--out {opts.out!r} could not be opened: {e}")
-            if os.fstat(out_fd).st_size > 0:
-                os.close(out_fd)
-                p.error(f"--out {opts.out!r} already exists and is not empty; write one export to one "
-                        "new file")
+            if map_out_fd is not None and os.path.exists(opts.out) and os.path.samefile(opts.out, opts.map_out):
+                # The collision is with --map-out's own file, just
+                # reserved above, not an unrelated pre-existing --out:
+                # letter-case folding on a case-insensitive filesystem
+                # (the macOS/Windows default) made this exclusive create
+                # find that same reservation already there under the
+                # other case-spelling. Cleaned up before refusing, the
+                # same guarantee the later os.path.samefile check below
+                # gives after a *successful* open, so a failed export
+                # never leaves --map-out's own private file behind
+                # either way.
+                os.close(map_out_fd)
+                os.remove(opts.map_out)
+            p.error(f"--out {opts.out!r} already exists; write one export to one new file")
         # os.path.realpath's own string comparison, above, cannot see a
         # collision that is only a matter of letter case on a
         # case-insensitive filesystem (the macOS/Windows default): two
@@ -658,8 +670,7 @@ def main(argv=None):
         with os.fdopen(out_fd, "a", encoding="utf-8") as f:
             if opts.map_out and os.path.exists(opts.map_out) and os.path.samefile(opts.out, opts.map_out):
                 f.close()
-                if out_is_new:
-                    os.remove(opts.out)
+                os.remove(opts.out)
                 os.close(map_out_fd)
                 os.remove(opts.map_out)
                 p.error(f"--out {opts.out!r} and --map-out {opts.map_out!r} resolve to the same file on "
@@ -795,20 +806,6 @@ def main(argv=None):
             # were part of the published artifact.
             from . import export as export_mod
 
-            # Same two-bucket split as the export subcommand above, and
-            # for the same reason: batch_known is auto-collected (and
-            # already has this schema's own vocabulary and the public
-            # op/phase taxonomy subtracted out of it, by
-            # collect_sensitive_values itself), subject to each field's
-            # own allow-list exemption; deny_known is the operator's own
-            # named list, checked on every field regardless of that
-            # field's own allow-list, and never subtracted. Merging the
-            # two buckets into one set lets an ordinary batch-collected
-            # schema word from one record wrongly abort a different
-            # record's own same-named, perfectly legitimate field.
-            batch_known = set()
-            for r in records:
-                batch_known |= export_mod.collect_sensitive_values(r, record.SCHEMA)
             deny_known = set()
             if opts.deny_file:
                 try:
@@ -819,6 +816,37 @@ def main(argv=None):
                 except UnicodeDecodeError as e:
                     p.error(f"--deny-file {opts.deny_file!r} is not valid UTF-8 text: {e}")
             try:
+                # record.check runs first, on every record, inside this
+                # same try -- the exact ordering the export subcommand's
+                # own dispatch above already uses: collect_sensitive_
+                # values' own recursion assumes the shape it is walking
+                # already passed validation, so a malformed record (a
+                # list where this schema declares an object) reaching
+                # the collector unvalidated could raise an uncaught
+                # exception instead of the same clean, caught refusal
+                # every other invalid input gets here. compare's own
+                # earlier read (record.read_jsonl) only ever checks the
+                # schema's major version and collects unknown-field
+                # warnings -- it never runs this full check -- so
+                # nothing before this point has validated these records
+                # at all.
+                for r in records:
+                    record.check(r, opts.show_secrets)
+                # Same two-bucket split as the export subcommand above,
+                # and for the same reason: batch_known is auto-collected
+                # (and already has this schema's own vocabulary and the
+                # public op/phase taxonomy subtracted out of it, by
+                # collect_sensitive_values itself), subject to each
+                # field's own allow-list exemption; deny_known is the
+                # operator's own named list, checked on every field
+                # regardless of that field's own allow-list, and never
+                # subtracted. Merging the two buckets into one set lets
+                # an ordinary batch-collected schema word from one
+                # record wrongly abort a different record's own
+                # same-named, perfectly legitimate field.
+                batch_known = set()
+                for r in records:
+                    batch_known |= export_mod.collect_sensitive_values(r, record.SCHEMA)
                 table_text = table_fn(result["rows"], opts.format, batch_known, deny_known, opts.show_secrets)
             except (export_mod.UnknownSchemaVersion, export_mod.PublicExportLeak, record.InvalidRecord,
                     ValueError) as e:
@@ -835,7 +863,7 @@ def main(argv=None):
             if notes:
                 print(notes.lstrip("\n"), file=sys.stderr)
         else:
-            print(report_fn(result, opts.format))
+            print(report_fn(result))
         return _compare_exit_status(result)
     opts.shapes_arg = opts.shapes
     _finish_case_opts(p, opts)
