@@ -489,7 +489,7 @@ def find_internal_leaks(obj, schema=None):
     return found
 
 
-def _collect_sensitive_values(value, schema_node, found, min_len=6):
+def _collect_sensitive_values(value, schema_node, found, min_len=6, path=""):
     """Every string (key or value) anywhere under a field this schema
     annotates ``"drop"`` or ``"replace"`` in ``value`` -- the "known-value"
     check review round 2 finding 1 asks for and round 1's own report
@@ -510,22 +510,38 @@ def _collect_sensitive_values(value, schema_node, found, min_len=6):
     export unchanged (``details_schema``), so its own value is not
     "a known internal value" at all; only a field with no further
     declared shape to recurse into is ever wholesale-opaqued in the real
-    export path, and only those are collected whole here."""
+    export path, and only those are collected whole here.
+
+    A field with a dedicated entry in ``_REPLACERS`` (today, only
+    ``implementation.provenance.source_uri``) is skipped entirely rather
+    than collected: that replacer's own value-dependent logic (RFC #169
+    section 9, "kept only on an allow-listed host") already decides, per
+    value, whether the original survives unchanged or is replaced, and
+    the dedicated tests for that logic (``test_source_uri_on_an_
+    allowlisted_host_survives`` and its neighbours) are its real safety
+    net -- treating every "replace"-annotated field as unconditionally
+    sensitive regardless of its own replacer would make the known-value
+    check contradict this field's own already-reviewed, intentional
+    pass-through and abort every export of a record naming an
+    allow-listed host."""
     schema_node = schema_node if isinstance(schema_node, dict) else {}
     xpublic = schema_node.get("x-public", "keep")
     props = schema_node.get("properties") or {}
     addl = schema_node.get("additionalProperties")
     items_schema = schema_node.get("items")
     has_declared_shape = bool(props) or isinstance(addl, dict) or bool(items_schema)
+    if path in _REPLACERS:
+        return
     if xpublic in ("drop", "replace") and not has_declared_shape:
         _collect_all_strings(value, found, min_len)
         return
     if isinstance(value, dict):
         for key, sub in value.items():
+            child_path = f"{path}.{key}" if path else key
             if key in props:
-                _collect_sensitive_values(sub, props[key], found, min_len)
+                _collect_sensitive_values(sub, props[key], found, min_len, child_path)
             elif isinstance(addl, dict):
-                _collect_sensitive_values(sub, addl, found, min_len)
+                _collect_sensitive_values(sub, addl, found, min_len, child_path)
             elif xpublic in ("drop", "replace"):
                 # An undeclared key under a "drop"/"replace" object with
                 # no additionalProperties schema of its own: this exact
@@ -535,7 +551,7 @@ def _collect_sensitive_values(value, schema_node, found, min_len=6):
                 _collect_all_strings(sub, found, min_len)
     elif isinstance(value, list):
         for v in value:
-            _collect_sensitive_values(v, items_schema or {}, found, min_len)
+            _collect_sensitive_values(v, items_schema or {}, found, min_len, f"{path}[]")
 
 
 def _collect_all_strings(value, found, min_len):
@@ -609,7 +625,7 @@ def _restore_required_drops(value, schema_node):
     return value
 
 
-def _check_no_leaks(original, exported, schema):
+def _check_no_leaks(original, exported, schema, state):
     """``exported`` passes both of this module's independent safety nets
     before ``export_record``/``export_derived`` return it: the pattern
     scanner (``find_internal_leaks``) and the known-value check (review
@@ -617,10 +633,24 @@ def _check_no_leaks(original, exported, schema):
     -- every string ``original`` held under a ``"drop"``/``"replace"``
     field, collected before scrubbing, must not reappear verbatim
     anywhere in ``exported``, whether or not it happens to match one of
-    the pattern scanner's own shapes."""
+    the pattern scanner's own shapes.
+
+    ``state``'s own opaque substitutes (``ExportState.opaque``'s own
+    ``f"{field}-{index}"`` tokens, for example ``"attempt-0"``) are
+    excluded from the known-value set first: a dropped/replaced field of
+    ``original`` that happens to hold that exact, independently-generated
+    text (a realistic shape -- this is the same naming convention every
+    test fixture and this RFC's own examples use for a real attempt or
+    run id) is not evidence the *original* value crossed over, since the
+    substitute's own text was never derived from that unrelated field's
+    value in the first place -- without this, every export whose
+    dropped/replaced content happened to look like one of this run's own
+    freshly-assigned substitute tokens would abort on a coincidence."""
     leaks = find_internal_leaks(exported, schema)
     known = set()
-    _collect_sensitive_values(original, schema, known)
+    _collect_sensitive_values(original, schema, known, path="")
+    generated = {token for table in state._opaque.values() for token in table.values()}  # noqa: SLF001
+    known -= generated
     leaks += _find_known_values(exported, known)
     if leaks:
         raise PublicExportLeak("; ".join(leaks))
@@ -1099,7 +1129,7 @@ def export_record(rec, state):
     }
     exported = _walk(rec, record_mod.SCHEMA, "", state, overrides)
     exported = _restore_required_drops(exported, record_mod.SCHEMA)
-    return _check_no_leaks(rec, exported, record_mod.SCHEMA)
+    return _check_no_leaks(rec, exported, record_mod.SCHEMA, state)
 
 
 def _check_derived(obj):
@@ -1158,7 +1188,7 @@ def export_derived(obj, state):
     overrides = {"record_id": ids.record_id(new_run_id, new_replica, new_attempt, n)}
     exported = _walk(obj, DERIVED_SCHEMA, "", state, overrides)
     exported = _restore_required_drops(exported, DERIVED_SCHEMA)
-    return _check_no_leaks(obj, exported, DERIVED_SCHEMA)
+    return _check_no_leaks(obj, exported, DERIVED_SCHEMA, state)
 
 
 def derived_output_path(exported_derived):
