@@ -400,7 +400,8 @@ def test_a_refused_identity_switch_leaves_the_old_writer_open_and_cached(tmp_pat
     with accelbench_step.step(2, environ=env_a):
         pass
     lines = _lines(tmp_path)
-    assert len(lines) == 2  # both of run-a's own interval lines, not an I/O-on-closed-file error
+    # The clock_pair line plus both of run-a's own interval lines -- not an I/O-on-closed-file error.
+    assert len(lines) == 3
 
 
 def test_attempt_defaults_to_a_random_id_cached_for_the_process(tmp_path):

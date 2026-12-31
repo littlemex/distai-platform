@@ -167,9 +167,7 @@ def test_cli_cpu_writes_a_derived_envelope(tmp_path):
 
 def test_cli_cpu_refuses_when_neither_perf_nor_pyspy_given(tmp_path):
     steps_path = tmp_path / "steps-rank0.jsonl"
-    steps_path.write_text(
-        '{"schema": "accelbench/steps/v1alpha1", "kind": "clock_pair", "CLOCK_MONOTONIC_ns": 0, '
-        '"CLOCK_REALTIME_ns": 0, "uncertainty_ns": 0}\n')
+    _steps_file(steps_path)  # a real interval line: this test is about --perf/--pyspy, not an empty steps file
     with pytest.raises(SystemExit):
         main(["attribute", "--extractor", "cpu", "--run-id", "run-1", "--out-dir", str(tmp_path / "run"),
               "--steps", str(steps_path)])
