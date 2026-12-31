@@ -160,7 +160,7 @@ def selftest() -> int:
     import shutil
     import tempfile
 
-    cases: list[tuple[str, callable, str]] = []
+    cases: list[tuple[str, callable, object]] = []
 
     def case(name, build, expect_substr):
         cases.append((name, build, expect_substr))
@@ -206,9 +206,17 @@ def selftest() -> int:
         _write_addon(path, cm, default_name="whole-fixed")
 
     case(
-        "removing every plain entry fails the \"at least one non-fixed entry\" rule",
+        # Removing every plain entry necessarily also breaks config.default
+        # (it can no longer name a plain entry, because none exist) --
+        # these two checks are not independent of each other, so this case
+        # expects both, not only one.
+        "removing every plain entry fails the \"at least one non-fixed entry\" "
+        "rule and the config.default rule together",
         _no_plain_entries,
-        "at least one non-\"-fixed\" entry exists in config.map",
+        [
+            "at least one non-\"-fixed\" entry exists in config.map",
+            "config.default names an entry without the \"-fixed\" suffix",
+        ],
     )
 
     def _no_fixed_entries(path: str) -> None:
@@ -233,6 +241,11 @@ def selftest() -> int:
             if expect_substr is None:
                 ok = rc == 0 and not fails
                 detail = f"expected a clean pass, got rc={rc} failures={fails}"
+            elif isinstance(expect_substr, list):
+                expected = expect_substr
+                ok = (rc != 0 and len(fails) == len(expected)
+                      and all(any(e in f for f in fails) for e in expected))
+                detail = f"expected exactly the failures {expected!r}, got {fails}"
             else:
                 ok = rc != 0 and len(fails) == 1 and expect_substr in fails[0]
                 detail = f"expected exactly one failure, the {expect_substr!r} rule, got {fails}"
