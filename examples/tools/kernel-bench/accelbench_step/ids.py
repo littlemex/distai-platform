@@ -20,19 +20,37 @@ validation this module's callers and tests already rely on (an invalid
 ``step``/``phase`` use, not silently default).
 
 This module is therefore a thin adapter over ``kernel_bench.ids``, not a
-re-export of it: ``validate_run_id`` is used as is (no default to apply),
-``env_run_identity`` calls the real one and then applies the two defaults
-and the two extra checks above, and ``InvalidRunIdentity`` is this
-module's own name for ``kernel_bench.ids.RunIdentityError`` (kept so
-existing call sites in this package, and its tests, do not need the
-schema side's exception class name).
+re-export of it: ``env_run_identity`` calls the real one and then applies
+the two defaults and the two extra checks above, and
+``InvalidRunIdentity`` is this module's own name for
+``kernel_bench.ids.RunIdentityError`` (kept so existing call sites in this
+package, and its tests, do not need the schema side's exception class
+name). ``validate_run_id`` cannot simply be re-exported either:
+``kernel_bench.ids.validate_run_id`` *raises* ``RunIdentityError`` on a bad
+id and returns the id itself on a good one (every caller inside
+``kernel_bench`` already wants to fail fast), but this package's own
+callers (and its tests, written before ``feat/accelbench-schema`` existed)
+want a boolean predicate -- ``if not validate_run_id(x): ...`` without a
+``try``/``except``. This module's ``validate_run_id`` wraps the real one
+to restore that shape.
 """
 
 from kernel_bench import ids as _kernel_bench_ids
 
 RUN_KINDS = _kernel_bench_ids.RUN_KINDS
 InvalidRunIdentity = _kernel_bench_ids.RunIdentityError
-validate_run_id = _kernel_bench_ids.validate_run_id
+
+
+def validate_run_id(value):
+    """True when ``value`` is Pod-label safe (RFC #169 section 9) by
+    ``kernel_bench.ids``'s own rule; False otherwise. See the module
+    docstring for why this does not just alias
+    ``kernel_bench.ids.validate_run_id``."""
+    try:
+        _kernel_bench_ids.validate_run_id(value)
+    except _kernel_bench_ids.RunIdentityError:
+        return False
+    return True
 
 
 def env_run_identity(environ):

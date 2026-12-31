@@ -75,17 +75,20 @@ def test_ids_is_an_adapter_over_kernel_bench_ids_not_a_second_copy():
     """Regression test for REPORT.md's PROVISIONAL decision 1: this module
     is a thin adapter over the schema worker's ``kernel_bench.ids`` (now
     merged in), not a second, independent implementation of the same
-    contract. ``validate_run_id`` must be the exact same function object
-    (not a look-alike regex), and the class aliased as
-    ``InvalidRunIdentity`` must be ``kernel_bench.ids``'s own exception
-    class, so that an error raised inside ``kernel_bench.ids`` (for
-    example by its own ``validate_run_id`` call on a bad
-    ``ACCELBENCH_ATTEMPT``) is catchable by callers that only know this
-    module's name for it."""
+    contract. The class aliased as ``InvalidRunIdentity`` must be
+    ``kernel_bench.ids``'s own exception class (so an error raised inside
+    ``kernel_bench.ids``, for example by its own ``validate_run_id`` call
+    on a bad ``ACCELBENCH_ATTEMPT``, is catchable by callers that only
+    know this module's name for it), and this module's own
+    ``validate_run_id`` predicate must agree with ``kernel_bench.ids``'s
+    raising one on the same boundary case (not a second, independently
+    maintained regex that could drift from it)."""
     from kernel_bench import ids as kernel_bench_ids
 
-    assert ids.validate_run_id is kernel_bench_ids.validate_run_id
     assert ids.InvalidRunIdentity is kernel_bench_ids.RunIdentityError
+    with pytest.raises(kernel_bench_ids.RunIdentityError):
+        kernel_bench_ids.validate_run_id("under_score_end_")
+    assert not ids.validate_run_id("under_score_end_")
 
 
 def test_env_run_identity_rejects_bad_attempt():
