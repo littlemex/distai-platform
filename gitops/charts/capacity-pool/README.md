@@ -38,6 +38,7 @@ nodes while Kueue's quota on the flavor still describes the reservation.
 | `pool.startupTaints` | no | `[]` | A plain list of `{key, value, effect}`, rendered as `NodePool.spec.template.spec.startupTaints` exactly as given ([#96](https://github.com/littlemex/distai-platform/issues/96)). Never mirrored as a `ResourceFlavor` toleration, unlike `accelerator.taint`/`tenancy.teamTaint` below |
 | `accelerator.taint.key`, `.value`, `.effect` | no | `""` | When `key` is set, a `NodePool` taint, mirrored as a `ResourceFlavor` toleration |
 | `accelerator.methodLabel.key`, `.value` | no | `""` | When `key` is set, a label on the `NodePool`'s node template (`spec.template.metadata.labels`) -- the accelerator method label a matching `gitops/addons/accel-*` advertiser selects nodes by ([#19](https://github.com/littlemex/distai-platform/issues/19) Decision 2) |
+| `accelerator.nvidiaVisibility` | no | `""` | `""`, `fixed` or `legacy`. Meaningful only on a pool whose `accelerator.methodLabel` is `distai.dev/nvidia-gpu-method: device-plugin`, where unset resolves to `fixed`; any other pool must leave it unset or the render fails. See the NVIDIA GPU visibility leak section below |
 | `tenancy.teamTaint.key`, `.value`, `.effect` | no | `""` | When `key` is set, a team-exclusive `NodePool` taint, mirrored as a `ResourceFlavor` toleration, rendered exactly like `accelerator.taint` |
 | `amiFamily`, `amiSelectorTerms` | no | `AL2023`, a pinned AL2023 alias (`al2023@v20261112`) | `EC2NodeClass` AMI selection; the pin is bumped only by a reviewed diff, never `latest` |
 
@@ -131,10 +132,13 @@ platform's `accel-nvidia-device-plugin` addon) reads a node label named
 `nvidia.com/device-plugin.config` to pick a named entry from its own
 `config.map`, and splits one physical GPU into `N` MPS replicas when that entry
 has a `sharing.mps` block — `sharingLabel.key = "nvidia.com/device-plugin.config"`,
-`sharingLabel.value` = the chosen config name (for example `mps-2`). A pool that
-never sets this gets no label, so it falls back to the device plugin's own
-`config.default` (whole-GPU, no sharing) — unchanged behavior for every existing
-pool.
+`sharingLabel.value` = the chosen config name (for example `mps-2`). On a
+non-device-plugin pool (CPU, Neuron, DRA), a pool that never sets this gets no
+label. A device-plugin-method pool always gets this label: an unset
+`sharingLabel` means the base name `whole`, and the chart appends `-fixed`
+when `accelerator.nvidiaVisibility` resolves to `fixed` (the default), so such
+a pool is labelled `whole-fixed`, or plain `whole` with `nvidiaVisibility:
+legacy` (see "NVIDIA GPU visibility leak (issue #162)" below).
 
 **`nvidia.com/mps.capable=true` is `accelerator.mpsLabel`, baked into the
 NodePool's own node template, not a manual `kubectl label` step.** NVIDIA's
