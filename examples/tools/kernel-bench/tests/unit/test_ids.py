@@ -23,6 +23,13 @@ def test_invalid_ids_are_rejected(value):
         ids.validate_run_id(value)
 
 
+def test_a_trailing_newline_is_rejected():
+    # Review finding 11: re.match only anchors the start of the pattern,
+    # so "$" matched right before a trailing newline and "run-1\n" passed.
+    with pytest.raises(ids.RunIdentityError):
+        ids.validate_run_id("run-1\n")
+
+
 def test_default_attempt_and_interleave_group_id_are_valid_and_unique():
     a, b = ids.default_attempt(), ids.default_attempt()
     assert a != b
@@ -106,6 +113,14 @@ def test_run_id_without_a_valid_kind_is_an_error_unless_run_id_flag_given():
     assert (run_id, origin) == ("cli-run", None)
 
 
+def test_run_id_flag_wins_even_when_the_environment_is_malformed():
+    # Review finding 11: --run-id used to fail too, because
+    # env_run_identity (which validates ACCELBENCH_RUN_ID) was called
+    # unconditionally before cli_run_id was even looked at.
+    run_id, origin = ids.resolve_run_id("good-run", environ={"ACCELBENCH_RUN_ID": "bad/id"})
+    assert (run_id, origin) == ("good-run", None)
+
+
 def test_multi_rank_needs_a_shared_id():
     with pytest.raises(ids.RunIdentityError):
         ids.resolve_run_id(None, environ={}, multi_rank=True)
@@ -137,11 +152,39 @@ def test_origin_is_none_without_any_source():
     assert ids.resolve_origin(environ={}) == (None, None)
 
 
-def test_origin_is_ignored_with_a_warning_for_more_than_one_case():
-    origin, warning = ids.resolve_origin(cli_origin="cli-origin", environ={}, case_count=3)
+def test_cli_origin_is_an_error_for_more_than_one_case():
+    # Review finding 3: the RFC's "the last source is ignored with a
+    # warning, not an error" names the *last* source in the precedence
+    # list (the inherited workload run_id), not every source; --origin
+    # and ACCELBENCH_ORIGIN_RUN_ID raise instead.
+    with pytest.raises(ids.RunIdentityError):
+        ids.resolve_origin(cli_origin="cli-origin", environ={}, case_count=3)
+
+
+def test_env_origin_is_an_error_for_more_than_one_case():
+    with pytest.raises(ids.RunIdentityError):
+        ids.resolve_origin(environ={"ACCELBENCH_ORIGIN_RUN_ID": "env-origin"}, case_count=3)
+
+
+def test_suite_origin_is_kept_for_more_than_one_case():
+    # The suite entry's own origin is per case already, so case_count
+    # never applies to it (review finding 3).
+    assert ids.resolve_origin(suite_origin="suite-origin", environ={}, case_count=3) == ("suite-origin", None)
+
+
+def test_inherited_workload_origin_is_ignored_with_a_warning_for_more_than_one_case():
+    origin, warning = ids.resolve_origin(
+        environ={"ACCELBENCH_RUN_ID": "workload-run", "ACCELBENCH_RUN_KIND": "workload"}, case_count=3)
     assert origin is None
-    assert "cli-origin" not in (warning or "")
+    assert "workload-run" not in (warning or "")
     assert "3 cases" in warning
+
+
+def test_origin_value_is_validated():
+    # Review finding 3: --origin "a/b" used to be accepted with no
+    # format check at all.
+    with pytest.raises(ids.RunIdentityError):
+        ids.resolve_origin(cli_origin="a/b", environ={})
 
 
 def test_bench_run_kind_does_not_supply_an_origin():
@@ -159,3 +202,19 @@ def test_record_id_shape():
 
 def test_derived_record_id_is_record_id_zero():
     assert ids.derived_record_id("run-1", 0, "att-1") == ids.record_id("run-1", 0, "att-1", 0)
+
+
+# -- derived_path (RFC #169 sections 7/8, CONTRACT item 4, review finding 16) --
+
+def test_derived_path_uses_the_rfc_shape():
+    assert ids.derived_path(0, "att-1", 2, "nsys-step-attribution", "1") == (
+        "derived/0-att-1/2/nsys-step-attribution-1.json")
+
+
+def test_derived_path_does_not_collide_across_extractor_versions():
+    # The previous, wrong "<n>.<extractor>.json" path had no room for the
+    # extractor's own version, so a corrected extractor silently replaced
+    # the file write-once storage says it must never replace (section 7).
+    v1 = ids.derived_path(0, "att-1", 0, "nsys-step-attribution", "1")
+    v2 = ids.derived_path(0, "att-1", 0, "nsys-step-attribution", "2")
+    assert v1 != v2

@@ -57,8 +57,9 @@
           "x-public": "replace"
         },
         "replica": {
-          "type": "string",
-          "description": "The replica this rank's Pod belongs to.",
+          "type": "integer",
+          "minimum": 0,
+          "description": "The replica this rank's Pod belongs to (an integer everywhere, the same type as the record schema's own replica field; PROVISIONAL, review finding 15, CONTRACT item 3).",
           "x-public": "replace"
         },
         "attempt": {

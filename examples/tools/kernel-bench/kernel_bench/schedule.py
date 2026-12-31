@@ -51,24 +51,33 @@ def predecessors(impls, rounds):
 
 
 def is_balanced(impls, rounds):
-    """Whether, across ``rounds`` rounds, every implementation followed
-    every other implementation an equal number of times (a carry-over
-    balanced design; RFC #169 section 6, F8). Trivially true for zero or
-    one implementation (nothing to balance) and for two (there is only one
-    possible predecessor); the rotate-by-one order used until step 3 is not
-    balanced for three or more, which is exactly F8."""
+    """Whether, across ``rounds`` rounds, every ordered pair of distinct
+    implementations occurred as consecutive (predecessor, follower) the
+    same number of times (a carry-over balanced design; RFC #169 section 6,
+    F8). Trivially true for zero or one implementation (no pair to
+    balance); the rotate-by-one order used until step 3 is not balanced
+    for two or more -- review finding 5: counting only "is each
+    implementation preceded equally often by the *other* implementations
+    it was ever preceded by" (the previous check) is vacuous for exactly
+    two implementations, since each has only one possible predecessor
+    whatever its count, and ``is_balanced(["a", "b"], 1)`` returned
+    ``True`` although ``b`` followed ``a`` once and ``a`` never followed
+    ``b``; counting every ordered pair over the schedule actually run
+    (not the first ``rounds`` of an assumed, unbroken schedule) also fixes
+    an odd round count for two implementations (15 rounds split 8 versus
+    7, not balanced either)."""
     names = list(impls)
-    if len(names) <= 2:
+    if len(names) <= 1:
         return True
-    others = set(names)
-    for name, preds in predecessors(names, rounds).items():
-        seen = [p for p in preds if p is not None]
-        tally = {}
-        for p in seen:
-            tally[p] = tally.get(p, 0) + 1
-        if set(tally) != (others - {name}) or len(set(tally.values())) > 1:
-            return False
-    return True
+    pair_counts = {}
+    for order in schedule(names, rounds):
+        for pos in range(1, len(order)):
+            pair = (order[pos - 1], order[pos])
+            pair_counts[pair] = pair_counts.get(pair, 0) + 1
+    expected_pairs = {(x, y) for x in names for y in names if x != y}
+    if set(pair_counts) != expected_pairs:
+        return False
+    return len(set(pair_counts.values())) <= 1
 
 
 def order_record(impls, rounds, design="rotate-one", seed=None, sets=None):

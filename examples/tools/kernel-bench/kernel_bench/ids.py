@@ -37,8 +37,12 @@ class RunIdentityError(ValueError):
 def validate_run_id(value):
     """Raise ``RunIdentityError`` when ``value`` is not a Pod-label-safe id
     (at most 63 characters, alphanumeric at both ends, ``-_.`` inside, no
-    ``/``); used for both ``run_id`` and ``attempt``. Returns ``value``."""
-    if not isinstance(value, str) or not _ID_RE.match(value):
+    ``/``); used for both ``run_id`` and ``attempt``. Returns ``value``.
+
+    Uses ``fullmatch``, not ``match`` (review finding 11): ``match`` only
+    anchors the *start* of the pattern, so ``"$"`` in ``_ID_RE`` matched
+    right before a trailing newline and let ``"run-1\\n"`` through."""
+    if not isinstance(value, str) or not _ID_RE.fullmatch(value):
         raise RunIdentityError(
             f"{value!r} is not a valid accelbench id: at most 63 characters, alphanumeric at "
             "both ends, '-_.' inside, no '/' (RFC #169 section 9)")
@@ -119,10 +123,15 @@ def resolve_run_id(cli_run_id=None, environ=None, multi_rank=False):
     this run's id was generated because an inherited id was of kind
     ``workload``.
     """
+    if cli_run_id is not None:
+        # ``--run-id`` wins outright (RFC #169 section 14): checked before
+        # ``env_run_identity`` is even called, not just before its result is
+        # used, so a malformed or mismatched-kind ACCELBENCH_RUN_ID/
+        # ACCELBENCH_RUN_KIND in the environment can never make this call
+        # fail when a valid ``--run-id`` was given (review finding 11).
+        return validate_run_id(cli_run_id), None
     environ = os.environ if environ is None else environ
     env = env_run_identity(environ)
-    if cli_run_id is not None:
-        return validate_run_id(cli_run_id), None
     if env["run_id"] is not None:
         if env["run_kind"] not in RUN_KINDS:
             raise RunIdentityError(
@@ -146,27 +155,41 @@ def resolve_origin(cli_origin=None, suite_origin=None, environ=None, case_count=
     """The ``origin`` run_id a case was measured to improve (section 4):
     ``--origin``, then a suite entry's own origin, then
     ``ACCELBENCH_ORIGIN_RUN_ID``, then an inherited ``ACCELBENCH_RUN_ID``
-    whose kind is ``workload``. ``--origin`` and ``ACCELBENCH_ORIGIN_RUN_ID``
-    are accepted only when the run has exactly one case; with more than one,
-    the last source found is ignored with a warning, not an error. Returns
-    ``(origin_run_id_or_None, warning_or_None)``."""
+    whose kind is ``workload``. Returns ``(origin_run_id_or_None,
+    warning_or_None)``; the value, when not ``None``, is always a validated
+    Pod-label-safe id.
+
+    Review finding 3: the RFC's "the last source is ignored with a warning,
+    not an error" names the *last* source in the precedence list above --
+    the inherited workload run_id -- not every source. ``--origin`` and
+    ``ACCELBENCH_ORIGIN_RUN_ID`` are accepted only for a single-case run and
+    *raise* ``RunIdentityError`` for more than one, the same as any other
+    self-contradictory identity in this module; a suite entry's own origin
+    is per case already, so ``case_count`` never applies to it."""
     environ = os.environ if environ is None else environ
     env = env_run_identity(environ)
-    candidate, source = None, None
     if cli_origin is not None:
-        candidate, source = cli_origin, "--origin"
-    elif suite_origin is not None:
-        candidate, source = suite_origin, "the suite entry's origin"
-    elif environ.get(ENV_ORIGIN_RUN_ID):
-        candidate, source = environ[ENV_ORIGIN_RUN_ID], ENV_ORIGIN_RUN_ID
-    elif env["run_id"] is not None and env["run_kind"] == "workload":
-        candidate, source = env["run_id"], f"the inherited {ENV_RUN_ID} (workload)"
-    if candidate is None:
-        return None, None
-    if case_count > 1:
-        return None, (f"{source} names an origin run_id, but this run has {case_count} cases; "
-                       "origin is accepted only for a single-case run and was ignored")
-    return candidate, None
+        if case_count > 1:
+            raise RunIdentityError(
+                f"--origin names an origin run_id, but this run has {case_count} cases; --origin is "
+                "accepted only for a single-case run (RFC #169 section 4); use the suite entry's own "
+                "origin for a multi-case run")
+        return validate_run_id(cli_origin), None
+    if suite_origin is not None:
+        return validate_run_id(suite_origin), None
+    if environ.get(ENV_ORIGIN_RUN_ID):
+        if case_count > 1:
+            raise RunIdentityError(
+                f"{ENV_ORIGIN_RUN_ID} names an origin run_id, but this run has {case_count} cases; "
+                f"{ENV_ORIGIN_RUN_ID} is accepted only for a single-case run (RFC #169 section 4)")
+        return validate_run_id(environ[ENV_ORIGIN_RUN_ID]), None
+    if env["run_id"] is not None and env["run_kind"] == "workload":
+        if case_count > 1:
+            return None, (f"the inherited {ENV_RUN_ID} (workload) names an origin run_id, but this run "
+                           f"has {case_count} cases; origin is accepted only for a single-case run and "
+                           "was ignored")
+        return env["run_id"], None
+    return None, None
 
 
 def record_id(run_id, replica, attempt, n):
@@ -181,3 +204,13 @@ def derived_record_id(run_id, replica, attempt):
     the same shape as a bench record's own first measurement, so a reader
     does not need a second rule to parse it."""
     return record_id(run_id, replica, attempt, 0)
+
+
+def derived_path(replica, attempt, n, extractor, extractor_version):
+    """The path of one ``derived/`` file (RFC #169 sections 7 and 8,
+    CONTRACT item 4; review finding 16): ``derived/<replica>-<attempt>/<n>/
+    <extractor>-<extractor_version>.json``. The extractor's own version is
+    in the file name, not just inside the envelope, so two versions of one
+    extractor never collide under write-once storage (section 7) -- unlike
+    the earlier, wrong ``<n>.<extractor>.json`` this function replaces."""
+    return f"derived/{replica}-{attempt}/{n}/{extractor}-{extractor_version}.json"

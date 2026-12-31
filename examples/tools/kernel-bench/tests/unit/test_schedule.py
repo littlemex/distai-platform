@@ -79,9 +79,24 @@ def test_predecessors_first_position_has_none():
             assert pred == (order[pos - 1] if pos > 0 else None)
 
 
-def test_rotate_by_one_is_balanced_for_two_implementations():
-    # Only one other implementation exists, so it is trivially balanced.
+def test_rotate_by_one_is_balanced_for_two_implementations_on_an_even_round_count():
     assert schedule.is_balanced(IMPLS[:2], 6) is True
+
+
+def test_rotate_by_one_is_not_balanced_for_two_implementations_on_an_odd_round_count():
+    # Review finding 5: the previous version of is_balanced returned True
+    # unconditionally for two implementations ("there is only one
+    # possible predecessor"), so it never noticed that an odd round count
+    # splits the two orderings unevenly (15 rounds: 8 versus 7).
+    assert schedule.is_balanced(IMPLS[:2], 1) is False
+    assert schedule.is_balanced(IMPLS[:2], 15) is False
+
+
+def test_is_balanced_counts_every_ordered_pair_not_only_incoming_ones():
+    # b follows a once, a never follows b -- unbalanced, even though each
+    # implementation individually saw only one distinct predecessor (the
+    # previous per-name check could not fail on that by itself).
+    assert schedule.is_balanced(["a", "b"], 1) is False
 
 
 def test_rotate_by_one_is_not_balanced_for_three_or_more():

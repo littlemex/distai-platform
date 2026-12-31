@@ -118,8 +118,9 @@ def valid_record():
         mode="bench",
         time_utc="2026-12-25T00:00:00Z",
         accelerator={"type": "nvidia-gpu", "name": "NVIDIA B200", "driver": "595.112.07", "index": 0,
-                     "details": {"uuid": "GPU-b200"}},
-        toolchain={"name": "upstream", "versions": {"torch": "2.16.0"}, "details": {"python": "3.12.3"}},
+                     "details": {"uuid": "GPU-b200", "details_schema": "cuda-accelerator/1"}},
+        toolchain={"name": "upstream", "versions": {"torch": "2.16.0"},
+                  "details": {"python": "3.12.3", "details_schema": "cuda-toolchain/1"}},
         impl="cublas",
         impl_source=None,
         op=op,
@@ -177,8 +178,9 @@ def make_record(impl, rounds, run_id="run-1", replica=0, uuid="GPU-a", toolchain
         run_id=run_id, mode=mode, replica=replica, attempt=attempt, interleave_group_id=group,
         time_utc="2026-12-25T00:00:00Z",
         accelerator={"type": accelerator_type, "name": accelerator_name, "driver": "0", "index": 0,
-                     "details": {"uuid": uuid}},
-        toolchain={"name": toolchain, "versions": {}, "details": {"python": "3.12"}},
+                     "details": {"uuid": uuid, "details_schema": "cuda-accelerator/1"}},
+        toolchain={"name": toolchain, "versions": {},
+                  "details": {"python": "3.12", "details_schema": "cuda-toolchain/1"}},
         impl=impl, impl_source=None, op=op,
         shape=shape,
         shape_key=record.compute_shape_key(op, shape, dtype, layout),
@@ -187,7 +189,14 @@ def make_record(impl, rounds, run_id="run-1", replica=0, uuid="GPU-a", toolchain
         config={"source": "library", "values": None},
         implementation={"provenance": None},
         timing={
-            "method": "events", "method_version": "1", "interleaved": True, "rounds": len(rounds),
+            # "rounds" is the requested round count (runner.py always sets
+            # it to opts.rounds, >= 1 by construction, even when an error
+            # or skip meant 0 rounds completed -- "rounds_completed" is
+            # the one that can be 0, schema minimum 0). Review finding 14
+            # made the schema's own "minimum" on "rounds" enforced, which
+            # this fixture's error/skipped records (len(rounds) == 0)
+            # would otherwise fail.
+            "method": "events", "method_version": "1", "interleaved": True, "rounds": max(len(rounds), 1),
             "rounds_completed": len(rounds), "launches_per_round": 10, "warmup_calls": 10, "discarded_calls": 0,
             "l2": "warm: the same inputs back to back, L2 not cleared",
             "order": _order([impl], len(rounds)),

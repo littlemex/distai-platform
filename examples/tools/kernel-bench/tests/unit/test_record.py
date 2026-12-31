@@ -156,3 +156,91 @@ def test_skipped_is_never_an_empty_string(valid_record):
     rec = _skipped(valid_record)
     rec["skipped"] = ""
     assert any("empty string" in p for p in record.validate(rec))
+
+
+# -- shape_key / case_id hash provenance (RFC #169 section 4, review finding 7) --
+
+def test_shape_key_ignores_the_suite_table_name():
+    shape_a = {"id": "GB1", "table": "smoke", "dims": {"M": 8192, "N": 8192, "K": 1024}}
+    shape_b = {"id": "GB1", "table": "paper", "dims": {"M": 8192, "N": 8192, "K": 1024}}
+    layout = {"a": {"stored": "MK"}, "b": {"stored": "NK"}}
+    assert (record.compute_shape_key("gemm", shape_a, "bf16", layout)
+           == record.compute_shape_key("gemm", shape_b, "bf16", layout))
+
+
+def test_case_id_ignores_the_suite_source_hash():
+    shape_a = {"id": "GB1", "table": "paper", "dims": {"M": 8192, "N": 8192, "K": 1024}}
+    shape_b = dict(shape_a, source="deadbeef" * 8)
+    layout = {"a": {"stored": "MK"}, "b": {"stored": "NK"}}
+    dist = {"distribution": "normal", "params": {"mean": 0.0, "std": 1.0}, "seed": 0}
+    assert (record.compute_case_id("gemm", shape_a, "bf16", layout, dist)
+           == record.compute_case_id("gemm", shape_b, "bf16", layout, dist))
+
+
+def test_shape_key_still_distinguishes_different_dims():
+    shape_a = {"id": "GB1", "table": "paper", "dims": {"M": 8192, "N": 8192, "K": 1024}}
+    shape_b = {"id": "GB1", "table": "paper", "dims": {"M": 4096, "N": 8192, "K": 1024}}
+    layout = {"a": {"stored": "MK"}, "b": {"stored": "NK"}}
+    assert (record.compute_shape_key("gemm", shape_a, "bf16", layout)
+           != record.compute_shape_key("gemm", shape_b, "bf16", layout))
+
+
+# -- run_id / attempt format (review finding 11) --
+
+def test_validate_rejects_a_run_id_that_is_not_pod_label_safe(valid_record):
+    valid_record["run_id"] = "team/run"
+    assert any("run_id" in p for p in record.validate(valid_record))
+
+
+def test_validate_rejects_an_attempt_that_is_not_pod_label_safe(valid_record):
+    valid_record["attempt"] = "attempt 1"
+    assert any("attempt" in p for p in record.validate(valid_record))
+
+
+# -- schema minimum (review finding 14) --
+
+def test_timing_rounds_below_the_minimum_is_rejected(valid_record):
+    valid_record["timing"]["rounds"] = 0
+    assert any("minimum" in p for p in record.validate(valid_record))
+
+
+def test_warmup_calls_below_the_minimum_is_rejected(valid_record):
+    valid_record["timing"]["warmup_calls"] = -1
+    assert any("minimum" in p for p in record.validate(valid_record))
+
+
+def test_artifact_bytes_below_the_minimum_is_rejected(valid_record):
+    valid_record["artifacts"] = [{"path": "a.nsys-rep", "sha256": "0" * 64, "bytes": -1,
+                                  "kind": "profile-report", "tool": "nsys", "tool_version": "1"}]
+    assert any("minimum" in p for p in record.validate(valid_record))
+
+
+# -- closed, non-extension objects (review finding 14) --
+
+def test_origin_rejects_an_unknown_field(valid_record):
+    valid_record["origin"] = {"foo": 1}
+    assert any("not a field" in p for p in record.validate(valid_record))
+
+
+def test_profile_rejects_an_unknown_field(valid_record):
+    valid_record["profile"] = {"tool": "nsys", "foo": 1}
+    assert any("not a field" in p for p in record.validate(valid_record))
+
+
+# -- schema_warnings (review finding 13) --
+
+def test_schema_warnings_names_an_unexpected_major_version(valid_record):
+    valid_record["schema_version"] = {"major": 2, "minor": 0}
+    warnings = record.schema_warnings(valid_record)
+    assert any("major" in w for w in warnings)
+
+
+def test_schema_warnings_names_an_unknown_field():
+    rec = {"schema": "accelbench/v1alpha1", "schema_version": {"major": 1, "minor": 0}, "record_id": "x/0/a/0",
+          "future_field": 1}
+    warnings = record.schema_warnings(rec)
+    assert any("future_field" in w for w in warnings)
+
+
+def test_schema_warnings_is_empty_for_a_valid_record(valid_record):
+    assert record.schema_warnings(valid_record) == []

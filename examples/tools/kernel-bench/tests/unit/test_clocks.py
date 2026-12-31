@@ -140,7 +140,12 @@ def test_the_sampler_is_stopped_when_the_rounds_raise(monkeypatch):
 
 
 def _with_clock(rec, median, slowdown=(), top=1980.0):
-    rec["accelerator"].setdefault("details", {})["clocks_max_sm_mhz"] = top
+    # compare.clock_below_max reads the maximum SM clock from
+    # clock_policy.limits, a common field, never accelerator.details
+    # (review finding 18) -- the same shape runner.Context._clock_policy
+    # itself writes.
+    rec["clock_policy"]["limits"] = list(rec["clock_policy"].get("limits") or []) + [
+        {"name": "clocks_max_sm_mhz", "value": top, "unit": "MHz"}]
     rec["timing"]["sm_clock"] = {"source": "nvidia-smi", "sm_mhz_median": median, "slowdown": list(slowdown)}
     return rec
 
