@@ -21,6 +21,7 @@ would be found after RFC #169 section 13 step 7."""
 import dataclasses
 import importlib.metadata
 import json
+import os
 
 import fake_cpu_backend
 import pytest
@@ -77,6 +78,41 @@ def test_the_tunable_implementation_actually_tunes(tmp_path):
     (rec,) = recs
     assert rec["config"]["source"] == "autotune"
     assert rec["config"]["values"]["block"] in (16, 32)
+
+
+def test_tune_with_save_tuned_configs_actually_writes_a_usable_store_entry(tmp_path):
+    """round-3 item 12: a previous response, defending finding 6, claimed
+    an end-to-end test showed "a tuned config still saved" -- citing a
+    ``bench`` run of ``fake-plain``, which is not tunable at all, and
+    touches no store whatsoever. This is the real thing: ``tune``, with
+    ``--save-tuned-configs``, against ``fake-tunable`` (the one
+    implementation here with an autotuner), and no accuracy check
+    (tuning never needs one) -- then the store file itself, read back
+    directly from disk (``tuned_store.path_for``), proves the entry
+    ``runner.py``'s own ``_save_tuned_config`` wrote is the exact config
+    ``fake-tunable`` picked, not merely that the CLI exited clean."""
+    tuned_store = load("tuned_store")
+    store_dir = tmp_path / "store"
+    out = tmp_path / "records.jsonl"
+    status = cli.main(["tune", "--op", "gemm", "--backend", "cpu", "--shapes", "GS1", "--impl", "fake-tunable",
+                       "--accuracy", "off", "--rounds", "2", "--out", str(out), "--no-stdout",
+                       "--save-tuned-configs", str(store_dir)])
+    assert status == cli.EXIT_OK
+    recs = [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines()]
+    (rec,) = recs
+    assert rec["config"]["source"] == "autotune"
+    assert rec["config"]["values"]["block"] in (16, 32)
+
+    store_path = tuned_store.path_for(str(store_dir), "gemm", "fake-tunable", rec["accelerator"]["name"],
+                                      rec["toolchain"]["name"])
+    assert os.path.exists(store_path), store_path
+    with open(store_path, encoding="utf-8") as f:
+        entries = json.load(f)["entries"]
+    assert len(entries) == 1
+    (entry,) = entries.values()
+    assert entry["config"] == rec["config"]["values"]
+    assert entry["shape"] == rec["shape"]
+    assert entry["dtype"] == rec["dtype"]
 
 
 def test_the_flaky_implementation_fails_in_the_interleaved_rounds_not_at_warm_up(tmp_path):
