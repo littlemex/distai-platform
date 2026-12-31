@@ -711,7 +711,11 @@ def test_import_module_honors_an_explicit_literal_package_argument_over_the_call
 
     monkeypatch.setattr(sys.modules[__name__], "_module_path", fake_module_path)
     imports, dynamic = _direct_imports("planted_root.sub.caller")
-    assert imports == {"planted_root.sibling"}
+    # "importlib" itself is recorded too (the plain "import importlib"
+    # statement) -- the point under test is that the relative literal
+    # resolved against the explicit package, not against
+    # "planted_root.sub".
+    assert imports == {"importlib", "planted_root.sibling"}
     assert dynamic is False
 
 
@@ -739,7 +743,11 @@ def test_an_aliased_import_module_call_is_still_caught(tmp_path, monkeypatch):
         "im('torch')\n",
     )
     imports, dynamic = _direct_imports(dotted)
-    assert imports == {"torch"}
+    # "importlib" and "importlib.import_module" are recorded too (the
+    # "from importlib import import_module as im" line itself, a level-0
+    # ImportFrom); the point under test is that im("torch"), called
+    # through the alias, still resolves to "torch".
+    assert imports == {"importlib", "importlib.import_module", "torch"}
     assert dynamic is False
 
 
@@ -752,7 +760,10 @@ def test_builtins_dunder_import_is_caught_the_same_as_the_bare_name(tmp_path, mo
         "builtins.__import__('torch')\n",
     )
     imports, dynamic = _direct_imports(dotted)
-    assert imports == {"torch"}
+    # "builtins" is recorded too (the plain "import builtins" statement);
+    # the point under test is that builtins.__import__("torch") itself
+    # still resolves to "torch".
+    assert imports == {"builtins", "torch"}
     assert dynamic is False
 
 
