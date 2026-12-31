@@ -24,8 +24,9 @@ _ALLOWED_X_PUBLIC = {"keep", "drop", "replace"}
 
 # The token vocabulary comparability.py's own module docstring documents
 # as the only ones the comparison engine understands.
-_ALLOWED_X_COMPARE_TOKENS = {"key", "warn", "result", "info", "warn_if_false", "warn_if_true",
-                             "warn_if_unknown", "refuse_if_unknown", "refuse_unless_true", "warn_if_error"}
+_ALLOWED_X_COMPARE_TOKENS = {"key", "warn", "result", "info", "item", "unit", "exclude_error",
+                             "exclude_skipped", "warn_if_false", "warn_if_true", "warn_if_unknown",
+                             "refuse_if_unknown", "refuse_unless_true", "warn_if_error"}
 
 
 def _allowed_x_compare_tokens():
@@ -135,16 +136,17 @@ def test_every_top_level_required_field_is_declared():
     (("schema_version", "minor"), "B1", "info"),
     (("clock_policy", "mode"), "B2", ["key", "refuse_if_unknown"]),
     (("clock_policy", "mode"), "B1", ["warn", "warn_if_unknown"]),
-    (("impl",), "A", "info"),
+    (("impl",), "A", ["info", "item"]),
     # The RFC's own table (section 4) spells impl literally "key" for
     # (B1)/(B2) -- not "the compared item" (prose, reserved for (A)) --
     # and that "key"-ness is what licenses scoping differing_warnings to
-    # one implementation at a time.
-    (("impl",), "B1", "key"),
-    (("impl",), "B2", "key"),
-    (("interleave_group_id",), "B1", "info"),
-    (("error",), "A", "info"),
-    (("skipped",), "B2", "info"),
+    # one implementation at a time; "item" is what actually excludes it
+    # from group_key regardless of which literal token it carries.
+    (("impl",), "B1", ["key", "item"]),
+    (("impl",), "B2", ["key", "item"]),
+    (("interleave_group_id",), "B1", ["info", "unit"]),
+    (("error",), "A", ["info", "exclude_error"]),
+    (("skipped",), "B2", ["info", "exclude_skipped"]),
     (("shape", "id"), "B1", "info"),
     (("timing", "interleaved"), "A", ["key", "refuse_unless_true"]),
 ])
