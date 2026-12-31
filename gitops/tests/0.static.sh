@@ -543,7 +543,13 @@ if [[ "${#cell_capacity_pool_files[@]}" -ge 1 ]]; then
   for cp_file in "${cell_capacity_pool_files[@]}"; do
     cp_label="$(basename "$(dirname "$(dirname "${cp_file}")")")-$(basename "${cp_file}" .yaml)"
     cp_rendered="${RENDERED_DIR}/capacity-pool-${cp_label}.yaml"
-    if grep -qE '^\s*value:\s*device-plugin\s*$' "${cp_file}"; then
+    # Both the key and the value, never the value alone: a Neuron-method
+    # pool's own methodLabel also carries value: device-plugin (#19
+    # Decision 2's own shared opt-in value), so matching value alone
+    # would wrongly scope a Neuron cell like dp-a19-trn-r3 into this
+    # NVIDIA-only check.
+    if grep -qE '^\s*key:\s*distai\.dev/nvidia-gpu-method\s*$' "${cp_file}" \
+        && grep -qE '^\s*value:\s*device-plugin\s*$' "${cp_file}"; then
       cp_is_device_plugin=1
     else
       cp_is_device_plugin=0

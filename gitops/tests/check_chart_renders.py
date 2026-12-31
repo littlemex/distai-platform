@@ -187,7 +187,10 @@ def check_capacity_pool(name: str, values: dict, docs: list[dict]) -> None:
     # reach "fixed" on this family either without that render failing, so
     # there is no state it could flip to that would need the object.
     ami_families_script_supports = ("AL2023",)
-    ami_family_supported = str(values.get("amiFamily") or "") in ami_families_script_supports
+    # The chart's own values.yaml defaults amiFamily to "AL2023"; a
+    # fixture that omits the field entirely still renders against that
+    # default, not against an empty string that would never match.
+    ami_family_supported = str(values.get("amiFamily") or "AL2023") in ami_families_script_supports
     want_fixed_nc_rendered = is_device_plugin and (
         ami_family_supported or resolved_visibility_early == "fixed"
     )
@@ -494,6 +497,7 @@ EXPECTED_FIXTURES = {
         "nvidia162-neuron-device-plugin-out-of-scope",
         "nvidia162-fixed-name-exactly-63",
         "nvidia162-fixed-name-over-63",
+        "nvidia162-legacy-optout-unsupported-ami",
     },
     "smoke": {"default", "mem-quota"},
 }
