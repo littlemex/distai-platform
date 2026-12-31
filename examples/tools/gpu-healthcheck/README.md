@@ -94,8 +94,8 @@ records the digest this PR's real run actually used.
 upstream does not have (the last one from issue
 [#179](https://github.com/littlemex/distai-platform/issues/179): the
 vendored file covers only the 8-GPU P5 sizes, not the single-GPU
-`p5.4xlarge`, the cheapest H100 a team can get as a Capacity Block and the
-size a single-GPU tool such as `kernel-bench` runs on). The file is named
+`p5.4xlarge`, the single-GPU H100 size and the size a single-GPU tool such
+as `kernel-bench` runs on). The file is named
 `overlay.conf`, not `g6e-overlay.conf`: it is the one place this platform
 adds any instance type the vendored file does not already cover, not a
 g6e-specific extension. The EFA and ENA device counts trace to this
@@ -115,10 +115,9 @@ call was run and committed instead, as its own fixture
 (`tests/fixtures/p5.4xlarge.describe.json`, cross-checked against this row
 by `tests/0.static.sh` the same way the g6e rows are cross-checked against
 their own fixtures -- not cross-checked against `check_nic_layout.py`,
-which has no entry for `p5.4xlarge`). For the g6e rows, GPU count and the
-absence of NVLink are AWS's own published instance-type specification (a
-doc page), not re-derived from any fixture or describe-instance-types
-response, neither of which carries NVLink topology information. **This does
+which has no entry for `p5.4xlarge`). The committed g6e fixtures contain no
+GPU information, so GPU count and NVLink for the g6e rows come from AWS's
+own published instance-type specification (a doc page) instead. **This does
 not generalize to `p5.4xlarge`**: its GPU count is read directly from its
 own fixture's `GpuInfo.Gpus[0].Count` field, not a doc page (the two happen
 to agree, but the source is the API response); NVLink is `false` simply
@@ -140,11 +139,9 @@ interfaces than the type supports will always report a mismatch here by
 design — this tool has no way to distinguish "attached fewer on purpose"
 from "attached the wrong number by mistake," the exact ambiguity issue #30
 opens with, so it always expects the maximum and treats anything else as a
-defect to confirm by hand. `p5.4xlarge` has already hit this in practice,
-not only in theory: issue #179's own reporter ran a `p5.4xlarge` with no
-EFA interface attached and got check 2 FAIL (`expected=1, detected=0`) even
-with this row present — the correct result for that node's real
-configuration, not a defect in this row or in this PR's fix.
+defect to confirm by hand. A `p5.4xlarge` with no EFA interface fails check
+2 (`expected=1, detected=0`). Attach one EFA interface to the node before
+running this check.
 
 ### NCCL bandwidth is out of scope for this pre-flight
 
