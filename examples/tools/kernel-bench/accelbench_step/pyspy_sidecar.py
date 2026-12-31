@@ -6,10 +6,10 @@ own uncertainty, on the same clock the step file uses (RFC #169 section
 14: "a sidecar records the capture start on the clock used by the step
 files, with its uncertainty"). Without one, the extractor cannot convert
 py-spy's own capture-relative microsecond timestamps into the step
-file's absolute clock at all. Review's third round, direction b: this is
-glue this repository ships, not something a new user is left to write by
-hand -- ``python -m accelbench_step pyspy-sidecar`` (``__main__.py``) is
-its command-line form.
+file's absolute clock at all. This is glue this repository ships, not
+something a new user is left to write by hand -- ``python -m
+accelbench_step pyspy-sidecar`` (``__main__.py``) is its command-line
+form.
 
 Imports nothing beyond the standard library.
 """
@@ -46,7 +46,8 @@ def run_and_write_sidecar(pyspy_argv, out_path):
     ``CLOCK_REALTIME`` reading, and write the sidecar to ``out_path``
     once it exits. Blocks until ``py-spy`` itself exits (the normal way
     a ``py-spy record --pid`` capture ends: the target process exits, or
-    a signal reaches this process and is forwarded).
+    ``py-spy`` itself is signaled -- this function does not send or
+    forward any signal of its own).
 
     ``capture_start_CLOCK_MONOTONIC_ns`` is the reading taken immediately
     before this function starts the ``py-spy`` process; ``uncertainty_ns``

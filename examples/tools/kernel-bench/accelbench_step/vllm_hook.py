@@ -5,8 +5,8 @@ wrapper).
 Checked against vLLM 0.34.0 with torch 2.14.0+cu130 (see
 ``accelbench_attribution/README.md``'s "Known issue: capturing shapes
 under vLLM needs --enforce-eager" note; this module is a cleaned-up,
-documented, pinned version of a real production wrapper for the same
-engine loop): ``vllm.v1.engine.core.EngineCore.run_busy_loop`` calls
+documented, pinned wrapper for this engine loop:
+``vllm.v1.engine.core.EngineCore.run_busy_loop`` calls
 ``self.step_fn()`` once per scheduling iteration, where ``step_fn`` is
 set, once, in ``EngineCore.__init__``, to ``self.step`` when
 ``self.batch_queue is None`` or ``self.step_with_batch_queue`` otherwise
@@ -21,11 +21,11 @@ sharing one step counter, with a ``phase("prefill")`` or
 ``phase("decode")`` around the wrapped call depending on whether the
 scheduler had a request still waiting before this step started -- a
 heuristic read from the scheduler's own queue, not something vLLM itself
-reports as a stage name (see ``_stage_for``). An earlier version of this
-module patched only ``step``, which instrumented nothing at all on a
-default-config real serving run -- no exception, no step file, a
-capture with zero ``accelbench.step``/``accelbench.phase.*`` ranges, on
-a server that served every request successfully. Only step-level attribution is supported: a step is not
+reports as a stage name (see ``_stage_for``). Patching only ``step``
+would instrument nothing at all on a default-config real serving run --
+no exception, no step file, a capture with zero
+``accelbench.step``/``accelbench.phase.*`` ranges, on a server that
+served every request successfully. Only step-level attribution is supported: a step is not
 broken down any further within one call, and ``--enforce-eager`` changes
 the measured performance (``torch.compile``'s own warm-up and
 recompilation cost otherwise shows up inside the first several steps'
@@ -127,7 +127,7 @@ def patch_engine_core(cls, step_fn, phase_fn):
     both), and its own default config (``async_scheduling=True``) picks
     ``step_with_batch_queue``, not ``step`` -- patching ``step`` alone
     silently instruments nothing on that default (see the module
-    docstring's repro note).
+    docstring).
 
     Raises ``VllmVersionError`` when ``cls`` has *neither* name: that
     means the installed vllm's ``EngineCore`` has a shape this module has

@@ -29,9 +29,9 @@ chrometrace ``ts`` is different: it is microseconds relative to when
 clock, so it needs the sidecar RFC #169 section 14 describes ("a sidecar
 records the capture start on the clock used by the step files, with its
 uncertainty") to become comparable to the step file's intervals at all;
-``read_pyspy_sidecar`` reads it (schema below, PROVISIONAL: cluster glue,
-which would write it when it launches ``py-spy``, is out of scope for
-this change -- see ``../README.md`` "Known issues"). Its
+``read_pyspy_sidecar`` reads it (schema below; ``accelbench_step.
+pyspy_sidecar`` writes it, including the ``python -m accelbench_step
+pyspy-sidecar`` command-line form -- see its own README). Its
 ``uncertainty_ns`` is read, not discarded: a split
 piece of a py-spy span shorter than the sidecar's own uncertainty is
 itself within the margin of error of a step/phase boundary, so it is

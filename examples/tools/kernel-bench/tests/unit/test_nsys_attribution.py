@@ -334,8 +334,8 @@ def test_a_phase_tagged_with_a_step_opened_after_that_step_already_ended():
     _nvtx_range(conn, 100, 1_000_000, 2_000_000, int64_value=2)     # step 2: [1ms, 2ms)
     # "rollout" is tagged step=1 but opens only after step 1 has ended
     # (a background rollout that outlives the training step that started
-    # it -- the previous time-based `next(...)` search found no step at
-    # all for this phase's own start, so it was silently dropped).
+    # it); a time-based `next(...)` search keyed on this phase's own
+    # start would find no step at all here, and silently drop it.
     _nvtx_range(conn, 200, 1_200_000, 1_500_000, int64_value=1, text="rollout")
     data = attribute(conn)
     by_bucket = {(row["step"], row["phase"]): row for row in data["per_interval"]}
@@ -637,7 +637,7 @@ def test_refuses_when_nvtx_has_no_accelbench_ranges():
 # ---- the enclosing PyTorch op and its shapes --------------------------
 # ---- (CUPTI gives grid/block, not a GEMM's M/N/K) -----------------------
 
-# ---- review's second round, minor finding (b): _BENCH_DTYPES drift ------
+# ---- _BENCH_DTYPES drift ------------------------------------------------
 
 def _find_dtype_choices(parser):
     for action in parser._actions:
@@ -655,10 +655,10 @@ def test_bench_dtypes_matches_kernel_bench_clis_own_dtype_choices():
     # This module keeps its own copy of kernel_bench/cli.py's --dtype
     # choices (importing the CLI module itself would be a heavier
     # dependency than the one tuple it needs -- see _BENCH_DTYPES's own
-    # comment), with no test that the two ever agreed at all (review's
-    # second round, minor finding (b)). Reads cli.py's own parser rather
-    # than a second hand copy of its choices, so a real drift (not this
-    # test's own copy going stale the same way) is what this catches.
+    # comment), so this test checks that the two still agree. It reads
+    # cli.py's own parser rather than a second hand copy of its choices,
+    # so a real drift (not this test's own copy going stale the same
+    # way) is what this catches.
     from kernel_bench import cli as kb_cli
 
     choices = _find_dtype_choices(kb_cli.parser())
@@ -845,9 +845,8 @@ def test_case_suggestion_for_a_real_single_sequence_decode_capture_also_has_no_c
     # The smallest real call in the fixture set (one sequence, one token):
     # even here there is no case, because s_kv (how much of the shared
     # cache this one sequence attends to) is still only in cu_seqlens_k's
-    # and block_table's *values*, never in any tensor's *shape* -- unlike
-    # the deleted b=1 guess, a single-sequence call is not a special case
-    # that happens to work.
+    # and block_table's *values*, never in any tensor's *shape*: a
+    # single-sequence call is not a special case that happens to work.
     sample = _real_varlen_fwd_samples()["single-sequence-single-token-decode (b=1, s_q=1)"]
     op, shapes = _parse_aten_text(sample["text"])
     suggestion, unavailable = _case_suggestion(op, shapes, "flash::flash_fwd_splitkv_kernel<...>")
@@ -978,9 +977,9 @@ def test_top_kernels_row_walks_outward_to_a_mappable_op_for_the_suggestion():
 
 def test_top_kernels_row_has_no_aten_op_when_the_capture_has_none():
     # Most captures were not taken with `--pytorch=autograd-shapes-nvtx`;
-    # this must not be an error, only a null field (review: do not treat
-    # the absence of an optional PyTorch instrumentation the same as a
-    # missing accelbench.step range, which IS an error).
+    # this must not be an error, only a null field. The absence of an
+    # optional PyTorch instrumentation is not the same as a missing
+    # accelbench.step range, which IS an error.
     conn = _base_fixture()
     _runtime_call(conn, correlation_id=1, start=1800, end=1810)
     _kernel(conn, correlation_id=1, start=0, end=100, name_string_id=3)

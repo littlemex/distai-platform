@@ -1,11 +1,11 @@
 """The NVTX domain names and the steps-file schema string, both shared
 between ``accelbench_step`` (the writer) and ``accelbench_attribution``
 (the reader) -- a single definition each, imported by both sides, so the
-two can never drift apart silently (this replaces separate literals
-copied in three places -- ``accelbench_step/__init__.py``,
-``accelbench_attribution/nsys_attribution.py`` and, for the schema
-string, both ``accelbench_step/writer.py`` and
-``accelbench_attribution/stepfiles.py``).
+two can never drift apart silently. ``accelbench_step/__init__.py`` and
+``accelbench_attribution/nsys_attribution.py`` both import the domain
+names from here; ``accelbench_step/writer.py`` and
+``accelbench_attribution/stepfiles.py`` both import the schema string
+from here.
 
 Imports nothing beyond the standard library, so importing it (including
 transitively, through ``accelbench_step``) never requires NVTX bindings

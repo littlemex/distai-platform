@@ -5,9 +5,11 @@ Every other test of this extractor (``test_nsys_attribution.py``) builds
 its own hand-written SQLite fixture, which can hide a bug a real capture
 would expose: a hand-written fixture's own
 ``globalPid`` column was never packed the way a real Nsight Systems
-export's is (see ``test_nsys_attribution.py``'s fix to its own
+export's is (see
+``test_nsys_attribution.py``'s
 ``test_two_processes_reusing_the_same_correlation_id_and_domain_id_do_not_collide``,
-right next to this file), so every hand-written test kept passing while
+right next to this file, which packs it the real way), so every
+hand-written test kept passing while
 a real capture's kernels all silently went unattributed. This file loads
 ``fixtures/real-train.sqlite.sql`` -- a cut of a real Nsight Systems
 2025.6.3 SQLite export of a short training run (see ``fixtures/
@@ -73,10 +75,10 @@ def test_fixture_file_is_present_and_sized_as_documented():
 
 
 def test_real_capture_attributes_kernels_instead_of_none(real_capture_conn):
-    # The second round's own headline finding: on the real capture's
-    # globalPid encoding, the pre-fix code attributed *no* kernel at all
-    # (every one of them, plus every memcpy/memset, fell into
-    # `unattributed`). 364 device ops are in this fixture (300 kernel +
+    # On the real capture's globalPid encoding, a naive per-kernel pid
+    # extraction attributes *no* kernel at all (every one of them, plus
+    # every memcpy/memset, falls into `unattributed`). 364 device ops
+    # are in this fixture (300 kernel +
     # 14 memcpy + 50 memset); 14 of them have a launch that falls outside
     # every one of the 80 kept step ranges (computed directly against the
     # fixture's own rows, independent of this module) -- the other 350

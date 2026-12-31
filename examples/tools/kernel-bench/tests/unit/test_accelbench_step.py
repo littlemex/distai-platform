@@ -319,15 +319,15 @@ def test_step_rejects_a_bad_run_id():
 
 
 def test_missing_run_id_is_raised_from_enter_not_after_the_body(tmp_path):
-    # Review's second round, minor finding (a): resolving the writer only
-    # in __exit__ meant a body that raised its own exception while
-    # ACCELBENCH_RUN_ID was unset had that exception silently replaced by
-    # RunIdentityError the moment __exit__ tried to write the interval
-    # line -- every error inside any step()/phase() block in a
-    # misconfigured process looked like a missing env var, never like
-    # whatever the body actually raised. With the writer resolved in
-    # __enter__, the identity error happens before the body ever runs, so
-    # the body's own exception is never reached (and never masked) and
+    # Resolving the writer only in __exit__ would mean a body that raises
+    # its own exception while ACCELBENCH_RUN_ID is unset has that
+    # exception silently replaced by RunIdentityError the moment
+    # __exit__ tries to write the interval line -- every error inside
+    # any step()/phase() block in a misconfigured process would look
+    # like a missing env var, never like whatever the body actually
+    # raised. With the writer resolved in __enter__, the identity error
+    # happens before the body ever runs, so the body's own exception is
+    # never reached (and never masked) and
     # the entry-time error is exactly RunIdentityError, not anything else.
     with pytest.raises(kb_ids.RunIdentityError):
         with accelbench_step.step(0, environ={}):

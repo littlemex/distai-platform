@@ -15,13 +15,13 @@ Python bindings for NVTX, ``pip install "nvtx>=0.2.10"`` -- see
 first released version whose ``annotate()`` accepts a ``payload=``
 keyword at all (confirmed against the real PyPI sdists of 0.2.5, 0.2.8
 and 0.2.10: ``nvtx.py``'s ``annotate.__init__`` gained the parameter
-between those two releases, with no ``0.2.9`` ever published). An
-earlier version of this module instead detected an older, unpinned
-install's missing keyword at call time (a ``TypeError`` from
-``annotate(payload=...)``) and folded the payload into the message text
-as a fallback -- deleted: pinning a real minimum version neither guesses
-nor needs a second, harder-to-test code path for a binding this
-repository does not actually support running against.
+between those two releases, with no ``0.2.9`` ever published). Detecting
+an older, unpinned install's missing keyword at call time (a
+``TypeError`` from ``annotate(payload=...)``) and folding the payload
+into the message text as a fallback was considered and rejected:
+pinning a real minimum version neither guesses nor needs a second,
+harder-to-test code path for a binding this repository does not
+actually support running against.
 """
 
 try:

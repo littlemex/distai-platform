@@ -98,12 +98,12 @@ value --
 and, despite the page's prose reading as if ``globalPid`` (present on
 ``CUPTI_ACTIVITY_KIND_KERNEL`` and, when the export has it, the
 memcpy/memset tables) already carried the decoded PID on its own, a real
-capture disproves that: its kernel
-rows' ``globalPid`` is ``281507625172992``, the *same* ``(pid *
-0x1000000) * 0x1000000`` packed form as ``globalTid``, not a bare PID --
-decoding it with the formula above gives ``1946``, the real process, while
-reading it raw does not match any process this capture has launches for,
-so every kernel silently became unattributed. ``_device_ops`` therefore
+capture disproves that: a kernel row's ``globalPid`` for a process whose
+real pid is, say, ``1946`` is ``1946 * 0x1000000 * 0x1000000 ==
+281507625172992`` -- the *same* packed form as ``globalTid``, not a bare
+PID -- so reading it raw does not match any process a capture has
+launches for, and every kernel silently becomes unattributed.
+``_device_ops`` therefore
 runs ``globalPid`` through ``_pid_of`` exactly like a ``globalTid``,
 below; nothing in this module ever compares a raw ``globalPid`` against a
 decoded pid again.
@@ -202,11 +202,12 @@ def _table_has_column(conn, table, column):
 def _step_number(int64_value):
     """The step number carried by an ``accelbench.step`` or
     ``accelbench.phase.*`` range: its NVTX int64 payload, or ``None``
-    when the range carries none at all (an older capture written before
-    ``accelbench_step``'s own message-text fallback was deleted: that
-    fallback, and the matching text-parsing half of this function, are
-    gone now that ``nvtx>=0.2.10`` is pinned and always accepts
-    ``payload=``; see ``accelbench_step/nvtx_compat.py``)."""
+    when the range carries none at all (a capture made with a different,
+    unpinned ``nvtx`` release whose ``range_push``/``emit_nvtx`` does not
+    accept ``payload=`` at all; see ``accelbench_step/nvtx_compat.py``).
+    This function does not fall back to parsing the range's message text
+    for that case, since ``nvtx>=0.2.10`` is pinned and always accepts
+    ``payload=``."""
     return int(int64_value) if int64_value is not None else None
 
 
@@ -330,9 +331,9 @@ def _runtime_launch_times(conn):
     return out
 
 
-# ---- the enclosing PyTorch op and its input shapes (follow-up to issue --
-# ---- #180: CUPTI gives grid/block, not a GEMM's M/N/K or an attention
-# ---- call's B/H/S/D) --------------------------------------------------
+# ---- the enclosing PyTorch op and its input shapes (CUPTI gives
+# ---- grid/block, not a GEMM's M/N/K or an attention call's B/H/S/D) --
+# ------------------------------------------------------------------
 #
 # `nsys profile --pytorch=autograd-shapes-nvtx` is, per the Nsight
 # Systems User Guide's own "PyTorch Profiling" section
@@ -378,10 +379,9 @@ def _runtime_launch_times(conn):
 # Confirmed against a real `--pytorch=autograd-shapes-nvtx` capture of a
 # live vLLM serving session -- see ../README.md "Capturing a kernel's
 # own PyTorch op and input shapes" for the real text and how
-# `_parse_aten_text` handles it. What remains PROVISIONAL is only
-# `_vllm_fa2_C::varlen_fwd`'s own text (../README.md's same section):
-# this module relies on its documented argument order, not a literal
-# captured sample of its `emit_nvtx` text yet.
+# `_parse_aten_text` handles it, and
+# `tests/unit/fixtures/real-vllm-varlen-fwd.samples.json` for real
+# captured `_vllm_fa2_C::varlen_fwd` text, 168 distinct real call shapes.
 _ATEN_SCALAR_FIELD_RE = re.compile(r", (?:seq|op_id) = -?\d+")
 
 # kernel_bench's own op vocabulary this maps an ATen (or, for attention, a
@@ -700,9 +700,8 @@ def _case_suggestion(op, shapes, kernel_name):
             # only shapes (`emit_nvtx(record_shapes=True)`'s own limit,
             # not something a position-in-the-argument-list guess could
             # fix). `s_kv` is therefore unknowable here for every call,
-            # including a single-sequence one -- unlike the now-deleted
-            # `b=1` guess this replaced, there is no case, however small,
-            # where this op's real call shape is expressible as
+            # including a single-sequence one: there is no case, however
+            # small, where this op's real call shape is expressible as
             # `kernel_bench`'s dense, uniform-length `attention` case
             # (`--op attention --shapes BxHxSxD`): that case has no notion
             # of a paged cache or a per-sequence context length read from

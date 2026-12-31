@@ -99,10 +99,10 @@ train.py` capturing one rank keeps working exactly as before:
 ```bash
 python -m accelbench_attribution attribute --extractor nsys \
     --run-id "$ACCELBENCH_RUN_ID" --replica 0 --attempt "$ACCELBENCH_ATTEMPT" \
-    --out-dir /path/to/rank0/directory --sqlite shared.sqlite --report shared.nsys-rep --pid 28997
+    --out-dir /path/to/rank0/directory --sqlite shared.sqlite --report shared.nsys-rep --pid "$PID_RANK0"
 python -m accelbench_attribution attribute --extractor nsys \
     --run-id "$ACCELBENCH_RUN_ID" --replica 1 --attempt "$ACCELBENCH_ATTEMPT" \
-    --out-dir /path/to/rank1/directory --sqlite shared.sqlite --report shared.nsys-rep --pid 28998
+    --out-dir /path/to/rank1/directory --sqlite shared.sqlite --report shared.nsys-rep --pid "$PID_RANK1"
 ```
 
 ### Capturing a kernel's own PyTorch op and input shapes
@@ -343,15 +343,15 @@ nsys-step-attribution summary
 
 step 3 / phase forward:
   wall=42.100ms kernel=31.550ms non_kernel_gap_per_execution=0.012ms calls=1
-    18.200ms x1 aten::mm aten_op=gemm shapes=[2048, 4096]x[4096, 4096]
-    9.400ms x1 _vllm_fa2_C::varlen_fwd aten_op=attention shapes=[3072, 32, 128]
+    18.200ms x1 ampere_bf16_s16816gemm_bf16_128x64_ldg8_f2f_stages_32x6_tn aten_op=aten::mm shapes=[[2048, 4096], [4096, 4096]]
+    9.400ms x1 flash::flash_fwd_splitkv_kernel<...> aten_op=_vllm_fa2_C::varlen_fwd shapes=[[3072, 32, 128], [18662, 64, 2, 128], [18662, 64, 2, 128], [3072, 32, 128]]
 
 step 3 / phase backward:
   wall=55.300ms kernel=48.020ms non_kernel_gap_per_execution=0.009ms calls=1
     ...
 
-Try the highest-time suggested kernel in isolation (step 3 / phase forward, aten::mm):
-  python -m kernel_bench bench --op gemm --shapes [2048, 4096]x[4096, 4096] --dtype bf16
+Try the highest-time suggested kernel in isolation (step 3 / phase forward, ampere_bf16_s16816gemm_bf16_128x64_ldg8_f2f_stages_32x6_tn):
+  python -m kernel_bench bench --op gemm --shapes 2048x4096x4096 --dtype bf16
 ```
 
 For `cpu-step-attribution` reading a `py-spy` capture, the same shape but

@@ -83,10 +83,10 @@ def _parser():
     a.add_argument("--pid", type=int, default=None,
                     help="cpu/perf: filter samples to this process id (default: the step file's "
                          "own pid, from its first interval line). nsys: scope the derived file to "
-                         "this one process out of a capture that may hold several (default: every "
-                         "process the capture has accelbench ranges for, each still kept in its own "
-                         "pid-tagged rows); a pid this capture has no accelbench ranges for is "
-                         "refused, not silently ignored")
+                         "this one process out of a capture that may hold several; required when "
+                         "the capture has accelbench ranges for more than one process (refused, "
+                         "naming the pids found, if omitted); a pid this capture has no accelbench "
+                         "ranges for is refused, not silently ignored")
     a.add_argument("--include-other-processes", action="store_true",
                     help="cpu/perf only: do not filter perf samples by process id")
     a.add_argument("--pyspy", help="cpu: py-spy record --format chrometrace JSON")
@@ -268,8 +268,8 @@ def main(argv=None):
             # stdout for the path it wrote (the documented contract --
             # see this module's own docstring and accelbench_attribution/
             # README.md) must keep seeing exactly that and nothing else;
-            # the summary (review's third round, direction a) is for the
-            # person running it interactively, who sees both streams.
+            # the summary goes to stderr because it is for the person
+            # running it interactively, who sees both streams.
             print(summary.render_summary(data), file=sys.stderr)
     return EXIT_OK
 

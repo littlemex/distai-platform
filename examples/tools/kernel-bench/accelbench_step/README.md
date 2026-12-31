@@ -113,8 +113,8 @@ for i in range(num_iterations):
 
 ## Wrapping a vLLM engine step (prefill / decode)
 
-`accelbench_step/vllm_hook.py` ships one tested hook, built from a real
-production wrapper for vLLM's offline/online `EngineCore.step()` loop:
+`accelbench_step/vllm_hook.py` ships one tested hook for vLLM's
+offline/online `EngineCore.step()` loop:
 
 ```python
 import accelbench_step.vllm_hook as vllm_hook
@@ -138,16 +138,18 @@ It wraps **both** `EngineCore.step` and `EngineCore.step_with_batch_queue`
 (whichever the class actually has), not `step` alone: `EngineCore.
 run_busy_loop` calls one or the other, decided once per engine instance
 from `vllm_config.max_concurrent_batches`, and vLLM 0.34.0's own default
-(`async_scheduling=True`) always picks `step_with_batch_queue` -- an
-earlier version of this hook that only patched `step` silently
-instrumented nothing at all on that default config, with no exception and
-no step file ever written, on a server that served every request
-successfully. Each wrapped call opens one `step(engine_step_n)` NVTX
-range, with a nested `phase("prefill")` or `phase("decode")` range around
-the same call depending on whether the scheduler's waiting queue is
-non-empty going into it -- a heuristic read from the scheduler's own
-queue, not a stage name vLLM itself reports. There is currently no
-supported hook for the older `LLMEngine`/`AsyncLLMEngine` classes.
+(`async_scheduling=True`) always picks `step_with_batch_queue`; patching
+`step` alone would silently instrument nothing at all on that default
+config, with no exception and no step file ever written, on a server
+that served every request successfully. Each wrapped call opens one
+`step(engine_step_n)` NVTX range, with a nested `phase("prefill")` or
+`phase("decode")` range around the same call depending on whether the
+scheduler's waiting queue is non-empty going into it -- a heuristic read
+from the scheduler's own queue, not a stage name vLLM itself reports: a
+single step can both admit a new request into the running batch and
+decode requests already running, so `prefill`/`decode` only names which
+one happened to be true at the time the step started. There is currently
+no supported hook for the older `LLMEngine`/`AsyncLLMEngine` classes.
 
 `--enforce-eager` changes the performance being measured (it disables
 CUDA graphs): decide, before capturing, whether the question is "how fast
@@ -192,7 +194,8 @@ python -m accelbench_step pyspy-sidecar --out pyspy.sidecar.json -- \
 ```
 
 This brackets its own `subprocess.Popen()` call with two clock readings and
-writes the midpoint plus half the spread as `capture_start_ns` and
+writes the first (taken immediately before `py-spy` is launched) as
+`capture_start_CLOCK_MONOTONIC_ns` and the full spread between the two as
 `uncertainty_ns`. It is honest about what it does and does not bound: it
 measures *this tool's own* launch overhead, not py-spy's internal attach
 latency (the time py-spy itself spends resolving the target's symbols

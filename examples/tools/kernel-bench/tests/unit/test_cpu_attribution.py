@@ -425,11 +425,13 @@ def test_attribute_pyspy_boundary_uncertainty_is_distance_not_piece_length():
         {"frame": "f", "start_ns": 0, "end_ns": 100_000_000, "self_ranges": [(0, 100_000_000)]}]
     data2 = attribute_pyspy(index2, long_crossing_boundary, uncertainty_ns=2_000_000)  # 2ms uncertainty
     # Only the 1ms margin on each side of the 50_000_000ns crossing is
-    # uncertain (2ms total, split evenly either side); the previous,
-    # piece-length-based rule would have reported the *whole* 100ms span
-    # as exact on both sides (no piece here is itself shorter than the
-    # uncertainty) or, with a shorter uncertainty than this, flagged
-    # nothing near the boundary at all.
+    # uncertain (2ms total, split evenly either side); a piece-length-
+    # based rule (one that compares the uncertainty window to how long
+    # each piece itself is, instead of to its distance from the
+    # boundary) would report the *whole* 100ms span as exact on both
+    # sides (no piece here is itself shorter than the uncertainty) or,
+    # with a shorter uncertainty than this, flag nothing near the
+    # boundary at all.
     assert data2["boundary_uncertain_inclusive_ms"] == pytest.approx(2.0)
     by_step = {row["step"]: row["sampled_ms"] for row in data2["per_interval"]}
     assert by_step[1] == pytest.approx(49.0)   # 50ms piece minus its own 1ms uncertain margin

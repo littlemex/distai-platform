@@ -1,6 +1,6 @@
 """CPU-only unit tests for accelbench_step.vllm_hook: a real, tested
-vLLM serving hook against ``EngineCore.step``/``step_with_batch_queue``,
-not a fictional ``engine.scheduler.next_step_stage()``. No vllm installation is needed:
+vLLM serving hook against ``EngineCore.step``/``step_with_batch_queue``.
+No vllm installation is needed:
 ``patch_engine_core_step``/``_stage_for`` are tested directly against a
 fake ``EngineCore``-shaped class, and ``install()`` itself is tested by
 injecting fake ``vllm``/``vllm.v1.engine.core`` modules through
@@ -119,7 +119,7 @@ def test_stage_for_is_decode_when_the_engine_has_no_scheduler_at_all():
     assert _stage_for(engine) == "decode"
 
 
-# ---- patch_engine_core_step (the fake EngineCore class direction c asks for) -
+# ---- patch_engine_core_step (tested against a fake EngineCore-shaped class) -
 
 def test_patch_engine_core_step_wraps_step_with_an_increasing_step_number():
     log = []
@@ -191,8 +191,8 @@ def test_patch_engine_core_patches_every_name_the_class_has_sharing_one_counter(
 
 
 def test_patch_engine_core_catches_a_call_through_step_with_batch_queue_alone():
-    # The real defect this fixes: a config that never calls step() at
-    # all must still produce a real (step, phase) pair.
+    # A config that never calls step() at all must still produce a real
+    # (step, phase) pair.
     log = []
     cls = _make_fake_engine_core_class(methods=STEP_METHOD_NAMES)
     patch_engine_core(cls, _recorder(log, "step"), _recorder(log, "phase"))

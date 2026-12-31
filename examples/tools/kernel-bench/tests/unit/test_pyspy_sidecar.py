@@ -1,6 +1,6 @@
-"""CPU-only unit tests for accelbench_step.pyspy_sidecar (review's third
-round, direction b: a small tool this repository ships, instead of
-leaving a new user to write the --pyspy-sidecar file by hand)."""
+"""CPU-only unit tests for accelbench_step.pyspy_sidecar: a small tool
+this repository ships, instead of leaving a new user to write the
+--pyspy-sidecar file by hand."""
 
 import json
 import sys

@@ -1,5 +1,5 @@
 """CPU-only integration tests for `python -m accelbench_attribution
-attribute` (RFC #169 section 14; the CLI shape is PROVISIONAL).
+attribute` (RFC #169 section 14).
 
 Covered here: both derived files from one `cpu` run
 share one record_id; `--perf` and `--pyspy` together write two
@@ -84,9 +84,9 @@ def test_cli_nsys_writes_a_derived_envelope(tmp_path):
 
 
 def test_cli_nsys_prints_a_human_readable_summary_to_stderr_not_stdout(tmp_path, capsys):
-    # Review's third round, direction a: stdout keeps its documented,
-    # scriptable contract (exactly the path written); the summary is a
-    # second, human-facing stream, not a replacement for it.
+    # stdout keeps its documented, scriptable contract (exactly the path
+    # written); the summary is a second, human-facing stream, not a
+    # replacement for it.
     sqlite_path = tmp_path / "profile.sqlite"
     _nsys_sqlite(str(sqlite_path))
     report_path = tmp_path / "profile.nsys-rep"

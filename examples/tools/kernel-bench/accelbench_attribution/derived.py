@@ -10,24 +10,24 @@ derived_record_id(run_id, replica, attempt)``, always ``<run_id>/
 <replica>/<attempt>/0`` (the same rule ``kernel_bench/ids.py`` itself
 enforces).
 
-An earlier version of ``envelope`` computed ``record_id`` from the same
-``n`` that picks this file's own name (``derived_path``, below), so
-running the nsys extractor and then the cpu extractor on one run gave
-``record_id``s of ``.../0`` and ``.../1`` for what RFC #169 section 8
-calls one record -- "readers join on ``record_id``" -- and ``.../1``
-could coincidentally collide with an unrelated bench record's own first
-measurement. ``record_id`` and the file number are now two different,
-independently supplied values: ``record_id`` always resolves to ``.../0``
-for a workload run (there is only one such record to summarize), while
-``n`` only numbers this run's own derived *files* (one extractor run can
-supersede another with a new ``extractor_version``, per RFC #169
-section 8, without changing what record either of them summarizes).
+``record_id`` and the file number are two different, independently
+supplied values. Computing ``record_id`` from the same ``n`` that picks
+this file's own name (``derived_path``, below) would make running the
+nsys extractor and then the cpu extractor on one run give ``record_id``s
+of ``.../0`` and ``.../1`` for what RFC #169 section 8 calls one record
+-- "readers join on ``record_id``" -- and ``.../1`` could coincidentally
+collide with an unrelated bench record's own first measurement. Instead,
+``record_id`` always resolves to ``.../0`` for a workload run (there is
+only one such record to summarize), while ``n`` only numbers this run's
+own derived *files* (one extractor run can supersede another with a new
+``extractor_version``, per RFC #169 section 8, without changing what
+record either of them summarizes).
 
 The path of one derived file is ``kernel_bench.ids.derived_path``:
 ``derived/<replica>-<attempt>/<n>/<extractor>-<extractor_version>.json``,
 one definition shared with that module rather than duplicated here --
-the hand-built path this module relied on before (``<n>.<extractor>.json``,
-with no room for a version) is gone.
+not a hand-built path such as ``<n>.<extractor>.json``, which would
+leave no room for a version.
 
 Imports nothing beyond the standard library, plus ``kernel_bench.ids``
 for the one shared path/record_id definition above.
@@ -75,8 +75,10 @@ def derived_path(root, replica, attempt, n, extractor, extractor_version):
     ``derived/<replica>-<attempt>/<n>/<extractor>-
     <extractor_version>.json``. The extractor's own version is in the
     name, so a corrected extractor's new ``extractor_version`` does not
-    also need a new ``n`` the way the old, version-less path shape did;
-    callers still pick the next unused ``n`` under ``root`` themselves
+    also need a new ``n``: a version-less path shape would, since the
+    file name alone would then be the only thing distinguishing the old
+    and corrected output. Callers still pick the next unused ``n`` under
+    ``root`` themselves
     (``next_n``, below) when one extractor is run again from scratch,
     since write-once stores do not overwrite an existing file either way
     (RFC #169 section 7)."""

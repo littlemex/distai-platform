@@ -1,21 +1,21 @@
 """A scale regression for accelbench_attribution.nsys_attribution: a
-real vLLM capture with ``--pytorch=autograd-shapes-nvtx`` had
-``nsys-step-attribution`` running for several minutes on one core. A
-linear scan of every ATen range per kernel, twice per kernel, is
-O(kernels x ranges), and a capture with roughly 10**5 kernels and
-10**6 ATen ranges can mean roughly 10**11 comparisons.
+real vLLM capture with ``--pytorch=autograd-shapes-nvtx`` can have
+roughly 10**5 kernels and 10**6 ATen ranges. A linear scan of every ATen
+range per kernel, twice per kernel, is O(kernels x ranges) -- roughly
+10**11 comparisons at that scale, far too slow to finish in any
+reasonable CI time budget.
 
-``_sweep_aten_ranges`` replaced that with one O(ranges) sweep per
-(pid, tid) and an O(1) amortized lookup per kernel (a stack, since NVTX
-push/pop ranges on one thread are always properly nested), so the whole
-of ``attribute()`` is O(kernels + ranges + intervals) once the kernels'
+``_sweep_aten_ranges`` instead does one O(ranges) sweep per (pid, tid)
+and an O(1) amortized lookup per kernel (a stack, since NVTX push/pop
+ranges on one thread are always properly nested), so the whole of
+``attribute()`` is O(kernels + ranges + intervals) once the kernels'
 launches are sorted, not O(kernels x ranges). This test builds a
 synthetic capture with about 200,000 kernels and about 50,000 ATen
-ranges -- large enough that the old O(kernels x ranges) scan (about
-10**10 comparisons here) would not finish in any reasonable CI time
-budget -- and requires ``attribute()`` itself to finish within
-``TIME_BUDGET_S`` on the runner this is intended to run on (a shared
-EC2 CPU-only runner, not a laptop).
+ranges -- large enough that an O(kernels x ranges) scan (about 10**10
+comparisons here) would not finish in any reasonable CI time budget --
+and requires ``attribute()`` itself to finish within ``TIME_BUDGET_S``
+on the runner this is intended to run on (a shared EC2 CPU-only runner,
+not a laptop).
 """
 
 import sqlite3

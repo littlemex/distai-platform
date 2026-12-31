@@ -1,9 +1,7 @@
 """accelbench_step: the optional helper of RFC #169 section 14.
 
 Reads the ``ACCELBENCH_*`` environment variables through
-``kernel_bench.ids`` (this package's own provisional copy of that
-reading logic was deleted once ``kernel_bench.ids`` existed to merge),
-opens NVTX ranges in the ``accelbench.step`` / ``accelbench.phase.<phase>``
+``kernel_bench.ids``, opens NVTX ranges in the ``accelbench.step`` / ``accelbench.phase.<phase>``
 domains, and appends to this rank's step file,
 ``artifacts/<replica>-<attempt>/steps-rank<rank>.jsonl`` --
 including the ``clock_pair`` line written once per file.
@@ -76,10 +74,10 @@ def _default_attempt():
     every later call that needs one (RFC #169 section 4: "otherwise a
     random ID per process start" -- a *fresh* id on every call would
     reopen a new, differently-named step file on every single
-    ``step``/``phase`` write instead of once per process; the previous
-    default, the fixed string ``"0"``, let two unrelated runs started in
-    the same working directory with no attempt set collide on one path
-    and silently merge their step files)."""
+    ``step``/``phase`` write instead of once per process; a fixed
+    default such as the literal string ``"0"`` would let two unrelated
+    runs started in the same working directory with no attempt set
+    collide on one path and silently merge their step files)."""
     with _lock:
         if _state["default_attempt"] is None:
             _state["default_attempt"] = kb_ids.default_attempt()
@@ -215,10 +213,10 @@ class step(contextlib.ContextDecorator):
         # Resolved before the body runs: a missing ACCELBENCH_RUN_ID (or
         # any other identity error) must fail here, loudly and on its own, not only
         # once __exit__ tries to write the interval line -- deferring it
-        # meant a body that itself raised an exception had that exception
-        # silently replaced by this one, the moment __exit__ ran, hiding
-        # the real failure behind a confusing identity error on every
-        # single step()/phase() use in a misconfigured process.
+        # would mean a body that itself raises an exception has that
+        # exception silently replaced by this one, the moment __exit__
+        # runs, hiding the real failure behind a confusing identity error
+        # on every single step()/phase() use in a misconfigured process.
         self._writer = _writer_for(self._environ)
         self._resolved_n = int(_resolve(self._n))
         self._token = _current_step.set(self._resolved_n)
