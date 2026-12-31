@@ -782,12 +782,21 @@ def attribute(conn, pid=None):
     the CLI accepted ``--pid`` but never passed it to this function at
     all, so every ``--pid``, including one that does not appear in the
     capture, produced byte-for-byte the same all-processes result).
-    ``pid=None`` keeps this function's original, unscoped behaviour --
-    every process the capture has ranges for, each still kept in its own
-    ``pid``-tagged rows so two processes' same-numbered step never
-    collide (see below) -- which is the right default for a caller that
-    deliberately wants one derived file covering every rank of a shared
-    capture.
+
+    ``pid=None`` (the CLI's own default, when ``--pid`` is simply not
+    given) raises ``NsysAttributionError`` too, but only when the capture
+    actually has more than one process with its own ranges: every
+    derived file this CLI writes is named for exactly one ``--replica``,
+    and merging two processes' rows into the one derived file that name
+    picks out is the same "a derived file must only ever hold the
+    process it names" violation a wrong ``--pid`` already refuses (round
+    10's finding: a two-process capture given no ``--pid`` at all used to
+    write both processes' rows into whichever one ``--replica``'s
+    directory happened to be named on the command line). A
+    single-process capture still needs no ``--pid`` at all -- there is
+    only one process to pick, so there is nothing to disambiguate, and
+    the CLI's documented, common case ("a plain `nsys profile -- python
+    train.py` capturing one rank") keeps working exactly as before.
 
     Returns ``{"per_interval": [...], "unattributed": {...}}``
     (``details_schema`` ``accelbench/details/nsys-step-attribution/
@@ -832,6 +841,13 @@ def attribute(conn, pid=None):
             f"capture (the process ids this capture does have ranges for: {sorted(by_pid)}); "
             f"refusing rather than silently attributing every process's data into a derived file "
             f"named for one process that is not here")
+    if filter_pid is None and len(by_pid) > 1:
+        raise NsysAttributionError(
+            f"this capture has accelbench.step/accelbench.phase.* ranges for more than one "
+            f"process ({sorted(by_pid)}); pass --pid to scope the derived file to one of them -- "
+            f"a derived file named for one --replica must not hold another process's data "
+            f"either, the same reason a wrong --pid is refused rather than merged. A capture "
+            f"with ranges for only one process needs no --pid at all")
     if filter_pid is not None:
         by_pid = {filter_pid: by_pid[filter_pid]}
     strings = _string_table(conn)

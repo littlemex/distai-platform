@@ -80,18 +80,21 @@ error instead of reporting every kernel as unattributed.
 
 One `nsys profile` session can wrap several independent,
 `accelbench_step`-instrumented processes at once (for example two
-training ranks launched under one shared session). By default (no
-`--pid`), this extractor's result covers every process the capture has
-`accelbench.step`/`accelbench.phase.*` ranges for, each process's own
-rows kept separately (`pid` on every `per_interval` row); this is the
-right default for a caller that deliberately wants one derived file
-covering every process of a shared capture. Pass `--pid <pid>` to scope
-the derived file to one process alone -- its `per_interval` rows, and its
-`unattributed` bucket, then hold only that process's own data, never
-another process's kernels merged in. A `--pid` this capture has no
-accelbench ranges for at all (a typo, or a process that was never part of
-this capture) is refused with a specific error, not silently treated as
-"every process instead":
+training ranks launched under one shared session). Every derived file
+this command writes is named for exactly one `--replica`, so when the
+capture has ranges for more than one process, `--pid <pid>` is required:
+it scopes the derived file to one process alone -- its `per_interval`
+rows, and its `unattributed` bucket, then hold only that process's own
+data, never another process's kernels merged in. Omitting `--pid` on a
+multi-process capture is refused, naming the process ids the capture
+does have, for the same reason a `--pid` this capture has no accelbench
+ranges for at all (a typo, or a process that was never part of this
+capture) is refused: a derived file must only ever hold the process it
+names, whether that mismatch comes from a wrong `--pid` or from no
+`--pid` at all on a capture that cannot be resolved to one process on
+its own. A capture with ranges for only one process needs no `--pid` --
+there is only one process to pick, so a plain `nsys profile -- python
+train.py` capturing one rank keeps working exactly as before:
 
 ```bash
 python -m accelbench_attribution attribute --extractor nsys \

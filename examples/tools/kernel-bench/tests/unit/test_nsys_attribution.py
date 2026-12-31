@@ -497,13 +497,19 @@ def test_two_processes_reusing_the_same_correlation_id_and_domain_id_do_not_coll
     _kernel(conn, correlation_id=1, start=0, end=3_000_000, name_string_id=3,
             global_pid=_global_tid(pid=2, tid=0))  # 3ms, process 2
 
-    data = attribute(conn)
-    by_pid = {(row["pid"], row["step"], row["phase"]): row for row in data["per_interval"]}
-    assert by_pid[(1, 1, None)]["kernel_time_ms"] == pytest.approx(1.0)
-    assert by_pid[(1, 1, None)]["top_kernels"][0]["name"] == "procA_kernel"
-    assert by_pid[(2, 1, None)]["kernel_time_ms"] == pytest.approx(3.0)
-    assert by_pid[(2, 1, None)]["top_kernels"][0]["name"] == "procB_kernel"
-    assert data["unattributed"]["device_ops"] == 0
+    # A two-process capture needs --pid now (round 10's finding, below);
+    # the collision this test guards against is exercised by asking for
+    # each process's own pid in turn, not by one unscoped call.
+    data_a = attribute(conn, pid=1)
+    data_b = attribute(conn, pid=2)
+    row_a = next(r for r in data_a["per_interval"] if r["step"] == 1 and r["phase"] is None)
+    row_b = next(r for r in data_b["per_interval"] if r["step"] == 1 and r["phase"] is None)
+    assert row_a["kernel_time_ms"] == pytest.approx(1.0)
+    assert row_a["top_kernels"][0]["name"] == "procA_kernel"
+    assert row_b["kernel_time_ms"] == pytest.approx(3.0)
+    assert row_b["top_kernels"][0]["name"] == "procB_kernel"
+    assert data_a["unattributed"]["device_ops"] == 0
+    assert data_b["unattributed"]["device_ops"] == 0
 
 
 # ---- round 8's finding: --pid was parsed but never passed to attribute() -
@@ -570,10 +576,25 @@ def test_pid_absent_from_the_capture_is_refused_not_merged():
         attribute(_two_process_capture(), pid=99999999)
 
 
-def test_pid_none_keeps_the_original_unscoped_all_processes_behaviour():
-    data = attribute(_two_process_capture(), pid=None)
-    pids = {row["pid"] for row in data["per_interval"]}
-    assert pids == {1, 2}
+def test_pid_none_on_a_multi_process_capture_is_refused_naming_the_pids():
+    # Round 10's finding: a two-process capture given no --pid at all
+    # used to write both processes' rows into whichever one --replica's
+    # directory happened to be named on the command line -- a derived
+    # file named for one process must not hold another's data either,
+    # the same reason a wrong --pid is already refused rather than
+    # merged. Only --pid being *absent* changes here; a wrong or
+    # mistyped --pid (test_pid_absent_from_the_capture_is_refused_not_
+    # merged, above) was already refused before this round.
+    with pytest.raises(NsysAttributionError, match=r"\[1, 2\]"):
+        attribute(_two_process_capture(), pid=None)
+
+
+def test_pid_none_on_a_single_process_capture_still_works():
+    # The common case -- one plain `nsys profile -- python train.py`
+    # capturing one rank -- has nothing to disambiguate and must keep
+    # working without --pid exactly as before round 10.
+    data = attribute(_base_fixture())
+    assert data["per_interval"]  # unchanged from every other no-pid test above
 
 
 def test_a_phase_domain_id_is_looked_up_only_in_its_own_process():
@@ -581,7 +602,9 @@ def test_a_phase_domain_id_is_looked_up_only_in_its_own_process():
     # reuses domain id 200 for something else entirely (a library NVTX
     # range unrelated to accelbench). Pooling domain names across
     # processes would make process 2's ranges look like an accelbench
-    # phase; they must not be picked up at all.
+    # phase; they must not be picked up at all. A two-process capture
+    # needs --pid now (round 10's finding, above), so each process is
+    # read with its own --pid instead of one unscoped call.
     conn = _connect()
     _strings(conn, {1: "accelbench.step", 2: "accelbench.phase.forward", 3: "some_other_library"})
     tid_a, tid_b = _global_tid(pid=1), _global_tid(pid=2)
@@ -593,8 +616,10 @@ def test_a_phase_domain_id_is_looked_up_only_in_its_own_process():
     _nvtx_range(conn, 200, 1000, 2000, int64_value=1, text="forward", global_tid=tid_a)
     _nvtx_range(conn, 100, 0, 10_000, int64_value=1, global_tid=tid_b)
     _nvtx_range(conn, 200, 1000, 2000, global_tid=tid_b)  # process 2's own, unrelated range
-    data = attribute(conn)
-    by_pid = {(row["pid"], row["step"], row["phase"]) for row in data["per_interval"]}
+    data_a = attribute(conn, pid=1)
+    data_b = attribute(conn, pid=2)
+    by_pid = {(1, row["step"], row["phase"]) for row in data_a["per_interval"]}
+    by_pid |= {(2, row["step"], row["phase"]) for row in data_b["per_interval"]}
     assert (1, 1, "forward") in by_pid
     assert (2, 1, "forward") not in by_pid  # process 2 has no phase at all, only its own step
 
