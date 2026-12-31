@@ -147,19 +147,27 @@ class IntervalIndex:
         return min(containing, key=lambda i: i["end_ns"] - i["start_ns"])
 
     def attribute(self, ns):
-        """``(step, phase)`` for a sample or launch at ``ns``: the
+        """``(step, phase)`` for a sample or launch at ``ns``: ``(None,
+        None)`` when ``ns`` is outside every step interval -- a phase
+        tagged to a step that has already ended is not a match either,
+        even though a phase with no tag at all would normally match on
+        time alone, because there is no open step left for a tagged
+        phase to be checked against (``phase_at``'s own "match on time
+        alone" fallback is for a phase with no tag; it must not revive
+        an outer, already-ended step's tagged phase merely because no
+        *other* step happens to be open right now). Otherwise: the
         narrowest containing phase's ``phase`` name (``None`` when there
-        is none, including when ``ns`` is outside every step), and the
-        step number that phase's row should be credited under -- that
-        phase's own tagged step when it has one (which can be an *outer*
-        step than the single narrowest one open at ``ns``, see
-        ``phase_at``), the containing step's own narrowest ``step`` number
-        when the phase has no tag of its own or there is no phase,
-        and ``None`` when ``ns`` is outside every step interval."""
+        is none), and the step number that phase's row should be
+        credited under -- that phase's own tagged step when it has one
+        (which can be an *outer* step than the single narrowest one open
+        at ``ns``, see ``phase_at``), or the containing step's own
+        narrowest ``step`` number when the phase has no tag of its own
+        or there is no phase."""
         containing_steps = self._containing_steps(ns)
-        step_interval = (min(containing_steps, key=lambda i: i["end_ns"] - i["start_ns"])
-                          if containing_steps else None)
-        step_n = step_interval["step"] if step_interval is not None else None
+        if not containing_steps:
+            return None, None
+        step_interval = min(containing_steps, key=lambda i: i["end_ns"] - i["start_ns"])
+        step_n = step_interval["step"]
         enclosing_steps = {i["step"] for i in containing_steps}
         phase_interval = self.phase_at(ns, step_n, enclosing_steps)
         if phase_interval is None:

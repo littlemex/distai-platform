@@ -548,6 +548,27 @@ def test_attribute_pyspy_credits_a_span_in_a_nested_step_to_an_outer_tagged_phas
     assert (1, None) not in by_bucket
 
 
+def test_attribute_pyspy_does_not_revive_a_tagged_phase_whose_own_step_has_ended():
+    # Step 1 is [0,1_000_000); phase "rollout" is tagged step=1 but
+    # outlives it, [500_000,1_500_000). A span at [1_000_000,1_500_000)
+    # is inside "rollout"'s own time range but outside every step
+    # interval -- no step is open there at all, including step 1 itself.
+    # It must be unattributed, not credited to (1, "rollout"): a tagged
+    # phase is never revived by there being no *other* step open, only
+    # by its own tagged step still being open (the existing outliving-
+    # phase test above has a second step open at the point in question,
+    # so it does not exercise this no-step-open-at-all case).
+    index = IntervalIndex([
+        {"step": 1, "phase": None, "start_ns": 0, "end_ns": 1_000_000},
+        {"step": 1, "phase": "rollout", "start_ns": 500_000, "end_ns": 1_500_000},
+    ])
+    spans = [{"frame": "f", "start_ns": 1_000_000, "end_ns": 1_500_000,
+              "self_ranges": [(1_000_000, 1_500_000)]}]
+    data = attribute_pyspy(index, spans)
+    assert data["per_interval"] == []
+    assert data["unattributed"]["sampled_ms"] == pytest.approx(0.5)
+
+
 def test_attribute_pyspy_reports_uncertain_boundary_pieces_separately():
     # A piece thinner than the sidecar's own clock
     # uncertainty is not attributed to either side of the boundary it

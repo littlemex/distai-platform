@@ -162,6 +162,22 @@ def test_a_phase_tagged_with_its_own_step_is_not_matched_to_a_different_step():
     assert index.attribute(60) == (1, "rollout")
 
 
+def test_a_phase_tagged_to_an_ended_step_is_not_matched_with_no_other_step_open():
+    # Step 1 is [0,100); phase "rollout" is tagged step=1 but, because
+    # it outlives its own step, its time range [50,150) spills past
+    # step 1's own end, into a stretch where *no* step is open at all.
+    # A point at 120 is inside "rollout"'s own time range but outside
+    # every step interval; it must be (None, None), not (1, "rollout")
+    # -- a tagged phase is never revived by there being no other step
+    # open, only by its own tagged step still being open.
+    intervals = [
+        {"step": 1, "phase": None, "start_ns": 0, "end_ns": 100},
+        {"step": 1, "phase": "rollout", "start_ns": 50, "end_ns": 150},
+    ]
+    index = IntervalIndex(intervals)
+    assert index.attribute(120) == (None, None)
+
+
 def test_a_phase_with_no_step_field_still_matches_on_time_alone():
     intervals = [
         {"step": 1, "phase": None, "start_ns": 0, "end_ns": 100},
