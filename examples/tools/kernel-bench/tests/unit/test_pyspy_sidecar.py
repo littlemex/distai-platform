@@ -76,6 +76,38 @@ def test_run_and_write_sidecar_forwards_sigint_to_the_child(tmp_path):
     assert obj["schema"] == SCHEMA
 
 
+def test_run_and_write_sidecar_forwards_sigterm_to_the_child(tmp_path):
+    # The same forwarding ``test_run_and_write_sidecar_forwards_sigint_
+    # to_the_child`` exercises for SIGINT, but for SIGTERM: the other
+    # signal this wrapper's own docstring says it forwards, not only
+    # restoring SIGTERM's own previous handler afterward (already
+    # covered by test_run_and_write_sidecar_restores_the_previous_
+    # signal_handlers below, which never sends either signal at all).
+    path = tmp_path / "pyspy.sidecar.json"
+    fake_pyspy_child = [sys.executable, "-I", "-c", "import time; time.sleep(10)"]
+
+    def _send_sigterm_once_the_child_is_running():
+        time.sleep(0.3)
+        os.kill(os.getpid(), signal.SIGTERM)
+
+    sender = threading.Thread(target=_send_sigterm_once_the_child_is_running)
+    sender.start()
+    try:
+        started = time.monotonic()
+        returncode = run_and_write_sidecar(fake_pyspy_child, str(path))
+        elapsed = time.monotonic() - started
+    finally:
+        sender.join()
+
+    # Forwarded promptly, not left to sleep out its full ten seconds.
+    assert elapsed < 5.0
+    # The child was interrupted by the forwarded signal, not left to run
+    # to its own, unrelated completion.
+    assert returncode != 0
+    obj = json.loads(path.read_text(encoding="utf-8"))
+    assert obj["schema"] == SCHEMA
+
+
 def test_run_and_write_sidecar_restores_the_previous_signal_handlers(tmp_path):
     path = tmp_path / "pyspy.sidecar.json"
     previous_sigint = signal.getsignal(signal.SIGINT)

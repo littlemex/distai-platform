@@ -53,12 +53,12 @@ def _nsys_sqlite(path):
     conn.close()
 
 
-def _steps_file(path, pid=1):
+def _steps_file(path, pid=1, rank=0):
     path.write_text(
         '{"schema": "accelbench/steps/v1alpha1", "kind": "clock_pair", "CLOCK_MONOTONIC_ns": 0, '
         '"CLOCK_REALTIME_ns": 0, "uncertainty_ns": 0}\n'
         '{"schema": "accelbench/steps/v1alpha1", "run_id": "run-1", "replica": "0", "attempt": "0", '
-        f'"rank": 0, "pid": {pid}, "step": 1, "phase": null, "start_ns": 0, "end_ns": 2000000000, '
+        f'"rank": {rank}, "pid": {pid}, "step": 1, "phase": null, "start_ns": 0, "end_ns": 2000000000, '
         '"clock": "CLOCK_MONOTONIC"}\n'
     )
 
@@ -153,7 +153,7 @@ def test_cli_cpu_writes_a_derived_envelope(tmp_path):
     steps_path = tmp_path / "steps-rank0.jsonl"
     _steps_file(steps_path, pid=1)
     perf_path = tmp_path / "perf.script.txt"
-    perf_path.write_text("python 1/2 [000]  0.500000000:  1 cycles:  7f00 my_function (/bin/x)\n\n")
+    perf_path.write_text("python 1/2 [000]  0.500000000:  1 task-clock:  7f00 my_function (/bin/x)\n\n")
     out_dir = tmp_path / "run"
     status = main(["attribute", "--extractor", "cpu", "--run-id", "run-1", "--replica", "0",
                     "--attempt", "0", "--out-dir", str(out_dir), "--steps", str(steps_path),
@@ -163,6 +163,71 @@ def test_cli_cpu_writes_a_derived_envelope(tmp_path):
     env = json.loads(written.read_text())
     assert env["data"]["source"] == "perf"
     assert env["data"]["per_interval"][0]["top_frames"][0]["frame"] == "my_function"
+    # This rank's own identity, from the step file's own first interval
+    # line -- not the --pid filter, which can differ (see
+    # test_cli_cpu_filters_perf_samples_by_the_step_files_own_pid) --
+    # stamped into the content itself so a reader can tell two ranks'
+    # files apart even though they would share one record_id.
+    assert env["data"]["rank"] == 0
+    assert env["data"]["pid"] == 1
+
+
+def test_cli_cpu_refuses_a_second_ranks_cpu_file_under_the_same_replica_and_attempt(tmp_path):
+    # Two ranks (0 and 1) of one replica/attempt both resolve to the
+    # same record_id (RFC #169 section 8); rank 0's own CPU derived file
+    # already exists under derived/0-0/ when rank 1's own run starts, so
+    # rank 1's run is refused rather than writing a file a reader could
+    # not tell apart from rank 0's by record_id alone.
+    out_dir = tmp_path / "run"
+    steps0_path = tmp_path / "steps-rank0.jsonl"
+    _steps_file(steps0_path, pid=11, rank=0)
+    perf0_path = tmp_path / "perf0.script.txt"
+    perf0_path.write_text("python 1/2 [000]  0.500000000:  1 task-clock:  7f00 rank0_fn (/bin/x)\n\n")
+    status = main(["attribute", "--extractor", "cpu", "--run-id", "run-1", "--replica", "0",
+                    "--attempt", "0", "--out-dir", str(out_dir), "--steps", str(steps0_path),
+                    "--perf", str(perf0_path)])
+    assert status == 0
+
+    steps1_path = tmp_path / "steps-rank1.jsonl"
+    _steps_file(steps1_path, pid=22, rank=1)
+    perf1_path = tmp_path / "perf1.script.txt"
+    perf1_path.write_text("python 3/4 [000]  0.500000000:  1 task-clock:  7f00 rank1_fn (/bin/x)\n\n")
+    status = main(["attribute", "--extractor", "cpu", "--run-id", "run-1", "--replica", "0",
+                    "--attempt", "0", "--out-dir", str(out_dir), "--steps", str(steps1_path),
+                    "--perf", str(perf1_path)])
+    assert status == 1
+    # Only rank 0's own file exists; rank 1's run never wrote one.
+    assert (out_dir / "derived" / "0-0" / "0" / "cpu-step-attribution-1.json").exists()
+    assert not (out_dir / "derived" / "0-0" / "1").exists()
+
+
+def test_cli_cpu_a_second_source_of_the_same_rank_is_not_a_collision_with_itself(tmp_path):
+    # Running --pyspy after an earlier --perf for the *same* rank must
+    # not trip the cross-rank refusal above: it is the same rank writing
+    # a second derived file, not a different rank's.
+    out_dir = tmp_path / "run"
+    steps_path = tmp_path / "steps-rank0.jsonl"
+    _steps_file(steps_path, pid=11, rank=0)
+    perf_path = tmp_path / "perf.script.txt"
+    perf_path.write_text("python 1/2 [000]  0.500000000:  1 task-clock:  7f00 mine (/bin/x)\n\n")
+    status = main(["attribute", "--extractor", "cpu", "--run-id", "run-1", "--replica", "0",
+                    "--attempt", "0", "--out-dir", str(out_dir), "--steps", str(steps_path),
+                    "--perf", str(perf_path)])
+    assert status == 0
+
+    pyspy_path = tmp_path / "pyspy.json"
+    pyspy_path.write_text(json.dumps([
+        {"ph": "X", "ts": 0, "dur": 100, "pid": 11, "tid": 1, "name": "mine"},
+    ]))
+    sidecar_path = tmp_path / "pyspy.sidecar.json"
+    sidecar_path.write_text(json.dumps(
+        {"schema": "accelbench/pyspy-sidecar/v1alpha1", "capture_start_CLOCK_MONOTONIC_ns": 0,
+         "uncertainty_ns": 0}))
+    status = main(["attribute", "--extractor", "cpu", "--run-id", "run-1", "--replica", "0",
+                    "--attempt", "0", "--out-dir", str(out_dir), "--steps", str(steps_path),
+                    "--pyspy", str(pyspy_path), "--pyspy-sidecar", str(sidecar_path)])
+    assert status == 0
+    assert (out_dir / "derived" / "0-0" / "1" / "cpu-step-attribution-1.json").exists()
 
 
 def test_cli_cpu_refuses_when_neither_perf_nor_pyspy_given(tmp_path):
@@ -191,7 +256,7 @@ def test_cli_cpu_takes_attempt_from_the_step_file_when_not_given(tmp_path):
         '"attempt": "a1b2c3", "rank": 0, "pid": 1, "step": 1, "phase": null, "start_ns": 0, '
         '"end_ns": 2000000000, "clock": "CLOCK_MONOTONIC"}\n')
     perf_path = tmp_path / "perf.script.txt"
-    perf_path.write_text("python 1/2 [000]  0.500000000:  1 cycles:  7f00 my_function (/bin/x)\n\n")
+    perf_path.write_text("python 1/2 [000]  0.500000000:  1 task-clock:  7f00 my_function (/bin/x)\n\n")
     out_dir = tmp_path / "run"
     status = main(["attribute", "--extractor", "cpu", "--run-id", "run-1", "--out-dir", str(out_dir),
                     "--steps", str(steps_path), "--perf", str(perf_path)])
@@ -205,7 +270,7 @@ def test_cli_cpu_rejects_an_attempt_that_disagrees_with_the_step_file(tmp_path):
     steps_path = tmp_path / "steps-rank0.jsonl"
     _steps_file(steps_path, pid=1)  # writes attempt "0"
     perf_path = tmp_path / "perf.script.txt"
-    perf_path.write_text("python 1/2 [000]  0.500000000:  1 cycles:  7f00 mine (/bin/x)\n\n")
+    perf_path.write_text("python 1/2 [000]  0.500000000:  1 task-clock:  7f00 mine (/bin/x)\n\n")
     with pytest.raises(SystemExit):
         main(["attribute", "--extractor", "cpu", "--run-id", "run-1", "--attempt", "not-0",
               "--out-dir", str(tmp_path / "run"), "--steps", str(steps_path), "--perf", str(perf_path)])
@@ -220,7 +285,7 @@ def test_cli_cpu_rejects_a_run_id_that_disagrees_with_the_step_file(tmp_path):
     steps_path = tmp_path / "steps-rank0.jsonl"
     _steps_file(steps_path, pid=1)  # writes run_id "run-1"
     perf_path = tmp_path / "perf.script.txt"
-    perf_path.write_text("python 1/2 [000]  0.500000000:  1 cycles:  7f00 mine (/bin/x)\n\n")
+    perf_path.write_text("python 1/2 [000]  0.500000000:  1 task-clock:  7f00 mine (/bin/x)\n\n")
     with pytest.raises(SystemExit):
         main(["attribute", "--extractor", "cpu", "--run-id", "run-2",
               "--out-dir", str(tmp_path / "run"), "--steps", str(steps_path), "--perf", str(perf_path)])
@@ -242,7 +307,7 @@ def test_cli_cpu_takes_replica_from_the_step_file_when_not_given(tmp_path):
         '"attempt": "0", "rank": 0, "pid": 1, "step": 1, "phase": null, "start_ns": 0, '
         '"end_ns": 2000000000, "clock": "CLOCK_MONOTONIC"}\n')
     perf_path = tmp_path / "perf.script.txt"
-    perf_path.write_text("python 1/2 [000]  0.500000000:  1 cycles:  7f00 my_function (/bin/x)\n\n")
+    perf_path.write_text("python 1/2 [000]  0.500000000:  1 task-clock:  7f00 my_function (/bin/x)\n\n")
     out_dir = tmp_path / "run"
     status = main(["attribute", "--extractor", "cpu", "--run-id", "run-1", "--out-dir", str(out_dir),
                     "--steps", str(steps_path), "--perf", str(perf_path)])
@@ -256,7 +321,7 @@ def test_cli_cpu_rejects_a_replica_that_disagrees_with_the_step_file(tmp_path):
     steps_path = tmp_path / "steps-rank0.jsonl"
     _steps_file(steps_path, pid=1)  # writes replica "0"
     perf_path = tmp_path / "perf.script.txt"
-    perf_path.write_text("python 1/2 [000]  0.500000000:  1 cycles:  7f00 mine (/bin/x)\n\n")
+    perf_path.write_text("python 1/2 [000]  0.500000000:  1 task-clock:  7f00 mine (/bin/x)\n\n")
     with pytest.raises(SystemExit):
         main(["attribute", "--extractor", "cpu", "--run-id", "run-1", "--replica", "not-0",
               "--out-dir", str(tmp_path / "run"), "--steps", str(steps_path), "--perf", str(perf_path)])
@@ -282,7 +347,7 @@ def test_cli_cpu_refuses_ambiguous_report_with_both_sources(tmp_path):
     steps_path = tmp_path / "steps-rank0.jsonl"
     _steps_file(steps_path, pid=1)
     perf_path = tmp_path / "perf.script.txt"
-    perf_path.write_text("python 1/2 [000]  0.500000000:  1 cycles:  7f00 mine (/bin/x)\n\n")
+    perf_path.write_text("python 1/2 [000]  0.500000000:  1 task-clock:  7f00 mine (/bin/x)\n\n")
     pyspy_path = tmp_path / "pyspy.chrometrace.json"
     pyspy_path.write_text(json.dumps({"traceEvents": [
         {"ph": "X", "ts": 500000, "dur": 10, "name": "py_frame", "pid": 1, "tid": 1}]}))
@@ -303,8 +368,8 @@ def test_cli_cpu_filters_perf_samples_by_the_step_files_own_pid(tmp_path):
     _steps_file(steps_path, pid=1)
     perf_path = tmp_path / "perf.script.txt"
     perf_path.write_text(
-        "python 1/2 [000]  0.500000000:  1 cycles:  7f00 mine (/bin/x)\n\n"
-        "python 2/3 [000]  0.600000000:  1 cycles:  7f00 not_mine (/bin/x)\n\n")
+        "python 1/2 [000]  0.500000000:  1 task-clock:  7f00 mine (/bin/x)\n\n"
+        "python 2/3 [000]  0.600000000:  1 task-clock:  7f00 not_mine (/bin/x)\n\n")
     out_dir = tmp_path / "run"
     main(["attribute", "--extractor", "cpu", "--run-id", "run-1", "--out-dir", str(out_dir),
           "--steps", str(steps_path), "--perf", str(perf_path)])
@@ -322,7 +387,7 @@ def test_cli_cpu_both_perf_and_pyspy_write_two_files_sharing_one_record_id(tmp_p
     steps_path = tmp_path / "steps-rank0.jsonl"
     _steps_file(steps_path, pid=1)
     perf_path = tmp_path / "perf.script.txt"
-    perf_path.write_text("python 1/2 [000]  0.500000000:  1 cycles:  7f00 mine (/bin/x)\n\n")
+    perf_path.write_text("python 1/2 [000]  0.500000000:  1 task-clock:  7f00 mine (/bin/x)\n\n")
     pyspy_path = tmp_path / "pyspy.chrometrace.json"
     pyspy_path.write_text(json.dumps({"traceEvents": [
         {"ph": "X", "ts": 500000, "dur": 10, "name": "py_frame", "pid": 1, "tid": 1}]}))
@@ -352,7 +417,7 @@ def test_cli_n_cannot_be_given_with_both_perf_and_pyspy(tmp_path):
     steps_path = tmp_path / "steps-rank0.jsonl"
     _steps_file(steps_path, pid=1)
     perf_path = tmp_path / "perf.script.txt"
-    perf_path.write_text("python 1/2 [000]  0.500000000:  1 cycles:  7f00 mine (/bin/x)\n\n")
+    perf_path.write_text("python 1/2 [000]  0.500000000:  1 task-clock:  7f00 mine (/bin/x)\n\n")
     pyspy_path = tmp_path / "pyspy.chrometrace.json"
     pyspy_path.write_text(json.dumps({"traceEvents": [
         {"ph": "X", "ts": 500000, "dur": 10, "name": "py_frame", "pid": 1, "tid": 1}]}))

@@ -106,8 +106,12 @@ _PERF_HEADER_RE = re.compile(
 # directory's README now asks for `-F
 # comm,pid,tid,time,period,event,ip,sym,dso` instead, specifically so
 # `attribute_perf` has this number to read (see its own docstring for
-# why a mean gap between samples cannot stand in for it).
-_PERF_EVENT_PREFIX_RE = re.compile(r"^(?:(?P<period>\d+)\s+)?\S+:\s*")
+# why a mean gap between samples cannot stand in for it). The event
+# name itself (with its own trailing ":ppp"/":HG"/etc. modifier, when
+# `perf record` attached one) is captured too, so `attribute_perf` can
+# refuse a non-time-based event (e.g. "cycles") instead of silently
+# reading its `period` as if it were nanoseconds.
+_PERF_EVENT_PREFIX_RE = re.compile(r"^(?:(?P<period>\d+)\s+)?(?P<event>\S+):\s*")
 # A trailing symbol. `[^(]*?` for the frame name would not match a
 # symbol that itself
 # contains a parenthesis (`c10::(anonymous namespace)::run`,
@@ -137,6 +141,23 @@ class MissingSamplePeriodError(ValueError):
     fallback to use instead."""
 
 
+_TIME_BASED_PERF_EVENTS = frozenset({"task-clock", "cpu-clock"})
+
+
+class UnsupportedPerfEventError(ValueError):
+    """``attribute_perf`` was given a sample recorded with a perf event
+    other than ``task-clock``/``cpu-clock`` (for example ``cycles``, an
+    event-count event, not a time-based one). This module's own
+    ``sampled_ms`` is every kept sample's own ``period`` field summed and
+    read as nanoseconds (see ``attribute_perf``'s docstring); that field
+    is only nanoseconds of CPU time for a time-based event -- a
+    ``cycles`` sample's own ``period`` is a cycle count, and reading it
+    as nanoseconds without warning would silently report a wrong
+    ``sampled_ms`` with no indication anything was off. Re-record with
+    ``perf record -e task-clock`` (or ``cpu-clock``) ``-k
+    CLOCK_MONOTONIC ...`` instead."""
+
+
 def _perf_symbol(rest):
     s = rest.strip()
     s = _PERF_TRAILING_DSO_RE.sub("", s)
@@ -146,11 +167,11 @@ def _perf_symbol(rest):
 
 
 def parse_perf_script(text):
-    """``[(monotonic_ns, pid, tid, frame, period_ns), ...]`` of a ``perf
-    script`` text output recorded with ``-k CLOCK_MONOTONIC``. ``pid`` is
-    ``None`` when the header line carried only a TID (perf script's own
-    default column set); callers that need to filter by process
-    can only do so for samples whose ``pid`` is not
+    """``[(monotonic_ns, pid, tid, frame, period_ns, event), ...]`` of a
+    ``perf script`` text output recorded with ``-k CLOCK_MONOTONIC``.
+    ``pid`` is ``None`` when the header line carried only a TID (perf
+    script's own default column set); callers that need to filter by
+    process can only do so for samples whose ``pid`` is not
     ``None``, and should treat an all-``None`` ``pid`` column as "this
     capture cannot be filtered by process" rather than silently keeping
     everything. ``tid`` is always present -- the header's thread id
@@ -164,15 +185,20 @@ def parse_perf_script(text):
     number in whatever unit the recorded event counts, ns for a
     ``task-clock``/``cpu-clock`` event); see ``attribute_perf`` for how
     it is used and why a mean gap between samples cannot stand in for
-    it. Raises ``AggregatedFormatError`` when ``text`` looks like an
-    aggregated ``perf report`` instead, or when it has no recognizable
-    per-sample lines at all."""
+    it. ``event`` is the sample's own event name with any trailing
+    modifier (``:ppp``, ``:HG``, etc.) stripped (``"task-clock"`` from
+    ``"task-clock:ppp"``), or ``None`` when no event token could be
+    read at all; this function does not validate it either -- see
+    ``attribute_perf`` for why a ``period`` is only meaningful as
+    nanoseconds for a time-based event. Raises ``AggregatedFormatError``
+    when ``text`` looks like an aggregated ``perf report`` instead, or
+    when it has no recognizable per-sample lines at all."""
     if any(p.search(text) for p in _PERF_REPORT_MARKERS):
         raise AggregatedFormatError(
             "this looks like an aggregated `perf report` (percentages, no per-sample times); "
             "`perf script` output recorded with `perf record -k CLOCK_MONOTONIC` is required")
     samples = []
-    current = None  # [ts_ns, pid, tid, frames, period_ns]
+    current = None  # [ts_ns, pid, tid, frames, period_ns, event]
     for line in text.splitlines():
         header = _PERF_HEADER_RE.match(line)
         if header:
@@ -184,9 +210,10 @@ def parse_perf_script(text):
             rest_text = header.group("rest").strip()
             prefix = _PERF_EVENT_PREFIX_RE.match(rest_text)
             period_ns = int(prefix.group("period")) if prefix and prefix.group("period") else None
+            event = prefix.group("event").split(":")[0] if prefix else None
             rest = rest_text[prefix.end():] if prefix else rest_text
             leaf = _perf_symbol(rest)
-            current = [ts_ns, pid, tid, [leaf] if leaf else [], period_ns]
+            current = [ts_ns, pid, tid, [leaf] if leaf else [], period_ns, event]
             continue
         if current is None:
             continue
@@ -204,7 +231,7 @@ def parse_perf_script(text):
             "no per-sample `perf script` lines found (comm [pid/]tid [cpu] timestamp:); an "
             "aggregated report or an unsupported perf output format is not accepted")
     out = []
-    for ts_ns, pid, tid, frames, period_ns in samples:
+    for ts_ns, pid, tid, frames, period_ns, event in samples:
         out.append((ts_ns, pid, tid, frames[0] if frames else "(unknown)", period_ns))
     return out
 
@@ -359,8 +386,19 @@ def parse_pyspy_chrometrace(obj, capture_start_ns):
 
 def attribute_perf(index, samples, pid=None, default_period_ns=None):
     """Attribute perf's point samples (``[(monotonic_ns, pid, tid, frame,
-    period_ns), ...]``, as returned by ``parse_perf_script``) against
-    ``index`` (a ``stepfiles.IntervalIndex``).
+    period_ns, event), ...]``, as returned by ``parse_perf_script``)
+    against ``index`` (a ``stepfiles.IntervalIndex``).
+
+    Every kept sample's own ``event`` (when present -- an older capture,
+    or one recorded without ``event`` in its ``perf script -F`` column
+    list, carries ``None``) must be ``task-clock`` or ``cpu-clock``: a
+    ``period`` is only meaningful as nanoseconds of CPU time (see below)
+    for a time-based event; a ``cycles`` or other event-count capture's
+    own ``period`` is a count of that event, not nanoseconds, and would
+    be silently misread as a wrong ``sampled_ms`` with no indication
+    anything was off. This function raises ``UnsupportedPerfEventError``
+    rather than guess at a conversion -- re-record with ``perf record -e
+    task-clock`` (or ``cpu-clock``) instead.
 
     When ``pid`` is given, a sample whose own ``pid`` is not ``None`` and
     does not equal it is excluded and counted under
@@ -426,14 +464,24 @@ def attribute_perf(index, samples, pid=None, default_period_ns=None):
         return buckets.setdefault((step, phase), {"frames": Counter(), "ms": 0.0})
 
     kept = []
-    for ns, sample_pid, tid, frame, period_ns in samples:
+    bad_events = set()
+    for ns, sample_pid, tid, frame, period_ns, event in samples:
         if pid is not None:
             if sample_pid is not None and sample_pid != pid:
                 other_process += 1
                 continue
             if sample_pid is None:
                 unfiltered += 1
+        if event is not None and event not in _TIME_BASED_PERF_EVENTS:
+            bad_events.add(event)
         kept.append((ns, tid, frame, period_ns))
+
+    if bad_events:
+        raise UnsupportedPerfEventError(
+            f"{len(bad_events)} perf event name(s) other than task-clock/cpu-clock found among "
+            f"the kept samples ({sorted(bad_events)!r}); `period` is only nanoseconds of CPU "
+            "time for a time-based event (RFC #169 section 14) -- re-record with `perf record "
+            "-e task-clock -k CLOCK_MONOTONIC ...` (or `cpu-clock`) instead")
 
     missing_period = sum(1 for *_, period_ns in kept if period_ns is None and default_period_ns is None)
     if missing_period:
@@ -454,18 +502,27 @@ def attribute_perf(index, samples, pid=None, default_period_ns=None):
     # real serving capture had roughly 650,000
     # perf samples against roughly 11,000 step/phase intervals -- about 7
     # billion comparisons as a per-sample scan, O(intervals + samples)
-    # this way). `phase_names[-1]` is the narrowest containing phase (the
-    # list is outer-to-inner), the same "narrowest wins" rule `index.
-    # attribute`/`phase_at` used.
+    # this way). `phase_rows[-1]` is `(phase_step, phase_name)` of the
+    # narrowest containing phase (the list is outer-to-inner); `phase_step`
+    # is that phase's own tagged step, which can differ from `step_n` (the
+    # narrowest step open at the sample's own time) when a narrower step is
+    # nested inside the phase -- see `attribute_many`'s own docstring for
+    # why this sample must still be credited under the phase's own tag,
+    # not under whichever step merely happens to be narrowest.
     kept.sort(key=lambda s: s[0])
     ns_list = [ns for ns, _, _, _ in kept]
     # This capture's own average gap between consecutive kept samples, in
     # milliseconds, pooled across every thread -- visibility only, see
     # the docstring above for why `sampled_ms` below does not use this.
     mean_interval_ms = ((ns_list[-1] - ns_list[0]) / (len(ns_list) - 1) / 1e6) if len(ns_list) > 1 else None
-    for (ns, tid, frame, period_ns), (step_n, phase_names, _step_names) in zip(kept, index.attribute_many(ns_list)):
-        phase_n = phase_names[-1] if phase_names else None
-        bucket = unattributed if step_n is None else bucket_for(step_n, phase_n)
+    for (ns, tid, frame, period_ns), (step_n, phase_rows, _enclosing_steps) in zip(kept, index.attribute_many(ns_list)):
+        if step_n is None:
+            bucket = unattributed
+        elif phase_rows:
+            phase_step, phase_n = phase_rows[-1]
+            bucket = bucket_for(phase_step, phase_n)
+        else:
+            bucket = bucket_for(step_n, None)
         bucket["frames"][frame] += 1
         bucket["ms"] += resolved_period_ns(period_ns) / 1e6
 

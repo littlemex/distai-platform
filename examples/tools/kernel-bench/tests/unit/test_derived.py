@@ -80,6 +80,63 @@ def test_next_n_skips_used_numbers(tmp_path):
     assert derived.next_n(str(tmp_path), "0", "0") == 2
 
 
+def _cpu_env(rank, pid):
+    return derived.envelope(record_id="r/0/0/0", report_sha256="x", extractor="cpu-step-attribution",
+                             extractor_version="1", details_schema="d", data={"source": "perf", "rank": rank,
+                                                                               "pid": pid})
+
+
+def test_cpu_ranks_already_written_is_empty_when_nothing_written_yet(tmp_path):
+    assert derived.cpu_ranks_already_written(str(tmp_path), "0", "0") == set()
+
+
+def test_cpu_ranks_already_written_reads_the_rank_field_of_every_cpu_file(tmp_path):
+    directory = tmp_path / "derived" / "0-0"
+    (directory / "0").mkdir(parents=True)
+    (directory / "0" / "cpu-step-attribution-1.json").write_text(json.dumps(_cpu_env(rank=0, pid=11)))
+    (directory / "1").mkdir(parents=True)
+    (directory / "1" / "cpu-step-attribution-1.json").write_text(json.dumps(_cpu_env(rank=1, pid=22)))
+    assert derived.cpu_ranks_already_written(str(tmp_path), "0", "0") == {0, 1}
+
+
+def test_cpu_ranks_already_written_ignores_non_cpu_files_and_files_with_no_rank(tmp_path):
+    directory = tmp_path / "derived" / "0-0"
+    (directory / "0").mkdir(parents=True)
+    # An nsys derived file (not "cpu-*.json") and an older-shaped cpu
+    # derived file with no "rank" field at all (written before this
+    # field existed) must not be counted either way.
+    (directory / "0" / "nsys-step-attribution-1.json").write_text(
+        json.dumps(derived.envelope(record_id="r/0/0/0", report_sha256="x", extractor="nsys-step-attribution",
+                                     extractor_version="1", details_schema="d", data={"rank": 9})))
+    (directory / "1").mkdir(parents=True)
+    (directory / "1" / "cpu-step-attribution-1.json").write_text(
+        json.dumps(derived.envelope(record_id="r/0/0/0", report_sha256="x", extractor="cpu-step-attribution",
+                                     extractor_version="1", details_schema="d", data={"source": "perf"})))
+    assert derived.cpu_ranks_already_written(str(tmp_path), "0", "0") == set()
+
+
+def test_refuse_cross_rank_cpu_collision_is_a_no_op_for_the_same_rank(tmp_path):
+    directory = tmp_path / "derived" / "0-0" / "0"
+    directory.mkdir(parents=True)
+    (directory / "cpu-step-attribution-1.json").write_text(json.dumps(_cpu_env(rank=0, pid=11)))
+    derived.refuse_cross_rank_cpu_collision(str(tmp_path), "0", "0", 0)  # does not raise
+
+
+def test_refuse_cross_rank_cpu_collision_is_a_no_op_when_rank_is_none(tmp_path):
+    directory = tmp_path / "derived" / "0-0" / "0"
+    directory.mkdir(parents=True)
+    (directory / "cpu-step-attribution-1.json").write_text(json.dumps(_cpu_env(rank=0, pid=11)))
+    derived.refuse_cross_rank_cpu_collision(str(tmp_path), "0", "0", None)  # nothing of this run's own to compare
+
+
+def test_refuse_cross_rank_cpu_collision_raises_naming_the_other_rank(tmp_path):
+    directory = tmp_path / "derived" / "0-0" / "0"
+    directory.mkdir(parents=True)
+    (directory / "cpu-step-attribution-1.json").write_text(json.dumps(_cpu_env(rank=0, pid=11)))
+    with pytest.raises(derived.RankCollisionError, match=r"\[0\]"):
+        derived.refuse_cross_rank_cpu_collision(str(tmp_path), "0", "0", 1)
+
+
 def _env():
     return derived.envelope(record_id="r/0/0/0", report_sha256="x", extractor="nsys-step-attribution",
                              extractor_version="1", details_schema="d", data={"a": [1, 2, 3]})

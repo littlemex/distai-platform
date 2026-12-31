@@ -20,6 +20,18 @@ it from); ``--replica`` is optional there too, defaulting to ``"0"``.
 Both are optional for ``cpu`` (read from ``--steps``'s own first
 interval line when not given).
 
+``--extractor cpu`` stamps every derived file's own ``data`` with this
+rank's ``rank``/``pid`` (both read from ``--steps``'s own first interval
+line, not from ``--pid`` above, which filters samples and can differ):
+every rank sharing one ``--replica``/``--attempt`` resolves to the same
+``record_id`` (RFC #169 section 8), so without these fields two ranks'
+CPU derived files would be indistinguishable by that field alone. For
+the same reason, ``--extractor cpu`` refuses outright when
+``derived/<replica>-<attempt>/`` already holds a CPU derived file for a
+*different* rank than this run's own -- give each rank its own
+``--out-dir`` (or ``--replica``/``--attempt``) rather than sharing one
+``derived/`` tree across ranks.
+
 stdout prints exactly one line per derived file written: the path
 (``derived.derived_path``) -- this is the stable, scriptable contract,
 unchanged by the rest of this paragraph. A short, human-readable summary
@@ -197,6 +209,17 @@ def _run_cpu(opts, p):
                 "own --report")
     _, intervals = read_step_file(opts.steps)
     index = IntervalIndex(intervals)
+    # This rank's own identity, from the step file's first interval line
+    # -- not the `--pid` *filter* value below, which can be a caller-
+    # given override or `None` under `--include-other-processes`, either
+    # of which would say nothing true about which rank actually wrote
+    # this step file. Stamped into every CPU derived file's own `data`
+    # below so two ranks sharing one `--replica`/`--attempt` (RFC #169
+    # section 8: both resolve to the same `record_id`) can still be told
+    # apart by a reader, which `record_id` alone cannot do for them.
+    rank = intervals[0].get("rank") if intervals else None
+    profiled_pid = intervals[0].get("pid") if intervals else None
+    derived.refuse_cross_rank_cpu_collision(opts.out_dir, opts.replica, opts.attempt, rank)
     if opts.perf:
         pid = opts.pid
         if pid is None and not opts.include_other_processes and intervals:
@@ -207,6 +230,7 @@ def _run_cpu(opts, p):
         data = cpu_attribution.attribute_perf(
             index, samples, pid=None if opts.include_other_processes else pid,
             default_period_ns=default_period_ns)
+        data["rank"], data["pid"] = rank, profiled_pid
         report_path = opts.report or opts.perf
         yield data, cpu_attribution.DETAILS_SCHEMA, cpu_attribution.EXTRACTOR, cpu_attribution.EXTRACTOR_VERSION, \
             derived.sha256_of_file(report_path)
@@ -230,6 +254,7 @@ def _run_cpu(opts, p):
                 "py-spy output format") from e
         spans = cpu_attribution.parse_pyspy_chrometrace(pyspy_obj, capture_start_ns)
         data = cpu_attribution.attribute_pyspy(index, spans, uncertainty_ns=uncertainty_ns)
+        data["rank"], data["pid"] = rank, profiled_pid
         report_path = opts.report or opts.pyspy
         yield data, cpu_attribution.DETAILS_SCHEMA, cpu_attribution.EXTRACTOR, cpu_attribution.EXTRACTOR_VERSION, \
             derived.sha256_of_file(report_path)
@@ -264,7 +289,8 @@ def main(argv=None):
         record_id = kb_ids.derived_record_id(opts.run_id, opts.replica, opts.attempt)
         results = list(_run_nsys(opts, p) if opts.extractor == "nsys" else _run_cpu(opts, p))
     except (nsys_attribution.NsysAttributionError, cpu_attribution.AggregatedFormatError,
-            cpu_attribution.MissingSamplePeriodError) as e:
+            cpu_attribution.MissingSamplePeriodError, cpu_attribution.UnsupportedPerfEventError,
+            derived.RankCollisionError) as e:
         print(f"{opts.extractor}-step-attribution: {e}", file=sys.stderr)
         return EXIT_REFUSED
     except StepFileError as e:

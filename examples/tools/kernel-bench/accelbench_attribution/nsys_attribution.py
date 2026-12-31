@@ -985,7 +985,7 @@ def attribute(conn, pid=None):
         launch = launches_by_pid.get(pid, {}).get(corr) if pid is not None and corr is not None else None
         resolved.append({
             "pid": pid, "duration_ns": max(0, end - start), "name": name, "kind": kind, "launch": launch,
-            "step_n": None, "phase_names": (), "enclosing_steps": (),
+            "step_n": None, "phase_rows": (), "enclosing_steps": (),
         })
 
     by_pid_ops = {}
@@ -998,8 +998,8 @@ def attribute(conn, pid=None):
             continue
         ops.sort(key=lambda r: r["launch"][0])
         launch_times = [op["launch"][0] for op in ops]
-        for op, (step_n, phase_names, enclosing_steps) in zip(ops, index.attribute_many(launch_times)):
-            op["step_n"], op["phase_names"], op["enclosing_steps"] = step_n, phase_names, enclosing_steps
+        for op, (step_n, phase_rows, enclosing_steps) in zip(ops, index.attribute_many(launch_times)):
+            op["step_n"], op["phase_rows"], op["enclosing_steps"] = step_n, phase_rows, enclosing_steps
 
     # One sweep per (pid, tid) instead
     # of one O(ranges) scan per kernel, twice: see ``_sweep_aten_ranges``.
@@ -1044,14 +1044,21 @@ def attribute(conn, pid=None):
             # idle, non-kernel gap when it was not. A kernel launched
             # inside a 3-level-deep phase counts toward its own phase,
             # every phase enclosing it, and the whole-step row the same
-            # way; phase rows stay keyed by the single narrowest step
-            # (`r["step_n"]`), since a phase is a specific numbered
-            # step's own sub-range, not itself repeated once per
-            # enclosing step. A recursive, same-named phase
-            # (``["forward", "forward"]`` in ``phase_names``, from a
-            # recursive `@phase("forward")`) would otherwise appear
-            # twice here, crediting this one kernel's time and count to
-            # that one row twice over; de-duplicate the keys --
+            # way; each phase row is keyed by that phase's own
+            # `phase_step` (`r["phase_rows"]`'s own ``(phase_step,
+            # phase_name)`` pairs from `attribute_many`) -- the step the
+            # phase's own NVTX payload is tagged with, which can be an
+            # *outer* step than `r["step_n"]`'s own narrowest one when a
+            # narrower step is nested inside the phase (for example
+            # `step(0)` > `phase("rollout")` > `step(1)` > this kernel:
+            # `rollout` is tagged `step=0`, not `1`, and must be credited
+            # to the `(0, "rollout")` row that phase's own wall time was
+            # seeded under above, not to a new `(1, "rollout")` row that
+            # would never match it). A recursive, same-named phase
+            # (``[(0, "forward"), (0, "forward")]`` in ``phase_rows``,
+            # from a recursive `@phase("forward")`) would otherwise
+            # appear twice here, crediting this one kernel's time and
+            # count to that one row twice over; de-duplicate the keys --
             # `dict.fromkeys` keeps the first occurrence's own position,
             # preserving the outer-to-inner order the step rows and the
             # loop below both rely on -- so one launch is credited to
@@ -1059,7 +1066,7 @@ def attribute(conn, pid=None):
             # enclosing ranges share a name.
             target_step_phase = list(dict.fromkeys(
                 [(pid, step_number, None) for step_number in r["enclosing_steps"]]
-                + [(pid, r["step_n"], phase_name) for phase_name in r["phase_names"]]))
+                + [(pid, phase_step, phase_name) for phase_step, phase_name in r["phase_rows"]]))
         if not target_step_phase:
             unattributed["device_ops"] += 1
             if kind == "kernel":

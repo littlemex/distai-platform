@@ -290,6 +290,41 @@ def test_attribute_credits_an_inner_steps_kernel_to_every_enclosing_step_row():
     assert data["unattributed"]["device_ops"] == 0
 
 
+def test_a_kernel_in_a_step_nested_inside_a_phase_tagged_to_the_outer_step_is_credited_to_that_phase():
+    # step(0) > phase("rollout") > step(1) > a kernel: "rollout" is
+    # tagged step=0 (its own NVTX payload), but the narrowest step open
+    # at the kernel's own launch time is step 1, nested *inside*
+    # "rollout". Before the `IntervalIndex.attribute_many` fix, a phase
+    # was only a candidate when its own tag equalled the single
+    # narrowest open step -- 0 != 1 here -- so "rollout" was dropped
+    # even though step 0 (its own tag) was genuinely still open: the
+    # (0, "rollout") row kept its full wall time (seeded from its own
+    # NVTX range above) but got no kernel time at all, understating the
+    # non_kernel_gap as if the kernel's own time were idle.
+    conn = _connect()
+    _strings(conn, {1: "accelbench.step", 2: "accelbench.phase.rollout", 3: "innerKernel"})
+    _domain_create(conn, 100, 1)
+    _domain_create(conn, 200, 2)
+    _nvtx_range(conn, 100, 0, 10_000_000, int64_value=0)                     # outer step 0, 10ms
+    _nvtx_range(conn, 200, 100_000, 9_900_000, int64_value=0, text="rollout")  # "rollout", tagged step=0
+    _nvtx_range(conn, 100, 2_000_000, 8_000_000, int64_value=1)             # inner step 1, nested in rollout
+    _runtime_call(conn, correlation_id=1, start=4_000_000, end=4_000_010)
+    _kernel(conn, correlation_id=1, start=0, end=1_000_000, name_string_id=3)  # 1ms kernel, inside step 1
+    data = attribute(conn)
+    by_bucket = {(row["step"], row["phase"]): row for row in data["per_interval"]}
+    assert set(by_bucket) == {(0, None), (1, None), (0, "rollout")}
+    # Credited to its own narrowest step's whole-step row, to the outer
+    # step's whole-step row (RFC #169 section 8: inclusive at every
+    # nesting level), and to "rollout" -- the (0, "rollout") row its own
+    # wall time was already seeded under, not a new, unmatched (1,
+    # "rollout") row.
+    assert by_bucket[(1, None)]["kernel_time_ms"] == pytest.approx(1.0)
+    assert by_bucket[(0, None)]["kernel_time_ms"] == pytest.approx(1.0)
+    assert by_bucket[(0, "rollout")]["kernel_time_ms"] == pytest.approx(1.0)
+    assert by_bucket[(0, "rollout")]["device_ops"] == 1
+    assert data["unattributed"]["device_ops"] == 0
+
+
 # ---- step numbers repeat across epochs --------------------------------
 
 def test_a_phase_tagged_with_a_step_number_that_repeats_across_epochs():

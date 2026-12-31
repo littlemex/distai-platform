@@ -144,15 +144,15 @@ class IntervalIndex:
         return step_interval["step"], (phase_interval["phase"] if phase_interval else None)
 
     def attribute_many(self, ns_sorted):
-        """``(step, [phase, ...], [enclosing_step, ...])`` for each ``ns``
-        in ``ns_sorted`` (an iterable already sorted ascending), computed
-        with one sweep over this index's own boundaries instead of one
-        linear scan per ``ns`` (a real serving capture had about 11,000
-        step/phase intervals against about 650,000 perf samples, so a
-        per-sample scan is roughly 7 billion point-in-interval tests;
-        this is O(intervals + samples) once the samples are sorted,
-        which every caller of this method already needs to do for its
-        own output ordering).
+        """``(step, [(phase_step, phase), ...], [enclosing_step, ...])``
+        for each ``ns`` in ``ns_sorted`` (an iterable already sorted
+        ascending), computed with one sweep over this index's own
+        boundaries instead of one linear scan per ``ns`` (a real serving
+        capture had about 11,000 step/phase intervals against about
+        650,000 perf samples, so a per-sample scan is roughly 7 billion
+        point-in-interval tests; this is O(intervals + samples) once the
+        samples are sorted, which every caller of this method already
+        needs to do for its own output ordering).
 
         A zero-length interval (``start_ns == end_ns``) is never active
         at any ``ns`` and contributes to neither ``step``,
@@ -169,8 +169,8 @@ class IntervalIndex:
         ``step`` is the single narrowest (innermost) step range open at
         ``ns`` -- the same "narrowest wins" rule ``step_at`` uses -- not
         every open step: unlike phases, a sample or launch is reported
-        under exactly one step number for phase-tag matching (below) and
-        for a caller, such as ``cpu_attribution``, that buckets by one
+        under exactly one step number for a caller, such as
+        ``cpu_attribution``, that buckets its own whole-step row by one
         step number per sample, so nested ``step()`` ranges (legal; see
         ``step_at``'s own docstring) must pick a winner the same way
         every such caller does, or they would disagree with each other
@@ -181,14 +181,31 @@ class IntervalIndex:
         that credits a kernel to every step row it is nested inside
         (RFC #169 section 8: rows are inclusive at every nesting level)
         is not limited to the narrowest one the way ``step`` is.
+
         ``phase`` is every phase interval actually containing ``ns`` at
         every nesting level, not only the narrowest one (RFC #169
         section 8's "kernels launched in that interval" is true of every
         phase a launch is nested inside, not only the innermost), in
-        outer-to-inner order, each honoring its own ``step`` tag exactly
-        as ``phase_at`` does. Do not call ``step_at``/``phase_at``/
-        ``attribute`` in a loop over many timestamps against one index;
-        this method exists so nothing has to.
+        outer-to-inner order, each paired with the step number its own
+        row should be credited under (``phase_step``): a phase explicitly
+        tagged with one step (its NVTX payload's own ``step`` field) is a
+        candidate whenever *that* step is any of ``enclosing_step`` --
+        not only when it equals the single narrowest ``step`` above --
+        since a phase opened inside an outer step still encloses a
+        launch that happens inside a *narrower* step nested within it
+        (for example ``step(0)`` > ``phase("rollout")`` > ``step(1)`` >
+        a kernel: the kernel is inside ``rollout`` even though the
+        narrowest step open at that point is ``1``, not ``rollout``'s
+        own ``0``); ``phase_step`` is then that phase's own tagged step,
+        so a caller crediting the row keeps using the row the phase's
+        own wall time was seeded under, never a different step merely
+        because it happened to be narrowest at one particular sample's
+        own time. A phase with no ``step`` field (or ``None``) matches
+        on time alone, with ``phase_step`` set to the single narrowest
+        ``step`` above (there is no tag of its own to defer to). Do not
+        call ``step_at``/``phase_at``/``attribute`` in a loop over many
+        timestamps against one index; this method exists so nothing has
+        to.
         """
         events = []
         for i in self.steps:
@@ -227,10 +244,6 @@ class IntervalIndex:
             active_step = (min(active_steps, key=lambda i: i["end_ns"] - i["start_ns"])
                            if active_steps else None)
             step_n = active_step["step"] if active_step is not None else None
-            phase_names = [
-                p["phase"] for p in active_phases
-                if p.get("step") is None or step_n is None or p["step"] == step_n
-            ]
             # `active_steps`' own append order is outer-to-inner, the same
             # reasoning already relied on for `active_phases` above: NVTX
             # push/pop is well-nested on one thread, so an outer step is
@@ -238,7 +251,17 @@ class IntervalIndex:
             # and removing a popped step by identity (not by position)
             # never disturbs the relative order of the steps that remain.
             enclosing_steps = [s["step"] for s in active_steps]
-            yield step_n, phase_names, enclosing_steps
+            enclosing_step_set = set(enclosing_steps)
+            # A phase's own tag is checked against *every* currently-open
+            # step, not only the narrowest `step_n`: a phase opened under
+            # an outer step still encloses a launch that happens inside a
+            # narrower step nested within it (see the docstring above).
+            phase_rows = [
+                (p["step"] if p.get("step") is not None else step_n, p["phase"])
+                for p in active_phases
+                if p.get("step") is None or step_n is None or p["step"] in enclosing_step_set
+            ]
+            yield step_n, phase_rows, enclosing_steps
 
     def split(self, start_ns, end_ns):
         """Split ``[start_ns, end_ns)`` at every step/phase boundary it

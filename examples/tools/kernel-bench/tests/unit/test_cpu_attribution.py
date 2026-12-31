@@ -26,6 +26,7 @@ import pytest
 from accelbench_attribution.cpu_attribution import (
     AggregatedFormatError,
     MissingSamplePeriodError,
+    UnsupportedPerfEventError,
     attribute_perf,
     attribute_pyspy,
     parse_perf_script,
@@ -76,19 +77,19 @@ PERF_REPORT = (
 def test_parse_perf_script_extracts_the_leaf_frame_timestamp_and_pid():
     samples = parse_perf_script(PERF_SAMPLE_WITH_PID_AND_CPU)
     assert samples == [
-        (1_000_000_000_000, 12345, 12346, "leaf_function", 1),
-        (1_000_000_001_000, 12345, 12346, "leaf_function", 1),
+        (1_000_000_000_000, 12345, 12346, "leaf_function", 1, "cycles"),
+        (1_000_000_001_000, 12345, 12346, "leaf_function", 1, "cycles"),
     ]
 
 
 def test_parse_perf_script_default_column_set_has_no_pid():
     samples = parse_perf_script(PERF_SAMPLE_TID_ONLY_NO_CPU)
-    assert samples == [(1_234_567_890_123, None, 12346, "leaf_function", 1)]
+    assert samples == [(1_234_567_890_123, None, 12346, "leaf_function", 1, "cycles")]
 
 
 def test_parse_perf_script_keeps_parens_that_are_part_of_the_symbol():
     samples = parse_perf_script(PERF_SAMPLE_PARENS_IN_SYMBOL)
-    assert [frame for _, _, _, frame, _period_ns in samples] == [
+    assert [frame for _, _, _, frame, _period_ns, _event in samples] == [
         "c10::(anonymous namespace)::run",
         "SomeClass::operator()",
     ]
@@ -107,7 +108,7 @@ def test_parse_perf_script_refuses_text_with_no_samples():
 def test_parse_perf_script_header_symbol_without_call_graph():
     text = "python 1/2 [000]  5.000000000:  1 cycles:  7faa some_function (/bin/x)\n\n"
     samples = parse_perf_script(text)
-    assert samples == [(5_000_000_000, 1, 2, "some_function", 1)]
+    assert samples == [(5_000_000_000, 1, 2, "some_function", 1, "cycles")]
 
 
 def test_parse_perf_script_dash_f_column_list_has_no_sample_count():
@@ -119,7 +120,7 @@ def test_parse_perf_script_dash_f_column_list_has_no_sample_count():
     # (wrong) leaf symbol.
     text = "python 1/2 5.000000: cycles:ppp:\n\n"
     samples = parse_perf_script(text)
-    assert samples == [(5_000_000_000, 1, 2, "(unknown)", None)]
+    assert samples == [(5_000_000_000, 1, 2, "(unknown)", None, "cycles")]
 
 
 def test_parse_perf_script_dash_f_column_list_with_a_real_symbol():
@@ -127,7 +128,7 @@ def test_parse_perf_script_dash_f_column_list_with_a_real_symbol():
     # after the event name.
     text = "python 1/2 5.000000: cycles:ppp:  7faa some_function (/bin/x)\n\n"
     samples = parse_perf_script(text)
-    assert samples == [(5_000_000_000, 1, 2, "some_function", None)]
+    assert samples == [(5_000_000_000, 1, 2, "some_function", None, "cycles")]
 
 
 def test_parse_perf_script_dash_f_column_list_with_period_has_a_period():
@@ -136,7 +137,7 @@ def test_parse_perf_script_dash_f_column_list_with_period_has_a_period():
     # `attribute_perf` has a real `period_ns` to read.
     text = "python 1/2 5.000000: 250000 task-clock:ppp:  7faa some_function (/bin/x)\n\n"
     samples = parse_perf_script(text)
-    assert samples == [(5_000_000_000, 1, 2, "some_function", 250000)]
+    assert samples == [(5_000_000_000, 1, 2, "some_function", 250000, "task-clock")]
 
 
 def test_parse_perf_script_recorded_without_dash_g_right_aligned_comm():
@@ -147,7 +148,7 @@ def test_parse_perf_script_recorded_without_dash_g_right_aligned_comm():
     text = ("          python 12346  1000.000001:  250000 task-clock:ppp:  "
             "7f10 f+0x1 (/bin/x)\n\n")
     samples = parse_perf_script(text)
-    assert samples == [(1_000_000_001_000, None, 12346, "f", 250000)]
+    assert samples == [(1_000_000_001_000, None, 12346, "f", 250000, "task-clock")]
 
 
 # ---- py-spy chrometrace ---------------------------------------------------
@@ -260,11 +261,11 @@ def test_attribute_perf_counts_top_frames_per_step_and_phase_and_shares_to_one()
         {"step": None, "phase": "forward", "start_ns": 100, "end_ns": 500},
     ])
     samples = [
-        (10, None, 1, "outer_loop", 1_000),     # step 1, no phase
-        (200, None, 1, "matmul", 1_000),        # step 1, forward
-        (250, None, 1, "matmul", 1_000),        # step 1, forward
-        (300, None, 1, "layernorm", 1_000),     # step 1, forward
-        (2000, None, 1, "unrelated", 1_000),    # outside every step
+        (10, None, 1, "outer_loop", 1_000, "task-clock"),     # step 1, no phase
+        (200, None, 1, "matmul", 1_000, "task-clock"),        # step 1, forward
+        (250, None, 1, "matmul", 1_000, "task-clock"),        # step 1, forward
+        (300, None, 1, "layernorm", 1_000, "task-clock"),     # step 1, forward
+        (2000, None, 1, "unrelated", 1_000, "task-clock"),    # outside every step
     ]
     data = attribute_perf(index, samples)
     assert data["source"] == "perf"
@@ -284,7 +285,11 @@ def test_attribute_perf_filters_other_processes_by_pid():
     # A capture that mixes several processes' samples
     # must not charge another process's time to this rank.
     index = IntervalIndex([{"step": 1, "phase": None, "start_ns": 0, "end_ns": 1000}])
-    samples = [(10, 111, 1, "mine", 1_000), (20, 222, 2, "not_mine", 1_000), (30, 111, 1, "mine", 1_000)]
+    samples = [
+        (10, 111, 1, "mine", 1_000, "task-clock"),
+        (20, 222, 2, "not_mine", 1_000, "task-clock"),
+        (30, 111, 1, "mine", 1_000, "task-clock"),
+    ]
     data = attribute_perf(index, samples, pid=111)
     assert data["other_process_samples"] == 1
     row = data["per_interval"][0]
@@ -298,7 +303,10 @@ def test_attribute_perf_keeps_pid_less_samples_when_filtering():
     # under unfiltered_samples instead of looking identical to a
     # normally pid-checked sample.
     index = IntervalIndex([{"step": 1, "phase": None, "start_ns": 0, "end_ns": 1000}])
-    samples = [(10, None, 1, "unknown_pid", 1_000), (20, 222, 2, "not_mine", 1_000)]
+    samples = [
+        (10, None, 1, "unknown_pid", 1_000, "task-clock"),
+        (20, 222, 2, "not_mine", 1_000, "task-clock"),
+    ]
     data = attribute_perf(index, samples, pid=111)
     assert data["other_process_samples"] == 1
     assert data["unfiltered_samples"] == 1
@@ -307,7 +315,7 @@ def test_attribute_perf_keeps_pid_less_samples_when_filtering():
 
 def test_attribute_perf_unfiltered_samples_is_zero_without_a_pid_filter():
     index = IntervalIndex([{"step": 1, "phase": None, "start_ns": 0, "end_ns": 1000}])
-    data = attribute_perf(index, [(10, None, 1, "x", 1_000)])
+    data = attribute_perf(index, [(10, None, 1, "x", 1_000, "task-clock")])
     assert data["unfiltered_samples"] == 0
 
 
@@ -326,9 +334,9 @@ def test_attribute_perf_sampled_ms_sums_each_kept_samples_own_period():
         {"step": 2, "phase": None, "start_ns": 1_000_000, "end_ns": 4_000_000},
     ])
     samples = [
-        (0, None, 1, "a", 250_000),          # step 1: one 0.25ms sample
-        (1_000_000, None, 1, "a", 500_000),  # step 2: two 0.5ms samples
-        (2_000_000, None, 1, "a", 500_000),
+        (0, None, 1, "a", 250_000, "task-clock"),          # step 1: one 0.25ms sample
+        (1_000_000, None, 1, "a", 500_000, "task-clock"),  # step 2: two 0.5ms samples
+        (2_000_000, None, 1, "a", 500_000, "task-clock"),
     ]
     data = attribute_perf(index, samples)
     by_step = {row["step"]: row for row in data["per_interval"]}
@@ -344,7 +352,7 @@ def test_attribute_perf_reports_a_real_sampled_ms_even_with_only_one_sample():
     # complete answer: `sampled_ms` is a real number, not None, even
     # though `mean_sample_interval_ms` (visibility only, see below) is.
     index = IntervalIndex([{"step": 1, "phase": None, "start_ns": 0, "end_ns": 1000}])
-    data = attribute_perf(index, [(10, None, 1, "only_one", 250_000)])
+    data = attribute_perf(index, [(10, None, 1, "only_one", 250_000, "task-clock")])
     assert data["mean_sample_interval_ms"] is None
     assert data["per_interval"][0]["sampled_ms"] == pytest.approx(0.25)
 
@@ -358,7 +366,10 @@ def test_attribute_perf_does_not_credit_an_idle_threads_gap_between_far_apart_sa
     # hardware evidence caught (a combined "CPU time" of
     # 1,169,099 + 277,862 ms over a single 26.8-second, 8-vCPU capture).
     index = IntervalIndex([{"step": 1, "phase": None, "start_ns": 0, "end_ns": 2_000_000_000}])
-    samples = [(0, None, 1, "idle_wait", 250_000), (1_000_000_000, None, 1, "idle_wait", 250_000)]
+    samples = [
+        (0, None, 1, "idle_wait", 250_000, "task-clock"),
+        (1_000_000_000, None, 1, "idle_wait", 250_000, "task-clock"),
+    ]
     data = attribute_perf(index, samples)
     row = data["per_interval"][0]
     assert row["samples"] == 2
@@ -372,7 +383,7 @@ def test_attribute_perf_a_busy_threads_sampled_ms_matches_its_own_span():
     # 10ms span it was sampled over -- its period sum equals that span
     # exactly, since it was never idle between samples.
     index = IntervalIndex([{"step": 1, "phase": None, "start_ns": 0, "end_ns": 10_000_000}])
-    samples = [(t, None, 1, "busy_loop", 1_000_000) for t in range(0, 10_000_000, 1_000_000)]
+    samples = [(t, None, 1, "busy_loop", 1_000_000, "task-clock") for t in range(0, 10_000_000, 1_000_000)]
     data = attribute_perf(index, samples)
     row = data["per_interval"][0]
     assert row["samples"] == 10
@@ -393,7 +404,7 @@ def test_attribute_perf_sampled_ms_never_exceeds_capture_span_times_cpu_count():
     cpu_count = 8
     index = IntervalIndex([{"step": 1, "phase": None, "start_ns": 0, "end_ns": 10_000_000}])
     samples = [
-        (t, None, tid, f"thread{tid}_fn", 1_000_000)
+        (t, None, tid, f"thread{tid}_fn", 1_000_000, "task-clock")
         for tid in range(cpu_count)
         for t in range(0, 10_000_000, 1_000_000)
     ]
@@ -411,7 +422,7 @@ def test_attribute_perf_refuses_a_sample_with_no_period_and_no_default():
     # is refused instead.
     index = IntervalIndex([{"step": 1, "phase": None, "start_ns": 0, "end_ns": 1000}])
     with pytest.raises(MissingSamplePeriodError):
-        attribute_perf(index, [(10, None, 1, "a", None)])
+        attribute_perf(index, [(10, None, 1, "a", None, "task-clock")])
 
 
 def test_attribute_perf_uses_default_period_ns_when_a_samples_own_period_is_missing():
@@ -419,10 +430,62 @@ def test_attribute_perf_uses_default_period_ns_when_a_samples_own_period_is_miss
     # is used only for a sample that has no period of its own; a
     # sample that does carry one keeps it rather than being overridden.
     index = IntervalIndex([{"step": 1, "phase": None, "start_ns": 0, "end_ns": 1000}])
-    samples = [(10, None, 1, "a", None), (20, None, 1, "a", 300_000)]
+    samples = [(10, None, 1, "a", None, "task-clock"), (20, None, 1, "a", 300_000, "task-clock")]
     data = attribute_perf(index, samples, default_period_ns=500_000)
     row = data["per_interval"][0]
     assert row["sampled_ms"] == pytest.approx(0.5 + 0.3)
+
+
+def test_attribute_perf_credits_a_sample_in_a_nested_step_to_an_outer_tagged_phase():
+    # step(0) > phase("rollout") > step(1) > a sample: "rollout" is
+    # tagged step=0, but the narrowest step open at the sample's own
+    # time is step 1, nested inside "rollout". Before the
+    # `IntervalIndex.attribute_many` fix, "rollout" was dropped here
+    # (its own tag, 0, did not equal the single narrowest open step, 1)
+    # even though step 0 was genuinely still open; the sample must be
+    # credited to "rollout", under the step it is actually tagged with
+    # (0), not a (1, "rollout") row nothing else ever seeds.
+    index = IntervalIndex([
+        {"step": 0, "phase": None, "start_ns": 0, "end_ns": 1000},
+        {"step": 0, "phase": "rollout", "start_ns": 10, "end_ns": 990},
+        {"step": 1, "phase": None, "start_ns": 100, "end_ns": 900},
+    ])
+    data = attribute_perf(index, [(500, None, 1, "inner_fn", 250_000, "task-clock")])
+    by_bucket = {(row["step"], row["phase"]): row for row in data["per_interval"]}
+    assert (0, "rollout") in by_bucket
+    assert by_bucket[(0, "rollout")]["samples"] == 1
+    assert by_bucket[(0, "rollout")]["sampled_ms"] == pytest.approx(0.25)
+    assert data["unattributed"]["samples"] == 0
+
+
+def test_attribute_perf_rejects_a_cycles_sample_with_a_clear_error():
+    # A `perf record -e cycles` capture's own `period` is a cycle count,
+    # not nanoseconds of CPU time: reading it as if it were nanoseconds
+    # (the way a task-clock/cpu-clock sample's period already is) would
+    # silently report a wrong `sampled_ms` with no indication anything
+    # was off, so a non-time-based event is refused instead.
+    index = IntervalIndex([{"step": 1, "phase": None, "start_ns": 0, "end_ns": 1000}])
+    with pytest.raises(UnsupportedPerfEventError, match="cycles"):
+        attribute_perf(index, [(10, None, 1, "a", 1, "cycles")])
+
+
+def test_attribute_perf_accepts_cpu_clock_the_same_as_task_clock():
+    # `cpu-clock` is the other time-based event this module accepts
+    # (see the README's own "-e task-clock -e cpu-clock"); only an
+    # event outside that pair is refused.
+    index = IntervalIndex([{"step": 1, "phase": None, "start_ns": 0, "end_ns": 1000}])
+    data = attribute_perf(index, [(10, None, 1, "a", 250_000, "cpu-clock")])
+    assert data["per_interval"][0]["sampled_ms"] == pytest.approx(0.25)
+
+
+def test_attribute_perf_accepts_a_sample_with_no_event_name_at_all():
+    # An older capture, or one recorded without `event` in its own `-F`
+    # column list, carries `event=None` (see `parse_perf_script`'s own
+    # docstring) -- there is nothing to check it against, so it is kept,
+    # not refused the way a real, disallowed event name is.
+    index = IntervalIndex([{"step": 1, "phase": None, "start_ns": 0, "end_ns": 1000}])
+    data = attribute_perf(index, [(10, None, 1, "a", 250_000, None)])
+    assert data["per_interval"][0]["sampled_ms"] == pytest.approx(0.25)
 
 
 # ---- attribute_pyspy() -------------------------------------------------
@@ -654,15 +717,19 @@ def test_real_perf_script_capture_parses_without_refusal():
     assert len(samples) > 0
     # This capture's header lines carry a bare thread id, no pid/tid
     # pair: every sample's own pid is unknown.
-    assert all(pid is None for _, pid, _, _, _ in samples)
-    assert all(tid is not None for _, _, tid, _, _ in samples)
-    assert all(frame for _, _, _, frame, _ in samples)
+    assert all(pid is None for _, pid, _, _, _, _ in samples)
+    assert all(tid is not None for _, _, tid, _, _, _ in samples)
+    assert all(frame for _, _, _, frame, _, _ in samples)
     # This real capture was recorded with a time-based `task-clock`
     # event and its own `period` column kept (see fixtures/README.md),
     # so every sample's own period_ns is a real number, not None --
     # exactly the shape `attribute_perf` needs to compute `sampled_ms`
     # without a `--perf-frequency` fallback.
-    assert all(period_ns is not None for _, _, _, _, period_ns in samples)
+    assert all(period_ns is not None for _, _, _, _, period_ns, _ in samples)
+    # The event name this fixture was actually recorded with -- the one
+    # `attribute_perf` now checks against task-clock/cpu-clock (see
+    # UnsupportedPerfEventError's own docstring).
+    assert all(event == "task-clock" for _, _, _, _, _, event in samples)
 
 
 def test_real_pyspy_chrometrace_capture_parses_without_refusal():

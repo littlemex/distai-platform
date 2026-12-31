@@ -230,6 +230,47 @@ def test_attribute_many_enclosing_steps_is_outer_to_inner():
     assert enclosing == [0, 1]
 
 
+def test_attribute_many_credits_a_phase_tagged_to_an_outer_step_not_only_the_narrowest():
+    # step(0) > phase("rollout", step=0) > step(1) > a launch: "rollout"
+    # is tagged step=0, but the narrowest step open at the launch's own
+    # time is step 1, not 0. Before this fix, `attribute_many` only kept
+    # a phase whose own tag equaled the single narrowest step, so
+    # "rollout" was dropped here even though step 0 (its own tag) is
+    # genuinely still open -- the (0, "rollout") row kept its full wall
+    # time but got no kernel/sample time at all. A phase's own tag must
+    # be checked against every currently-open step, not only the
+    # narrowest one.
+    intervals = [
+        {"step": 0, "phase": None, "start_ns": 0, "end_ns": 1000},
+        {"step": 0, "phase": "rollout", "start_ns": 0, "end_ns": 1000},
+        {"step": 1, "phase": None, "start_ns": 100, "end_ns": 900},
+    ]
+    index = IntervalIndex(intervals)
+    step_n, phase_rows, enclosing = next(index.attribute_many([500]))
+    assert step_n == 1  # the narrowest step open at ns=500 is still 1
+    assert enclosing == [0, 1]
+    # "rollout" is credited, and under the step it is actually tagged
+    # with (0), not the narrowest step open at this particular point (1):
+    # a caller crediting this row must find the same (0, "rollout") row
+    # the phase's own wall time was seeded under, not a new (1,
+    # "rollout") row that nothing else ever writes to.
+    assert phase_rows == [(0, "rollout")]
+
+
+def test_attribute_many_untagged_phase_rows_use_the_narrowest_step():
+    # A phase with no `step` tag at all has no tag of its own to defer
+    # to, so its row is still keyed by the single narrowest step open at
+    # that point, exactly as before this fix.
+    intervals = [
+        {"step": 1, "phase": None, "start_ns": 0, "end_ns": 1000},
+        {"step": None, "phase": "forward", "start_ns": 10, "end_ns": 90},
+    ]
+    index = IntervalIndex(intervals)
+    step_n, phase_rows, _enclosing = next(index.attribute_many([50]))
+    assert step_n == 1
+    assert phase_rows == [(1, "forward")]
+
+
 # ---- IntervalIndex.split: dividing a duration at an interval boundary ----
 
 def test_split_divides_a_range_at_every_boundary_it_crosses():

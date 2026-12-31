@@ -85,6 +85,72 @@ def derived_path(root, replica, attempt, n, extractor, extractor_version):
     return os.path.join(root, kb_ids.derived_path(replica, attempt, n, extractor, extractor_version))
 
 
+class RankCollisionError(ValueError):
+    """A CPU derived file for a *different* rank already exists under
+    this ``(replica, attempt)`` tree (RFC #169 section 8: every rank
+    sharing one replica/attempt resolves to the same ``record_id``, so
+    two ranks' CPU derived files cannot be told apart by that field
+    alone -- see ``cpu_ranks_already_written``)."""
+
+
+def cpu_ranks_already_written(root, replica, attempt):
+    """The distinct ranks already recorded in this ``(replica,
+    attempt)`` tree's own CPU derived files: every ``cpu-*.json``
+    file's own ``data["rank"]``, read directly off disk rather than
+    tracked in a separate index this module would then have to keep
+    consistent with the write-once files themselves (RFC #169 section
+    7). A derived file written before this field existed has no
+    ``rank`` to read and is not counted either way: there is nothing in
+    it to compare a rank against, and guessing "no rank" or "every
+    rank" for it would both be guesses this function does not make. A
+    file that is not valid JSON, or not readable at all (a race with
+    another writer still creating it), is skipped the same way -- this
+    is a best-effort check for a human-facing refusal, not this
+    module's own write-once guarantee, which does not depend on it."""
+    directory = os.path.join(root, "derived", f"{replica}-{attempt}")
+    if not os.path.isdir(directory):
+        return set()
+    ranks = set()
+    for n_name in os.listdir(directory):
+        n_dir = os.path.join(directory, n_name)
+        if not os.path.isdir(n_dir):
+            continue
+        for fname in os.listdir(n_dir):
+            if not (fname.startswith("cpu-") and fname.endswith(".json")):
+                continue
+            try:
+                with open(os.path.join(n_dir, fname), encoding="utf-8") as f:
+                    env = json.load(f)
+            except (OSError, ValueError):
+                continue
+            data = env.get("data")
+            rank = data.get("rank") if isinstance(data, dict) else None
+            if rank is not None:
+                ranks.add(rank)
+    return ranks
+
+
+def refuse_cross_rank_cpu_collision(root, replica, attempt, rank):
+    """Raise ``RankCollisionError`` when ``derived/<replica>-<attempt>/``
+    already holds a CPU derived file naming a rank other than ``rank``
+    (see ``cpu_ranks_already_written``). A no-op when ``rank`` is
+    ``None`` (this run's own step file carries none to compare) or when
+    every rank already on disk is this same rank -- re-running the same
+    rank's own extractor again (for example ``--pyspy`` after an
+    earlier ``--perf``) is not a collision with itself."""
+    if rank is None:
+        return
+    others = cpu_ranks_already_written(root, replica, attempt) - {rank}
+    if others:
+        raise RankCollisionError(
+            f"derived/{replica}-{attempt}/ already holds a CPU derived file for rank(s) "
+            f"{sorted(others)!r}, not only this run's own rank {rank!r}: every rank sharing one "
+            "replica/attempt resolves to the same record_id (RFC #169 section 8), so a reader "
+            "could not tell this rank's file apart from the other rank's by record_id alone. "
+            "Give each rank its own --out-dir (or --replica/--attempt) instead of sharing one "
+            "derived/ tree across ranks")
+
+
 def next_n(root, replica, attempt):
     """The smallest non-negative ``n`` for which no ``derived/<replica>-
     <attempt>/<n>/`` directory exists yet under ``root`` (``n`` is a

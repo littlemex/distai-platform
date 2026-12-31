@@ -310,7 +310,11 @@ another one's on the same host, and `unfiltered_samples` in the derived
 output (see `cpu_attribution.attribute_perf`'s own docstring) would be
 every sample instead of zero. (`-g` on `perf record` is unrelated to this
 and optional -- call chains or not, the leading sample line is parsed the
-same way either way.)
+same way either way.) A capture recorded with an event other than
+`task-clock`/`cpu-clock` (for example `cycles`) is refused with a clear
+error rather than silently read as if its own `period` were
+nanoseconds: the `event` column named above is what this check reads,
+so dropping it from `-F` would also drop this safety net.
 
 `perf`'s own samples are discrete points with no duration of their own,
 so each `per_interval` row (and the `unattributed` bucket) reports both a
@@ -361,6 +365,20 @@ boundary it was cut at, not the length of the resulting piece. Each
 `per_interval` row (`perf` or `py-spy` alike) keeps its 20
 highest-time/highest-count frames; the printed summary shows the top 5
 of those per step/phase.
+
+Every CPU derived file's own `data` also carries top-level `rank`/`pid`
+fields (the `--steps` file's own first interval line, not the `--pid`
+filter above, which can differ or be dropped entirely under
+`--include-other-processes`). This matters because every rank sharing
+one `--replica`/`--attempt` resolves to the same `record_id` (RFC #169
+section 8): without `rank`/`pid` in the content itself, two ranks' CPU
+derived files under the same `derived/<replica>-<attempt>/` tree would
+be indistinguishable by `record_id` alone. For the same reason,
+`--extractor cpu` refuses outright (`derived.RankCollisionError`) when
+that tree already holds a CPU derived file for a *different* rank than
+this run's own -- give each rank its own `--out-dir` (or
+`--replica`/`--attempt`) instead of sharing one `derived/` tree across
+ranks.
 
 ```bash
 cd examples/tools/kernel-bench
