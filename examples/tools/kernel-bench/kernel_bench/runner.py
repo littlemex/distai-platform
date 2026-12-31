@@ -114,10 +114,10 @@ class CudaDevice:
 
 def select(op, names, mode, cc):
     """The implementations to run: the named ones, or every available one
-    (only tunable ones in tune mode)."""
+    that is selected by default (only tunable ones in tune mode)."""
     if names:
         return [impls.by_name(op, n) for n in names]
-    chosen = [i for i in impls.for_op(op) if i.available(cc) is None]
+    chosen = [i for i in impls.for_op(op) if i.selected_by_default and i.available(cc) is None]
     if mode == "tune":
         chosen = [i for i in chosen if i.tunable]
     return chosen
