@@ -14,10 +14,12 @@ loaded, not a hand-kept list."""
 import hashlib
 import json
 import os
+import subprocess
+import sys
 
 import pytest
 
-from conftest import load
+from conftest import BASE_DIR, load
 
 suites = load("suites")
 
@@ -329,13 +331,92 @@ def test_load_all_raises_when_no_suite_files_exist_at_all(tmp_path):
 # moment anything imports it, for every mode including compare/migrate,
 # neither of which ever selects a shape --
 
-def test_a_missing_suites_directory_does_not_break_importing_shapes_at_all(tmp_path, monkeypatch):
-    shapes = load("shapes")
-    monkeypatch.setattr(shapes, "_GEMM_TABLES_CACHE", None)
-    monkeypatch.setattr(shapes, "_ATTENTION_TABLES_CACHE", None)
-    # Importing shapes (already done, above) and reading its op-level
-    # constants must not have touched suites.py at all.
-    assert shapes.OPS == ("gemm", "attention")
+def test_compare_and_migrate_succeed_in_a_cold_subprocess_with_a_broken_extra_suites_directory(tmp_path):
+    # This used to check "shapes.OPS == ('gemm', 'attention')" inside this
+    # same pytest process, where kernel_bench.shapes was already imported,
+    # successfully, long before this test ever ran -- load("shapes")
+    # always returns that same, already-imported module object, no matter
+    # what GEMM_TABLES/ATTENTION_TABLES were ever used for, so even
+    # "GEMM_TABLES = _gemm_tables()" added eagerly at the top of shapes.py
+    # (which would defeat the entire point of the lazy module
+    # __getattr__ this test means to guard) would still pass. Only a real
+    # subprocess, which imports kernel_bench.shapes/cli cold, with
+    # KERNEL_BENCH_EXTRA_SUITES naming a directory that does not exist at
+    # all, proves that importing shapes/cli, and running a mode that
+    # never selects a shape (compare, migrate), never touches suites.py.
+    env = dict(os.environ)
+    env["KERNEL_BENCH_EXTRA_SUITES"] = str(tmp_path / "does-not-exist")
+    env["PYTHONPATH"] = os.pathsep.join([str(BASE_DIR), env.get("PYTHONPATH", "")]).rstrip(os.pathsep)
+
+    record = load("record")
+    schedule = load("schedule")
+    op, dtype = "gemm", "bf16"
+    shape = {"id": "GB1", "table": "paper", "dims": {"M": 8192, "N": 8192, "K": 1024}}
+    layout = {"a": {"stored": "MK"}, "b": {"stored": "NK"}}
+    dist_input = {"distribution": "normal", "params": {"mean": 0.0, "std": 1.0}, "seed": 0}
+    new_rec = record.new_record(
+        record_id="20261225T000000Z-abcdef/0/attempt-1/0", run_id="20261225T000000Z-abcdef", replica=0,
+        attempt="attempt-1", interleave_group_id="ig-1", mode="bench", time_utc="2026-12-25T00:00:00Z",
+        accelerator={"type": "nvidia-gpu", "name": "NVIDIA B200", "driver": "595.112.07", "index": 0,
+                     "details": {"uuid": "GPU-b200", "details_schema": "cuda-accelerator/1"}},
+        toolchain={"name": "upstream", "versions": {"torch": "2.16.0"},
+                  "details": {"python": "3.12.3", "details_schema": "cuda-toolchain/1"}},
+        impl="cublas", impl_source=None, op=op, shape=shape,
+        shape_key=record.compute_shape_key(op, shape, dtype, layout),
+        case_id=record.compute_case_id(op, shape, dtype, layout, dist_input),
+        dtype=dtype, layout=layout, input=dist_input, suite=None,
+        config={"source": "library", "values": None}, implementation={"provenance": None},
+        timing={"method": "events", "method_version": "1", "interleaved": False,
+                "rounds_requested": 3, "rounds": 3, "rounds_completed": 3, "launches_per_round": 10,
+                "warmup_calls": 10, "discarded_calls": 0,
+                "l2": "warm: the same inputs back to back, L2 not cleared",
+                "order": schedule.order_record(["cublas"], 3),
+                "ms_rounds": [1.2, 1.25, 1.3], "ms_min": 1.2, "ms_max": 1.3,
+                "cpu_issue_ms_rounds": None, "launch_bound": None, "sm_clock": None},
+        ms_median=1.25, ms_p10=1.21, ms_p90=1.29, flops=2 * 8192 * 8192 * 1024,
+        flops_convention="2*M*N*K", tflops=110.0,
+        accuracy={"reference": "float64", "outputs": {"c": {"max_abs": 1e-2, "mean_abs": 1.5e-4}}},
+        warmup={"calls": 10, "first_call_error": None},
+        clock_policy={"mode": "unknown", "set_by": None, "evidence": [], "requested": [], "limits": []},
+        telemetry=None, window=[], profile=None, artifacts=[],
+        harness={"version": None, "commit": None, "plugins": []},
+        context={"instance_type": None, "namespace": None, "pod": None, "node": None, "env": {}},
+        origin=None, error=None, skipped=None,
+    )
+    records_path = tmp_path / "records.jsonl"
+    records_path.write_text(record.dumps(new_rec) + "\n", encoding="utf-8")
+
+    compare_result = subprocess.run(
+        [sys.executable, "-m", "kernel_bench", "compare", str(records_path)],
+        cwd=str(BASE_DIR), env=env, capture_output=True, text=True, timeout=60)
+    assert compare_result.returncode == 0, compare_result.stderr
+    assert "cublas" in compare_result.stdout
+
+    legacy_rec = {
+        "record": "kernel-bench/v1", "run_id": "run-1", "mode": "bench", "replica": 0,
+        "time_utc": "2026-12-20T00:00:00Z",
+        "accelerator": {"type": "nvidia-gpu", "name": "fake", "driver": "0", "uuid": "GPU-a"},
+        "toolchain": {"name": "upstream", "python": "3.12", "packages": {"torch": "2.10.0"}},
+        "impl": "cublas", "impl_source": None, "op": "gemm",
+        "shape": {"id": "GS1", "table": "smoke", "dims": {"M": 1024, "N": 1024, "K": 1024}},
+        "dtype": "bf16", "layout": {"b": {"stored": "NK"}},
+        "input": {"distribution": "normal", "params": {"mean": 0.0, "std": 1.0}, "seed": 0},
+        "config": {"source": "library", "values": None},
+        "timing": {"method": "events", "rounds": 3, "launches_per_round": 10,
+                  "warmup_calls": 10, "ms_rounds": [1.0, 1.0, 1.0]},
+        "ms_median": 1.0, "ms_p10": 1.0, "ms_p90": 1.0, "flops": 2 * 1024 ** 3,
+        "flops_convention": "2*M*N*K", "tflops": 2.0, "accuracy": None, "warmup": None,
+        "profile": None, "error": None, "skipped": None,
+    }
+    legacy_path = tmp_path / "legacy.jsonl"
+    legacy_path.write_text(json.dumps(legacy_rec) + "\n", encoding="utf-8")
+    migrated_path = tmp_path / "migrated.jsonl"
+    migrate_result = subprocess.run(
+        [sys.executable, "-m", "kernel_bench", "migrate", str(legacy_path), "--out", str(migrated_path)],
+        cwd=str(BASE_DIR), env=env, capture_output=True, text=True, timeout=60)
+    assert migrate_result.returncode == 0, migrate_result.stderr
+    assert migrated_path.exists()
+    assert len(migrated_path.read_text(encoding="utf-8").splitlines()) == 1
 
 
 def test_a_missing_suites_directory_only_breaks_a_mode_that_actually_selects_a_shape(tmp_path, monkeypatch):
