@@ -1091,10 +1091,8 @@
                 "B2": "info"
               },
               "x-public": "keep",
-              "enum": [
-                "nvidia-smi"
-              ],
-              "description": "clocks.py always writes the literal string nvidia-smi (or null) here."
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._+-]{0,127}$",
+              "description": "Which clock-sampling backend produced this reading, chosen by the Device implementation that wrote it (runner.py calls device.clock_sampler(), a per-accelerator-family interface the same way accelerator.details is); clocks.py's own nvidia-smi backend is the only one that ships today, but a safe-label pattern leaves room for another backend's own short identifying label the way accelerator.name and toolchain.name do, rather than pinning to today's one value."
             },
             "sm_mhz_median": {
               "type": [
