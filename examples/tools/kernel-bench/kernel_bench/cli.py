@@ -317,11 +317,16 @@ def main(argv=None):
 
         # One note per input line that was not migrated (already in the
         # new format, not a kernel-bench record at all, or unreadable --
-        # see record.parse_legacy_lines), never a silent drop.
+        # see record.parse_legacy_lines), never a silent drop. Printed
+        # right away, before any of the steps below that can abort the
+        # whole batch, so a dropped-line note is never hidden by a later
+        # error -- it is useful on every outcome, not only success.
         drop_notes, sources = [], []
         old_records = []
         for path in opts.files:
             old_records.extend(record.read_legacy_jsonl(path, drop_notes, sources))
+        for note in drop_notes:
+            print(f"kernel-bench: {note}", file=sys.stderr)
         try:
             new_records = migrate.migrate_records(old_records, attempt=opts.attempt, sources=sources)
         except migrate.MigrationError as e:
@@ -334,6 +339,13 @@ def main(argv=None):
             lines = migrate.render_lines(new_records)
         except record.InvalidRecord as e:
             p.error(str(e))
+        if not new_records:
+            # Nothing to write -- --out is never created at all, not even
+            # empty, so retrying with the same --out after fixing the
+            # input does not first require deleting a zero-byte file.
+            print(f"kernel-bench: no kernel-bench/v1 records found in {', '.join(opts.files)}; nothing "
+                 "migrated", file=sys.stderr)
+            return EXIT_NOTHING_RAN
         try:
             # Exclusive create, never append -- appending would let a
             # second migrate run against the same --out add a *second*
@@ -348,13 +360,7 @@ def main(argv=None):
             p.error(f"{opts.out} already exists; migrate never appends to an existing file (it would "
                     "create a second, unrelated set of interleave group ids) -- pick a new --out, or "
                     "pass every input file to one migrate run")
-        for note in drop_notes:
-            print(f"kernel-bench: {note}", file=sys.stderr)
         print(f"kernel-bench: migrated {len(new_records)} record(s) to {opts.out}", file=sys.stderr)
-        if not new_records:
-            print(f"kernel-bench: no kernel-bench/v1 records found in {', '.join(opts.files)}; nothing "
-                 "migrated", file=sys.stderr)
-            return EXIT_NOTHING_RAN
         return EXIT_OK
     if opts.mode == "compare":
         from . import compare
