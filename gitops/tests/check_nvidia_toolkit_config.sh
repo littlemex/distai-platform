@@ -341,6 +341,62 @@ run_missing_but_capable() {
 run_missing_but_capable "nvidia-ctk-alone" "${NVIDIA_CTK_STUB}" "${SYS_PCI_EMPTY}"
 run_missing_but_capable "pci-alone" "${NO_SUCH_NVIDIA_CTK}" "${SYS_PCI_NVIDIA}"
 
+# --- Scenario 5c: systemctl mask kubelet fails exactly the way it does on
+# the pinned AMI, confirmed on real hardware this round -- kubelet.service
+# installed as a real (non-symlink) file directly at
+# /etc/systemd/system/kubelet.service, which `systemctl mask` (including
+# `mask --force`) refuses to overwrite. fail_closed() must escalate to a
+# direct /dev/null symlink over that same path, and the escalation must
+# actually have happened afterward, not merely have been attempted and
+# silently failed too.
+MASK_FAIL_BIN="${WORK_DIR}/mask-fail-bin"
+mkdir -p "${MASK_FAIL_BIN}"
+cat >"${MASK_FAIL_BIN}/systemctl" <<'EOF'
+#!/bin/bash
+echo "systemctl $*" >>"${STUB_LOG}"
+if [[ "$1" == "mask" && "$2" == "kubelet" ]]; then
+  echo "Failed to mask unit: File ${NVIDIA_TOOLKIT_CONFIG_KUBELET_UNIT_PATH} already exists." >&2
+  exit 1
+fi
+if [[ "$1" == "is-enabled" && "$2" == "kubelet" ]]; then
+  if [[ -L "${NVIDIA_TOOLKIT_CONFIG_KUBELET_UNIT_PATH}" ]] \
+      && [[ "$(readlink "${NVIDIA_TOOLKIT_CONFIG_KUBELET_UNIT_PATH}")" == "/dev/null" ]]; then
+    echo "masked"
+    exit 1
+  fi
+  echo "disabled"
+  exit 1
+fi
+exit 0
+EOF
+chmod +x "${MASK_FAIL_BIN}/systemctl"
+KUBELET_UNIT_FIXTURE="${WORK_DIR}/kubelet.service"
+printf '[Unit]\nDescription=fake kubelet unit, same shape as the real file on the pinned AMI\n' >"${KUBELET_UNIT_FIXTURE}"
+: >"${STUB_LOG}"
+CFG5C="${WORK_DIR}/mask-escalation-missing.toml"
+if CFG="${CFG5C}" NVIDIA_TOOLKIT_CONFIG_SYS_PCI_DEVICES_DIR="${SYS_PCI_EMPTY}" \
+    NVIDIA_TOOLKIT_CONFIG_NVIDIA_CTK_CMD="${NVIDIA_CTK_STUB}" \
+    NVIDIA_TOOLKIT_CONFIG_KUBELET_UNIT_PATH="${KUBELET_UNIT_FIXTURE}" \
+    STUB_LOG="${STUB_LOG}" \
+    PATH="${MASK_FAIL_BIN}:${PATH_WITH_STUBS}" bash "${SCRIPT}"; then
+  echo "FAIL mask-escalation: script exited 0 when the config is missing on an NVIDIA-capable node"
+  failures=$((failures + 1))
+else
+  echo "PASS mask-escalation: script exited non-zero (fail-closed) as required"
+fi
+if [[ -L "${KUBELET_UNIT_FIXTURE}" && "$(readlink "${KUBELET_UNIT_FIXTURE}")" == "/dev/null" ]]; then
+  echo "PASS mask-escalation: fail_closed()'s own escalation replaced the real unit file with a /dev/null symlink after systemctl mask kubelet failed -- the exact real failure confirmed on the pinned AMI is actually recovered, not merely logged"
+else
+  echo "FAIL mask-escalation: the real unit file was not replaced with a /dev/null symlink after systemctl mask kubelet failed"
+  failures=$((failures + 1))
+fi
+if [[ "$(stub_call_count 'shutdown\|poweroff')" -ge 1 ]]; then
+  echo "PASS mask-escalation: fail_closed invoked shutdown or poweroff after the escalation"
+else
+  echo "FAIL mask-escalation: fail_closed did not invoke shutdown or poweroff"
+  failures=$((failures + 1))
+fi
+
 # --- Scenario 6: second run (idempotency) --------------------------------
 CFG6="${WORK_DIR}/second-run.toml"
 cp "${FIXTURES}/commented.toml" "${CFG6}"

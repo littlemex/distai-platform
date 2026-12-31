@@ -762,6 +762,17 @@ step by hand, as with the smoke chart's `clusterQueue.resourceFlavor`.
   container at all -- the leak does not reproduce once the fix is
   active, side by side with a legitimately GPU-requesting Pod on the
   identical node.
+  - **The explicit branch, not only the default.** A second
+    device-plugin pool, separate from the one above, set
+    `nvidiaVisibility: fixed` explicitly rather than leaving it unset.
+    Its `EC2NodeClass` resolved to the same `-nvfixed` object, its own
+    label read `whole-fixed`, and its `config.toml` read back the same
+    two required keys active. A Pod correctly requesting
+    `nvidia.com/gpu: "1"` got its GPU; a second Pod on the same node,
+    same image, same explicit `NVIDIA_VISIBLE_DEVICES=all`, again had
+    no `nvidia-smi` binary and no `/dev/nvidia*` device node -- the
+    explicit value behaves identically to the default, not merely by
+    reading the template.
   - **Full two-step revert, GPU-requesting Pod proven working
     throughout.** The already-running node's own label was re-read
     immediately after patching the `NodePool` to the legacy values and

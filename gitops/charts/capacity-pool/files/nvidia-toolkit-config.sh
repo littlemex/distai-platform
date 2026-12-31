@@ -84,6 +84,13 @@ NVIDIA_PCI_VENDOR_ID="0x10de"
 # /sys/bus/pci/devices is always what is read.
 SYS_PCI_DEVICES_DIR="${NVIDIA_TOOLKIT_CONFIG_SYS_PCI_DEVICES_DIR:-/sys/bus/pci/devices}"
 # Overridable for the same reason as SYS_PCI_DEVICES_DIR above: a real
+# node always masks the literal path /etc/systemd/system/kubelet.service
+# (the default), but the fixture test suite needs fail_closed()'s own
+# mask-escalation branch to operate on a disposable scratch path instead
+# of ever touching anything under the real test-running host's own
+# /etc/systemd/system.
+KUBELET_UNIT_PATH="${NVIDIA_TOOLKIT_CONFIG_KUBELET_UNIT_PATH:-/etc/systemd/system/kubelet.service}"
+# Overridable for the same reason as SYS_PCI_DEVICES_DIR above: a real
 # node always searches PATH for the literal name "nvidia-ctk" (the
 # default), but the fixture test suite needs to force this check to
 # "present" or "absent" independently of whatever the host actually
@@ -114,8 +121,33 @@ fail_closed() {
     # off, kubelet still cannot start and join the cluster in an
     # unverified state. systemctl mask (not just stop) also survives any
     # later `systemctl start kubelet` that does not first unmask it.
-    if ! systemctl mask kubelet >/dev/null 2>&1; then
-        echo "[nvidia-toolkit-config] WARNING: systemctl mask kubelet itself failed (exit $?) -- falling through to shutdown anyway, but kubelet is not guaranteed masked if shutdown also fails or the instance restarts" >&2
+    #
+    # Confirmed on real hardware: on the pinned AMI, kubelet.service is
+    # installed as a real (non-symlink) file directly at
+    # /etc/systemd/system/kubelet.service, not the usual
+    # /usr/lib/systemd/system/ path an /etc override would shadow --
+    # `systemctl mask kubelet` (this systemd version's `mask --force`
+    # included) always refuses with "File ... already exists" here and
+    # masks nothing. Escalate by hand to the same end state `mask` would
+    # have reached (a symlink to /dev/null at that exact path) whenever
+    # the plain command fails this way, and log clearly whether that
+    # escalation itself succeeded -- it must never look like success if
+    # it silently did nothing either. The `if cmd; then :; else ...; fi`
+    # shape (rather than `if ! cmd; then`) is deliberate: with `!`, `$?`
+    # inside the branch reports the negated status, not systemctl's own,
+    # so an actual failure would always have printed "(exit 0)".
+    if systemctl mask kubelet >/dev/null 2>&1; then
+        :
+    else
+        mask_rc=$?
+        echo "[nvidia-toolkit-config] WARNING: systemctl mask kubelet failed (exit ${mask_rc}) -- escalating to a direct /dev/null symlink over its real unit file" >&2
+        if rm -f "${KUBELET_UNIT_PATH}" \
+            && ln -s /dev/null "${KUBELET_UNIT_PATH}" \
+            && systemctl daemon-reload >/dev/null 2>&1; then
+            echo "[nvidia-toolkit-config] kubelet.service replaced with a direct /dev/null symlink; systemctl now reports: $(systemctl is-enabled kubelet 2>&1)" >&2
+        else
+            echo "[nvidia-toolkit-config] WARNING: the direct /dev/null symlink escalation itself failed -- kubelet is not guaranteed masked if shutdown also fails or the instance restarts" >&2
+        fi
     fi
     shutdown -h now >/dev/null 2>&1 || poweroff >/dev/null 2>&1 || true
     exit 1
