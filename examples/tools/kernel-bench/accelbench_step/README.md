@@ -217,26 +217,86 @@ memory -- including the already-patched `EngineCore` class -- so calling
 initialized CUDA before the engine is constructed, or set explicitly, or
 under a Ray actor, NUMA-pinned CPUs, or WSL) starts a second process with
 no shared memory at all, which re-imports `vllm.v1.engine.core` from
-scratch: this process's own patched class is never seen there, so the
-engine instruments nothing, silently -- no exception, no step file, a
-server that still serves every request successfully. `install()` raises
-`MultiprocessingStartMethodError` instead of patching a class that
-second process would never see, when it can tell at call time that
-`spawn` already applies (`VLLM_WORKER_MULTIPROC_METHOD=spawn` already
-set, or `torch` already imported into this process with CUDA already
-initialized); this is necessarily best-effort, checked once, at call
-time, so call `install()` as early as practical, before this process
-does any of its own GPU/CUDA work, to keep `fork` in effect. The vLLM
-project's own serving image's entry point (`vllm serve`) is a plain CLI
-process that does no GPU/CUDA work of its own before constructing the
-engine, so a preload that calls `install()` before that construction
-keeps the default `fork` start method in effect; this is the
-configuration the hardware evidence in the PR this module shipped with
-was run under (see that PR's "Real hardware" section). Setting
-`VLLM_ENABLE_V1_MULTIPROCESSING=0` runs `EngineCore` in this same
-process instead, sidestepping this fork/spawn question entirely, at the
-cost of the isolation and restart behavior the second process otherwise
-gives vLLM.
+scratch: this process's own patched class is never seen there, so a plain
+call to `install()` instruments nothing, silently -- no exception, no
+step file, a server that still serves every request successfully.
+`install()` warns (`RuntimeWarning`) rather than refusing when it can
+tell at call time that `spawn` already applies
+(`VLLM_WORKER_MULTIPROC_METHOD=spawn` already set, or `torch` already
+imported into this process with CUDA already initialized) -- this is
+necessarily best-effort, checked once, at call time, so a warning's
+absence is not a guarantee either; call `install()` as early as
+practical, before this process does any of its own GPU/CUDA work, to
+keep `fork` in effect for as long as possible.
+
+### Reaching the engine-core process either way: the `vllm.general_plugins` entry point
+
+`install()` alone cannot reach a `spawn`-started engine-core process from
+here at all -- there is no portable way to run code inside a process that
+starts by re-importing everything from scratch, after the fact. vLLM
+itself solves exactly this for its own plugins: `vllm.plugins.
+load_general_plugins` loads every entry point registered under the
+`vllm.general_plugins` group, and calls each with no arguments, inside
+`EngineCore.__init__` itself -- in *every* process a vLLM installation
+starts that constructs an `EngineCore` at all (vLLM's own comment: "Default
+plugins group will be loaded in all processes"), before `step_fn` is
+bound, `fork` or `spawn` alike, since each such process runs that same
+`__init__` fresh and loads its own plugins there.
+
+This package's own `pyproject.toml` registers exactly that:
+
+```toml
+[project.entry-points."vllm.general_plugins"]
+accelbench_step = "accelbench_step.vllm_hook:_general_plugin_entry_point"
+```
+
+Reaching this route needs the package actually **installed**, not only
+importable off `PYTHONPATH` the way everything else in this README runs
+-- entry points are read from installed distribution metadata, not from
+source alone. Install it editable, so this source tree stays the one
+copy rather than a second one `pip` would otherwise build and freeze:
+
+```bash
+pip install -e examples/tools/kernel-bench
+```
+
+`_general_plugin_entry_point` is a deliberate no-op unless
+`ACCELBENCH_VLLM_HOOK=1` is also set in the environment the engine-core
+process itself runs under -- merely having this package installed in some
+shared environment (a container image, a venv several unrelated jobs
+share) must never change a vLLM run that neither needs nor asked for
+this hook:
+
+```bash
+export ACCELBENCH_RUN_ID=run1 ACCELBENCH_RUN_KIND=workload ACCELBENCH_ATTEMPT=a1
+export ACCELBENCH_VLLM_HOOK=1
+vllm serve Qwen/Qwen2.5-0.5B-Instruct --enforce-eager
+```
+
+When the hook *is* enabled this way on an unchecked `vllm` version, or one
+whose `EngineCore` has neither known step-loop method, `VllmVersionError`
+still propagates out of `EngineCore.__init__` and fails that process's own
+construction loudly -- vLLM's own plugin loader calls a loaded plugin's
+callable with no exception handling of its own around that call, and
+opting in with `ACCELBENCH_VLLM_HOOK=1` on an unchecked `vllm` must not
+silently instrument nothing instead, the same "pinned, not best-effort"
+stance `install()` itself takes.
+
+Both routes can be active at once without conflict -- patching is
+idempotent (`patch_engine_core_step`'s own `_accelbench_wrapped` marker) --
+so calling `install()` directly is still useful under `fork` even with the
+entry point also registered, and neither is required: pick whichever fits
+how the engine gets started. The vLLM project's own serving image's entry
+point (`vllm serve`) is a plain CLI process that does no GPU/CUDA work of
+its own before constructing the engine, so a preload that calls
+`install()` before that construction keeps the default `fork` start
+method in effect without needing the entry-point route at all; this is
+the configuration the hardware evidence in the PR this module shipped
+with was run under (see that PR's "Real hardware" section). Setting
+`VLLM_ENABLE_V1_MULTIPROCESSING=0` runs `EngineCore` in this same process
+instead, sidestepping this fork/spawn question entirely, at the cost of
+the isolation and restart behavior the second process otherwise gives
+vLLM.
 
 ## What it does not do
 

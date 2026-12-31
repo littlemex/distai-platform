@@ -2,23 +2,30 @@
 vLLM serving hook against ``EngineCore.step``/``step_with_batch_queue``.
 No vllm installation is needed:
 ``patch_engine_core_step``/``_stage_for`` are tested directly against a
-fake ``EngineCore``-shaped class, and ``install()`` itself is tested by
-injecting fake ``vllm``/``vllm.v1.engine.core`` modules through
-``sys.modules``."""
+fake ``EngineCore``-shaped class, and ``install()``/
+``_general_plugin_entry_point`` are each tested by injecting fake
+``vllm``/``vllm.v1.engine.core`` modules through ``sys.modules`` --
+``_general_plugin_entry_point`` is the callable this package's own
+``pyproject.toml`` registers under vLLM's own ``vllm.general_plugins``
+entry-point group; these tests call it directly, the same way vLLM's
+own plugin loader would, rather than installing this package and
+exercising real entry-point discovery."""
 
 import sys
 import types
+import warnings
 
 import pytest
 
 from accelbench_step.vllm_hook import (
     CHECKED_VLLM_VERSIONS,
     STEP_METHOD_NAMES,
-    MultiprocessingStartMethodError,
     VllmVersionError,
+    _general_plugin_entry_point,
     _multiprocessing_would_spawn,
     _stage_for,
     _v1_multiprocessing_enabled,
+    _vllm_hook_enabled,
     install,
     patch_engine_core,
     patch_engine_core_step,
@@ -346,34 +353,92 @@ def test_multiprocessing_would_not_spawn_when_torch_is_not_imported_at_all(monke
     assert _multiprocessing_would_spawn({}) is False
 
 
-# ---- install() refuses rather than patch a class the engine-core process
-# would never see once vLLM uses the 'spawn' multiprocessing start method --
+# ---- install() warns, but still patches, rather than refusing, when vLLM
+# would use the 'spawn' multiprocessing start method -- the entry-point
+# route below is the one that actually reaches that process; install()
+# patching anyway is never wrong by itself (patching is idempotent), only
+# possibly insufficient on its own --
 
-def test_install_raises_when_the_worker_multiproc_method_is_already_spawn(monkeypatch):
+def _install_with_a_working_fake_engine_core(monkeypatch, tmp_path, methods=("step",)):
+    checked_version = CHECKED_VLLM_VERSIONS[0]
+    monkeypatch.setitem(sys.modules, "vllm", _fake_vllm_module(checked_version))
+    core_mod = types.ModuleType("vllm.v1.engine.core")
+    core_mod.EngineCore = _make_fake_engine_core_class(methods=methods)
+    monkeypatch.setitem(sys.modules, "vllm.v1.engine.core", core_mod)
+    monkeypatch.setitem(sys.modules, "vllm.v1", types.ModuleType("vllm.v1"))
+    monkeypatch.setitem(sys.modules, "vllm.v1.engine", types.ModuleType("vllm.v1.engine"))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("ACCELBENCH_RUN_ID", "run-1")
+    monkeypatch.setenv("ACCELBENCH_REPLICA", "0")
+    monkeypatch.setenv("ACCELBENCH_ATTEMPT", "a1")
+    monkeypatch.setenv("RANK", "0")
+    return core_mod
+
+
+def test_install_warns_but_still_patches_when_the_worker_multiproc_method_is_already_spawn(monkeypatch, tmp_path):
     monkeypatch.setenv("VLLM_WORKER_MULTIPROC_METHOD", "spawn")
     monkeypatch.delitem(sys.modules, "torch", raising=False)
-    with pytest.raises(MultiprocessingStartMethodError, match="spawn"):
-        install()
+    core_mod = _install_with_a_working_fake_engine_core(monkeypatch, tmp_path)
+    try:
+        with pytest.warns(RuntimeWarning, match="spawn"):
+            install()
+        assert core_mod.EngineCore.step._accelbench_wrapped is True
+    finally:
+        import accelbench_step
+
+        accelbench_step.close()
 
 
-def test_install_raises_when_torch_cuda_is_already_initialized(monkeypatch):
+def test_install_warns_but_still_patches_when_torch_cuda_is_already_initialized(monkeypatch, tmp_path):
     monkeypatch.delenv("VLLM_WORKER_MULTIPROC_METHOD", raising=False)
     fake_torch = types.ModuleType("torch")
     fake_torch.cuda = types.SimpleNamespace(is_initialized=lambda: True)
     monkeypatch.setitem(sys.modules, "torch", fake_torch)
-    with pytest.raises(MultiprocessingStartMethodError, match="CUDA"):
-        install()
+    core_mod = _install_with_a_working_fake_engine_core(monkeypatch, tmp_path)
+    try:
+        with pytest.warns(RuntimeWarning, match="CUDA"):
+            install()
+        assert core_mod.EngineCore.step._accelbench_wrapped is True
+    finally:
+        import accelbench_step
+
+        accelbench_step.close()
 
 
-def test_install_does_not_raise_on_spawn_conditions_when_v1_multiprocessing_is_disabled(monkeypatch):
+def test_install_does_not_warn_on_spawn_conditions_when_v1_multiprocessing_is_disabled(monkeypatch, tmp_path):
     # VLLM_ENABLE_V1_MULTIPROCESSING=0 means EngineCore runs in this same
     # process -- fork vs. spawn is then irrelevant, so the same
-    # spawn-looking conditions above must not block install() here.
+    # spawn-looking conditions above must not warn here.
     monkeypatch.setenv("VLLM_ENABLE_V1_MULTIPROCESSING", "0")
     monkeypatch.setenv("VLLM_WORKER_MULTIPROC_METHOD", "spawn")
-    monkeypatch.setitem(sys.modules, "vllm", None)  # still fails, but on vllm's own absence, not this check
-    with pytest.raises(VllmVersionError, match="not importable"):
-        install()
+    fake_torch = types.ModuleType("torch")
+    fake_torch.cuda = types.SimpleNamespace(is_initialized=lambda: True)
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+    core_mod = _install_with_a_working_fake_engine_core(monkeypatch, tmp_path)
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")  # any warning here fails the test
+            install()
+        assert core_mod.EngineCore.step._accelbench_wrapped is True
+    finally:
+        import accelbench_step
+
+        accelbench_step.close()
+
+
+def test_install_does_not_warn_without_either_spawn_condition(monkeypatch, tmp_path):
+    monkeypatch.delenv("VLLM_WORKER_MULTIPROC_METHOD", raising=False)
+    monkeypatch.delitem(sys.modules, "torch", raising=False)
+    core_mod = _install_with_a_working_fake_engine_core(monkeypatch, tmp_path)
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            install()
+        assert core_mod.EngineCore.step._accelbench_wrapped is True
+    finally:
+        import accelbench_step
+
+        accelbench_step.close()
 
 
 def test_install_raises_when_the_checked_engine_core_has_no_known_step_method(monkeypatch):
@@ -393,3 +458,78 @@ def test_install_raises_when_the_checked_engine_core_has_no_known_step_method(mo
     monkeypatch.setitem(sys.modules, "vllm.v1.engine", types.ModuleType("vllm.v1.engine"))
     with pytest.raises(VllmVersionError, match="none of this module's known step-loop entry points"):
         install()
+
+
+# ---- _vllm_hook_enabled / _general_plugin_entry_point -----------------
+#
+# _general_plugin_entry_point is what this package's own pyproject.toml
+# registers under vLLM's own "vllm.general_plugins" entry-point group,
+# which vllm.plugins.load_general_plugins loads inside EngineCore.__init__
+# itself -- in every vLLM process that constructs one at all, fork or spawn
+# alike, since each such process runs that same __init__ fresh. These tests
+# call it the way that loader would (no arguments, direct call), not by
+# installing this package and exercising real entry-point discovery.
+
+def test_vllm_hook_enabled_only_by_the_literal_string_one():
+    assert _vllm_hook_enabled({"ACCELBENCH_VLLM_HOOK": "1"}) is True
+    assert _vllm_hook_enabled({}) is False
+    assert _vllm_hook_enabled({"ACCELBENCH_VLLM_HOOK": "0"}) is False
+    assert _vllm_hook_enabled({"ACCELBENCH_VLLM_HOOK": "true"}) is False
+
+
+def test_general_plugin_entry_point_is_a_no_op_without_the_env_var(monkeypatch):
+    # Merely having this package installed (so vLLM can discover the entry
+    # point at all) must change nothing for a vLLM run that never asked
+    # for this hook -- no patching, no import of vllm, nothing.
+    monkeypatch.delenv("ACCELBENCH_VLLM_HOOK", raising=False)
+    monkeypatch.setitem(sys.modules, "vllm", None)  # would raise VllmVersionError if ever reached
+    _general_plugin_entry_point()  # must return quietly, not raise
+
+
+def test_general_plugin_entry_point_is_a_no_op_when_the_env_var_is_not_exactly_one(monkeypatch):
+    monkeypatch.setenv("ACCELBENCH_VLLM_HOOK", "true")
+    monkeypatch.setitem(sys.modules, "vllm", None)
+    _general_plugin_entry_point()  # still a no-op: only the literal "1" enables it
+
+
+def test_general_plugin_entry_point_patches_when_the_env_var_is_set(monkeypatch, tmp_path):
+    monkeypatch.setenv("ACCELBENCH_VLLM_HOOK", "1")
+    core_mod = _install_with_a_working_fake_engine_core(monkeypatch, tmp_path, methods=STEP_METHOD_NAMES)
+    try:
+        _general_plugin_entry_point()
+        engine = core_mod.EngineCore(waiting=[])
+        assert engine.step_with_batch_queue() == "step_with_batch_queue-1"
+        assert core_mod.EngineCore.step._accelbench_wrapped is True
+        assert core_mod.EngineCore.step_with_batch_queue._accelbench_wrapped is True
+    finally:
+        import accelbench_step
+
+        accelbench_step.close()
+
+
+def test_general_plugin_entry_point_does_not_warn_about_spawn_even_when_it_looks_like_spawn(monkeypatch, tmp_path):
+    # The entry point is loaded inside the right process either way (that
+    # is the entire point of registering it); unlike install(), it must
+    # never warn about vLLM's own multiprocessing start method.
+    monkeypatch.setenv("ACCELBENCH_VLLM_HOOK", "1")
+    monkeypatch.setenv("VLLM_WORKER_MULTIPROC_METHOD", "spawn")
+    core_mod = _install_with_a_working_fake_engine_core(monkeypatch, tmp_path)
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            _general_plugin_entry_point()
+        assert core_mod.EngineCore.step._accelbench_wrapped is True
+    finally:
+        import accelbench_step
+
+        accelbench_step.close()
+
+
+def test_general_plugin_entry_point_raises_on_an_unchecked_vllm_version_when_enabled(monkeypatch):
+    # Opting in with ACCELBENCH_VLLM_HOOK=1 on an unchecked vllm must not
+    # silently instrument nothing -- same "pinned, not best-effort" stance
+    # as install() itself.
+    monkeypatch.setenv("ACCELBENCH_VLLM_HOOK", "1")
+    monkeypatch.setitem(sys.modules, "vllm", _fake_vllm_module("0.1.0"))
+    with pytest.raises(VllmVersionError, match="0.1.0"):
+        _general_plugin_entry_point()

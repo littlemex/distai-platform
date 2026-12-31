@@ -70,39 +70,57 @@ first time an engine-core process is about to be launched:
   the whole time -- with no exception, no step file, and a server that
   still serves every request successfully, exactly the silent failure
   the module docstring already warns about for patching only ``step``.
-  ``install()`` cannot reach into that second, differently-started
-  process from here: doing so would need vLLM's own
-  ``vllm.general_plugins`` entry-point group (loaded inside
-  ``EngineCore.__init__`` itself, in every process type, specifically
-  to cover this), which needs this module packaged and installed as a
-  real distribution with that entry point declared -- a packaging
-  change this source-tree, used throughout via ``PYTHONPATH`` with no
-  ``pyproject.toml`` of its own, does not make. ``install()`` instead
-  checks, at the moment it is called, for the two conditions most
-  likely to already force ``spawn`` for this run (``
-  VLLM_WORKER_MULTIPROC_METHOD`` already set to ``"spawn"``, or
-  ``torch`` already imported with CUDA already initialized in this
-  process) and raises ``MultiprocessingStartMethodError`` rather than
-  patching a class the engine-core process will never see. This check
-  is necessarily best-effort: it reads this process's own state at call
-  time only, so CUDA initialized in this same process *after*
-  ``install()`` returns but still before the engine is constructed
-  would force ``spawn`` late enough that this check could not have
-  caught it; call ``install()`` before this process does any of its own
-  GPU work, as early as practical, to keep that window as small as
-  possible.
+  Calling ``install()`` directly cannot reach into that second,
+  differently-started process from here.
+
+There are therefore two separate ways to install this hook, not one:
+
+1. **In-process, directly**: call ``install()`` (this module's own
+   public entry point) any time before the engine is constructed, as
+   above. Reaches the engine-core process only under ``fork``.
+   ``install()`` warns (``RuntimeWarning``, naming the plugin route
+   below), rather than refusing outright, when it can tell at call
+   time that ``spawn`` already applies (``VLLM_WORKER_MULTIPROC_METHOD``
+   already ``"spawn"``, or ``torch`` already imported with CUDA already
+   initialized in this process) -- a warning, not a refusal, because
+   this same check is necessarily best-effort (this process's own state
+   at call time only; CUDA initialized here *after* ``install()``
+   returns but still before the engine is constructed would force
+   ``spawn`` late enough that this check could not have caught it
+   either way) and because the plugin route below makes ``install()``
+   reaching the right process optional, not the only way to get there.
+2. **As a vLLM plugin, declared once in this package's own packaging
+   metadata**: ``pyproject.toml`` registers
+   ``_general_plugin_entry_point`` (below) under vLLM's own
+   ``vllm.general_plugins`` entry-point group, which
+   ``vllm.plugins.load_general_plugins`` loads inside
+   ``EngineCore.__init__`` itself -- in *every* process a vLLM
+   installation starts that constructs an ``EngineCore`` at all,
+   ``fork`` or ``spawn`` alike, since each such process runs that same
+   ``__init__`` fresh and loads its own plugins there, before
+   ``step_fn`` is ever bound. Reaching this route at all needs this
+   package actually installed (``pip install -e
+   examples/tools/kernel-bench``, so this source tree stays the one
+   copy), not only importable off ``PYTHONPATH`` the way everything
+   else in this project is documented to run -- entry points are read
+   from installed distribution metadata, not from source alone.
+   ``_general_plugin_entry_point`` is a deliberate no-op unless
+   ``ACCELBENCH_VLLM_HOOK=1`` is also set, so merely having this
+   package installed in some shared environment never changes an
+   unrelated vLLM run that neither needs nor asked for it.
 
 ``patch_engine_core``/``patch_engine_core_step`` (the actual patch
 logic) and ``_stage_for`` take a class/instance directly and import
 nothing from ``vllm``: a unit test can check them against a fake
 ``EngineCore``-shaped class without vllm installed at all; only
-``install()`` (the public entry point) imports the real package and
-checks its version.
+``install()``/``_general_plugin_entry_point`` (vllm_hook's two public
+entry points) import the real package and check its version.
 """
 
 import importlib
 import os
 import sys
+import warnings
 
 CHECKED_VLLM_VERSIONS = ("0.34.0",)
 
@@ -122,16 +140,6 @@ class VllmVersionError(RuntimeError):
     check)."""
 
 
-class MultiprocessingStartMethodError(RuntimeError):
-    """This process is already set up to launch vLLM's engine-core
-    process with the ``spawn`` multiprocessing start method instead of
-    ``fork`` (the module docstring's "``spawn``" case), so patching
-    ``EngineCore`` in this process -- all ``install()`` can do -- would
-    never reach the class the engine-core process actually runs,
-    silently. Raised instead of patching a class nobody downstream will
-    ever see."""
-
-
 def _multiprocessing_would_spawn(environ):
     """Best-effort, checked at ``install()`` call time only (see the
     module docstring's own caveat on this): ``True`` when this process
@@ -148,7 +156,10 @@ def _multiprocessing_would_spawn(environ):
     replicating vllm.utils.system_utils._maybe_force_spawn's exact logic
     would be a second place for that logic to drift out of sync with
     vLLM's own, across versions, as this module's own pinned-version
-    caution already avoids elsewhere."""
+    caution already avoids elsewhere. Used only to decide whether
+    ``install()`` should warn (see the module docstring's two-route
+    section); the plugin route below needs no such check at all, since
+    it is loaded inside the right process either way."""
     if environ.get("VLLM_WORKER_MULTIPROC_METHOD") == "spawn":
         return True
     torch = sys.modules.get("torch")
@@ -262,35 +273,19 @@ def _v1_multiprocessing_enabled(environ):
     return environ.get("VLLM_ENABLE_V1_MULTIPROCESSING", "1") != "0"
 
 
-def install():
-    """Import the real ``vllm`` package, check its version against
+def _patch_installed_vllm():
+    """Shared by ``install()`` and ``_general_plugin_entry_point`` (below):
+    import the real ``vllm`` package, check its version against
     ``CHECKED_VLLM_VERSIONS``, and patch ``vllm.v1.engine.core.
     EngineCore`` with ``patch_engine_core`` (every real per-iteration
     entry point that version's ``run_busy_loop`` might call, not only
-    ``step``). Call once, any time before engine construction (importing
-    ``vllm`` first is not required; this imports it). Raises
-    ``VllmVersionError`` when vllm is not importable, its version has not
-    been checked, or its ``EngineCore`` has none of the entry points this
-    module knows about. Raises ``MultiprocessingStartMethodError`` (see
-    the module docstring's ``fork``/``spawn`` section) when
-    ``VLLM_ENABLE_V1_MULTIPROCESSING`` is left enabled (vLLM's own
-    default -- ``EngineCore`` runs in a second process this one does not
-    share memory with once ``spawn`` applies) and this process already
-    shows one of the two cheaply-checkable reasons vLLM would use
-    ``spawn`` instead of ``fork`` there, rather than patching a class the
-    engine-core process will never see."""
-    environ = os.environ
-    if _v1_multiprocessing_enabled(environ) and _multiprocessing_would_spawn(environ):
-        raise MultiprocessingStartMethodError(
-            "this process already looks set up to launch vLLM's engine-core process with "
-            "the 'spawn' multiprocessing start method (VLLM_WORKER_MULTIPROC_METHOD=spawn, "
-            "or CUDA already initialized in this process): patching EngineCore here would "
-            "not reach the engine-core process's own, separately-imported copy of that "
-            "class, with no exception and no step file once the engine actually runs. Call "
-            "install() before this process does any of its own GPU/CUDA work (keeping "
-            "vLLM's default 'fork' start method in effect), or set "
-            "VLLM_ENABLE_V1_MULTIPROCESSING=0 to run EngineCore in this same process instead "
-            "(see accelbench_step/README.md's \"Wrapping a vLLM engine step\" section).")
+    ``step``). Raises ``VllmVersionError`` when vllm is not importable,
+    its version has not been checked, or its ``EngineCore`` has none of
+    the entry points this module knows about -- deliberately with no
+    multiprocessing-start-method awareness of its own (see the module
+    docstring's two-route section): the two callers differ on whether
+    that question even applies to them, not on how to patch once it is
+    settled."""
     try:
         import vllm
     except ImportError as e:
@@ -308,3 +303,86 @@ def install():
 
     core_mod = importlib.import_module("vllm.v1.engine.core")
     patch_engine_core(core_mod.EngineCore, step, phase)
+
+
+def install():
+    """Patch ``vllm.v1.engine.core.EngineCore`` in this process directly
+    (``_patch_installed_vllm``, above). Call once, any time before the
+    engine is constructed (importing ``vllm`` first is not required;
+    this imports it). Raises ``VllmVersionError`` when vllm is not
+    importable, its version has not been checked, or its ``EngineCore``
+    has none of the entry points this module knows about.
+
+    Warns (``RuntimeWarning``) rather than refusing when
+    ``VLLM_ENABLE_V1_MULTIPROCESSING`` is left enabled (vLLM's own
+    default -- ``EngineCore`` then runs in a second process this one
+    does not share memory with once ``spawn`` applies -- see the module
+    docstring's ``fork``/``spawn`` section) and this process already
+    shows one of the two cheaply-checkable reasons vLLM would use
+    ``spawn`` instead of ``fork`` there: patching still happens (this
+    process's own copy of the class is patched either way, which is
+    never wrong by itself), but it may not be the patch the engine-core
+    process actually runs under -- register
+    ``_general_plugin_entry_point`` as a ``vllm.general_plugins`` entry
+    point instead (or as well; both can be active at once, since
+    patching is idempotent) for a route that reaches that process
+    either way."""
+    environ = os.environ
+    if _v1_multiprocessing_enabled(environ) and _multiprocessing_would_spawn(environ):
+        warnings.warn(
+            "this process already looks set up to launch vLLM's engine-core process with "
+            "the 'spawn' multiprocessing start method (VLLM_WORKER_MULTIPROC_METHOD=spawn, "
+            "or CUDA already initialized in this process): install() patches only this "
+            "process's own copy of EngineCore, which the engine-core process's own, "
+            "separately-imported copy will not see once spawn applies, with no exception and "
+            "no step file once the engine actually runs. Register "
+            "accelbench_step.vllm_hook:_general_plugin_entry_point as a "
+            "'vllm.general_plugins' entry point and set ACCELBENCH_VLLM_HOOK=1 instead (see "
+            "accelbench_step/README.md's \"Wrapping a vLLM engine step\" section), which "
+            "vLLM itself loads inside every process it starts, fork or spawn alike.",
+            RuntimeWarning, stacklevel=2)
+    _patch_installed_vllm()
+
+
+def _vllm_hook_enabled(environ):
+    """``ACCELBENCH_VLLM_HOOK=1`` (exactly that literal), checked by
+    ``_general_plugin_entry_point`` so that merely having this package
+    installed in some shared environment never changes an unrelated
+    vLLM run that neither needs nor asked for this hook. Every other
+    value, including unset, is disabled -- not validated any further,
+    unlike accelbench_step's own ``ACCELBENCH_*`` run-identity variables
+    (``kernel_bench.ids.RunIdentityError``'s own callers): an unrelated
+    vLLM run must never fail over a stray, malformed value of a variable
+    it does not use."""
+    return environ.get("ACCELBENCH_VLLM_HOOK") == "1"
+
+
+def _general_plugin_entry_point():
+    """The callable this package's own ``pyproject.toml`` registers under
+    vLLM's own ``vllm.general_plugins`` entry-point group (see the
+    module docstring's two-route section). ``vllm.plugins.
+    load_general_plugins`` loads every entry point in that group, and
+    calls each with no arguments, inside ``EngineCore.__init__`` itself
+    -- in *every* process a vLLM installation starts that constructs an
+    ``EngineCore`` at all (vLLM's own comment: "loaded in all processes
+    (process0, engine core process and ... processes)"), before
+    ``step_fn`` is bound, regardless of whether that process was forked
+    or spawned. A no-op unless ``ACCELBENCH_VLLM_HOOK=1``
+    (``_vllm_hook_enabled``) is also set: an entry point, once
+    registered in this package's own metadata, is discovered and loaded
+    by every vLLM process that can find it, whether or not that
+    particular run wants it instrumented at all.
+
+    Raises ``VllmVersionError`` (propagated from ``_patch_installed_vllm``)
+    on an unchecked vllm version or an unrecognized ``EngineCore`` shape,
+    same as ``install()``, when the hook *is* enabled: vLLM's own
+    ``load_general_plugins`` calls a loaded plugin's callable with no
+    exception handling of its own around that call (only around
+    discovering/importing it), so this propagates out of
+    ``EngineCore.__init__`` and fails that process's own construction
+    loudly, consistent with this module's "pinned, not best-effort"
+    stance elsewhere -- opting in with ``ACCELBENCH_VLLM_HOOK=1`` on an
+    unchecked vllm must not silently instrument nothing instead."""
+    if not _vllm_hook_enabled(os.environ):
+        return
+    _patch_installed_vllm()
