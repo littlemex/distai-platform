@@ -539,37 +539,39 @@ for path in files:
             fail(f"{rel}: {label}: {m.group(0)}")
 ok(f"scanned {len(files)} files for environment-specific values")
 
-# 7. No review-history or process language anywhere in shipped text: this
-#    package's code, comments, tests, schema descriptions and README state
-#    the current rule and its reason, never how or when a review changed it.
-review_patterns = [
-    r"\breview\s+(?:round|finding)s?\b",
-    r"\badversarial\s+review\b",
-    r"\bschema\s+worker\b",
-    r"\bworkload\s+worker\b",
-    r"\btask'?s\s+own\s+words\b",
-    r"\bCOMMON\.md\b",
-    r"\bREPORT\.md\b",
-    r"/Users/[a-z0-9_-]+/",
+# 7. No review-history or process-history language anywhere this project
+#    controls: not which review round or finding something came from, not
+#    a reviewer's own line-item numbering, not what a file "used to" say.
+#    A description states the current rule and its reason alone, never
+#    how or when it was found. third_party/ (code this project does not
+#    control) and this script itself (whose own comments describing these
+#    patterns would otherwise match them) are excluded from the scan.
+review_patterns = {
+    "review round/finding": r"\breview\s+(?:round|finding)s?\b",
+    "adversarial review": r"\badversarial\s+review\b",
+    "schema/workload worker": r"\b(?:schema|workload)\s+worker\b",
+    "task's own words": r"\btask'?s\s+own\s+words\b",
+    "REPORT.md/CONTRACT.md/RESULTSn/worker": r"REPORT\.md|CONTRACT\.md|RESULTS[0-9]|(?<!oci-)\bworker\b",
+    "a home directory path": r"/Users/[a-z0-9_-]+/",
     # A reviewer's own line-item numbering is never a stable name for a
     # rule: the word "item" or "finding" directly followed by a plain
     # number. Digits only, so an RFC's own lettered findings stay
     # untouched.
-    r"\bitem\s+[0-9]+\b",
-    r"\bfinding\s+[0-9]+\b",
-    r"review['\u2019]s\b",
-    r"\(review\)",
-    r"\bprevious\s+version\b",
-    r"\bused to\b",
-]
-for path in files:
+    "item N/finding N": r"\b(?:item|finding)\s+[0-9]+\b",
+    "round N's / round N of/review": r"\bround\s+[0-9]+'s\b|\bround\s+[0-9]+\s+(?:of|review)\b",
+    "review's/(review)": r"review['\u2019]s\b|\(review\)",
+    "previous version/used to": r"\bprevious\s+version\b|\bused to\b",
+}
+review_files = [p for p in files if "/third_party/" not in p.replace(os.sep, "/")
+                and not p.replace(os.sep, "/").endswith("tests/0.static.sh")]
+for path in sorted(review_files):
     text = open(path, encoding="utf-8", errors="replace").read()
     rel = os.path.relpath(path, base)
-    for pat in review_patterns:
-        for lineno, line in enumerate(text.splitlines(), 1):
-            if re.search(pat, line, re.I):
-                fail(f"{rel}:{lineno}: review-history/process language: {line.strip()!r}")
-ok(f"scanned {len(files)} files for review-history/process language")
+    for label, pat in review_patterns.items():
+        for m in re.finditer(pat, text, re.I):
+            line_no = text.count("\n", 0, m.start()) + 1
+            fail(f"{rel}:{line_no}: review-history/process language ({label}): {m.group(0)!r}")
+ok(f"scanned {len(review_files)} files (excluding third_party/ and this script) for review-history/process language")
 
 sys.exit(1 if failures else 0)
 PYEOF

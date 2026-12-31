@@ -40,7 +40,7 @@
     },
     "extractor": {
       "type": "string",
-      "description": "Which extractor wrote this file (for example nsys-step-attribution, cpu-step-attribution).",
+      "description": "Which extractor wrote this file (for example nsys-step-attribution, cpu-step-attribution). Not a closed enum at the recording level: a project adds extractor names over time, and extractor_version already distinguishes versions of one name. export's own x-public-allow below is a separate, narrower publication list.",
       "x-compare": "key",
       "x-public": "keep",
       "x-public-allow": {

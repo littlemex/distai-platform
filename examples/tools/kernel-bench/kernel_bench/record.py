@@ -258,8 +258,8 @@ def utc_now():
     return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-# Re-exported here too, alongside the rule itself (RFC #169 section 14,
-# ``ids``), for a caller that still reaches these through ``record``.
+# Re-exported so a caller can still import this from ``record``
+# (RFC #169 section 14 places the rule itself in ``ids``).
 make_run_id = ids.make_run_id
 
 
