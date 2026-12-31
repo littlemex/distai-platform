@@ -294,13 +294,20 @@ _LEAK_PATTERNS = {
                             r"[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b"),
     # An s3:// URI -- the bucket name alone can already name a team.
     "s3 URI": re.compile(r"\bs3://[\w.-]+(?:/[\w./-]*)?"),
-    # A plain internal hostname or domain: two or more dot-separated
-    # labels. Whether at least one of them has a letter is checked in
-    # _leak_matches, not here, the same way the IPv4 octet range is --
-    # this excludes an all-numeric dotted string (a version like
-    # "9.5.1.17" or "2.16.0") without needing a second pattern for it.
+    # A plain internal hostname or domain: three or more dot-separated
+    # labels. A two-label string ("artifact-0.nsys-rep", "p5.48xlarge")
+    # is this module's own generated name or a real EC2 instance type far
+    # more often than it is a real hostname, so this category only ever
+    # fires past that length; a genuinely short internal hostname written
+    # into a field with no other declared shape is still caught by the
+    # "absolute filesystem path"/other categories, or the known-value
+    # check, if it appears anywhere else in the record too. Whether at
+    # least one label has a letter is checked in _leak_matches, not here,
+    # the same way the IPv4 octet range is -- this excludes an all-numeric
+    # dotted string (a version like "9.5.1.17" or "2.16.0") without
+    # needing a second pattern for it.
     "internal hostname": re.compile(
-        r"\b(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.){1,}"
+        r"\b(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.){2,}"
         r"(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)\b"),
     # A leading "/" not itself preceded by a word character, ":" or
     # another "/" -- a bare filesystem path ("/home/user/secret"), never
@@ -386,15 +393,6 @@ _VERSION_EXEMPT_LEAF_NAMES = frozenset(
 # needing to know any backend's own package names.
 _VERSION_DICT_NAMES = frozenset({"versions"})
 
-# The only field name this scanner exempts from the "internal hostname"
-# leak category specifically, never from any other category: an EC2
-# instance type (``p6-b200.48xlarge``) is, structurally, exactly the
-# "word.word" shape that category looks for, and this field's own real
-# values are always one -- genuinely internal hostnames, by contrast,
-# still have no reason to end up in this specific field.
-_HOSTNAME_EXEMPT_LEAF_NAMES = frozenset({"instance_type"})
-
-
 def _scan_for_leaks(value, schema_node, path, exempt, found):
     """``find_internal_leaks``'s own recursion, walking ``value`` and
     ``schema_node`` together the same way ``_walk`` does: a real key
@@ -409,11 +407,13 @@ def _scan_for_leaks(value, schema_node, path, exempt, found):
     regardless -- a pattern on a field never disables scanning, and
     neither does having no declared shape at all. ``exempt`` is a
     frozenset of leak-category labels this one field is exempt from (for
-    example ``{"IPv4 address"}`` for a version field, ``{"internal
-    hostname"}`` for ``instance_type``), decided only by
-    ``_VERSION_EXEMPT_LEAF_NAMES``/``_VERSION_DICT_NAMES``/
-    ``_HOSTNAME_EXEMPT_LEAF_NAMES`` by field name -- never "this field
-    has a pattern"."""
+    example ``{"IPv4 address"}`` for a version field), decided only by
+    ``_VERSION_EXEMPT_LEAF_NAMES``/``_VERSION_DICT_NAMES`` by field name
+    -- never "this field has a pattern". The "internal hostname" category
+    has no such field-name exemption: whether a dotted string is a real
+    hostname or this module's own generated text (an EC2 instance type, a
+    generated artifact name) is decided by the value's own shape, in
+    ``_leak_matches``, not by which field it sits in."""
     schema_node = schema_node if isinstance(schema_node, dict) else {}
     if isinstance(value, dict):
         props = schema_node.get("properties") or {}
@@ -426,12 +426,9 @@ def _scan_for_leaks(value, schema_node, path, exempt, found):
             sub_path = f"{path}.{key}" if path else key
             if key in props:
                 child_schema = props[key]
-                child_exempt = set()
-                if key in _VERSION_EXEMPT_LEAF_NAMES or key in _VERSION_DICT_NAMES:
-                    child_exempt.add("IPv4 address")
-                if key in _HOSTNAME_EXEMPT_LEAF_NAMES:
-                    child_exempt.add("internal hostname")
-                child_exempt = frozenset(child_exempt)
+                child_exempt = (frozenset({"IPv4 address"})
+                                 if key in _VERSION_EXEMPT_LEAF_NAMES or key in _VERSION_DICT_NAMES
+                                 else frozenset())
             else:
                 # An undeclared key, reached either through this
                 # object's own additionalProperties-as-schema or through

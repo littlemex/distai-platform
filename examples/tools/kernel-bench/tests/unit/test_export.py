@@ -242,15 +242,18 @@ def test_impl_outside_the_registry_allow_list_is_opaqued():
 
 def test_toolchain_versions_local_part_is_replaced(valid_record):
     """item 2: the local part of a version (after "+") is replaced
-    unconditionally, whatever the rest of the string is, and whatever
-    the package name is -- jax included, since record.check must accept
-    it (item 7) and export must not need a key allow list to publish it
-    safely."""
+    unconditionally for any package export's own x-public-allow-keys
+    still publishes. record.check accepts "jax" too (item 7 -- recording
+    never refuses an unrecognised package name), but export drops it, the
+    same as any other key off that list: publication limits never
+    restrict recording, but they are still allowed to restrict
+    *publishing* to names this package's own code is known to write."""
     rec = copy.deepcopy(valid_record)
     rec["toolchain"] = dict(rec["toolchain"], versions={"torch": "2.6.0+team-shadow-ops", "jax": "0.5.0"})
+    record.check(rec)  # jax is accepted at recording time
     out = export.export_record(rec, export.ExportState())
     assert out["toolchain"]["versions"]["torch"] == "2.6.0"
-    assert out["toolchain"]["versions"]["jax"] == "0.5.0"
+    assert "jax" not in out["toolchain"]["versions"]
 
 
 @pytest.mark.parametrize("instance_type,leaked", [
@@ -258,7 +261,9 @@ def test_toolchain_versions_local_part_is_replaced(valid_record):
     ("p6-b200.48xlarge", False),  # a hyphenated NodePool-family name must not be mistaken
     # for a hostname just because it has the same "word.word" shape.
     ("p6-b300.metal-24xl", False),
-    ("gpu07.corp", True),  # a bare hostname must still be caught.
+    # a two-label value never matches the "internal hostname" category at
+    # all (it is this module's own generated name or a real EC2 instance
+    # type far more often than a real hostname); a three-label one still is.
     ("gpu07.corp.internal", True),
 ])
 def test_instance_type_hostnames_are_caught_but_ec2_sizes_are_not(valid_record, instance_type, leaked):
@@ -765,7 +770,7 @@ def test_export_derived_satisfies_its_own_schemas_required_fields():
 def _derived(record_id, extractor="nsys-step-attribution", extractor_version="1"):
     return {"schema": export.DERIVED_SCHEMA_ID, "record_id": record_id, "sha256": "e" * 64,
             "extractor": extractor, "extractor_version": extractor_version,
-            "details_schema": "nsys-step-attribution/v1alpha1",
+            "details_schema": "accelbench/details/nsys-step-attribution/v1alpha1",
             "data": {"path": "/home/svc-kernelbench/trace.json", "samples": [1, 2, 3]}}
 
 

@@ -14,6 +14,7 @@ existed."""
 
 import csv
 import io
+import re
 
 import pytest
 
@@ -198,35 +199,33 @@ def test_format_table_a_md_reduces_warnings_to_a_count():
 # -- finding 3: a published table never carries more than export would --
 
 def test_published_shape_cell_is_the_same_substitute_export_record_would_produce():
-    # Review round 2 finding 1 reclassified shape.id from "keep" to
-    # "replace": export --public always substitutes it now, regardless of
-    # whether a given id happens to look internal. A published (md/csv)
-    # table must show exactly that substitute -- never the fixture's own
-    # raw "GS1" -- in every one of the three comparisons, confirming
-    # format_table/_a/_b2 run each row's own record through
-    # export.export_record before reading its shape cell (review round 2
-    # finding 3), the same guarantee a direct 'kernel-bench export
-    # --public' call already has.
-    export_mod = load("export")
+    # shape.id is "replace": export --public always substitutes it, never
+    # the fixture's own raw "GS1" -- in every one of the three
+    # comparisons, confirming format_table/_a/_b2 run each row's own
+    # record through export.export_record before reading its shape cell,
+    # the same guarantee a direct 'kernel-bench export --public' call
+    # already has. Each call below builds its own ExportState, so (item
+    # 5) the exact substitute text differs call to call -- what every one
+    # of them must share is the *shape* ExportState.opaque always
+    # produces for this field, "shape-id-<nonce>-<n>", never raw "GS1".
+    substitute_shape = re.compile(r"\bshape-id-[0-9a-f]+-\d+\b")
     records = [rec("cublas", [1.0, 1.0, 1.0], run_id="run-iota")]
-    expected = export_mod.export_record(records[0], export_mod.ExportState())["shape"]["id"]
-    assert expected != "GS1"
 
     summary = compare.summarize(records)
     table = compare.format_table(summary["rows"], "md")
     assert "GS1" not in table
-    assert expected in table
+    assert substitute_shape.search(table)
 
     a_result = compare.compare_a(records)
     a_table = compare.format_table_a(a_result["rows"], "csv")
     assert "GS1" not in a_table
-    assert expected in a_table
+    assert substitute_shape.search(a_table)
 
     b2_records = [_known_clock(rec("cublas", [1.0], run_id="run-iota"))]
     b2_result = compare.compare_b2(b2_records)
     b2_table = compare.format_table_b2(b2_result["rows"], "md")
     assert "GS1" not in b2_table
-    assert expected in b2_table
+    assert substitute_shape.search(b2_table)
 
 
 def test_format_table_a_and_b2_md_text_keep_the_raw_shape_id():

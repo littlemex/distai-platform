@@ -1774,14 +1774,7 @@
                 "B2": "info"
               },
               "x-public": "keep",
-              "pattern": "^[A-Za-z0-9][A-Za-z0-9_./-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$",
-              "x-public-allow": {
-                "enum": [
-                  "cuda-accelerator/1",
-                  "cuda-toolchain/1"
-                ],
-                "description": "runner.py's own CUDA_ACCELERATOR_DETAILS_SCHEMA/CUDA_TOOLCHAIN_DETAILS_SCHEMA constants (test_export.py checks this list stays in sync)."
-              }
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_./-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$"
             }
           },
           "required": [
