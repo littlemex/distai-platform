@@ -267,7 +267,7 @@ def test_interleaved_follows_the_schedule_and_drops_a_failing_implementation():
         call()
         return 1.0, 0.1
 
-    ms, cpu_ms, errors = timing.interleaved(calls, 3, "events", {"a": 1, "b": 1, "c": 1}, timer=timer)
+    ms, cpu_ms, errors = timing.interleaved(calls, 3, timer, {"a": 1, "b": 1, "c": 1})
     expected = [n for o in schedule.schedule(["a", "b", "c"], 3) for n in o]
     assert order == [n for i, n in enumerate(expected) if not (n == "b" and expected[:i].count("b") >= 2)]
     assert len(ms["a"]) == len(ms["c"]) == 3
@@ -277,9 +277,10 @@ def test_interleaved_follows_the_schedule_and_drops_a_failing_implementation():
     assert set(errors) == {"b"}
 
 
-def test_interleaved_rejects_an_unknown_method():
-    with pytest.raises(ValueError):
-        timing.interleaved({"a": lambda: None}, 1, "stopwatch", timer=lambda c, n: (1.0, None))
+# An unknown timing *method* ("stopwatch") is no longer something
+# timing.interleaved itself validates -- resolving a method name to a timer
+# callable is a backend's own job now (backend.Backend.timer); the
+# equivalent check lives with the cuda backend's own tests.
 
 
 def test_launches_for_reaches_the_target_despite_a_fixed_cost():
@@ -378,7 +379,7 @@ class FirstCallFails(FakeImpl):
 
 
 def test_a_launch_count_failure_keeps_warmup_config_and_accuracy(monkeypatch):
-    def broken(call, target_ms):
+    def broken(call, target_ms, measure):
         raise RuntimeError("estimate failed")
 
     monkeypatch.setattr(timing, "launches_for", broken)
@@ -636,7 +637,7 @@ def test_triton_disk_cache_hit_and_miss_are_recorded_on_the_config():
     assert "tuned_on" not in cfg2
 
 
-def _fake_interleaved(calls, rounds, timer, launches, nvtx=False):
+def _fake_interleaved(calls, rounds, timer, launches, nvtx_push=None, nvtx_pop=None):
     """Stands for timing.interleaved without needing torch: every call
     "succeeds" with the same per-round times."""
     ms = {name: [1.0] * rounds for name in calls}
@@ -644,7 +645,7 @@ def _fake_interleaved(calls, rounds, timer, launches, nvtx=False):
     return ms, cpu_ms, {}
 
 
-def _fake_interleaved_with_error(calls, rounds, timer, launches, nvtx=False):
+def _fake_interleaved_with_error(calls, rounds, timer, launches, nvtx_push=None, nvtx_pop=None):
     """Like ``_fake_interleaved``, but ``"ws"`` fails mid-run."""
     ms = {name: [1.0] * rounds for name in calls}
     cpu_ms = {name: [0.1] * rounds for name in calls}

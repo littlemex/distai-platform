@@ -24,6 +24,10 @@ from .inputs import parse_distribution
 
 def _add_case_args(p, mode):
     p.add_argument("--op", choices=shapes.OPS, required=True)
+    p.add_argument("--backend", default="cuda",
+                   help="which backend.Backend runs this case (RFC #169 section 3); the built-in cuda "
+                        "(default), or any name registered through the accelbench.backends entry point "
+                        "group -- not a fixed choice list, since that set is open")
     p.add_argument("--impl", default=None,
                    help="comma-separated implementations (default: every one available here"
                         + (", that has an autotuner)" if mode == "tune" else ")"))
@@ -114,6 +118,7 @@ def parser():
                    help="print the rows as JSON lines (errors and warnings go to standard error)")
     ls = sub.add_parser("list", help="shape tables and implementations")
     ls.add_argument("--op", choices=shapes.OPS, default=None)
+    ls.add_argument("--backend", default="cuda", help="list this backend's implementations (default: cuda)")
     m = sub.add_parser("migrate", help="convert kernel-bench/v1 (#168) records to accelbench/v1alpha1")
     m.add_argument("files", nargs="+", help="kernel-bench/v1 JSONL files or saved container logs")
     m.add_argument("--out", required=True, help="accelbench/v1alpha1 JSONL file to write (created or appended)")
@@ -132,14 +137,20 @@ def _finish_case_opts(p, opts):
         p.error(str(e))
     opts.shape_token = None
     opts.impls = [n.strip() for n in opts.impl.split(",") if n.strip()] if opts.impl else None
-    from . import impls
+    from . import backend as backend_mod
 
+    try:
+        opts.backend_obj = backend_mod.get_backend(opts.backend)
+    except backend_mod.BackendNotFound as e:
+        p.error(str(e))
     for name in opts.impls or ():
         try:
-            impls.by_name(opts.op, name)
+            opts.backend_obj.by_name(opts.op, name)
         except KeyError as e:
             p.error(e.args[0])
     if opts.mode == "profile":
+        if not opts.backend_obj.supports_profiling:
+            p.error(f"profile mode needs a backend with profiling support; {opts.backend!r} has none")
         if not opts.impls or len(opts.impls) != 1:
             p.error("profile takes exactly one --impl")
         if len(opts.shapes) != 1:
@@ -213,7 +224,7 @@ def _finish_case_opts(p, opts):
         opts.out = os.path.join(opts.out_dir, opts.run_id + ".jsonl")
 
 
-def _list(op):
+def _list(op, backend_name="cuda"):
     for name in shapes.OPS:
         if op and name != op:
             continue
@@ -225,21 +236,25 @@ def _list(op):
                     extra = f" {row.phase} {'causal' if row.causal else 'non-causal'}"
                 dims = " ".join(f"{k}={v}" for k, v in row.dims().items())
                 print(f"  {table:6s} {row.id:6s} {dims}{extra}")
-    try:
-        from . import envinfo, impls
+    from . import backend as backend_mod
 
-        cc = envinfo.capability(0)
+    try:
+        back = backend_mod.get_backend(backend_name)
+    except backend_mod.BackendNotFound as e:
+        print(f"kernel-bench: {e}", file=sys.stderr)
+        return 2
+    try:
+        cc = back.capability(0)
         status = lambda i: i.available(cc) or "available"  # noqa: E731
     except Exception as e:  # noqa: BLE001
-        print(f"(no GPU or no PyTorch here, availability not checked: {e!r})"[:200])
-        from . import impls
-
+        print(f"(no GPU or this backend's dependency is not here, availability not checked: {e!r})"[:200])
         status = lambda i: "-"  # noqa: E731
-    print("implementations:")
-    for i in impls.REGISTRY:
-        if op and i.op != op:
+    print(f"implementations ({back.name}):")
+    for name in shapes.OPS:
+        if op and name != op:
             continue
-        print(f"  {i.op:9s} {i.name:28s} {'tunable ' if i.tunable else ''}{i.summary}; {status(i)}")
+        for i in back.implementations_for(name):
+            print(f"  {i.op:9s} {i.name:28s} {'tunable ' if i.tunable else ''}{i.summary}; {status(i)}")
     return 0
 
 
@@ -267,7 +282,7 @@ def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     opts = p.parse_args(argv)
     if opts.mode == "list":
-        return _list(opts.op)
+        return _list(opts.op, opts.backend)
     if opts.mode == "migrate":
         from . import migrate
 
@@ -343,11 +358,9 @@ def main(argv=None):
 
     writer = Writer(opts.out, stdout=not opts.no_stdout)
     if opts.mode == "profile":
-        from . import profile
-
-        status = profile.run(opts, writer)
+        status = opts.backend_obj.profile_run(opts, writer)
         return status if status in (EXIT_OK, EXIT_NOTHING_RAN) else EXIT_ERROR
     from . import runner
 
-    runner.run(opts, writer)
+    runner.run(opts, writer, backend=opts.backend_obj)
     return exit_status(writer.records)

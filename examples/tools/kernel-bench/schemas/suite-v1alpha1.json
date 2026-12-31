@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/littlemex/distai-platform/examples/tools/kernel-bench/schemas/suite-v1alpha1.json",
+  "title": "accelbench/suite/v1alpha1",
+  "description": "A suite file: one (op, table) pair's shape rows, moved out of kernel_bench/shapes.py into a versioned data file (RFC #169 section 13 step 4). Validated the same way as a result record -- kernel_bench.record's own generic walker, not a second hand-written checker. additionalProperties is false everywhere on purpose: a suite file can never name a library path (RFC #169 section 13 step 6's rule) because no key for one exists in this schema at all, not because a value happens to be rejected.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "op", "table", "rows"],
+  "properties": {
+    "schema": {
+      "type": "string",
+      "const": "accelbench/suite/v1alpha1"
+    },
+    "op": {
+      "type": "string",
+      "enum": ["gemm", "attention"]
+    },
+    "table": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$",
+      "description": "paper, extra, smoke, or a name a later suite file adds; not a closed enum here, the same way shapes.TABLE_NAMES is not read from this schema."
+    },
+    "source": {
+      "type": ["string", "null"],
+      "description": "Where the table comes from (e.g. an arXiv id); shapes.PAPER for the paper table."
+    },
+    "rows": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z][A-Za-z0-9_-]*$"
+          },
+          "M": {"type": "integer", "minimum": 1},
+          "N": {"type": "integer", "minimum": 1},
+          "K": {"type": "integer", "minimum": 1},
+          "B": {"type": "integer", "minimum": 1},
+          "H": {"type": "integer", "minimum": 1},
+          "S_q": {"type": "integer", "minimum": 1},
+          "S_kv": {"type": "integer", "minimum": 1},
+          "D": {"type": "integer", "minimum": 1},
+          "phase": {
+            "type": ["string", "null"],
+            "enum": ["fwd", "bwd", null],
+            "description": "Attention rows outside the paper table only; the paper's own rows (AFC/AFN/ABC) set this in the suite file instead of taking it from the command line."
+          },
+          "causal": {
+            "type": ["boolean", "null"]
+          },
+          "origin": {
+            "type": ["string", "null"],
+            "description": "This row's own run_id, the workload it was measured to improve (RFC #169 sections 4 and 14); overridden by --origin, but outranks an inherited environment value (kernel_bench.runner.Context._origin_for)."
+          }
+        }
+      }
+    }
+  }
+}

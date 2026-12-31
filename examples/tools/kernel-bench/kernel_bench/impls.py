@@ -35,6 +35,7 @@ import os
 import re
 
 from . import third_party
+from .implementation import Impl, Prepared  # noqa: F401 -- re-exported; see implementation.py
 
 GEMM = "gemm"
 ATTENTION = "attention"
@@ -261,37 +262,6 @@ def _matmul_flags():
         "allow_fp16_reduced_precision_reduction": bool(m.allow_fp16_reduced_precision_reduction),
         "allow_bf16_reduced_precision_reduction": bool(m.allow_bf16_reduced_precision_reduction),
     }
-
-
-class Prepared:
-    def __init__(self, call, outputs, config, impl_source=None, notes=None):
-        self.call = call
-        self.outputs = outputs
-        self.config = config
-        self.impl_source = impl_source
-        self.notes = notes or {}
-
-
-class Impl:
-    name = ""
-    op = ""
-    tunable = False
-    summary = ""
-    # Who chooses the configuration (record.CONFIG_SOURCES).
-    config_source = "internal"
-    # Whether a run without --impl includes this implementation.
-    selected_by_default = True
-
-    def available(self, cc):
-        return None
-
-    def autotuner(self):
-        """The autotuner object this implementation's kernel runs through, or
-        None; only called when ``available`` returned None."""
-        return None
-
-    def prepare(self, case):
-        raise NotImplementedError
 
 
 def _need_cc(cc, minimum=None, majors=None):

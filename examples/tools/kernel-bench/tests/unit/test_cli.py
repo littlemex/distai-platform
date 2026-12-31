@@ -130,9 +130,15 @@ def test_unknown_implementation_is_an_argument_error():
     assert e.value.code == 2
 
 
-def test_there_is_no_backend_option_without_a_second_backend():
+def test_backend_defaults_to_cuda():
+    opts = finish(["bench", "--op", "gemm", "--shapes", "GS1"])
+    assert opts.backend == "cuda"
+    assert opts.backend_obj.name == "cuda"
+
+
+def test_an_unregistered_backend_name_is_an_argument_error():
     with pytest.raises(SystemExit) as e:
-        cli.parser().parse_args(["bench", "--op", "gemm", "--backend", "cuda"])
+        finish(["bench", "--op", "gemm", "--shapes", "GS1", "--backend", "no-such-backend"])
     assert e.value.code == 2
 
 

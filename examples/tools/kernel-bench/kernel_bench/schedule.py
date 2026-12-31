@@ -1,32 +1,95 @@
-"""The order in which implementations are timed.
+"""The order in which implementations are timed (RFC #169 section 6).
 
-Every round times every implementation once, and the order rotates by one
-position per round: with implementations ``[a, b, c]``, round 0 is
-``a b c``, round 1 is ``b c a``, round 2 is ``c a b``, round 3 is ``a b c``
-again. A slow drift of the GPU (clock, temperature, power) during a run then
-affects every implementation alike, and no implementation always runs right
-after the same neighbour. With a number of rounds that is a multiple of the
-number of implementations, every implementation takes every position equally
-often.
+The default is carry-over balanced: a Williams design. For ``n``
+implementations, one *set* is ``n`` rounds when ``n`` is even, ``2n``
+rounds when ``n`` is odd; within a set, every implementation follows every
+other implementation an equal number of times across the rounds (the
+switch from the end of one round to the start of the next is not part of
+the balance -- every round still starts with one discarded measurement of
+its first implementation, so a slow drift of the GPU during a run affects
+every implementation alike and no implementation is always preceded by
+the same one other implementation, as a plain rotation would be, F8).
+``--rounds`` is rounded up to a whole number of sets (``rounded_rounds``);
+the rounding itself is recorded in ``timing.rounds``.
+
+The even-``n`` square below is the standard construction for a Latin
+square balanced for immediate carry-over (every ordered pair of distinct
+treatments occurs as a consecutive pair exactly once across its ``n``
+rows): row ``i``, column ``j`` is ``(j // 2 + i) % n`` for an even ``j``,
+``(n - (j - 1) // 2 - 1 + i) % n`` for an odd one. For odd ``n`` the same
+square is not balanced on its own (it is still a Latin square, so it is
+*position*-balanced, but several ordered pairs are missing entirely and
+others are doubled); appending each of its rows reversed gives the
+standard ``2n``-row fix, after which every ordered pair occurs exactly
+twice.
 """
 
 
-def rotated_order(impls, round_index):
-    """The order of ``impls`` in round ``round_index`` (0-based)."""
-    impls = list(impls)
-    if round_index < 0:
-        raise ValueError("round_index must be >= 0")
-    if not impls:
-        return []
-    shift = round_index % len(impls)
-    return impls[shift:] + impls[:shift]
+def _williams_square(n):
+    """One ``n``-row Latin square (each row and each column a permutation
+    of ``range(n)``), balanced for immediate carry-over on its own when
+    ``n`` is even; see the module docstring."""
+    rows = []
+    for i in range(n):
+        row = []
+        for j in range(n):
+            if j % 2 == 0:
+                val = (j // 2 + i) % n
+            else:
+                val = (n - (j - 1) // 2 - 1 + i) % n
+            row.append(val)
+        rows.append(row)
+    return rows
+
+
+def set_size(n):
+    """Rounds in one balanced set for ``n`` implementations (RFC #169
+    section 6): ``n`` when even, ``2n`` when odd; 1 for 0 or 1
+    implementation (nothing to balance, so every round is its own,
+    trivially balanced, "set")."""
+    if n <= 1:
+        return 1
+    return n if n % 2 == 0 else 2 * n
+
+
+def rounded_rounds(n, requested):
+    """``requested`` rounded up to a whole number of balanced sets for
+    ``n`` implementations (RFC #169 section 6: 15 becomes 18 for three
+    implementations, whose set size is 6)."""
+    if requested < 1:
+        raise ValueError("requested must be >= 1")
+    size = set_size(n)
+    return -(-requested // size) * size
+
+
+def carry_over_balanced_set(impls):
+    """One balanced set (RFC #169 section 6) of ``impls``, as a list of
+    rows (each a permutation of ``impls``): the Williams square above for
+    an even number of implementations, that square followed by each of
+    its rows reversed for an odd number, or a single row for 0 or 1."""
+    names = list(impls)
+    n = len(names)
+    if n <= 1:
+        return [list(names)] if n else []
+    square = _williams_square(n)
+    if n % 2 == 1:
+        square = square + [list(reversed(row)) for row in square]
+    return [[names[idx] for idx in row] for row in square]
 
 
 def schedule(impls, rounds):
-    """The order of every round, as a list of ``rounds`` lists."""
+    """The order of every round, as a list of ``rounds`` lists: whole
+    balanced sets back to back, truncated to ``rounds`` rows (the caller
+    decides whether ``rounds`` is itself already a whole number of sets;
+    ``rounded_rounds`` computes that)."""
     if rounds < 1:
         raise ValueError("rounds must be >= 1")
-    return [rotated_order(impls, r) for r in range(rounds)]
+    names = list(impls)
+    if not names:
+        return [[] for _ in range(rounds)]
+    one_set = carry_over_balanced_set(names)
+    reps = -(-rounds // len(one_set))
+    return (one_set * reps)[:rounds]
 
 
 def positions(impls, rounds):
@@ -53,19 +116,13 @@ def predecessors(impls, rounds):
 def is_balanced(impls, rounds):
     """Whether, across ``rounds`` rounds, every ordered pair of distinct
     implementations occurred as consecutive (predecessor, follower) the
-    same number of times (a carry-over balanced design; RFC #169 section 6,
-    F8). Trivially true for zero or one implementation (no pair to
-    balance); the rotate-by-one order used until step 3 is not balanced
-    for two or more -- review finding 5: counting only "is each
-    implementation preceded equally often by the *other* implementations
-    it was ever preceded by" (the previous check) is vacuous for exactly
-    two implementations, since each has only one possible predecessor
-    whatever its count, and ``is_balanced(["a", "b"], 1)`` returned
-    ``True`` although ``b`` followed ``a`` once and ``a`` never followed
-    ``b``; counting every ordered pair over the schedule actually run
-    (not the first ``rounds`` of an assumed, unbroken schedule) also fixes
-    an odd round count for two implementations (15 rounds split 8 versus
-    7, not balanced either)."""
+    same number of times (a carry-over balanced design; RFC #169 section
+    6, F8). Trivially true for zero or one implementation (no pair to
+    balance). Counts every ordered pair over the schedule actually run
+    (not an assumed, unbroken one), so a round count that is not a whole
+    number of sets -- or a design that never balances at all, like the
+    plain rotation this one replaced -- is correctly reported as not
+    balanced instead of only checking each name's own predecessors."""
     names = list(impls)
     if len(names) <= 1:
         return True
@@ -80,11 +137,14 @@ def is_balanced(impls, rounds):
     return len(set(pair_counts.values())) <= 1
 
 
-def order_record(impls, rounds, design="rotate-one", seed=None, sets=None):
+def order_record(impls, rounds, design="carry-over-balanced", seed=None, sets=None):
     """``timing.order`` (RFC #169 sections 4 and 6): how the implementations
-    of one case were ordered this run. ``sets`` is ``None`` for the
-    rotate-by-one design (it is not organised into sets of rounds; that
-    starts with the carry-over-balanced design of step 3)."""
+    of one case were ordered this run. ``sets`` is the number of balanced
+    sets ``rounds`` covers for this design (``rounds / set_size(len(impls))``
+    when that is exact, i.e. whenever the caller already rounded ``rounds``
+    with ``rounded_rounds``); left as given (``None`` by default) for a
+    design this module does not itself generate, such as a migrated
+    record's unknown design."""
     names = list(impls)
     return {
         "design": design,
