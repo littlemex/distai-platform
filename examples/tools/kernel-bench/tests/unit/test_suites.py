@@ -356,22 +356,23 @@ def test_an_extra_suites_directory_from_the_env_var_is_loaded_too(tmp_path, monk
     # replacement for it (see
     # test_a_missing_package_suite_directory_is_rejected_even_with_a_working_
     # extra_directory below for the case this guards against).
-    _write(tmp_path, "paper.json", _gemm_file(table="paper"))
+    _write(tmp_path, "paper.json", _gemm_file(table="paper", rows=[_row(id="g_paper")]))
     extra_dir = tmp_path / "extra"
     extra_dir.mkdir()
-    (extra_dir / "c.json").write_text(json.dumps(_gemm_file(table="gs_extra")), encoding="utf-8")
+    (extra_dir / "c.json").write_text(
+        json.dumps(_gemm_file(table="gs_extra", rows=[_row(id="g_extra")])), encoding="utf-8")
     monkeypatch.setenv(suites.ENV_EXTRA_SUITES, str(extra_dir))
     assert suites.table_names("gemm") == ("paper", "gs_extra")
 
 
 def test_two_extra_suites_directories_are_both_loaded_in_order(tmp_path, monkeypatch):
-    _write(tmp_path, "paper.json", _gemm_file(table="paper"))
+    _write(tmp_path, "paper.json", _gemm_file(table="paper", rows=[_row(id="g_paper")]))
     extra_a = tmp_path / "extra_a"
     extra_b = tmp_path / "extra_b"
     extra_a.mkdir()
     extra_b.mkdir()
-    (extra_a / "a.json").write_text(json.dumps(_gemm_file(table="gs_a")), encoding="utf-8")
-    (extra_b / "b.json").write_text(json.dumps(_gemm_file(table="gs_b", rows=[_row(id="g2")])), encoding="utf-8")
+    (extra_a / "a.json").write_text(json.dumps(_gemm_file(table="gs_a", rows=[_row(id="g_a")])), encoding="utf-8")
+    (extra_b / "b.json").write_text(json.dumps(_gemm_file(table="gs_b", rows=[_row(id="g_b")])), encoding="utf-8")
     monkeypatch.setenv(suites.ENV_EXTRA_SUITES, os.pathsep.join([str(extra_a), str(extra_b)]))
     assert suites.table_names("gemm") == ("paper", "gs_a", "gs_b")
 
