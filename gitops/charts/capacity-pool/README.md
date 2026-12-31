@@ -444,59 +444,80 @@ alone by nature, only one that can be bounded the same way the rollout
 can. Reverting a pool means **setting `accelerator.nvidiaVisibility:
 legacy` explicitly** -- removing the field is not equivalent and does the
 opposite: unset resolves to `"fixed"`, the secure-by-default value, so
-deleting the field re-opts a pool back in rather than out. This is the
-safe two-step procedure, each step provable independently:
+deleting the field re-opts a pool back in rather than out. Reverting one
+pool is exactly this one step, provable independently, and nothing more:
 
 1. **Field change.** Set `nvidiaVisibility: legacy` on the pool(s) being
    reverted. Karpenter may mark every node already running in that pool
    as drifted and eligible for replacement, the same as the rollout
    itself; a node Karpenter has not yet replaced keeps whatever
    `EC2NodeClass`/label it already had until it is.
-2. **Config-map cleanup**, only once every one of the following is
-   clear of a `-fixed`-suffixed `nvidia.com/device-plugin.config`
-   reference, not only running `Node` objects -- `-L`, not `-l`, so the
-   actual label *value* is printed in a column, not only whether the
-   label key exists at all (a selector alone cannot tell a `whole` node
-   from a `whole-fixed` one): `kubectl get nodes -l
-   'nvidia.com/device-plugin.config' -L nvidia.com/device-plugin.config`
-   across every pool (not only the one being reverted), `kubectl get
+
+That is the whole per-pool revert. The four `-fixed` named configs in
+`accel-nvidia-device-plugin/addon.yaml`'s own `config.map` are **not**
+removed as part of reverting any one pool: they stay in place,
+unreferenced by this pool once its own label no longer resolves to a
+`-fixed` suffix, and harmless there for exactly that reason -- nothing
+reads a `config.map` entry no `NodePool`'s own rendered label names, and
+the chart still resolves an unset `nvidiaVisibility` to `"fixed"` by
+default, so a pool added later, or this same pool with the field
+dropped again rather than set to `"legacy"`, still needs those entries
+to exist. Removing them -- together with the checker that reads them
+and the test suite's own calls into it -- is covered below, under
+"Reverting this whole mechanism", and only once **every** device-plugin
+pool on the platform is `legacy` and drained, never as a second step of
+reverting any single pool.
+
+**Reverting this whole mechanism** (not only opting one pool out) is two
+steps at platform scope, in order, never the other way:
+
+1. Set every device-plugin-method pool to `nvidiaVisibility: legacy` and
+   wait for every `-fixed`-labeled node (and `NodeClaim`) anywhere to
+   drain or be replaced, confirmed clear of a `-fixed`-suffixed
+   `nvidia.com/device-plugin.config` reference, not only running `Node`
+   objects -- `-L`, not `-l`, so the actual label *value* is printed in a
+   column, not only whether the label key exists at all (a selector
+   alone cannot tell a `whole` node from a `whole-fixed` one): `kubectl
+   get nodes -l 'nvidia.com/device-plugin.config' -L
+   nvidia.com/device-plugin.config` across every pool, `kubectl get
    nodeclaims -l 'nvidia.com/device-plugin.config' -L
    nvidia.com/device-plugin.config` (a `NodeClaim` can be mid-launch,
    with a label already written but no `Node` object yet), and every
    `NodePool` template this platform's own gitops tree still renders
    with a `-fixed`/`-nvfixed` resolution (a pool whose `NodeClaim`s have
    all drained but whose own values still resolve to `fixed` would
-   immediately re-create one on its very next scale-up). Only once every
-   value column above shows no `-fixed` suffix anywhere, revert these
-   files together, in one commit, rather than leaving any one of them
-   behind: `gitops/addons/accel-nvidia-device-plugin/addon.yaml` (drop
-   the four `-fixed` named configs from `values.config.map`),
-   `gitops/tests/check_device_plugin_config_map.py` (delete it -- its
-   own plain/`-fixed` pairing rule has nothing left to pair once no
-   `-fixed` entry exists), and `gitops/tests/0.static.sh` (delete its
-   two calls into that script, and the per-cell label collection that
-   feeds `--labels`). Reverting all three together in one commit is what
-   keeps `0.static.sh` green throughout: this script never gains a mode
-   that tolerates a `config.map` with no `-fixed` entries, so the
-   checker and its calls must leave with the entries they exist to
-   check, not stay behind to fail against them.
+   immediately re-create one on its very next scale-up).
+2. Only once every value column above shows no `-fixed` suffix anywhere,
+   revert these together, in one commit, rather than leaving any one of
+   them behind: `gitops/addons/accel-nvidia-device-plugin/addon.yaml`
+   (drop the four `-fixed` named configs from `values.config.map`),
+   `gitops/tests/check_device_plugin_config_map.py` (delete it -- its own
+   plain/`-fixed` pairing rule has nothing left to pair once no `-fixed`
+   entry exists), and `gitops/tests/0.static.sh`'s own entire "Half 2"
+   block (its `--selftest` call, its plain call, and its `--labels`
+   call into that script -- three calls, not two; leaving even one
+   behind calls a file that no longer exists and fails the suite, and
+   deleting only the calls while leaving their enclosing `if`/`then`
+   empty is itself a bash syntax error, so the whole block goes, not
+   only the calls inside it). Reverting all three together in one commit
+   is what keeps `0.static.sh` green throughout: nothing in it tolerates
+   a `config.map` with no `-fixed` entries while the checker or its
+   calls are still present, so they must leave with the entries they
+   exist to check, not stay behind to fail against them -- confirmed by
+   running `0.static.sh` against exactly this change on a scratch
+   commit.
 
-**Reverting this whole mechanism** (not only opting one pool out) follows
-the same two steps at platform scope, in order, never the other way:
-first set every device-plugin-method pool to `nvidiaVisibility: legacy`
-and wait for every `-fixed`-labeled node (and `NodeClaim`) anywhere to
-drain or be replaced; only once that is clear, revert the commits that
-introduced it (which removes the `-fixed` `config.map` entries and the
-`-nvfixed` EC2NodeClass template from the manifest). Reverting the
-commits first, while a node somewhere still carries a `-fixed` label or
-references the `-nvfixed` object, leaves that node's own device-plugin
-Pod pointed at a `config.map` entry and an `EC2NodeClass` that no
-longer exist. Reverting the commits causes a second round of drift of
-its own, disclosed here rather than left implicit: once
-`capacity-pool.nvidia162` itself is gone, `templates/nodepool.yaml` goes
-back to its pre-#162 shape, which writes `nvidia.com/device-plugin.config`
-only when a pool sets `accelerator.sharingLabel.key` itself -- neither
-real cell does, so the plain, un-suffixed label (`"whole"`) that step 1
+Doing step 2 before step 1 is complete, while a node somewhere still
+carries a `-fixed` label or references the `-nvfixed` object, leaves
+that node's own device-plugin Pod pointed at a `config.map` entry and an
+`EC2NodeClass` that no longer exist. Reverting the commits that
+introduced `capacity-pool.nvidia162` itself (the `-nvfixed` `EC2NodeClass`
+template, not only the `config.map` side above) causes a second round
+of drift of its own, disclosed here rather than left implicit: once
+that mechanism is gone, `templates/nodepool.yaml` goes back to its
+pre-#162 shape, which writes `nvidia.com/device-plugin.config` only
+when a pool sets `accelerator.sharingLabel.key` itself -- neither real
+cell does, so the plain, un-suffixed label (`"whole"`) that step 1 above
 left on every node in those pools disappears from the rendered
 `NodePool` template entirely, a second `NodePool` spec change and a
 second round of Karpenter drift-eligibility for the same nodes, not a
@@ -838,16 +859,19 @@ step by hand, as with the smoke chart's `clusterQueue.resourceFlavor`.
     no `nvidia-smi` binary and no `/dev/nvidia*` device node -- the
     explicit value behaves identically to the default, not merely by
     reading the template.
-  - **Full two-step revert, GPU-requesting Pod confirmed at each step
-    -- the replacement itself forced by hand, not observed
-    from Karpenter's own drift detection.** The already-running node's
+  - **Full mechanism revert (this single pool was the only
+    device-plugin pool on the test cluster, so reverting it alone
+    already satisfied "every pool is legacy and drained"), GPU-requesting
+    Pod confirmed at each step -- the replacement itself forced by hand,
+    not observed from Karpenter's own drift detection.** The
+    already-running node's
     own label, re-read immediately after patching the `NodePool` to the
     legacy values, was still unchanged (`whole-fixed`), with its GPU Pod
     still working; that only shows the node had not been replaced *yet*
     at that one moment, not that Karpenter leaves it alone, since the
-    same patch is exactly the kind of `NodePool` spec change this PR's
-    own drift-on-merge disclosure says makes Karpenter mark a pool's
-    running nodes as drifted. The `NodeClaim` was then deleted by hand
+    same patch is exactly the kind of `NodePool` spec change that makes
+    Karpenter mark a pool's running nodes as drifted (see "One real,
+    one-time consequence" above). The `NodeClaim` was then deleted by hand
     to force a replacement rather than waiting for Karpenter's own
     drift-driven disruption to act on its own schedule -- a stand-in for
     that mechanism, not a live capture of it. The forced replacement
