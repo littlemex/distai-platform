@@ -4,6 +4,7 @@ survives, driven only by the record schema's own x-public annotations."""
 import copy
 import json
 import os
+import re
 
 import pytest
 
@@ -106,7 +107,7 @@ def test_realistic_internal_values_do_not_survive_export(valid_record):
     assert export.find_internal_leaks(out) == []
 
 
-# -- validate before scrub, not after (review finding 9) ------------------
+# -- validate before scrub, not after -------------------------------------
 
 def test_a_record_with_an_undeclared_field_is_refused_not_silently_scrubbed(valid_record):
     rec = copy.deepcopy(valid_record)
@@ -256,6 +257,50 @@ def test_toolchain_versions_local_part_is_replaced(valid_record):
     assert "jax" not in out["toolchain"]["versions"]
 
 
+def test_config_values_and_candidates_export_a_non_null_opaque_substitute(valid_record):
+    """item 8: neither field declares a type (free-form per
+    implementation, matching record.check accepting anything there, item
+    7), so the generic opaque fallback hands back a bare string -- proven
+    here against a *non-null* real value for both, not only the null
+    config.values every other fixture in this file happens to use."""
+    rec = copy.deepcopy(valid_record)
+    rec["config"] = dict(rec["config"], values={"BLOCK_M": 128, "num_warps": 4},
+                          candidates=[{"config": {"BLOCK_M": 64}, "ms": 1.2},
+                                      {"config": {"BLOCK_M": 128}, "ms": 0.9}])
+    out = export.export_record(rec, export.ExportState())
+    assert isinstance(out["config"]["values"], str) and out["config"]["values"]
+    assert isinstance(out["config"]["candidates"], str) and out["config"]["candidates"]
+    assert out["config"]["values"] != out["config"]["candidates"]
+    dumped = json.dumps(out)
+    assert "BLOCK_M" not in dumped and "num_warps" not in dumped
+
+
+def test_shape_key_and_case_id_hashes_actually_change_across_different_inputs(valid_record):
+    """item 9: ``_replace_as_hex_digest`` hashes the opaque *token*, not
+    ``value`` itself -- proven here by checking the exported digest
+    itself changes between two records whose ``shape_key``/``case_id``
+    disagree, not only that a hash-shaped string came out. A stub that
+    always returned the same 64-hex constant, or that hashed a field
+    name with no regard for the value, would still pass a test that only
+    checked the output's shape."""
+    state = export.ExportState()
+    rec_a = copy.deepcopy(valid_record)
+    rec_a["shape_key"] = "a" * 64
+    rec_a["case_id"] = "b" * 64
+    out_a = export.export_record(rec_a, state)
+
+    rec_b = copy.deepcopy(valid_record)
+    rec_b["shape_key"] = "c" * 64
+    rec_b["case_id"] = "d" * 64
+    out_b = export.export_record(rec_b, state)
+
+    assert out_a["shape_key"] != out_b["shape_key"]
+    assert out_a["case_id"] != out_b["case_id"]
+    assert out_a["shape_key"] != out_a["case_id"]  # two different fields, two different digests
+    for digest in (out_a["shape_key"], out_a["case_id"], out_b["shape_key"], out_b["case_id"]):
+        assert re.fullmatch(r"[0-9a-f]{64}", digest)
+
+
 @pytest.mark.parametrize("instance_type,leaked", [
     ("p5.48xlarge", False),
     ("p6-b200.48xlarge", False),  # a hyphenated NodePool-family name must not be mistaken
@@ -338,9 +383,9 @@ def test_version_fields_are_ipv4_exempt_but_driver_is_not():
 
 
 def test_the_leak_scanner_validates_ipv4_octets():
-    # Review finding 20's companion: each dotted part must actually be
-    # 0-255, so a four-part version/label string is not misidentified as
-    # an IPv4 address just because it has the same dotted-quad shape.
+    # Each dotted part must actually be 0-255, so a four-part version/
+    # label string is not misidentified as an IPv4 address just because
+    # it has the same dotted-quad shape.
     assert export.find_internal_leaks({"field": "999.999.999.999"}) == []
     assert export.find_internal_leaks({"field": _FAKE_PRIVATE_IP}) != []
 
@@ -363,12 +408,11 @@ def test_a_four_part_package_version_under_an_additional_properties_scope_is_not
 
 
 def test_the_leak_scanner_catches_file_and_cache_uris_and_dict_keys():
-    # Review finding 8's remaining examples: "file:" and "cache:" never
-    # name a host the way "https://github.com/..." does, so they are
-    # caught by scheme alone; and a leak can sit in a dict *key*, not
-    # only its value (config.values before it was reclassified to
-    # "replace" -- proven here directly against the scanner, independent
-    # of which fields happen to be "replace" today).
+    # "file:" and "cache:" never name a host the way
+    # "https://github.com/..." does, so they are caught by scheme alone;
+    # and a leak can sit in a dict *key*, not only its value -- proven
+    # here directly against the scanner, independent of which fields
+    # happen to be "replace" today.
     assert export.find_internal_leaks({"field": "file:///home/alice/shapes.json"}) != []
     assert export.find_internal_leaks({"field": "cache:/home/alice/x"}) != []
     assert export.find_internal_leaks({"config": {"values": {"/home/alice/kernel.cu": 1}}}) != []
@@ -564,7 +608,7 @@ def test_source_uri_on_an_internal_host_is_replaced():
 
 
 @pytest.mark.parametrize("uri", [
-    "http://github.com/facebookexperimental/triton",  # review finding 4: scheme must be https, not http.
+    "http://github.com/facebookexperimental/triton",  # scheme must be https, not http.
     "https://user:s3cr3t@github.com/facebookexperimental/triton",  # userinfo refuses the host allow list outright.
     "https://attacker.example/github.com",  # a path, not the host -- never matched by string containment.
     "https://github.com.attacker.example/x",  # a look-alike host that merely ends with "github.com".
@@ -580,9 +624,9 @@ def test_source_uri_is_replaced_despite_looking_like_an_allowed_host(uri):
 
 
 def test_source_uri_on_an_allowlisted_host_drops_the_query_string_and_fragment():
-    # Review finding 4: a query string or fragment can carry a token even
-    # on an allowed host (for example a signed download URL); kept only
-    # on the scheme, host and path.
+    # A query string or fragment can carry a token even on an allowed
+    # host (for example a signed download URL); kept only on the
+    # scheme, host and path.
     rec = _small_record("run-a", 0, "att-1")
     rec["implementation"] = {"provenance": {
         "source_uri": "https://raw.githubusercontent.com/org/repo/main/file.py?token=GHSAT0AAAA#L10",
@@ -603,16 +647,16 @@ def test_source_uri_on_an_allowlisted_host_drops_the_query_string_and_fragment()
     ("case: RuntimeError: CUDA OOM", "case: RuntimeError"),
     ("no timing", "(redacted error text)"),
     (None, None),
-    # Review finding 3: the previous implementation split on every ": "
-    # and kept whichever parts came before and including the *first* one
-    # that merely looked like a capitalised identifier, so free prose
-    # ahead of the real exception name survived whole instead of being
+    # Splitting on every ": " and keeping whichever parts came before
+    # and including the *first* one that merely looked like a
+    # capitalised identifier would let free prose ahead of the real
+    # exception name survive whole instead of being
     # stripped, and a bare capitalised word with no Error/Exception
     # suffix at all was mistaken for an exception type.
     ("Pod kb-run-7f8d9 on gpu-b200-07: RuntimeError: CUDA OOM", "(redacted error text)"),
     ("TeamShadowOps", "(redacted error text)"),
-    # Review round 2 finding 4: runner._err builds every error field from
-    # `type(e).__name__`, which is always a bare, dot-free identifier
+    # runner._err builds every error field from `type(e).__name__`,
+    # which is always a bare, dot-free identifier
     # (confirmed by reading runner.py directly) -- a real exception type
     # name this package writes is never dotted. A dotted name ahead of
     # the Error/Exception suffix is therefore never a legitimate module
@@ -674,10 +718,10 @@ def test_artifact_path_is_replaced_with_a_generated_name_keeping_the_extension()
 
 
 def test_artifact_path_fake_extension_built_from_an_internal_value_is_not_kept():
-    # Review finding 5's second half: a generic "looks like a short
-    # suffix" character class let a fake "extension" built from an
-    # internal value survive in the generated name; the kept extension
-    # is now matched against an explicit allow list instead.
+    # A generic "looks like a short suffix" character class would let a
+    # fake "extension" built from an internal value survive in the
+    # generated name; the kept extension is matched against an explicit
+    # allow list instead.
     rec = _small_record("run-a", 0, "att-1")
     rec["artifacts"] = [
         {"path": f"/results/profile.{_FAKE_EC2_NODE}", "sha256": "c" * 64, "bytes": 10,
@@ -692,14 +736,13 @@ def test_artifact_path_fake_extension_built_from_an_internal_value_is_not_kept()
 
 
 def test_a_record_with_an_undeclared_artifact_key_is_refused():
-    # Review finding 5: this field used to copy every key of the raw
-    # artifact dict wholesale (dict(art)) and only override "path" on
-    # top, so an undeclared key the schema's own additionalProperties:
-    # false says an artifact may not have (for example a host the writer
-    # accidentally included) survived export anyway. Finding 9's
-    # validate-before-scrub now refuses the record outright before
-    # _export_artifacts is ever reached, which pre-empts this the same
-    # way it does for a top-level undeclared field.
+    # Copying every key of the raw artifact dict wholesale (dict(art))
+    # and only overriding "path" on top would let an undeclared key the
+    # schema's own additionalProperties: false says an artifact may not
+    # have (for example a host the writer accidentally included)
+    # survive export anyway. Validate-before-scrub refuses the record
+    # outright before _export_artifacts is ever reached, which pre-empts
+    # this the same way it does for a top-level undeclared field.
     rec = _small_record("run-a", 0, "att-1")
     rec["artifacts"] = [{"path": "/results/a.nsys-rep", "sha256": "c" * 64, "bytes": 10,
                           "kind": "profile-report", "tool": "nsys", "tool_version": "2026.4",
@@ -833,10 +876,10 @@ def test_cli_exports_records_to_a_scrubbed_jsonl_file(tmp_path, capsys):
 
 
 def test_cli_refuses_an_out_file_that_already_has_content(tmp_path):
-    # Review finding 11: a second export used to append to the same --out
-    # file, so two separate invocations (each starting its own fresh
-    # ExportState) could silently collide on opaque substitutes within one
-    # published file. One export now goes to one new file.
+    # A second export appending to the same --out file would let two
+    # separate invocations (each starting its own fresh ExportState)
+    # silently collide on opaque substitutes within one published file.
+    # One export goes to one new file instead.
     cli = load("cli")
     infile = tmp_path / "records.jsonl"
     infile.write_text(record.dumps(_small_record("run-a", 0, "att-1")) + "\n", encoding="utf-8")
@@ -858,8 +901,8 @@ def test_cli_allows_an_out_path_that_exists_but_is_empty(tmp_path):
 
 
 def test_cli_rejects_a_file_whose_schema_field_is_neither_record_nor_derived(tmp_path):
-    # Review finding 19: an input this tool does not recognise used to be
-    # silently skipped rather than reported.
+    # An input this tool does not recognise is reported, never silently
+    # skipped.
     cli = load("cli")
     path = tmp_path / "mystery.json"
     path.write_text(json.dumps({"schema": "something-else/v9"}), encoding="utf-8")
@@ -882,9 +925,9 @@ def test_cli_rejects_an_unrecognized_jsonl_line_naming_the_line_number(tmp_path,
 
 
 def test_cli_refuses_to_overwrite_a_derived_file_this_export_already_wrote(tmp_path):
-    # Review finding 10: two derived inputs that land on the same rebuilt
-    # output path (same record_id, extractor and extractor_version) used
-    # to silently overwrite each other.
+    # Two derived inputs that land on the same rebuilt output path (same
+    # record_id, extractor and extractor_version) must not silently
+    # overwrite each other.
     cli = load("cli")
     record_path = tmp_path / "records.jsonl"
     record_path.write_text(record.dumps(_small_record("run-a", 0, "att-1")) + "\n", encoding="utf-8")
@@ -896,17 +939,17 @@ def test_cli_refuses_to_overwrite_a_derived_file_this_export_already_wrote(tmp_p
     with pytest.raises(SystemExit):
         cli.main(["export", "--public", str(record_path), str(derived_path), "--out", str(outfile),
                   "--derived-out-dir", str(derived_out_dir)])
-    # Review round 2 finding 11: the in-batch collision above is caught
-    # before --out is touched at all, so this failed export leaves no
-    # partial --out file behind for a later run to accidentally pick up.
+    # The in-batch collision above is caught before --out is touched at
+    # all, so this failed export leaves no partial --out file behind for
+    # a later run to accidentally pick up.
     assert not outfile.exists()
 
 
 def test_cli_refuses_a_second_export_into_a_derived_out_dir_an_earlier_export_already_populated(tmp_path):
-    # Review round 2 finding 11's own example: export run A (n=0), then
-    # run B (n=1), to different --out files but the same
-    # --derived-out-dir -- both used to land under the same rebuilt path
-    # only *after* the second --out had already been written in full.
+    # Export run A (n=0), then run B (n=1), to different --out files but
+    # the same --derived-out-dir: without the directory-emptiness check,
+    # both would land under the same rebuilt path only *after* the
+    # second --out had already been written in full.
     cli = load("cli")
     record_a = tmp_path / "a.jsonl"
     record_a.write_text(record.dumps(_small_record("run-a", 0, "att-1")) + "\n", encoding="utf-8")

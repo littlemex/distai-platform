@@ -871,7 +871,8 @@ def _replace_version_local_part(value, state, path):  # noqa: ARG001 - uniform r
 
 
 # Per-field substitution mechanics for a "replace" field this module knows
-# something specific about; every other "replace" field falls back to
+# something specific about; every other "replace" field (``layout``,
+# ``config.values``, ``config.candidates`` among them) falls back to
 # ExportState.opaque, keyed by its own path, wrapped to match this
 # field's own declared type by ``_wrap_opaque_token`` (a bare opaque
 # *string* substitute for a field whose own schema type is "object" or
@@ -909,13 +910,16 @@ def _wrap_opaque_token(token, schema_node):
     """The generic "replace" substitute for a field with no specific
     replacer, shaped to match ``schema_node``'s own declared type: a bare
     opaque *string* token fails this field's own schema when its type is
-    "object" (``layout``, ``config.values``) or "array"
-    (``config.candidates``) -- wrapped in a single-key object or a
-    one-element list instead, still just the one opaque token underneath,
-    never any part of the original value. A field with no declared type
-    at all (for example a future schema addition that never says), or
-    whose type is already string/number/boolean/null, gets the bare
-    token unchanged."""
+    "object" (``layout``) or "array" -- wrapped in a single-key object or
+    a one-element list instead, still just the one opaque token
+    underneath, never any part of the original value. A field with no
+    declared type at all (``config.values``/``config.candidates`` among
+    them -- free-form per implementation, so this package's own schema
+    never narrows their type at all, matching record.check accepting
+    anything there too), or whose type is already string/number/boolean/
+    null, gets the bare token unchanged; a bare string substitute is
+    schema-valid there regardless, since nothing declares a type to
+    satisfy in the first place."""
     if token is None:
         return None
     non_null = _non_null_types(schema_node)
