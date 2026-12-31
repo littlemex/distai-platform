@@ -81,6 +81,9 @@ values:
     sharingLabel:
       key: nvidia.com/device-plugin.config
       value: whole-fixed
+    # issue #162: see cells/dp-a19-gpu-r3/capacity-pool/gpu.yaml's own
+    # comment -- same pool shape, same reasoning.
+    nvidiaToolkitConfig: true
 valuesFrom:
   # The Cluster generator's own "name" field: this cell's cluster_name.
   - helmKey: clusterName

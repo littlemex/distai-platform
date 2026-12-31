@@ -266,6 +266,26 @@ accelerator:
   mpsLabel:
     key: ""
     value: ""
+  # nvidiaToolkitConfig (issue #162): false by default -- a pool opts in
+  # explicitly, the same as methodLabel/sharingLabel/mpsLabel above, to
+  # render files/nvidia-toolkit-config.sh into this pool's own
+  # EC2NodeClass.spec.userData (an NVIDIA-specific script; unlike the
+  # three labels above, there is no vendor-neutral form of this one).
+  # Not tied to methodLabel's own value, which this chart does not
+  # branch on (a static-check fixture's own values use an arbitrary
+  # methodLabel.value, "static-check-method", and must keep rendering
+  # correctly). A pool that never sets this gets no userData from this
+  # chart at all, and so cannot drift or be replaced because of a later
+  # edit to that script -- today only the two real NVIDIA device-plugin
+  # cells (gitops/cells/dp-a19-gpu-r3, gitops/cells/dp-34-jobset-r1) set
+  # it; a DRA-method pool does not, deliberately: whether this edit is
+  # needed on a DRA node at all is not established by this PR (the DRA
+  # GPU driver's own CDI allocation path does not read the two keys this
+  # script sets, so there is no known mechanism for it to help there,
+  # and no real-hardware test has looked for a different one) -- left
+  # for a follow-up that can actually test a DRA-method node, not
+  # applied here on a guess.
+  nvidiaToolkitConfig: false
 
 # Optional team-exclusive taint (#22 Decision 3), rendered exactly like
 # accelerator.taint: a NodePool taint mirrored as a ResourceFlavor

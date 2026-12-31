@@ -306,18 +306,17 @@ this chart's own rendering.
 
 ### NVIDIA GPU visibility leak (issue #162)
 
-Every `EC2NodeClass` this chart renders carries a `spec.userData` script
-(`files/nvidia-toolkit-config.sh`, embedded verbatim via this chart's own
-`templates/ec2nodeclass.yaml`) that edits
-`/etc/nvidia-container-runtime/config.toml` at node boot, unconditionally,
-on every node, not only a node a pool opted into the NVIDIA device-plugin
-method with `accelerator.methodLabel`. The script's own file-existence
-check (`[ -f "${CFG}" ]`) is the entire scoping mechanism, so a node that
-never installed `nvidia-container-toolkit` is always a no-op; a node that
-did install it gets the edit regardless of whether it uses the
-device-plugin method or the DRA method
-(`gitops/addons/accel-nvidia-dra`), since both run the identical toolkit
-package from the identical AMI base.
+A pool that sets `accelerator.nvidiaToolkitConfig: true` (today the two
+real NVIDIA device-plugin cells) gets a `spec.userData` script
+(`files/nvidia-toolkit-config.sh`, embedded with every full-line comment
+stripped via this chart's own `templates/ec2nodeclass.yaml`) that edits
+`/etc/nvidia-container-runtime/config.toml` at node boot. A pool that
+never sets this field gets no `userData` from this chart at all. The
+script's own file-existence check (`[ -f "${CFG}" ]`) is a second,
+independent guard for an opted-in pool whose own node turns out not to
+have the toolkit installed; `nvidia_capable()` fails that node's own
+boot closed instead of treating a missing file as always safe to ignore
+(see "Fails closed" below).
 
 This closes a real GPU-visibility leak: NVIDIA's own container runtime
 hook honors a container's own `NVIDIA_VISIBLE_DEVICES=all` (baked into
@@ -327,13 +326,7 @@ whether kubelet's device-plugin `Allocate()` RPC was ever invoked for it
 the node. The two settings this script sets
 (`accept-nvidia-visible-devices-envvar-when-unprivileged = false`,
 `accept-nvidia-visible-devices-as-volume-mounts = true`) make the toolkit
-trust only the device list kubelet itself mounts in, which is exactly
-what pairs this with `deviceListStrategy: volume-mounts` on
-`gitops/addons/accel-nvidia-device-plugin`'s own config -- shipping
-either half without the other breaks every real `nvidia.com/gpu`
-allocation on an affected node (the plugin would advertise allocated
-devices only via the env var the runtime no longer trusts from anyone),
-not merely leave the leak open.
+trust only the device list kubelet itself mounts in.
 
 A plain-bash `spec.userData` script on this chart's pinned `AL2023`
 `amiFamily` runs before either `containerd` or `kubelet` starts --
@@ -345,43 +338,61 @@ already landed. This is also why the edit is a boot-time file script
 rather than a DaemonSet: a DaemonSet's own Pod can only run after
 kubelet is already up, which is exactly the window a Pod that starts
 before the DaemonSet's Pod does would race. The edit itself
-(`files/nvidia-toolkit-config.sh`'s `set_bool()`) never appends blindly
-to end-of-file (this platform's real `config.toml` already has both keys
-as commented placeholders at the top level, followed by one or more
-`[table]` headers -- appending would land the line inside the *last*
-table instead of at the top level) and never edits `config.toml` in
-place: everything happens on one `mktemp` staging copy, replaced over
-the real file with a single atomic `mv` at the end, so a process racing
-this script's own run sees either the fully old or the fully new file,
-never a half-written one.
+(`files/nvidia-toolkit-config.sh`'s `set_bool()`) only ever matches a
+key at the top level of the file -- before the first `[table]` header,
+never inside one -- and never appends blindly to end-of-file (this
+platform's real `config.toml` already has both keys as commented
+placeholders at the top level, followed by one or more `[table]`
+headers), and never edits `config.toml` in place: everything happens on
+one `mktemp` staging copy, replaced over the real file with a single
+atomic `mv` at the end, so a process racing this script's own run sees
+either the fully old or the fully new file, never a half-written one.
 
-Already-running nodes before this change merges do not get the `userData`
-edit retroactively -- Karpenter does not rewrite `userData` on a live
-instance; the config.toml fix only ever reaches a node that launches
-after the change merges. `accel-nvidia-device-plugin`'s
-`deviceListStrategy: volume-mounts` change, by contrast, is an ordinary
-DaemonSet rollout and reaches every existing node within one rolling
-update, with or without this chart's change. The two halves are
-therefore not atomic by construction, so the merge order matters:
-**sync `accel-nvidia-device-plugin`'s `deviceListStrategy: volume-mounts`
-change to the whole fleet first, confirm the rollout finished, and only
-then merge this chart's `userData` change.** `volume-mounts` does not
-depend on the toolkit's `accept-nvidia-visible-devices-*` settings to
-work correctly, so a correctly-requesting Pod keeps getting its GPU on
-every node throughout this window, on both the old and the new
-`config.toml`. Reversing the order -- shipping the `userData` change
-first -- opens exactly the "toolkit first" broken window a reviewer
-would expect from the two DaemonSets-race shape this replaces: a newly
-launched node would carry the new `config.toml` (`accept-*-envvar-*:
-false`) while the device plugin on that same node still advertised
-allocated devices through the env var the runtime no longer trusts from
-anyone, and a correctly-requesting Pod would get no GPU at all. Roll
-back in the opposite order: revert this chart's `userData` change first
-(stops new nodes from getting the fix; running nodes keep their
-already-applied, correct `config.toml` either way, confirmed on real
-hardware below), replace any node launched since, and only then revert
-`accel-nvidia-device-plugin`'s strategy if the device-plugin half also
-needs to go.
+**Fails closed, not open.** A userData script's own failure does not,
+by itself, stop kubelet from starting on this platform's AMI; this
+script enforces "never joins at all" explicitly, by shutting the
+instance down (`shutdown -h now`, falling back to `poweroff`), in three
+cases: the config file is missing but the node looks NVIDIA-capable
+(`nvidia-ctk` on `PATH`, or an NVIDIA device in `lspci`); any step of
+the edit itself fails (caught by an `ERR` trap, not only the steps this
+script anticipates); or, after the edit and the atomic rename, the two
+keys cannot both be confirmed active with their required values by
+reading the file back. Real-hardware evidence for this is in "Confirmed
+on real hardware" below.
+
+**No rollout order to follow.** `accelerator.nvidiaToolkitConfig` and
+`accelerator.sharingLabel` (naming a `-fixed` entry in
+`accel-nvidia-device-plugin`'s own `config.map`, see that add-on's own
+`addon.yaml`) are both static fields of the one
+NodePool/EC2NodeClass pair a device-plugin-method pool's own values
+configure, read by Karpenter together at NodeClaim creation: any node
+Karpenter creates for that pool from the moment this merges carries
+both the label and the userData fix, atomically, with nothing to
+sequence between them. A node that already existed when this merges
+keeps whatever `nvidia.com/device-plugin.config` label it already had
+(none, falling back to `config.default`, which stays the unsuffixed,
+`envvar` `whole`) and never gets the `userData` edit retroactively
+(Karpenter does not rewrite `userData` on a live instance) -- it is
+simply unaffected, for its entire remaining lifetime, by either half of
+this change, the same as a pool that never opts in at all. Rollback is
+reverting the same pairing; a node launched after the revert gets
+neither half, which is the original, pre-#162 state, not a broken
+intermediate one.
+
+One real, one-time consequence of turning this on for a pool that
+already has running nodes: both `accelerator.sharingLabel` and
+`accelerator.nvidiaToolkitConfig` change that pool's own rendered
+`NodePool`/`EC2NodeClass`, which Karpenter's own drift detection reads
+as a spec change on every already-running node in that pool -- expect
+those nodes to be replaced, subject to that pool's own disruption
+budget and any `do-not-disrupt` annotation on a Pod that should not be
+evicted, the same as any other change to that pool's own values would
+cause. A pool that never sets `accelerator.nvidiaToolkitConfig` is not
+affected at all: its own rendered `EC2NodeClass` does not change, so it
+never drifts because of this PR. A later edit to
+`files/nvidia-toolkit-config.sh`'s own comments, with no functional
+change, also does not drift an opted-in pool's nodes, because the
+embedded copy has every full-line comment stripped before rendering.
 
 #### The Neuron question
 

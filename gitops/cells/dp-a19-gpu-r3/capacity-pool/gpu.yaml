@@ -83,6 +83,11 @@ values:
     sharingLabel:
       key: nvidia.com/device-plugin.config
       value: whole-fixed
+    # issue #162: opts this pool's nodes into
+    # files/nvidia-toolkit-config.sh's own boot-time config.toml edit,
+    # paired with the sharingLabel value above (see that file and this
+    # chart's own README "NVIDIA GPU visibility leak" section).
+    nvidiaToolkitConfig: true
 valuesFrom:
   # The Cluster generator's own "name" field: this cell's cluster_name.
   - helmKey: clusterName

@@ -511,30 +511,44 @@ if [[ "${#cell_capacity_pool_files[@]}" -ge 1 ]]; then
     run_check "helm template charts/capacity-pool (values from ${cp_label}/$(basename "${cp_file}"))" \
       bash -c "'${HELM}' template capacity-pool-e2e '${GITOPS_ROOT}/charts/capacity-pool' -f '${CP_VALUES}' > '${RENDERED_DIR}/capacity-pool-${cp_label}.yaml'"
   done
-  # issue #162 (see charts/capacity-pool's own README): every real cell's capacity-pool render
-  # above, not only a synthetic minimal-values one, must carry
-  # files/nvidia-toolkit-config.sh's own config.toml edits in its
-  # EC2NodeClass.spec.userData -- applied unconditionally, so there is no
-  # cell this should ever be missing from. Removing or breaking the
-  # .Files.Get wiring in templates/ec2nodeclass.yaml, or deleting
-  # files/nvidia-toolkit-config.sh itself, must turn every one of these
-  # red, not just a dedicated one-off check.
-  cp_userdata_missing=0
+  # issue #162 (see charts/capacity-pool's own README): a cell's own
+  # values.accelerator.nvidiaToolkitConfig decides whether its rendered
+  # EC2NodeClass carries files/nvidia-toolkit-config.sh's own config.toml
+  # edits in spec.userData at all (templates/ec2nodeclass.yaml's own
+  # guard) -- an opted-in cell's render must have both set_bool lines; a
+  # cell that never opts in must have no userData field at all. Checking
+  # both directions this way still turns red if the .Files.Get wiring in
+  # templates/ec2nodeclass.yaml breaks for an opted-in cell, or if an
+  # opted-in cell's own nvidiaToolkitConfig value is silently dropped
+  # along the way, not only if every cell stops opting in at once.
+  cp_userdata_mismatch=0
   for cp_file in "${cell_capacity_pool_files[@]}"; do
     cp_label="$(basename "$(dirname "$(dirname "${cp_file}")")")-$(basename "${cp_file}" .yaml)"
     cp_rendered="${RENDERED_DIR}/capacity-pool-${cp_label}.yaml"
-    if [[ -f "${cp_rendered}" ]] && grep -q 'set_bool accept-nvidia-visible-devices-envvar-when-unprivileged false' "${cp_rendered}" \
-        && grep -q 'set_bool accept-nvidia-visible-devices-as-volume-mounts true' "${cp_rendered}"; then
-      :
+    if grep -qE '^\s*nvidiaToolkitConfig:\s*true\s*$' "${cp_file}"; then
+      cp_opted_in=1
     else
-      echo "FAIL ${cp_label}'s rendered EC2NodeClass.spec.userData is missing issue #162's config.toml edits"
-      cp_userdata_missing=$((cp_userdata_missing + 1))
+      cp_opted_in=0
+    fi
+    if [[ "${cp_opted_in}" -eq 1 ]]; then
+      if [[ -f "${cp_rendered}" ]] && grep -q 'set_bool accept-nvidia-visible-devices-envvar-when-unprivileged false' "${cp_rendered}" \
+          && grep -q 'set_bool accept-nvidia-visible-devices-as-volume-mounts true' "${cp_rendered}"; then
+        :
+      else
+        echo "FAIL ${cp_label} sets accelerator.nvidiaToolkitConfig: true but its rendered EC2NodeClass.spec.userData is missing issue #162's config.toml edits"
+        cp_userdata_mismatch=$((cp_userdata_mismatch + 1))
+      fi
+    else
+      if [[ -f "${cp_rendered}" ]] && grep -q '^\s*userData:' "${cp_rendered}"; then
+        echo "FAIL ${cp_label} does not set accelerator.nvidiaToolkitConfig: true but its rendered EC2NodeClass still has a spec.userData"
+        cp_userdata_mismatch=$((cp_userdata_mismatch + 1))
+      fi
     fi
   done
-  if [[ "${cp_userdata_missing}" -eq 0 ]]; then
-    echo "PASS every cells/*/capacity-pool/*.yaml's rendered EC2NodeClass.spec.userData embeds files/nvidia-toolkit-config.sh's own config.toml edits (issue #162, ${#cell_capacity_pool_files[@]} file(s))"
+  if [[ "${cp_userdata_mismatch}" -eq 0 ]]; then
+    echo "PASS every cells/*/capacity-pool/*.yaml's rendered EC2NodeClass.spec.userData matches its own accelerator.nvidiaToolkitConfig opt-in (issue #162, ${#cell_capacity_pool_files[@]} file(s))"
   else
-    failures=$((failures + cp_userdata_missing))
+    failures=$((failures + cp_userdata_mismatch))
   fi
 fi
 if [[ "${#cell_smoke_files[@]}" -ge 1 ]]; then
@@ -625,16 +639,15 @@ fi
 
 # issue #162 (see charts/capacity-pool's own README): the fix is two coupled halves, and this
 # block must fail if either one is missing from the tree, not merely
-# "render successfully when present" -- a reviewer removing one half by
-# accident (or a future edit silently dropping it) must turn this test
-# red, the same property the design doc's own "tests must fail when
-# either half is removed" requirement names.
+# "render successfully when present" -- removing one half by accident
+# (or a future edit silently dropping it) must turn this test red.
 #
 # Half 1: charts/capacity-pool's EC2NodeClass.spec.userData embeds
 # files/nvidia-toolkit-config.sh verbatim (not a second, hand re-typed
-# copy of the edit logic) and applies it unconditionally, for every pool
-# this chart renders. The script's own two set_bool calls are checked
-# here; every real cell's actual rendered output is checked above,
+# copy of the edit logic), rendered only for a pool whose own values set
+# accelerator.nvidiaToolkitConfig: true. The script's own two set_bool
+# calls are checked here; every real cell's actual rendered output,
+# checked against that same cell's own opt-in, is checked above,
 # immediately after the existing per-cell capacity-pool render loop
 # (not duplicated here against a synthetic minimal-values render).
 TOOLKIT_SCRIPT="${GITOPS_ROOT}/charts/capacity-pool/files/nvidia-toolkit-config.sh"
@@ -664,18 +677,24 @@ else
   failures=$((failures + 1))
 fi
 
-# Half 2: addons/accel-nvidia-device-plugin/addon.yaml sets
-# deviceListStrategy: volume-mounts on every named config -- the device
+# Half 2: addons/accel-nvidia-device-plugin/addon.yaml's own
+# values.config.map sets flags.plugin.deviceListStrategy: volume-mounts
+# on every "-fixed" named config and not on any other -- the device
 # plugin's own half of issue #162, independent of half 1 above.
+# check_device_plugin_config_map.py parses values.config.map (and each
+# entry's own embedded YAML document) for real, by name, rather than
+# grepping the raw file text for the setting string anywhere at all: a
+# grep that only counts occurrences stays green after deleting the
+# setting from one real entry as long as a sibling entry (or a comment)
+# still mentions the same string.
 DEVICE_PLUGIN_ADDON="${GITOPS_ROOT}/addons/accel-nvidia-device-plugin/addon.yaml"
 if [[ -f "${DEVICE_PLUGIN_ADDON}" ]]; then
-  DEVICE_PLUGIN_STRATEGY_COUNT="$(grep -c 'deviceListStrategy: volume-mounts' "${DEVICE_PLUGIN_ADDON}" || true)"
-  if [[ "${DEVICE_PLUGIN_STRATEGY_COUNT}" -ge 1 ]]; then
-    echo "PASS addons/accel-nvidia-device-plugin/addon.yaml sets deviceListStrategy: volume-mounts (${DEVICE_PLUGIN_STRATEGY_COUNT} occurrence(s), issue #162)"
-  else
-    echo "FAIL addons/accel-nvidia-device-plugin/addon.yaml does not set deviceListStrategy: volume-mounts anywhere -- removing issue #162's device-plugin half must fail this check"
-    failures=$((failures + 1))
-  fi
+  run_check "device-plugin config.map self-test (check_device_plugin_config_map.py --selftest)" \
+    "${UV}" run --no-project -q --with "pyyaml==${PYTHON_YAML_VERSION}" \
+    python3 "${SCRIPT_DIR}/check_device_plugin_config_map.py" --selftest
+  run_check "device-plugin config.map (check_device_plugin_config_map.py)" \
+    "${UV}" run --no-project -q --with "pyyaml==${PYTHON_YAML_VERSION}" \
+    python3 "${SCRIPT_DIR}/check_device_plugin_config_map.py" "${DEVICE_PLUGIN_ADDON}"
 else
   echo "FAIL addons/accel-nvidia-device-plugin/addon.yaml does not exist"
   failures=$((failures + 1))

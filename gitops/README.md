@@ -489,16 +489,16 @@ pools the light-tier e2e launches nodes from.
 
 Issue [#162](https://github.com/littlemex/distai-platform/issues/162)
 (a Pod requesting zero `nvidia.com/gpu` must not be able to see every
-GPU on the node regardless) is **not** closed by a method-label-scoped
-advertiser here: it is closed by `capacity-pool`'s own
+GPU on the node regardless) is **not** closed by this advertiser's own
+`deviceListStrategy` setting alone: it needs `capacity-pool`'s own
 `EC2NodeClass.spec.userData` (`charts/capacity-pool/files/
-nvidia-toolkit-config.sh`), applied unconditionally to every node this
-chart renders - including a `dra`-method node, since both methods run
-the identical `nvidia-container-toolkit` package on the identical AMI
-base - paired with `deviceListStrategy: volume-mounts` on
-`accel-nvidia-device-plugin`'s own config above. See the fix's own
-pull request for the full mechanism, why a boot-time file edit was
-chosen over a DaemonSet, and the pinned NVIDIA documentation.
+nvidia-toolkit-config.sh`) as well, rendered only for a pool that opts
+in (`accelerator.nvidiaToolkitConfig: true`) -- today the two real
+device-plugin-method pools, not a `dra`-method one: whether this same
+edit would help a DRA node too is not established, and is left for a
+follow-up that can test one. See `charts/capacity-pool`'s own README
+for the full mechanism and why a boot-time file edit was chosen over a
+DaemonSet.
 
 EFA has no vendor of its own (#19 Decision 4: "EFA | Same as the GPU on
 the node"), so it does not add a sixth row to the table above:

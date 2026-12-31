@@ -124,18 +124,53 @@ validation would reject anyway.
     the moment a plain-bash spec.userData script like this one runs, both
     services report systemctl is-active=inactive with no
     ActiveEnterTimestamp, so no container can exist and no Pod can be
-    scheduled on this node before this script has already finished. Applied
-    unconditionally to every EC2NodeClass this chart renders, for every
-    pool, regardless of GPU method (device-plugin or DRA, see
-    gitops/addons/accel-nvidia-dra/addon.yaml - both run the identical
-    toolkit package from the identical AMI base) or whether the node is a
-    GPU node at all: the one guard is inside files/nvidia-toolkit-config.sh
-    itself (the file's own existence check), not a nodeSelector or method
-    label here, so a non-NVIDIA node's userData run is always a no-op. This
-    depends on amiFamily being AL2023 (values.yaml pins this for every pool
-    today - plain-bash userData is an AL2023/AL2/Custom shape; Bottlerocket
-    and Windows take a different userData format and would need this
-    re-checked before ever being adopted by this chart).
+    scheduled on this node before this script has already finished.
+
+    Rendered only when accelerator.nvidiaToolkitConfig is true
+    (values.yaml; a pool opts in explicitly, the same as
+    methodLabel/sharingLabel/mpsLabel above) and amiFamily is one this
+    plain-bash script is confirmed valid userData for (AL2023, AL2,
+    Custom - amiFamily is chart-wide, not per-pool, so this second check
+    runs once per chart, not once per pool). Neither check is the
+    script's own file-existence guard repeated here: a pool that never
+    opts in gets no userData from this chart at all, so it can never
+    drift because of a later edit to this script, which running jobs on
+    CPU/Neuron/DRA pools would otherwise be exposed to for no benefit to
+    them - the script's own guard inside
+    files/nvidia-toolkit-config.sh still exists too, as the last line of
+    defense for an opted-in pool whose own node turns out not to have
+    the toolkit installed.
+
+    Bottlerocket and Windows take a userData format entirely unlike
+    plain bash (a TOML config and a PowerShell/cmd script respectively);
+    silently rendering this script for either could stop affected nodes
+    from launching or joining at all. This chart
+    has only ever shipped AL2023; failing loudly for every other family
+    is deliberately stricter than only failing for the two named here,
+    so a future amiFamily not yet known at the time of this comment is
+    rejected the same way until someone has actually checked it.
+
+    The embedded copy below has every full-line comment stripped (the
+    shebang line is kept) before rendering: an edit to this script's own
+    comments, with no functional change, must not change what an
+    opted-in pool's rendered EC2NodeClass.spec.userData is, which would
+    otherwise read as drift to Karpenter and replace every node in that
+    pool for nothing. files/nvidia-toolkit-config.sh
+    itself, not this stripped copy, is the source most readers should
+    read; see that file for the full reasoning.
   */}}
+  {{- $amiFamiliesThisScriptSupports := list "AL2023" "AL2" "Custom" }}
+  {{- if (default (dict) .Values.accelerator).nvidiaToolkitConfig }}
+  {{- if not (has .Values.amiFamily $amiFamiliesThisScriptSupports) }}
+  {{- fail (printf "capacity-pool: amiFamily %q is not one of %v, which issue #162's files/nvidia-toolkit-config.sh (plain-bash userData) is confirmed valid for; this chart has not verified it is safe to render this script for any other amiFamily -- check it, add it to the list in templates/ec2nodeclass.yaml, or do not set accelerator.nvidiaToolkitConfig for this pool" .Values.amiFamily $amiFamiliesThisScriptSupports) }}
+  {{- end }}
+  {{- $rawScript := .Files.Get "files/nvidia-toolkit-config.sh" }}
+  {{- $keptLines := list }}
+  {{- range $i, $line := splitList "\n" $rawScript }}
+  {{- if or (eq $i 0) (not (regexMatch "^[[:space:]]*#" $line)) }}
+  {{- $keptLines = append $keptLines $line }}
+  {{- end }}
+  {{- end }}
   userData: |
-{{ .Files.Get "files/nvidia-toolkit-config.sh" | indent 4 }}
+{{ join "\n" $keptLines | indent 4 }}
+  {{- end }}
