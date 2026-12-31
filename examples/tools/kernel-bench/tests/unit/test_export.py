@@ -914,6 +914,62 @@ def test_cli_exports_records_to_a_scrubbed_jsonl_file(tmp_path, capsys):
     assert "exported 2 record" in out or "exported 2 record" in _err
 
 
+def test_cli_writes_no_mapping_file_unless_map_out_is_given(tmp_path):
+    # item 5: --map-out is opt-in; an ordinary export writes only --out
+    # (and --derived-out-dir, when given), never a side-channel mapping
+    # back to the real values, unless the operator explicitly asks for
+    # one.
+    cli = load("cli")
+    infile = tmp_path / "records.jsonl"
+    infile.write_text(record.dumps(_small_record("run-a", 0, "att-1")) + "\n", encoding="utf-8")
+    outfile = tmp_path / "public.jsonl"
+    assert cli.main(["export", "--public", str(infile), "--out", str(outfile)]) == 0
+    assert not list(tmp_path.glob("*.json")) and not (tmp_path / "map.json").exists()
+
+
+def test_cli_map_out_writes_a_mapping_that_traces_every_substitute_back_to_its_real_value(tmp_path):
+    cli = load("cli")
+    infile = tmp_path / "records.jsonl"
+    infile.write_text(record.dumps(_small_record("run-a", 0, "att-1")) + "\n", encoding="utf-8")
+    outfile = tmp_path / "public.jsonl"
+    mapfile = tmp_path / "map.json"
+    assert cli.main(["export", "--public", str(infile), "--out", str(outfile),
+                      "--map-out", str(mapfile)]) == 0
+    mapping = json.loads(mapfile.read_text(encoding="utf-8"))
+    exported = json.loads(outfile.read_text(encoding="utf-8"))
+    assert mapping["run_id"][next(iter(mapping["run_id"]))] == exported["run_id"]
+    assert next(iter(mapping["run_id"])) == "run-a"  # the real value is the mapping's own key
+
+
+def test_cli_refuses_a_map_out_file_that_already_has_content(tmp_path):
+    cli = load("cli")
+    infile = tmp_path / "records.jsonl"
+    infile.write_text(record.dumps(_small_record("run-a", 0, "att-1")) + "\n", encoding="utf-8")
+    mapfile = tmp_path / "map.json"
+    mapfile.write_text('{"already": "here"}', encoding="utf-8")
+    with pytest.raises(SystemExit):
+        cli.main(["export", "--public", str(infile), "--out", str(tmp_path / "public.jsonl"),
+                  "--map-out", str(mapfile)])
+
+
+def test_two_separate_exports_never_share_a_substitute_for_the_same_run_id(tmp_path):
+    # item 5's own README claim, proven directly: the same raw run_id,
+    # exported twice as two separate CLI invocations (two separate
+    # ExportState instances, each with its own random nonce), never
+    # produces the same substitute either time -- a published table from
+    # one export can never be joined to a published export of the same
+    # records from a second, independent export call.
+    cli = load("cli")
+    infile = tmp_path / "records.jsonl"
+    infile.write_text(record.dumps(_small_record("run-a", 0, "att-1")) + "\n", encoding="utf-8")
+    out1, out2 = tmp_path / "one.jsonl", tmp_path / "two.jsonl"
+    assert cli.main(["export", "--public", str(infile), "--out", str(out1)]) == 0
+    assert cli.main(["export", "--public", str(infile), "--out", str(out2)]) == 0
+    run_id_1 = json.loads(out1.read_text(encoding="utf-8"))["run_id"]
+    run_id_2 = json.loads(out2.read_text(encoding="utf-8"))["run_id"]
+    assert run_id_1 != run_id_2
+
+
 def test_cli_refuses_an_out_file_that_already_has_content(tmp_path):
     # A second export appending to the same --out file would let two
     # separate invocations (each starting its own fresh ExportState)
