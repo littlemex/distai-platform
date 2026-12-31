@@ -344,3 +344,15 @@ before its first sample) -- `uncertainty_ns` is a lower bound on the true
 uncertainty, not an exact figure. See
 [`../accelbench_attribution/README.md`](../accelbench_attribution/README.md)
 for how `--pyspy-sidecar` consumes this file.
+
+Ending the capture by sending `SIGINT` or `SIGTERM` to the target process
+(py-spy's own normal exit path once its target disappears) still works the
+same as running `py-spy record` directly. `pyspy-sidecar` also accepts
+either signal sent to *itself*: it installs `SIGINT`/`SIGTERM` handlers
+before launching `py-spy` and forwards whichever one it receives straight
+to the `py-spy` child instead of swallowing it, so `Ctrl-C`, or a plain
+`kill <pid>`, on the wrapper's own process ends the capture the same way
+signaling `py-spy`'s pid directly would -- the wrapper does not sit in
+`wait()` ignoring the signal until `py-spy` is signaled separately. Either
+way, the sidecar is written once `py-spy` actually exits, and the previous
+signal handlers are restored before `pyspy-sidecar` returns.
