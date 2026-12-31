@@ -737,8 +737,13 @@ def _export_accelerator_details(details, new_index):
             # declares here; it gets the identical run-local index as
             # accelerator.index itself (RFC #169 section 9: "replaced
             # with a run-local index"), not a generic opaque token, so
-            # the two stay the same axis of "which device".
-            out[key] = new_index
+            # the two stay the same axis of "which device". uuid's own
+            # type is string/null, not integer, so the index is written
+            # as its string form -- the same required-schema-type
+            # problem as the missing-required-field and bare-opaque-
+            # string cases elsewhere in this module, just for an integer
+            # substitute where a string was declared.
+            out[key] = None if new_index is None else str(new_index)
         # "drop" (node, visible_devices) and any other declared "replace"
         # child this function does not know the mechanics of are left
         # out; the safe default is still "leave it out", never the raw

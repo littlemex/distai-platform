@@ -96,9 +96,13 @@ def test_realistic_internal_values_do_not_survive_export(valid_record):
         _FAKE_ACCOUNT_ID, _FAKE_PRIVATE_IP, "/home/", "/results/", "secret.json", "internal-build-host",
     ):
         assert secret not in blob, f"{secret!r} leaked into {blob}"
-    assert "origin" not in out
-    assert "impl_source" not in out
-    assert "context" not in out or "namespace" not in out["context"]
+    # origin/impl_source/context.namespace are present but null, not
+    # absent: both are required by the schema, so the exported record
+    # still satisfies it (_restore_required_drops), and null carries
+    # exactly as little information as the key's own absence did.
+    assert out["origin"] is None
+    assert out["impl_source"] is None
+    assert out["context"]["namespace"] is None
     assert export.find_internal_leaks(out) == []
 
 
@@ -396,8 +400,12 @@ def test_replica_is_a_run_local_index_scoped_per_run():
 
 def test_accelerator_index_and_gpu_uuid_share_one_run_local_index():
     out = export.export_record(_small_record("run-a", 0, "att-1", uuid="GPU-shared"), export.ExportState())
-    assert out["accelerator"]["index"] == out["accelerator"]["details"]["uuid"]
+    # accelerator.details.uuid's own type is string/null, not integer, so
+    # the shared run-local index crosses as uuid's string form, not the
+    # same Python int accelerator.index itself is.
+    assert str(out["accelerator"]["index"]) == out["accelerator"]["details"]["uuid"]
     assert isinstance(out["accelerator"]["index"], int)
+    assert isinstance(out["accelerator"]["details"]["uuid"], str)
 
 
 def test_accelerator_details_drops_everything_undeclared_except_uuid():
@@ -634,7 +642,11 @@ def _derived(record_id, extractor="nsys-step-attribution", extractor_version="1"
 
 def test_derived_data_is_always_dropped():
     out = export.export_derived(_derived("run-a/0/att-1/0"), export.ExportState())
-    assert "data" not in out
+    # data is present but always {}, not absent: it is required by the
+    # derived envelope's own schema, so the exported envelope still
+    # satisfies it (_restore_required_drops) -- an empty object carries
+    # none of the extractor's own original content either way.
+    assert out["data"] == {}
     assert out["extractor"] == "nsys-step-attribution"
 
 
@@ -774,7 +786,7 @@ def test_cli_exports_a_derived_file_under_its_rebuilt_path(tmp_path):
     written = list(derived_out_dir.rglob("*.json"))
     assert len(written) == 1
     scrubbed_derived = json.loads(written[0].read_text(encoding="utf-8"))
-    assert "data" not in scrubbed_derived
+    assert scrubbed_derived["data"] == {}
     scrubbed_record = json.loads(outfile.read_text(encoding="utf-8").splitlines()[0])
     assert scrubbed_derived["record_id"] == scrubbed_record["record_id"]
 
