@@ -304,6 +304,66 @@ stays `Running` and healthy throughout and the capacity/split above were both
 confirmed correct regardless — tracked as an upstream oddity, not a defect in
 this chart's own rendering.
 
+### NVIDIA GPU visibility leak (issue #162)
+
+Every `EC2NodeClass` this chart renders carries a `spec.userData` script
+(`files/nvidia-toolkit-config.sh`, embedded verbatim via this chart's own
+`templates/ec2nodeclass.yaml`) that edits
+`/etc/nvidia-container-runtime/config.toml` at node boot, unconditionally,
+on every node, not only a node a pool opted into the NVIDIA device-plugin
+method with `accelerator.methodLabel`. The script's own file-existence
+check (`[ -f "${CFG}" ]`) is the entire scoping mechanism, so a node that
+never installed `nvidia-container-toolkit` is always a no-op; a node that
+did install it gets the edit regardless of whether it uses the
+device-plugin method or the DRA method
+(`gitops/addons/accel-nvidia-dra`), since both run the identical toolkit
+package from the identical AMI base.
+
+This closes a real GPU-visibility leak: NVIDIA's own container runtime
+hook honors a container's own `NVIDIA_VISIBLE_DEVICES=all` (baked into
+every `nvidia/cuda`-based image) for **any** container, regardless of
+whether kubelet's device-plugin `Allocate()` RPC was ever invoked for it
+-- a Pod that requested zero `nvidia.com/gpu` could still see every GPU on
+the node. The two settings this script sets
+(`accept-nvidia-visible-devices-envvar-when-unprivileged = false`,
+`accept-nvidia-visible-devices-as-volume-mounts = true`) make the toolkit
+trust only the device list kubelet itself mounts in, which is exactly
+what pairs this with `deviceListStrategy: volume-mounts` on
+`gitops/addons/accel-nvidia-device-plugin`'s own config -- shipping
+either half without the other breaks every real `nvidia.com/gpu`
+allocation on an affected node (the plugin would advertise allocated
+devices only via the env var the runtime no longer trusts from anyone),
+not merely leave the leak open.
+
+A plain-bash `spec.userData` script on this chart's pinned `AL2023`
+`amiFamily` runs before either `containerd` or `kubelet` starts --
+confirmed on a real node, not assumed: at the exact moment the script
+runs, `systemctl is-active containerd` and `...kubelet` both report
+`inactive` with an empty `ActiveEnterTimestamp`, so no container can
+exist and no Pod can be scheduled on the node before the edit has
+already landed. This is also why the edit is a boot-time file script
+rather than a DaemonSet: a DaemonSet's own Pod can only run after
+kubelet is already up, which is exactly the window a Pod that starts
+before the DaemonSet's Pod does would race. The edit itself
+(`files/nvidia-toolkit-config.sh`'s `set_bool()`) never appends blindly
+to end-of-file (this platform's real `config.toml` already has both keys
+as commented placeholders at the top level, followed by one or more
+`[table]` headers -- appending would land the line inside the *last*
+table instead of at the top level) and never edits `config.toml` in
+place: everything happens on one `mktemp` staging copy, replaced over
+the real file with a single atomic `mv` at the end, so a process racing
+this script's own run sees either the fully old or the fully new file,
+never a half-written one.
+
+Already-running nodes before this change merges do not get the edit
+retroactively by itself -- Karpenter does not rewrite `userData` on a
+live instance. Rolling it out safely means merging/syncing this
+chart's `userData` change first, waiting for the fleet to turn over
+(bounded by each pool's own `pool.expireAfter`, or forced sooner with a
+manual node replacement), and only then syncing
+`accel-nvidia-device-plugin`'s `deviceListStrategy: volume-mounts`
+change -- reversed, in the same order, for a rollback.
+
 ### Quotas
 
 `pool.limits` is the only quota-shaped field this chart renders; the

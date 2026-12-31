@@ -1,0 +1,25 @@
+# Scenario: NEITHER the active nor the commented form of either target key
+# exists anywhere in the file, and the file has [table] headers -- exercises
+# set_bool()'s third branch (awk insertion before the first [table] header).
+# A naive append-to-end-of-file would land both keys inside
+# [nvidia-ctk] below, the LAST table, which is the wrong table entirely
+# (these keys are top-level, not [nvidia-ctk] keys) -- this fixture exists
+# specifically to catch that mistake.
+disable-require = false
+supported-driver-capabilities = "compat32,compute,display,graphics,ngx,utility,video"
+
+[nvidia-container-cli]
+environment = []
+ldconfig = "@/sbin/ldconfig.real"
+
+[nvidia-container-runtime]
+log-level = "info"
+
+[nvidia-container-runtime.modes.cdi]
+annotation-prefixes = ["cdi.k8s.io/"]
+
+[nvidia-container-runtime-hook]
+path = "nvidia-container-runtime-hook"
+
+[nvidia-ctk]
+path = "nvidia-ctk"

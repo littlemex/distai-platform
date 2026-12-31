@@ -116,3 +116,26 @@ validation would reject anyway.
   networkInterfaces:
 {{ toYaml . | indent 4 }}
   {{- end }}
+  {{- /*
+    issue #162 (see this chart's own README "NVIDIA GPU visibility leak"
+    section): closes the NVIDIA GPU-visibility leak in
+    /etc/nvidia-container-runtime/config.toml by editing it at boot, before
+    containerd or kubelet start - checked on a real node, not assumed: at
+    the moment a plain-bash spec.userData script like this one runs, both
+    services report systemctl is-active=inactive with no
+    ActiveEnterTimestamp, so no container can exist and no Pod can be
+    scheduled on this node before this script has already finished. Applied
+    unconditionally to every EC2NodeClass this chart renders, for every
+    pool, regardless of GPU method (device-plugin or DRA, see
+    gitops/addons/accel-nvidia-dra/addon.yaml - both run the identical
+    toolkit package from the identical AMI base) or whether the node is a
+    GPU node at all: the one guard is inside files/nvidia-toolkit-config.sh
+    itself (the file's own existence check), not a nodeSelector or method
+    label here, so a non-NVIDIA node's userData run is always a no-op. This
+    depends on amiFamily being AL2023 (values.yaml pins this for every pool
+    today - plain-bash userData is an AL2023/AL2/Custom shape; Bottlerocket
+    and Windows take a different userData format and would need this
+    re-checked before ever being adopted by this chart).
+  */}}
+  userData: |
+{{ .Files.Get "files/nvidia-toolkit-config.sh" | indent 4 }}

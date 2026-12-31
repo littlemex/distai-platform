@@ -168,10 +168,10 @@ required_files=(
   "addons/accel-device-classes/addon.yaml"
   "addons/accel-efa-device-plugin-nvidia/addon.yaml"
   "addons/accel-efa-device-plugin-neuron/addon.yaml"
-  # Issue #162: closes the GPU-visibility leak on a device-plugin-method
-  # NVIDIA GPU node.
-  "addons/accel-nvidia-toolkit-config/addon.yaml"
-  "charts/accel-nvidia-toolkit-config/Chart.yaml"
+  # Issue #162: closes the GPU-visibility leak at node boot, via
+  # charts/capacity-pool's own EC2NodeClass.spec.userData (see that chart's own README) --
+  # not a separate add-on or chart.
+  "charts/capacity-pool/files/nvidia-toolkit-config.sh"
   "charts/capacity-pool/Chart.yaml"
   "charts/accel-device-classes/Chart.yaml"
   "charts/smoke/Chart.yaml"
@@ -511,6 +511,31 @@ if [[ "${#cell_capacity_pool_files[@]}" -ge 1 ]]; then
     run_check "helm template charts/capacity-pool (values from ${cp_label}/$(basename "${cp_file}"))" \
       bash -c "'${HELM}' template capacity-pool-e2e '${GITOPS_ROOT}/charts/capacity-pool' -f '${CP_VALUES}' > '${RENDERED_DIR}/capacity-pool-${cp_label}.yaml'"
   done
+  # issue #162 (see charts/capacity-pool's own README): every real cell's capacity-pool render
+  # above, not only a synthetic minimal-values one, must carry
+  # files/nvidia-toolkit-config.sh's own config.toml edits in its
+  # EC2NodeClass.spec.userData -- applied unconditionally, so there is no
+  # cell this should ever be missing from. Removing or breaking the
+  # .Files.Get wiring in templates/ec2nodeclass.yaml, or deleting
+  # files/nvidia-toolkit-config.sh itself, must turn every one of these
+  # red, not just a dedicated one-off check.
+  cp_userdata_missing=0
+  for cp_file in "${cell_capacity_pool_files[@]}"; do
+    cp_label="$(basename "$(dirname "$(dirname "${cp_file}")")")-$(basename "${cp_file}" .yaml)"
+    cp_rendered="${RENDERED_DIR}/capacity-pool-${cp_label}.yaml"
+    if [[ -f "${cp_rendered}" ]] && grep -q 'set_bool accept-nvidia-visible-devices-envvar-when-unprivileged false' "${cp_rendered}" \
+        && grep -q 'set_bool accept-nvidia-visible-devices-as-volume-mounts true' "${cp_rendered}"; then
+      :
+    else
+      echo "FAIL ${cp_label}'s rendered EC2NodeClass.spec.userData is missing issue #162's config.toml edits"
+      cp_userdata_missing=$((cp_userdata_missing + 1))
+    fi
+  done
+  if [[ "${cp_userdata_missing}" -eq 0 ]]; then
+    echo "PASS every cells/*/capacity-pool/*.yaml's rendered EC2NodeClass.spec.userData embeds files/nvidia-toolkit-config.sh's own config.toml edits (issue #162, ${#cell_capacity_pool_files[@]} file(s))"
+  else
+    failures=$((failures + cp_userdata_missing))
+  fi
 fi
 if [[ "${#cell_smoke_files[@]}" -ge 1 ]]; then
   run_check "helm lint charts/smoke" "${HELM}" lint "${GITOPS_ROOT}/charts/smoke"
@@ -598,28 +623,61 @@ if [[ -f "${OPTIONAL_POOL_ADDON}" ]]; then
   fi
 fi
 
-# charts/accel-nvidia-toolkit-config (issue #162) is delivered the same
-# way charts/optional-pool is: a core add-on with a local dir and its own
-# real values in addons/accel-nvidia-toolkit-config/addon.yaml, not a
-# registry chart and not cell-specific.
-TOOLKIT_CONFIG_ADDON="${GITOPS_ROOT}/addons/accel-nvidia-toolkit-config/addon.yaml"
-if [[ -f "${TOOLKIT_CONFIG_ADDON}" ]]; then
-  run_check "helm lint charts/accel-nvidia-toolkit-config" "${HELM}" lint "${GITOPS_ROOT}/charts/accel-nvidia-toolkit-config"
-  TOOLKIT_CONFIG_VALUES="${WORK_DIR}/accel-nvidia-toolkit-config-values.yaml"
-  extract_values "${TOOLKIT_CONFIG_ADDON}" "${TOOLKIT_CONFIG_VALUES}"
-  run_check "helm template charts/accel-nvidia-toolkit-config (values from addons/accel-nvidia-toolkit-config/addon.yaml)" \
-    bash -c "'${HELM}' template accel-nvidia-toolkit-config-e2e '${GITOPS_ROOT}/charts/accel-nvidia-toolkit-config' -f '${TOOLKIT_CONFIG_VALUES}' > '${RENDERED_DIR}/accel-nvidia-toolkit-config.yaml'"
-  # values.yaml's own `required` on nodeSelector (no safe empty default --
-  # an empty nodeSelector matches every node) must actually fail the
-  # render, not merely document the intent in a comment nobody enforces.
-  EMPTY_SELECTOR_VALUES="${WORK_DIR}/accel-nvidia-toolkit-config-empty-selector.yaml"
-  echo 'nodeSelector: {}' >"${EMPTY_SELECTOR_VALUES}"
-  if "${HELM}" template toolkit-config-empty-selector-e2e "${GITOPS_ROOT}/charts/accel-nvidia-toolkit-config" -f "${EMPTY_SELECTOR_VALUES}" >/dev/null 2>"${WORK_DIR}/accel-nvidia-toolkit-config-empty-selector.err"; then
-    echo "FAIL charts/accel-nvidia-toolkit-config rendered successfully with nodeSelector: {} -- this must fail (an empty nodeSelector matches every node)"
-    failures=$((failures + 1))
+# issue #162 (see charts/capacity-pool's own README): the fix is two coupled halves, and this
+# block must fail if either one is missing from the tree, not merely
+# "render successfully when present" -- a reviewer removing one half by
+# accident (or a future edit silently dropping it) must turn this test
+# red, the same property the design doc's own "tests must fail when
+# either half is removed" requirement names.
+#
+# Half 1: charts/capacity-pool's EC2NodeClass.spec.userData embeds
+# files/nvidia-toolkit-config.sh verbatim (not a second, hand re-typed
+# copy of the edit logic) and applies it unconditionally, for every pool
+# this chart renders. The script's own two set_bool calls are checked
+# here; every real cell's actual rendered output is checked above,
+# immediately after the existing per-cell capacity-pool render loop
+# (not duplicated here against a synthetic minimal-values render).
+TOOLKIT_SCRIPT="${GITOPS_ROOT}/charts/capacity-pool/files/nvidia-toolkit-config.sh"
+if [[ -f "${TOOLKIT_SCRIPT}" ]]; then
+  if grep -q 'set_bool accept-nvidia-visible-devices-envvar-when-unprivileged false' "${TOOLKIT_SCRIPT}" \
+      && grep -q 'set_bool accept-nvidia-visible-devices-as-volume-mounts true' "${TOOLKIT_SCRIPT}"; then
+    echo "PASS charts/capacity-pool/files/nvidia-toolkit-config.sh sets both config.toml keys issue #162 requires"
   else
-    echo "PASS charts/accel-nvidia-toolkit-config refuses to render with nodeSelector: {} ($(cat "${WORK_DIR}/accel-nvidia-toolkit-config-empty-selector.err" | tr '\n' ' '))"
+    echo "FAIL charts/capacity-pool/files/nvidia-toolkit-config.sh is missing one or both of the two config.toml key edits issue #162 requires"
+    failures=$((failures + 1))
   fi
+else
+  echo "FAIL charts/capacity-pool/files/nvidia-toolkit-config.sh does not exist (issue #162's userData half is missing)"
+  failures=$((failures + 1))
+fi
+
+# Half 1b: the edit logic itself is exercised against five real fixtures
+# (active key, commented key, missing key with a trailing table, missing
+# file, and a second run / idempotency check) -- see
+# tests/fixtures/nvidia-toolkit-config/ and tests/check_nvidia_toolkit_config.sh.
+TOOLKIT_CONFIG_FIXTURE_TEST="${GITOPS_ROOT}/tests/check_nvidia_toolkit_config.sh"
+if [[ -f "${TOOLKIT_CONFIG_FIXTURE_TEST}" ]]; then
+  run_check "tests/check_nvidia_toolkit_config.sh (issue #162 fixtures)" bash "${TOOLKIT_CONFIG_FIXTURE_TEST}"
+else
+  echo "FAIL gitops/tests/check_nvidia_toolkit_config.sh does not exist (issue #162's fixture-based edit-logic test is missing)"
+  failures=$((failures + 1))
+fi
+
+# Half 2: addons/accel-nvidia-device-plugin/addon.yaml sets
+# deviceListStrategy: volume-mounts on every named config -- the device
+# plugin's own half of issue #162, independent of half 1 above.
+DEVICE_PLUGIN_ADDON="${GITOPS_ROOT}/addons/accel-nvidia-device-plugin/addon.yaml"
+if [[ -f "${DEVICE_PLUGIN_ADDON}" ]]; then
+  DEVICE_PLUGIN_STRATEGY_COUNT="$(grep -c 'deviceListStrategy: volume-mounts' "${DEVICE_PLUGIN_ADDON}" || true)"
+  if [[ "${DEVICE_PLUGIN_STRATEGY_COUNT}" -ge 1 ]]; then
+    echo "PASS addons/accel-nvidia-device-plugin/addon.yaml sets deviceListStrategy: volume-mounts (${DEVICE_PLUGIN_STRATEGY_COUNT} occurrence(s), issue #162)"
+  else
+    echo "FAIL addons/accel-nvidia-device-plugin/addon.yaml does not set deviceListStrategy: volume-mounts anywhere -- removing issue #162's device-plugin half must fail this check"
+    failures=$((failures + 1))
+  fi
+else
+  echo "FAIL addons/accel-nvidia-device-plugin/addon.yaml does not exist"
+  failures=$((failures + 1))
 fi
 
 # Every gitops/addon-catalog/<name>/addon.yaml's own dir chart is linted

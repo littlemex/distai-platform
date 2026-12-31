@@ -47,28 +47,29 @@
 # config.map.*.flags.plugin.deviceListStrategy: volume-mounts (issue
 # #162, every named config below, not only "whole" -- MPS sharing and
 # the device-list strategy are independent axes of the same schema).
-# Paired, in the same wave, with
-# gitops/addons/accel-nvidia-toolkit-config/addon.yaml's own
-# accept-nvidia-visible-devices-as-volume-mounts: true/
-# accept-nvidia-visible-devices-envvar-when-unprivileged: false on the
-# node: this platform's device-plugin method used the chart's own
-# default ("envvar") until now, which is also the one half of the
-# NVIDIA-documented leak closure this platform's half of the fix (see
-# that add-on's own README.md) controls. Shipping either change without
-# the other breaks every real nvidia.com/gpu allocation on an affected
-# node (the plugin would still advertise allocated devices via an env
-# var the runtime no longer trusts from anyone), not merely leave the
-# leak open -- see that add-on's own README.md for the full mechanism
-# and the pinned NVIDIA documentation. flags.plugin.deviceListStrategy
-# is the chart's own nested-config-file shape, not a top-level Helm
-# value (k8s-device-plugin README, "As a configuration file" /
-# "Passing configuration to the plugin via a ConfigMap", tag v0.20.2,
-# confirmed 2026-12-31) -- setting deviceListStrategy: volume-mounts at
-# this file's own top level (the "Setting other helm chart values" form
-# the same README also documents) would not apply per named config, and
-# the per-config shape is what this chart's own node-label-driven
-# multi-config mechanism (config.map, used above for MPS) already
-# depends on.
+# Paired, in the same wave, with charts/capacity-pool's own
+# EC2NodeClass.spec.userData (files/nvidia-toolkit-config.sh, see
+# DESIGN-162.md), which sets
+# accept-nvidia-visible-devices-as-volume-mounts: true and
+# accept-nvidia-visible-devices-envvar-when-unprivileged: false in
+# /etc/nvidia-container-runtime/config.toml at node boot: this
+# platform's device-plugin method used the chart's own default
+# ("envvar") until now, which is also the one half of the
+# NVIDIA-documented leak closure this platform's half of the fix
+# controls. Shipping either change without the other breaks every real
+# nvidia.com/gpu allocation on an affected node (the plugin would still
+# advertise allocated devices via an env var the runtime no longer
+# trusts from anyone), not merely leave the leak open -- see
+# DESIGN-162.md for the full mechanism and the pinned NVIDIA
+# documentation. flags.plugin.deviceListStrategy is the chart's own
+# nested-config-file shape, not a top-level Helm value (k8s-device-plugin
+# README, "As a configuration file" / "Passing configuration to the
+# plugin via a ConfigMap", tag v0.20.2, confirmed 2026-12-31) -- setting
+# deviceListStrategy: volume-mounts at this file's own top level (the
+# "Setting other helm chart values" form the same README also
+# documents) would not apply per named config, and the per-config shape
+# is what this chart's own node-label-driven multi-config mechanism
+# (config.map, used above for MPS) already depends on.
 addon: accel-nvidia-device-plugin
 # RFC #41 Decision 1: gitops/addons/ is delivered unconditionally to
 # every cell, no opt-out, and check_addon_tiers.py requires every
