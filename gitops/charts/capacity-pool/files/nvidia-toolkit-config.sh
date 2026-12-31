@@ -42,8 +42,8 @@
 # under its own definition. An unprivileged container's
 # NVIDIA_VISIBLE_DEVICES=all is read through the same legacy envvar path
 # this script disables, so a DRA node is likely still exposed to the same
-# leak this script closes here -- untested on a real DRA node, left for a
-# follow-up Issue, not assumed safe by omission.
+# leak this script closes here -- untested on a real DRA node, left for
+# issue #188, not assumed safe by omission.
 #
 # Fails closed, not open: if this node looks NVIDIA-capable but the config
 # file is missing, or the edit below cannot be verified to have taken
