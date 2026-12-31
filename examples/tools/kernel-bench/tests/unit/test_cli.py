@@ -204,6 +204,22 @@ def test_an_unregistered_backend_name_is_an_argument_error():
     assert e.value.code == 2
 
 
+def test_list_with_a_broken_extra_suite_is_a_clean_exit_status_not_a_traceback(tmp_path, monkeypatch, capsys):
+    # shapes.table_names/.tables both reach suites._load_all(), which
+    # raises SuiteError naming the file -- _list must catch it the same
+    # way every other kernel-bench failure gives a clean exit status, not
+    # let it propagate as an uncaught traceback.
+    suites = load("suites")
+    monkeypatch.setattr(suites, "_LOADED", None)
+    broken = tmp_path / "broken"
+    broken.mkdir()
+    (broken / "bad.json").write_text("{not json", encoding="utf-8")
+    monkeypatch.setenv(suites.ENV_EXTRA_SUITES, str(broken))
+    status = cli.main(["list"])
+    assert status == 2
+    assert "kernel-bench:" in capsys.readouterr().err
+
+
 def test_save_tuned_configs_is_a_tune_only_option():
     with pytest.raises(SystemExit) as e:
         cli.parser().parse_args(["bench", "--op", "gemm", "--save-tuned-configs", "/tmp/store"])

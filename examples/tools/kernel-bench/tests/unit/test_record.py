@@ -125,6 +125,23 @@ def test_has_error_counts_a_failed_accuracy_check(valid_record):
     assert record.has_error(valid_record) is True
 
 
+def test_accuracy_unsupported_is_a_declared_schema_field_not_an_unchecked_extra(valid_record):
+    # A string is accepted and is not a failure: accuracy.unsupported must
+    # not make has_error true, the way accuracy.error does.
+    valid_record["accuracy"] = {"reference": "float64", "outputs": {}, "unsupported": "not supported by this backend"}
+    assert record.validate(valid_record) == []
+    assert record.has_error(valid_record) is False
+
+
+def test_accuracy_unsupported_with_the_wrong_type_is_rejected(valid_record):
+    # Declaring the field's real type is what makes this rejection
+    # possible at all -- additionalProperties would have let any value,
+    # of any type, through silently.
+    valid_record["accuracy"] = {"reference": "float64", "outputs": {}, "unsupported": 1}
+    with pytest.raises(ValueError):
+        record.check(valid_record)
+
+
 def _skipped(valid_record):
     rec = dict(valid_record)
     for key in record.TIMING_RESULT:

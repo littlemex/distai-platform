@@ -71,6 +71,16 @@ def test_table_names_reflects_whatever_files_are_actually_there_not_a_hand_kept_
     assert suites.table_names("gemm") == ("gs_one", "gs_two")
 
 
+def test_table_names_lists_paper_first_then_extra_then_smoke_not_alphabetically(tmp_path):
+    # Alphabetical order would put "extra" before "paper"; the fixed
+    # reading order a caller or a report can rely on is paper, extra,
+    # smoke regardless of which file glob.glob happens to list first.
+    _write(tmp_path, "smoke.json", _gemm_file(table="smoke", rows=[_row(id="g_smoke")]))
+    _write(tmp_path, "extra.json", _gemm_file(table="extra", rows=[_row(id="g_extra")]))
+    _write(tmp_path, "paper.json", _gemm_file(table="paper", rows=[_row(id="g_paper")]))
+    assert suites.table_names("gemm") == ("paper", "extra", "smoke")
+
+
 def test_a_gemm_row_missing_a_gemm_dimension_is_rejected(tmp_path):
     _write(tmp_path, "a.json", _gemm_file(rows=[{"id": "g1", "M": 16, "N": 16}]))  # no K
     with pytest.raises(suites.SuiteError, match="missing gemm dimension"):
@@ -141,7 +151,19 @@ def test_two_rows_with_the_same_id_are_rejected_case_insensitively(tmp_path):
 
 def test_a_row_id_colliding_with_the_reserved_table_name_is_rejected(tmp_path):
     _write(tmp_path, "a.json", _gemm_file(rows=[_row(id="all")]))
-    with pytest.raises(suites.SuiteError, match="collides with the reserved table name"):
+    with pytest.raises(suites.SuiteError, match="collides with a reserved table name"):
+        suites.table_names("gemm")
+
+
+def test_a_row_id_colliding_with_the_other_reserved_table_name_is_also_rejected(tmp_path):
+    _write(tmp_path, "a.json", _gemm_file(rows=[_row(id="custom")]))
+    with pytest.raises(suites.SuiteError, match="collides with a reserved table name"):
+        suites.table_names("gemm")
+
+
+def test_a_table_named_custom_is_rejected_the_same_way_as_all(tmp_path):
+    _write(tmp_path, "a.json", _gemm_file(table="custom"))
+    with pytest.raises(suites.SuiteError, match="is reserved"):
         suites.table_names("gemm")
 
 
@@ -182,6 +204,22 @@ def test_invalid_json_is_rejected_with_the_file_named(tmp_path):
     _write(tmp_path, "a.json", b"{not json")
     with pytest.raises(suites.SuiteError, match="not valid JSON"):
         suites.table_names("gemm")
+
+
+def test_invalid_utf8_bytes_are_rejected_with_the_file_named_not_a_bare_unicodedecodeerror(tmp_path):
+    _write(tmp_path, "a.json", b"\xff\xfe{garbage")
+    with pytest.raises(suites.SuiteError, match="not valid JSON"):
+        suites.table_names("gemm")
+
+
+def test_an_unreadable_file_is_rejected_with_the_path_named_not_a_bare_oserror(tmp_path):
+    path = _write(tmp_path, "a.json", _gemm_file())
+    path.chmod(0o000)
+    try:
+        with pytest.raises(suites.SuiteError, match="cannot read this file"):
+            suites.table_names("gemm")
+    finally:
+        path.chmod(0o644)  # pytest's own tmp_path cleanup needs this back
 
 
 def test_a_row_missing_the_schema_required_id_field_fails_the_schema_walk_not_a_bare_keyerror(tmp_path):
@@ -250,6 +288,24 @@ def test_provenance_names_the_file_and_its_content_hash(tmp_path):
     assert prov == {"name": "a.json", "sha256": hashlib.sha256(raw).hexdigest()}
 
 
+def test_gemm_tables_threads_the_files_own_source_through_for_any_table(tmp_path):
+    # gemm_tables must not hardcode a constant for table == "paper" and
+    # ignore every other suite file's own "source" field -- an extra
+    # suite's citation must reach the row, the same way the paper
+    # table's own already does.
+    shapes = load("shapes")
+    _write(tmp_path, "a.json", _gemm_file(table="gs_extra", source="arXiv:9999.00000"))
+    rows = suites.gemm_tables(shapes.GemmShape)["gs_extra"]
+    assert rows[0].source == "arXiv:9999.00000"
+
+
+def test_gemm_tables_source_is_none_when_the_file_has_no_source_field(tmp_path):
+    shapes = load("shapes")
+    _write(tmp_path, "a.json", _gemm_file(table="gs_extra"))
+    rows = suites.gemm_tables(shapes.GemmShape)["gs_extra"]
+    assert rows[0].source is None
+
+
 def test_provenance_is_none_for_a_table_no_suite_file_defines(tmp_path):
     # _load_all() raises when zero suite files are found at all (a
     # packaging bug, never a valid state), so this needs an unrelated
@@ -295,16 +351,21 @@ def test_a_missing_suites_directory_only_breaks_a_mode_that_actually_selects_a_s
 # KERNEL_BENCH_EXTRA_SUITES --
 
 def test_an_extra_suites_directory_from_the_env_var_is_loaded_too(tmp_path, monkeypatch):
+    # The package's own suite file (tmp_path itself, from _isolated_suites_dir)
+    # must be present on its own: an extra directory is additive, never a
+    # replacement for it (see
+    # test_a_missing_package_suite_directory_is_rejected_even_with_a_working_
+    # extra_directory below for the case this guards against).
+    _write(tmp_path, "paper.json", _gemm_file(table="paper"))
     extra_dir = tmp_path / "extra"
     extra_dir.mkdir()
     (extra_dir / "c.json").write_text(json.dumps(_gemm_file(table="gs_extra")), encoding="utf-8")
     monkeypatch.setenv(suites.ENV_EXTRA_SUITES, str(extra_dir))
-    # tmp_path itself (_isolated_suites_dir's _SUITES_DIR) has no files of
-    # its own, so this proves the extra directory alone is enough.
-    assert suites.table_names("gemm") == ("gs_extra",)
+    assert suites.table_names("gemm") == ("paper", "gs_extra")
 
 
 def test_two_extra_suites_directories_are_both_loaded_in_order(tmp_path, monkeypatch):
+    _write(tmp_path, "paper.json", _gemm_file(table="paper"))
     extra_a = tmp_path / "extra_a"
     extra_b = tmp_path / "extra_b"
     extra_a.mkdir()
@@ -312,7 +373,7 @@ def test_two_extra_suites_directories_are_both_loaded_in_order(tmp_path, monkeyp
     (extra_a / "a.json").write_text(json.dumps(_gemm_file(table="gs_a")), encoding="utf-8")
     (extra_b / "b.json").write_text(json.dumps(_gemm_file(table="gs_b", rows=[_row(id="g2")])), encoding="utf-8")
     monkeypatch.setenv(suites.ENV_EXTRA_SUITES, os.pathsep.join([str(extra_a), str(extra_b)]))
-    assert suites.table_names("gemm") == ("gs_a", "gs_b")
+    assert suites.table_names("gemm") == ("paper", "gs_a", "gs_b")
 
 
 def test_an_extra_suites_directory_cannot_silently_override_a_package_table(tmp_path, monkeypatch):
@@ -334,3 +395,36 @@ def test_a_blank_extra_suites_env_var_is_ignored_not_treated_as_a_directory(tmp_
     _write(tmp_path, "a.json", _gemm_file())
     monkeypatch.setenv(suites.ENV_EXTRA_SUITES, "")
     assert suites.table_names("gemm") == ("gs_test",)
+
+
+def test_a_missing_package_suite_directory_is_rejected_even_with_a_working_extra_directory(tmp_path, monkeypatch):
+    # The package's own files (tmp_path, from _isolated_suites_dir) are
+    # left empty here on purpose: a packaging mistake that drops
+    # kernel_bench/suites/*.json must still be caught, even when
+    # KERNEL_BENCH_EXTRA_SUITES happens to supply a file for the table a
+    # caller is about to ask for -- combining the two lists before
+    # checking for "any files at all" would let the extra directory
+    # silently stand in for the whole package, with every other table
+    # (paper, say) gone and no error naming why.
+    extra_dir = tmp_path / "extra"
+    extra_dir.mkdir()
+    (extra_dir / "c.json").write_text(json.dumps(_gemm_file(table="gs_extra")), encoding="utf-8")
+    monkeypatch.setenv(suites.ENV_EXTRA_SUITES, str(extra_dir))
+    with pytest.raises(suites.SuiteError, match="no suite files found"):
+        suites.table_names("gemm")
+
+
+def test_a_nonexistent_extra_suites_directory_is_rejected_not_silently_ignored(tmp_path, monkeypatch):
+    _write(tmp_path, "a.json", _gemm_file())
+    monkeypatch.setenv(suites.ENV_EXTRA_SUITES, str(tmp_path / "does-not-exist"))
+    with pytest.raises(suites.SuiteError, match="does-not-exist"):
+        suites.table_names("gemm")
+
+
+def test_an_empty_extra_suites_directory_is_rejected_not_silently_ignored(tmp_path, monkeypatch):
+    _write(tmp_path, "a.json", _gemm_file())
+    empty_extra = tmp_path / "empty_extra"
+    empty_extra.mkdir()
+    monkeypatch.setenv(suites.ENV_EXTRA_SUITES, str(empty_extra))
+    with pytest.raises(suites.SuiteError, match="empty_extra"):
+        suites.table_names("gemm")

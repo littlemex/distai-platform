@@ -107,6 +107,21 @@ def test_shape_record_never_carries_origin():
     assert "origin" not in rec_with
 
 
+def test_shape_record_carries_a_non_paper_tables_own_source():
+    # shape_record() must read a row's own source field for any table,
+    # not hardcode shapes.PAPER for table == "paper" and ignore every
+    # other suite file's citation.
+    row = shapes.GemmShape("gs1", 1024, 1024, 1024, "extra", source="arXiv:9999.00000")
+    rec = shapes.shape_record(row)
+    assert rec["source"] == "arXiv:9999.00000"
+
+
+def test_shape_record_has_no_source_key_when_the_row_has_none():
+    row = shapes.GemmShape("gs1", 1024, 1024, 1024, "extra", source=None)
+    rec = shapes.shape_record(row)
+    assert "source" not in rec
+
+
 def test_shape_key_and_case_id_do_not_change_with_a_rows_origin():
     # The end-to-end proof: record.compute_shape_key/compute_case_id are
     # handed shape_record()'s dict (runner.py, migrate.py), which never

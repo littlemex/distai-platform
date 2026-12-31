@@ -230,3 +230,29 @@ def test_calibrated_timers_not_in_timer_methods_is_rejected_at_construction():
     with pytest.raises(ValueError, match="calibrated_timers"):
         _minimal_backend(timer_methods=("events",), default_timer="events",
                           calibrated_timers=("do_bench",))
+
+
+def test_timer_methods_given_as_a_bare_string_is_rejected_at_construction():
+    # ("events") with no trailing comma is the string "events", not a
+    # one-element tuple -- every "x not in timer_methods" check would
+    # then be a substring test, so "event" would wrongly pass as a member.
+    with pytest.raises(TypeError, match="timer_methods"):
+        _minimal_backend(timer_methods="events", default_timer="events")
+
+
+def test_supports_profiling_without_a_profile_run_is_rejected_at_construction():
+    # The engine's profile mode would call None(opts, writer) the first
+    # time anything ran it, deep inside the engine, not here.
+    with pytest.raises(ValueError, match="profile_run"):
+        _minimal_backend(supports_profiling=True, profile_run=None)
+    back = _minimal_backend(supports_profiling=True, profile_run=lambda opts, writer: 0)
+    assert back.supports_profiling is True
+
+
+def test_nvtx_push_and_pop_must_be_given_together_or_not_at_all():
+    with pytest.raises(ValueError, match="nvtx"):
+        _minimal_backend(nvtx_push=lambda name: None, nvtx_pop=None)
+    with pytest.raises(ValueError, match="nvtx"):
+        _minimal_backend(nvtx_push=None, nvtx_pop=lambda: None)
+    back = _minimal_backend(nvtx_push=lambda name: None, nvtx_pop=lambda: None)
+    assert back.nvtx_push is not None and back.nvtx_pop is not None
