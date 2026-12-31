@@ -50,7 +50,9 @@ def test_migrate_one_record():
     assert new["record_id"] == "run-1/0/att-1/0"
     assert new["impl"] == "cublas" and new["ms_median"] == 1.0
     assert new["accelerator"]["details"]["uuid"] == "GPU-a"
-    assert new["toolchain"]["versions"] == {"torch": "2.10.0"}
+    # Every compared version lands in versions, not just packages (review
+    # finding 9): the legacy record's flat "python" field is one too.
+    assert new["toolchain"]["versions"] == {"torch": "2.10.0", "python": "3.12"}
     assert new["clock_policy"]["mode"] == "unknown"
     assert new["timing"]["order"]["balanced"] is False
     assert new["shape_key"] and new["case_id"]

@@ -189,7 +189,14 @@ def make_record(impl, rounds, run_id="run-1", replica=0, uuid="GPU-a", toolchain
         config={"source": "library", "values": None},
         implementation={"provenance": None},
         timing={
-            "method": "events", "method_version": "1", "interleaved": True, "rounds": len(rounds),
+            # "rounds" is the requested round count (runner.py always sets
+            # it to opts.rounds, >= 1 by construction, even when an error
+            # or skip meant 0 rounds completed -- "rounds_completed" is
+            # the one that can be 0, schema minimum 0). Review finding 14
+            # made the schema's own "minimum" on "rounds" enforced, which
+            # this fixture's error/skipped records (len(rounds) == 0)
+            # would otherwise fail.
+            "method": "events", "method_version": "1", "interleaved": True, "rounds": max(len(rounds), 1),
             "rounds_completed": len(rounds), "launches_per_round": 10, "warmup_calls": 10, "discarded_calls": 0,
             "l2": "warm: the same inputs back to back, L2 not cleared",
             "order": _order([impl], len(rounds)),

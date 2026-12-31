@@ -19,10 +19,17 @@ the key and for the warnings, for whichever of the RFC's comparisons it is
 computing. It also never reads inside ``accelerator.details`` or
 ``toolchain.details`` (RFC #169 section 3, "the core checks the tag, never
 the content"; review finding 18): device identity for ``summarize``'s own
-"device spread" is the same ``interleave_group_id`` comparison (A) already
-groups by, and the "timed with the clock held down" diagnostic reads
-``clock_policy.limits`` (a common field the backend writes into, see
-``runner.Context._clock_policy``), not ``accelerator.details``.
+"device spread" is ``unit_key`` -- the finding's own suggested fix
+("use common fields or interleave_group_id") -- never a lookup inside
+``accelerator.details``, so a backend's own device-id field name (``uuid``,
+``serial``, or none at all) never matters here. This package's own Jobs give
+every replica its own GPU (README, "Known issues"), so one unit is one
+device in practice; two records that genuinely ran on one physical device
+share one ``interleave_group_id`` only when the caller reused it, which
+this package's own writers never do across two process starts. The "timed
+with the clock held down" diagnostic reads ``clock_policy.limits`` (a
+common field the backend writes into, see ``runner.Context._clock_policy``),
+not ``accelerator.details``.
 
 ``summarize``/``format_table`` is comparison (B1) of RFC #169 section 4
 (per-group ratios placed side by side, including other replicas and GPUs of
@@ -73,10 +80,10 @@ def unit_key(rec):
     """One process on one device in one attempt, following one schedule:
     accelbench/v1alpha1's ``interleave_group_id`` (RFC #169 section 4) --
     the only scope inside which comparison (A) divides records into each
-    other, and the device identity ``summarize``'s own "device spread"
-    groups by (review finding 18: never ``accelerator.details``). Falls
-    back to the pre-RFC #169 tuple (run_id, replica, toolchain, mode) for a
-    record that somehow has no group id."""
+    other, and (review finding 18) the device identity ``summarize``'s own
+    "device spread" groups by, never a lookup inside
+    ``accelerator.details``. Falls back to the pre-RFC #169 tuple (run_id,
+    replica, toolchain, mode) for a record that somehow has no group id."""
     return rec.get("interleave_group_id") or (
         rec.get("run_id"), rec.get("replica"), toolchain_name(rec), rec.get("mode"))
 
@@ -237,7 +244,7 @@ def summarize(records, baseline=None, include_profile=False):
 
 
 def _row(sample, base, name, units, warnings):
-    medians_by_unit, pooled, unit_ratios, tflops = {}, [], [], []
+    medians_by_device, pooled, unit_ratios, tflops = {}, [], [], []
     p10s, p90s, errs = [], [], []
     nonfinite, acc_failed, launch_bound, n_units = 0, False, False, 0
     toolchains = set()
@@ -249,9 +256,8 @@ def _row(sample, base, name, units, warnings):
         toolchains.add(toolchain_name(rec))
         # ``ukey`` is the same interleave-group-based unit identity
         # comparison (A) groups by (review finding 18): "device spread"
-        # is really "unit spread", never a lookup inside
-        # accelerator.details.
-        medians_by_unit.setdefault(ukey, []).append(rec["ms_median"])
+        # is "unit spread", never a lookup inside accelerator.details.
+        medians_by_device.setdefault(ukey, []).append(rec["ms_median"])
         tflops.append(rec["tflops"])
         p10s.append(rec["ms_p10"])
         p90s.append(rec["ms_p90"])
@@ -273,8 +279,8 @@ def _row(sample, base, name, units, warnings):
         elif base in unit:
             pooled.append(1.0)
             unit_ratios.append(1.0)
-    unit_medians = [percentile(v, 50) for v in medians_by_unit.values()]
-    all_medians = [m for v in medians_by_unit.values() for m in v]
+    device_medians = [percentile(v, 50) for v in medians_by_device.values()]
+    all_medians = [m for v in medians_by_device.values() for m in v]
     s = sample["shape"]
     layout = sample.get("layout") or {}
     stored = layout.get("storage") or (layout.get("b") or {}).get("stored") or layout.get("requested")
@@ -284,13 +290,13 @@ def _row(sample, base, name, units, warnings):
         "timer": (sample.get("timing") or {}).get("method"), "accelerator_type": accelerator_type(sample),
         "accelerator": accelerator_name(sample), "toolchain": "/".join(sorted(str(t) for t in toolchains)),
         "mode": sample.get("mode"),
-        "impl": name, "baseline": base, "units": n_units, "devices": len(unit_medians),
+        "impl": name, "baseline": base, "units": n_units, "devices": len(device_medians),
         "ms_median": percentile(all_medians, 50),
         "ms_p10": percentile(p10s, 50),
         "ms_p90": percentile(p90s, 50),
         "tflops_median": percentile(tflops, 50),
-        "device_spread": ((max(unit_medians) - min(unit_medians)) / min(unit_medians)
-                          if len(unit_medians) > 1 else 0.0),
+        "device_spread": ((max(device_medians) - min(device_medians)) / min(device_medians)
+                          if len(device_medians) > 1 else 0.0),
         "speedup_median": percentile(pooled, 50) if pooled else None,
         "speedup_round_p10": percentile(pooled, 10) if pooled else None,
         "speedup_round_p90": percentile(pooled, 90) if pooled else None,

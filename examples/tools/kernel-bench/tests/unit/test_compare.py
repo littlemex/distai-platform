@@ -79,7 +79,13 @@ def test_unknown_clock_policy_mode_warns_for_b1():
     assert any("clock_policy.mode is unknown" in w for w in s["warnings"])
 
 
-def test_two_replicas_on_one_device_are_both_kept():
+def test_two_replicas_are_both_kept_as_separate_units_and_devices():
+    # Review finding 18: device identity is unit_key (interleave_group_id),
+    # never a lookup inside accelerator.details -- the finding's own
+    # suggested fix. This package's own Jobs give every replica its own
+    # GPU (README, "Known issues"), so two replicas are two units and two
+    # devices even when a test fixture happens to reuse the same "uuid"
+    # (a .details field the core no longer reads for this).
     records = [
         rec("cublas", [1.0, 1.0, 1.0], replica=0),
         rec("triton", [2.0, 2.0, 2.0], replica=0),
@@ -87,7 +93,7 @@ def test_two_replicas_on_one_device_are_both_kept():
         rec("triton", [4.0, 4.0, 4.0], replica=1),
     ]
     row = one(compare.summarize(records), impl="triton")
-    assert row["units"] == 2 and row["devices"] == 1
+    assert row["units"] == 2 and row["devices"] == 2
     assert (row["speedup_unit_min"], row["speedup_unit_max"]) == (0.25, 0.5)
 
 
@@ -286,7 +292,7 @@ def test_compare_a_does_not_mix_different_interleave_groups():
 
 
 def test_compare_a_keeps_the_first_duplicate_and_warns():
-    records = [rec("triton", [1.0, 1.0, 1.0]), rec("triton", [9.0, 9.0, 9.0])]
+    records = [rec("cublas", [1.0, 1.0, 1.0]), rec("cublas", [9.0, 9.0, 9.0])]
     result = compare.compare_a(records)
     assert result["rows"][0]["ratios"] == [1.0, 1.0, 1.0]
     assert any("duplicate" in w for w in result["warnings"])
