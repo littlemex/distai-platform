@@ -211,34 +211,44 @@ def test_format_table_a_md_reduces_warnings_to_a_count():
 
 # -- finding 3: a published table never carries more than export would --
 
-def test_published_shape_cell_is_the_same_substitute_export_record_would_produce():
-    # shape.id is "replace": export --public always substitutes it, never
-    # the fixture's own raw "GS1" -- in every one of the three
-    # comparisons, confirming format_table/_a/_b2 run each row's own
-    # record through export.export_record before reading its shape cell,
-    # the same guarantee a direct 'kernel-bench export --public' call
-    # already has. Each call below builds its own ExportState, so (item
-    # 5) the exact substitute text differs call to call -- what every one
-    # of them must share is the *shape* ExportState.opaque always
-    # produces for this field, "shape-id-<nonce>-<n>", never raw "GS1".
-    substitute_shape = re.compile(r"\bshape-id-[0-9a-f]+-\d+\b")
+def test_published_shape_cell_keeps_a_builtin_id_raw_and_prints_its_dims():
+    # item 8: GS1 (this fixture's own shape) is one of shapes.py's real
+    # built-in rows, on shape.id's own "x-public-allow" list -- RFC
+    # finding F4 needs a published table to still say what was measured,
+    # so a known id crosses raw with its dims printed next to it, in
+    # every one of the three comparisons, not opaqued into a token with
+    # no information left in it at all.
     records = [rec("cublas", [1.0, 1.0, 1.0], run_id="run-iota")]
 
     summary = compare.summarize(records)
     table = compare.format_table(summary["rows"], "md")
-    assert "GS1" not in table
-    assert substitute_shape.search(table)
+    assert "GS1(M=1024,N=1024,K=1024)" in table
 
     a_result = compare.compare_a(records)
     a_table = compare.format_table_a(a_result["rows"], "csv")
-    assert "GS1" not in a_table
-    assert substitute_shape.search(a_table)
+    assert "GS1(M=1024,N=1024,K=1024)" in a_table
 
     b2_records = [_known_clock(rec("cublas", [1.0], run_id="run-iota"))]
     b2_result = compare.compare_b2(b2_records)
     b2_table = compare.format_table_b2(b2_result["rows"], "md")
-    assert "GS1" not in b2_table
-    assert substitute_shape.search(b2_table)
+    assert "GS1(M=1024,N=1024,K=1024)" in b2_table
+
+
+def test_published_shape_cell_opaques_a_shape_id_outside_the_builtin_list():
+    # item 8's own boundary: a custom shape built from an explicit
+    # dimension token (shapes.py's "custom-" convention) is not on
+    # shape.id's allow list and must still never cross raw, the same
+    # guarantee finding 3 gave every field before this one had dims to
+    # print; dims themselves are shown regardless, since shape.dims is
+    # "keep" on its own and carries no user-chosen text.
+    custom = rec("cublas", [1.0, 1.0, 1.0], run_id="run-iota")
+    custom["shape"] = dict(custom["shape"], id="custom-7x7x7", dims={"M": 7, "N": 7, "K": 7})
+    substitute_shape = re.compile(r"\bshape-id-[0-9a-f]+-\d+\b")
+
+    table = compare.format_table(compare.summarize([custom])["rows"], "md")
+    assert "custom-7x7x7" not in table
+    assert substitute_shape.search(table)
+    assert "M=7,N=7,K=7" in table
 
 
 def test_format_table_a_and_b2_md_text_keep_the_raw_shape_id():

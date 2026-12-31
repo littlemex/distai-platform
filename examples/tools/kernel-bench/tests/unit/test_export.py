@@ -13,6 +13,7 @@ from conftest import load
 export = load("export")
 ids = load("ids")
 record = load("record")
+shapes = load("shapes")
 
 # These three values are built at runtime, never written out as one
 # contiguous literal, so this file's own realistic-looking secrets never
@@ -255,6 +256,44 @@ def test_toolchain_versions_local_part_is_replaced(valid_record):
     out = export.export_record(rec, export.ExportState())
     assert out["toolchain"]["versions"]["torch"] == "2.6.0"
     assert "jax" not in out["toolchain"]["versions"]
+
+
+def test_shape_id_allow_list_matches_every_built_in_shape_exactly():
+    """item 8: ``shape.id``'s own ``x-public-allow`` enum is this
+    package's one place to name every built-in shape row -- checked here
+    against ``shapes.all_rows`` itself, so a row added to any table
+    (paper/extra/smoke, either op) without a matching schema update fails
+    this test before it can silently keep publishing a stale allow list
+    or, worse, drop a newly-added built-in id as though it were a
+    private, user-chosen one."""
+    real_ids = {s.id for s in shapes.all_rows("gemm")} | {s.id for s in shapes.all_rows("attention")}
+    id_schema = record.SCHEMA["properties"]["shape"]["properties"]["id"]
+    assert id_schema["x-public"] == "keep"
+    schema_ids = set(id_schema["x-public-allow"]["enum"])
+    assert schema_ids == real_ids
+    # shapes.py's own "custom-" prefix (an explicit MxNxK/BxHxSxD token on
+    # the command line) is deliberately never on this list -- it embeds
+    # the literal numbers the caller typed, which shape.dims already
+    # publishes on its own, so nothing is lost by opaquing the id itself.
+    assert not any(i.startswith("custom-") for i in schema_ids)
+
+
+def test_a_builtin_shape_id_crosses_raw_but_a_custom_one_is_opaqued(valid_record):
+    """item 8's own mechanism, independent of compare.py: GB1 (this
+    fixture's own shape) is one of shapes.all_rows's real built-in ids,
+    so it crosses export raw the same way toolchain.name's "upstream"
+    does; a custom id built from an explicit dimension token (shapes.py's
+    own "custom-" convention) is not on that list and gets the generic
+    opaque substitute instead, the same as any other value _walk degrades
+    off an allow list."""
+    assert valid_record["shape"]["id"] == "GB1"
+    out = export.export_record(copy.deepcopy(valid_record), export.ExportState())
+    assert out["shape"]["id"] == "GB1"
+
+    rec = copy.deepcopy(valid_record)
+    rec["shape"] = dict(rec["shape"], id="custom-512x512x512")
+    out = export.export_record(rec, export.ExportState())
+    assert out["shape"]["id"] != "custom-512x512x512"
 
 
 def test_config_values_and_candidates_export_a_non_null_opaque_substitute(valid_record):
