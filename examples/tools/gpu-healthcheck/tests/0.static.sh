@@ -80,6 +80,10 @@ check "g6e.12xlarge profile row == g6e.12xlarge|4|1|false|efa (sourced from #50'
 [[ "${g6e48}" == "g6e.48xlarge|8|4|false|efa" ]]
 check "g6e.48xlarge profile row == g6e.48xlarge|8|4|false|efa (sourced from #50's fixture)" "$?"
 
+p5_4xl=$(echo "${OUT1}" | awk -F'|' '$1=="p5.4xlarge"')
+[[ "${p5_4xl}" == "p5.4xlarge|1|1|false|efa" ]]
+check "p5.4xlarge profile row == p5.4xlarge|1|1|false|efa (issue #179, measured directly -- not in #50's fixture set)" "$?"
+
 echo "=== render-profiles.sh cross-checked against issue #50's own fixtures and GROUND_TRUTH ==="
 # Two independent cross-checks, not one: GROUND_TRUTH's own tuple is
 # (MaximumNetworkCards, MaximumEfaInterfaces) -- documented order, but every
@@ -114,7 +118,7 @@ for t, e in expect.items():
 
 print("GROUND_TRUTH + describe.json cross-check OK:", expect)
 PYEOF
-check "g6e-overlay.conf EFA counts match gitops/tests/check_nic_layout.py GROUND_TRUTH and the describe.json fixtures' own named field" "$?"
+check "overlay.conf EFA counts match gitops/tests/check_nic_layout.py GROUND_TRUTH and the describe.json fixtures' own named field" "$?"
 
 echo "=== --inject-bad-efa-count actually changes exactly one row, by +1 ==="
 BAD="$("${BASE_DIR}/tools/render-profiles.sh" --inject-bad-efa-count g6e.12xlarge)"
