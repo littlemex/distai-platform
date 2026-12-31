@@ -6,7 +6,7 @@
   "type": "object",
   "additionalProperties": false,
   "required": [
-    "schema",
+    "record",
     "schema_version",
     "record_id",
     "run_id",
@@ -50,9 +50,9 @@
     "skipped"
   ],
   "properties": {
-    "schema": {
+    "record": {
       "const": "accelbench/v1alpha1",
-      "description": "The record schema identifier. Renamed from #168's 'record' key for consistency with the steps and derived envelopes, which both call their own identifying field 'schema'.",
+      "description": "The record schema identifier (RFC #169 section 4's table names this field 'record'; #168's legacy records already used this same key with the value 'kernel-bench/v1').",
       "x-compare": {
         "A": "key",
         "B1": "key",

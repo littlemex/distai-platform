@@ -59,9 +59,10 @@ refuses a record whose ``clock_policy.mode`` is ``unknown`` (RFC #169
 section 5) outright, rather than placing it with a warning as (A) and (B1)
 do, and needs no configured baseline at all -- every implementation's own
 absolute numbers are reported, including one on an accelerator type
-``--baseline`` was never given for. Comparisons (C) (``sustained``) and
-(D) (the sampler check) are RFC #169 steps 8c/8d and are not implemented
-here. Nsight Compute's own times never enter any of these three (RFC
+``--baseline`` was never given for. Comparison (C) (``sustained``) is RFC
+#169 step 8c and comparison (D) (the sampler check) is step 8b; neither
+is implemented here. Nsight Compute's own times never enter any of these
+three (RFC
 #169 section 8: it locks clocks to boost by default), regardless of
 ``--include-profile``.
 
