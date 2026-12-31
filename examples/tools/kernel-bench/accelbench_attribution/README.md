@@ -143,9 +143,10 @@ the profile is the RFC's documented alternative, not implemented here.
 is this issue's own choice of entry point name, not fixed by RFC #169
 section 14 itself (which only asks for "a CLI entry point for both
 extractors"); see `__main__.py`'s module docstring and REPORT.md. It
-writes `derived/<replica>-<attempt>/<n>.<extractor>.json` under
-`--out-dir` (CONTRACT.md #4), picking the next unused `<n>` unless `--n`
-is given, and prints the path it wrote.
+writes `derived/<replica>-<attempt>/<n>/<extractor>-<extractor_version>.json`
+under `--out-dir` (`kernel_bench.ids.derived_path`, review finding 16),
+picking the next unused `<n>` unless `--n` is given, and prints the path
+it wrote.
 
 ## Known issues
 

@@ -10,6 +10,7 @@ derived files, one per source, each hashed against its own report), 13
 file's own writer-side fields)."""
 
 import json
+import os
 import sqlite3
 
 import pytest
@@ -74,7 +75,7 @@ def test_cli_nsys_writes_a_derived_envelope(tmp_path):
                     "--attempt", "0", "--out-dir", str(out_dir), "--sqlite", str(sqlite_path),
                     "--report", str(report_path)])
     assert status == 0
-    written = out_dir / "derived" / "0-0" / "0.nsys-step-attribution.json"
+    written = out_dir / "derived" / "0-0" / "0" / "nsys-step-attribution-2.json"
     assert written.exists()
     env = json.loads(written.read_text())
     assert env["schema"] == "accelbench/derived/v1alpha1"
@@ -110,7 +111,7 @@ def test_cli_cpu_writes_a_derived_envelope(tmp_path):
                     "--attempt", "0", "--out-dir", str(out_dir), "--steps", str(steps_path),
                     "--perf", str(perf_path)])
     assert status == 0
-    written = out_dir / "derived" / "0-0" / "0.cpu-step-attribution.json"
+    written = out_dir / "derived" / "0-0" / "0" / "cpu-step-attribution-2.json"
     env = json.loads(written.read_text())
     assert env["data"]["source"] == "perf"
     assert env["data"]["per_interval"][0]["top_frames"][0]["frame"] == "my_function"
@@ -143,7 +144,7 @@ def test_cli_cpu_filters_perf_samples_by_the_step_files_own_pid(tmp_path):
     out_dir = tmp_path / "run"
     main(["attribute", "--extractor", "cpu", "--run-id", "run-1", "--out-dir", str(out_dir),
           "--steps", str(steps_path), "--perf", str(perf_path)])
-    env = json.loads((out_dir / "derived" / "0-0" / "0.cpu-step-attribution.json").read_text())
+    env = json.loads((out_dir / "derived" / "0-0" / "0" / "cpu-step-attribution-2.json").read_text())
     assert env["data"]["other_process_samples"] == 1
     frames = {f["frame"] for row in env["data"]["per_interval"] for f in row["top_frames"]}
     assert frames == {"mine"}
@@ -171,8 +172,11 @@ def test_cli_cpu_both_perf_and_pyspy_write_two_files_sharing_one_record_id(tmp_p
                     "--pyspy-sidecar", str(sidecar_path)])
     assert status == 0
     derived_dir = out_dir / "derived" / "0-0"
-    written = sorted(p.name for p in derived_dir.iterdir())
-    assert written == ["0.cpu-step-attribution.json", "1.cpu-step-attribution.json"]
+    # Each source got its own `n` subdirectory (review finding 16: `n` is
+    # now a directory, not a filename prefix).
+    written = sorted(str(p.relative_to(derived_dir)) for p in derived_dir.glob("*/*"))
+    assert written == [os.path.join("0", "cpu-step-attribution-2.json"),
+                        os.path.join("1", "cpu-step-attribution-2.json")]
     envs = [json.loads((derived_dir / name).read_text()) for name in written]
     record_ids = {env["record_id"] for env in envs}
     assert record_ids == {"run-1/0/0/0"}

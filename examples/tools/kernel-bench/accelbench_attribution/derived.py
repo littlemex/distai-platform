@@ -23,18 +23,22 @@ own derived *files* (one extractor run can supersede another with a new
 ``extractor_version``, per RFC #169 section 8, without changing what
 record either of them summarizes).
 
-See REPORT.md for the path reconciliation this module also had to decide
-PROVISIONALLY (RFC #169 section 7's store-layout sketch and CONTRACT.md
-#4's own path text do not literally agree, and CONTRACT.md is the
-document this pair of workers uses verbatim, so it wins here, pending the
-schema worker's own review finding on this same point).
+The path of one derived file is ``kernel_bench.ids.derived_path`` (review
+finding 16, the schema worker's own fix): ``derived/<replica>-<attempt>/
+<n>/<extractor>-<extractor_version>.json``, one definition shared with
+that module rather than duplicated here -- the path this module used to
+build by hand (``<n>.<extractor>.json``, with no room for a version) is
+gone.
 
-Imports nothing beyond the standard library.
+Imports nothing beyond the standard library, plus ``kernel_bench.ids``
+for the one shared path/record_id definition above.
 """
 
 import hashlib
 import json
 import os
+
+from kernel_bench import ids as kb_ids
 
 SCHEMA = "accelbench/derived/v1alpha1"
 
@@ -67,28 +71,28 @@ def envelope(*, record_id, report_sha256, extractor, extractor_version, details_
     }
 
 
-def derived_path(root, replica, attempt, n, extractor):
-    """``derived/<replica>-<attempt>/<n>.<extractor>.json`` (CONTRACT.md
-    #4). A corrected extractor writes a new ``extractor_version``; this
-    path has no room for one, so it also needs a new ``n`` (RFC #169
-    section 8: "a corrected extractor gets a new ``extractor_version`` and
-    a new file") -- callers pick the next unused ``n`` under ``root``
-    themselves (``next_n``, below), since write-once stores do not
-    overwrite an existing file either way (RFC #169 section 7)."""
-    return os.path.join(root, "derived", f"{replica}-{attempt}", f"{n}.{extractor}.json")
+def derived_path(root, replica, attempt, n, extractor, extractor_version):
+    """``root`` joined with ``kernel_bench.ids.derived_path`` (review
+    finding 16): ``derived/<replica>-<attempt>/<n>/<extractor>-
+    <extractor_version>.json``. The extractor's own version is in the
+    name, so a corrected extractor's new ``extractor_version`` does not
+    also need a new ``n`` the way the old, version-less path shape did;
+    callers still pick the next unused ``n`` under ``root`` themselves
+    (``next_n``, below) when one extractor is run again from scratch,
+    since write-once stores do not overwrite an existing file either way
+    (RFC #169 section 7)."""
+    return os.path.join(root, kb_ids.derived_path(replica, attempt, n, extractor, extractor_version))
 
 
 def next_n(root, replica, attempt):
     """The smallest non-negative ``n`` for which no ``derived/<replica>-
-    <attempt>/<n>.*.json`` file exists yet under ``root``."""
+    <attempt>/<n>/`` directory exists yet under ``root`` (review finding
+    16: ``n`` is now a directory, not a filename prefix)."""
     directory = os.path.join(root, "derived", f"{replica}-{attempt}")
     if not os.path.isdir(directory):
         return 0
-    used = set()
-    for name in os.listdir(directory):
-        head, _, rest = name.partition(".")
-        if rest and head.isdigit():
-            used.add(int(head))
+    used = {int(name) for name in os.listdir(directory)
+            if name.isdigit() and os.path.isdir(os.path.join(directory, name))}
     n = 0
     while n in used:
         n += 1

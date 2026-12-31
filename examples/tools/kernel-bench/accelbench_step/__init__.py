@@ -95,12 +95,11 @@ def _writer_for(environ):
             "run_id field (RFC #169 section 14)")
     identity = {
         "run_id": raw["run_id"],
-        # kernel_bench.ids.env_run_identity's replica is an int or None
-        # (schema review finding 15: the steps schema requires a string);
-        # this module's own contract is CONTRACT.md #3's step file, so it
-        # converts to the string the schema already requires regardless
-        # of which type the shared helper returns.
-        "replica": str(raw["replica"]) if raw["replica"] is not None else "0",
+        # kernel_bench.ids.env_run_identity's replica is an int or None;
+        # the steps schema now agrees (schema review finding 15 made it
+        # "integer", matching the record schema's own replica field, not
+        # the "string" it used to require) -- no adapter needed.
+        "replica": raw["replica"] if raw["replica"] is not None else 0,
         "attempt": raw["attempt"] if raw["attempt"] is not None else _default_attempt(),
         "rank": raw["rank"],
     }

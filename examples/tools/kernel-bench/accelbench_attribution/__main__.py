@@ -4,7 +4,8 @@ PROVISIONAL -- see REPORT.md). Writes one ``accelbench/derived/v1alpha1``
 file into the run directory layout of RFC #169 sections 7/8 per source
 read (nsys: one file; cpu: one file per ``--perf``/``--pyspy`` given --
 review finding 12/16, see ``cpu_attribution.py``'s module docstring):
-``<out-dir>/derived/<replica>-<attempt>/<n>.<extractor>.json``.
+``<out-dir>/derived/<replica>-<attempt>/<n>/<extractor>-<extractor_version>.json``
+(``kernel_bench.ids.derived_path``, review finding 16).
 
     python -m accelbench_attribution attribute --extractor nsys \\
         --run-id RUN --out-dir RUN_DIR --sqlite profile.sqlite --report profile.nsys-rep
@@ -134,7 +135,7 @@ def main(argv=None):
         n = opts.n if opts.n is not None else derived.next_n(opts.out_dir, opts.replica, opts.attempt)
         env = derived.envelope(record_id=record_id, report_sha256=report_sha256, extractor=extractor,
                                 extractor_version=version, details_schema=details_schema, data=data)
-        out_path = derived.derived_path(opts.out_dir, opts.replica, opts.attempt, n, extractor)
+        out_path = derived.derived_path(opts.out_dir, opts.replica, opts.attempt, n, extractor, version)
         derived.write(out_path, env)
         print(out_path)
     return EXIT_OK
