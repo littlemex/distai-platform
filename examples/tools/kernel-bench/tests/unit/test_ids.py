@@ -24,8 +24,9 @@ def test_invalid_ids_are_rejected(value):
 
 
 def test_a_trailing_newline_is_rejected():
-    # Review finding 11: re.match only anchors the start of the pattern,
-    # so "$" matched right before a trailing newline and "run-1\n" passed.
+    # re.match only anchors the start of the pattern, so "$" would match
+    # right before a trailing newline and let "run-1\n" pass; validate_run_id
+    # uses fullmatch instead.
     with pytest.raises(ids.RunIdentityError):
         ids.validate_run_id("run-1\n")
 
@@ -49,17 +50,21 @@ def test_make_run_id_is_deterministic_given_now_and_token():
 # -- env_run_identity ------------------------------------------------------
 
 def test_env_run_identity_reads_every_variable():
-    env = {"ACCELBENCH_RUN_ID": "run-1", "ACCELBENCH_RUN_KIND": "bench",
-           "ACCELBENCH_REPLICA": "2", "ACCELBENCH_ATTEMPT": "att-1", "RANK": "3"}
-    assert ids.env_run_identity(env) == {
-        "run_id": "run-1", "run_kind": "bench", "replica": 2, "attempt": "att-1", "rank": 3,
-    }
+    env = {"ACCELBENCH_RUN_ID": "run-1", "ACCELBENCH_RUN_KIND": "bench", "ACCELBENCH_ATTEMPT": "att-1"}
+    assert ids.env_run_identity(env) == {"run_id": "run-1", "run_kind": "bench", "attempt": "att-1"}
 
 
 def test_env_run_identity_defaults_on_an_empty_environment():
-    assert ids.env_run_identity({}) == {
-        "run_id": None, "run_kind": None, "replica": None, "attempt": None, "rank": 0,
-    }
+    assert ids.env_run_identity({}) == {"run_id": None, "run_kind": None, "attempt": None}
+
+
+def test_env_run_identity_does_not_read_replica_or_rank():
+    # ACCELBENCH_REPLICA is read directly by cli.py's _finish_case_opts,
+    # and RANK directly by rank_qualified_attempt; env_run_identity's own
+    # copies of them had no caller and are gone.
+    env = {"ACCELBENCH_REPLICA": "2", "RANK": "3"}
+    assert "replica" not in ids.env_run_identity(env)
+    assert "rank" not in ids.env_run_identity(env)
 
 
 def test_env_run_identity_does_not_judge_a_mismatched_run_kind_alone():
@@ -72,12 +77,12 @@ def test_env_run_identity_does_not_judge_a_mismatched_run_kind_alone():
 
 
 def test_env_run_identity_never_raises_even_on_a_malformed_run_id():
-    # Review finding 1, round 2: this function used to validate run_id and
-    # attempt unconditionally, so a caller that was never even going to use
-    # the value (resolve_origin, when the inherited kind is not "workload")
-    # still failed because of it. It now only *reads*; each caller
-    # validates the one field it is about to return, at the point it
-    # decides to return it (see resolve_run_id/resolve_origin below).
+    # env_run_identity only *reads* run_id and attempt, never validates
+    # them: a caller that is never even going to use the value
+    # (resolve_origin, when the inherited kind is not "workload") must
+    # not fail because of it. Each caller validates the one field it is
+    # about to return, at the point it decides to return it (see
+    # resolve_run_id/resolve_origin below).
     identity = ids.env_run_identity({"ACCELBENCH_RUN_ID": "not/valid", "ACCELBENCH_ATTEMPT": "also/bad"})
     assert identity["run_id"] == "not/valid"
     assert identity["attempt"] == "also/bad"
@@ -121,9 +126,9 @@ def test_run_id_without_a_valid_kind_is_an_error_unless_run_id_flag_given():
 
 
 def test_run_id_flag_wins_even_when_the_environment_is_malformed():
-    # Review finding 11: --run-id used to fail too, because
-    # env_run_identity (which validates ACCELBENCH_RUN_ID) was called
-    # unconditionally before cli_run_id was even looked at.
+    # cli_run_id is checked and returned before env_run_identity's
+    # ACCELBENCH_RUN_ID is ever read, so a malformed environment value
+    # must not fail a call that --run-id already satisfies.
     run_id, origin = ids.resolve_run_id("good-run", environ={"ACCELBENCH_RUN_ID": "bad/id"})
     assert (run_id, origin) == ("good-run", None)
 
@@ -160,10 +165,10 @@ def test_origin_is_none_without_any_source():
 
 
 def test_cli_origin_is_an_error_for_more_than_one_case():
-    # Review finding 3: the RFC's "the last source is ignored with a
-    # warning, not an error" names the *last* source in the precedence
-    # list (the inherited workload run_id), not every source; --origin
-    # and ACCELBENCH_ORIGIN_RUN_ID raise instead.
+    # The RFC's "the last source is ignored with a warning, not an
+    # error" names the *last* source in the precedence list (the
+    # inherited workload run_id), not every source; --origin and
+    # ACCELBENCH_ORIGIN_RUN_ID raise instead.
     with pytest.raises(ids.RunIdentityError):
         ids.resolve_origin(cli_origin="cli-origin", environ={}, case_count=3)
 
@@ -175,7 +180,7 @@ def test_env_origin_is_an_error_for_more_than_one_case():
 
 def test_suite_origin_is_kept_for_more_than_one_case():
     # The suite entry's own origin is per case already, so case_count
-    # never applies to it (review finding 3).
+    # never applies to it.
     assert ids.resolve_origin(suite_origin="suite-origin", environ={}, case_count=3) == ("suite-origin", None)
 
 
@@ -188,8 +193,8 @@ def test_inherited_workload_origin_is_ignored_with_a_warning_for_more_than_one_c
 
 
 def test_origin_value_is_validated():
-    # Review finding 3: --origin "a/b" used to be accepted with no
-    # format check at all.
+    # --origin must go through validate_run_id like any other id, not be
+    # accepted with no format check at all.
     with pytest.raises(ids.RunIdentityError):
         ids.resolve_origin(cli_origin="a/b", environ={})
 
@@ -202,11 +207,10 @@ def test_bench_run_kind_does_not_supply_an_origin():
 
 
 def test_resolve_origin_does_not_fail_on_a_malformed_run_id_it_will_never_use():
-    # Review finding 1, round 2: resolve_origin used to call
-    # env_run_identity unconditionally, which validated ACCELBENCH_RUN_ID
-    # whether or not this call was ever going to return it as the origin.
-    # Here the inherited kind is not "workload" (it is unset), so the
-    # malformed id is never the origin and must not raise either.
+    # resolve_origin calls env_run_identity, which only reads
+    # ACCELBENCH_RUN_ID without validating it. Here the inherited kind is
+    # not "workload" (it is unset), so the malformed id is never the
+    # origin and must not raise either.
     assert ids.resolve_origin(environ={"ACCELBENCH_RUN_ID": "bad/id"}) == (None, None)
 
 
@@ -220,7 +224,7 @@ def test_derived_record_id_is_record_id_zero():
     assert ids.derived_record_id("run-1", 0, "att-1") == ids.record_id("run-1", 0, "att-1", 0)
 
 
-# -- derived_path (RFC #169 sections 7/8, CONTRACT item 4, review finding 16) --
+# -- derived_path (RFC #169 sections 7/8) --------------------------------
 
 def test_derived_path_uses_the_rfc_shape():
     assert ids.derived_path(0, "att-1", 2, "nsys-step-attribution", "1") == (
@@ -234,3 +238,51 @@ def test_derived_path_does_not_collide_across_extractor_versions():
     v1 = ids.derived_path(0, "att-1", 0, "nsys-step-attribution", "1")
     v2 = ids.derived_path(0, "att-1", 0, "nsys-step-attribution", "2")
     assert v1 != v2
+
+
+# -- actionable error text ------------------------------------------------
+
+def test_origin_cli_error_says_what_to_do_not_a_feature_that_does_not_exist():
+    # "use the suite entry's own origin" pointed at a feature (suites)
+    # this package does not implement yet.
+    with pytest.raises(ids.RunIdentityError, match="run one shape and one --dist, or drop --origin"):
+        ids.resolve_origin(cli_origin="o", environ={}, case_count=2)
+
+
+def test_origin_env_error_says_unset_the_variable():
+    with pytest.raises(ids.RunIdentityError, match="unset ACCELBENCH_ORIGIN_RUN_ID"):
+        ids.resolve_origin(environ={"ACCELBENCH_ORIGIN_RUN_ID": "o"}, case_count=2)
+
+
+def test_multi_rank_error_names_a_fix_that_actually_works():
+    # ACCELBENCH_RUN_KIND=bench alone (with no ACCELBENCH_RUN_ID) still
+    # fails -- the message must not suggest it alone fixes anything.
+    with pytest.raises(ids.RunIdentityError, match=r"--run-id.*both ACCELBENCH_RUN_ID and "
+                       r"ACCELBENCH_RUN_KIND=bench"):
+        ids.resolve_run_id(None, environ={}, multi_rank=True)
+    with pytest.raises(ids.RunIdentityError, match=r"--run-id.*both ACCELBENCH_RUN_ID and "
+                       r"ACCELBENCH_RUN_KIND=bench"):
+        ids.resolve_run_id(None, environ={"ACCELBENCH_RUN_ID": "w", "ACCELBENCH_RUN_KIND": "workload"},
+                           multi_rank=True)
+
+
+# -- record_id must not collide across ranks ------------------------------
+
+def test_rank_qualified_attempt_is_unchanged_without_rank():
+    assert ids.rank_qualified_attempt("a1", environ={}) == "a1"
+
+
+def test_rank_qualified_attempt_differs_by_rank():
+    a0 = ids.rank_qualified_attempt("a1", environ={"RANK": "0"})
+    a1 = ids.rank_qualified_attempt("a1", environ={"RANK": "1"})
+    assert a0 != a1
+    assert ids.validate_run_id(a0) == a0 and ids.validate_run_id(a1) == a1
+
+
+def test_two_ranks_sharing_run_id_replica_and_attempt_no_longer_collide():
+    # Without rank qualification, RANK=0 and RANK=1 sharing --run-id r
+    # and ACCELBENCH_ATTEMPT=a1 would both write r/0/a1/0 (n starts at 0
+    # in each rank's own process, independently).
+    attempt0 = ids.rank_qualified_attempt("a1", environ={"RANK": "0"})
+    attempt1 = ids.rank_qualified_attempt("a1", environ={"RANK": "1"})
+    assert ids.record_id("r", 0, attempt0, 0) != ids.record_id("r", 0, attempt1, 0)

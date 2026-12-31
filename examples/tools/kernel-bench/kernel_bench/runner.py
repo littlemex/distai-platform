@@ -53,14 +53,20 @@ class Context:
         self.accelerator = backend.accelerator_record(0)
         self.toolchain = backend.toolchain_record()
         self.cc = backend.capability(0)
-        self.attempt = ids.validate_run_id(getattr(opts, "attempt", None) or ids.default_attempt())
+        # Qualified by this process's own distributed rank (RANK), so two
+        # ranks of one Pod that inherited the *same* ACCELBENCH_ATTEMPT
+        # from their shared environment do not end up writing the same
+        # record_id -- a no-op when RANK is not set, which keeps every
+        # single-process run's record_id exactly as before.
+        base_attempt = ids.validate_run_id(getattr(opts, "attempt", None) or ids.default_attempt())
+        self.attempt = ids.rank_qualified_attempt(base_attempt)
         self.interleave_group_id = getattr(opts, "interleave_group_id", None) or ids.new_interleave_group_id()
         self.clock_policy = backend.clock_policy(self.accelerator)
         self.telemetry = {"sampler": {"enabled": False, "interval_ms": None}, "source": None, "data": None}
         # "harness, timing.order and provenance are always recorded" (RFC
-        # #169 section 4); review finding 19 -- this package's own version
-        # is known at import time even before cluster glue (section 5/7)
-        # can add a commit or plugin list.
+        # #169 section 4) -- this package's own version is known at
+        # import time even before cluster glue (section 5/7) can add a
+        # commit or plugin list.
         from . import __version__
 
         self.harness = {"version": __version__, "commit": None, "plugins": []}

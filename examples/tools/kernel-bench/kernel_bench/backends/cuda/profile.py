@@ -88,8 +88,8 @@ def child_args(opts, child_out):
     if opts.origin is not None:
         # The parent already resolved --origin/ACCELBENCH_ORIGIN_RUN_ID/an
         # inherited workload id into opts.origin_run_id; the *raw*
-        # --origin is forwarded here (review finding 4), not the resolved
-        # one, so the child's own _finish_case_opts resolves it exactly
+        # --origin is forwarded here, not the resolved one, so the
+        # child's own _finish_case_opts resolves it exactly
         # the way a bare ``profile --origin`` on the command line would,
         # including the single-case acceptance rule (RFC #169 section 4).
         args += ["--origin", opts.origin]

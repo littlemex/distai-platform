@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/littlemex/distai-platform/examples/tools/kernel-bench/schemas/steps-v1alpha1.json",
   "title": "accelbench/steps/v1alpha1",
-  "description": "One line of artifacts/<replica>-<attempt>/steps-rank<rank>.jsonl (RFC #169 section 14, CONTRACT item 3). The helper on the workload side writes exactly this: one 'clock_pair' line first in the file, then one 'step' line per NVTX range it closes (a whole step, phase: null, or one named phase inside it).",
+  "description": "One line of artifacts/<replica>-<attempt>/steps-rank<rank>.jsonl (RFC #169 section 14). The helper on the workload side writes exactly this: one 'clock_pair' line first in the file, then one 'step' line per NVTX range it closes (a whole step, phase: null, or one named phase inside it).",
   "oneOf": [
     { "$ref": "#/$defs/clock_pair" },
     { "$ref": "#/$defs/step" }
@@ -59,7 +59,7 @@
         "replica": {
           "type": "integer",
           "minimum": 0,
-          "description": "The replica this rank's Pod belongs to (an integer everywhere, the same type as the record schema's own replica field; PROVISIONAL, review finding 15, CONTRACT item 3).",
+          "description": "The replica this rank's Pod belongs to (an integer everywhere, the same type as the record schema's own replica field).",
           "x-public": "replace"
         },
         "attempt": {

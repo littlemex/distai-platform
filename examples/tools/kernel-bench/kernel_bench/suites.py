@@ -1,10 +1,10 @@
 """Suites (RFC #169 section 13 step 4): the shape tables ``shapes.py`` used
 to keep as inline Python literals, moved into versioned data files under
 ``kernel_bench/suites/``, one file per (op, table) pair, checked two ways:
-the field-level shape against ``schemas/suite-v1alpha1.json`` the same way
-``record.py`` validates a result record (``record._walk``, not a second
-hand-written checker), and the op-conditional rules ``_walk`` cannot
-express -- below (review finding 6, round 2).
+the field-level shape against ``kernel_bench/schemas/suite-v1alpha1.json``
+the same way ``record.py`` validates a result record (``record._walk``,
+not a second hand-written checker), and the op-conditional rules ``_walk``
+cannot express -- below (review finding 6, round 2).
 
 A suite file cannot name a library path (RFC #169 section 13 step 6's
 rule): the schema has ``additionalProperties: false`` everywhere and no
@@ -15,18 +15,25 @@ This module does not import ``shapes``: ``shapes.py`` imports this module
 (at its own import time) and passes its own ``GemmShape``/``AttentionShape``
 classes in, so the shape of a row stays owned by ``shapes.py``, the same as
 before this file existed.
-"""
+
+The schema is package data, read with ``importlib.resources`` (the same
+``kernel_bench.schemas`` package ``record.py`` reads from, round 3's
+packaging fix) rather than a filesystem path built from ``__file__``, so
+it is present wherever ``kernel_bench`` is importable -- a Docker image
+that copies only ``kernel_bench/``, a wheel, or a different working
+directory (``tests/unit/test_schema_packaging.py``)."""
 
 import glob
 import hashlib
 import json
 import os
+from importlib import resources
 
 from . import ids, record
 
 _SUITES_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "suites")
-_SCHEMA_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                            "schemas", "suite-v1alpha1.json")
+_SCHEMA_PACKAGE = "kernel_bench.schemas"
+_SCHEMA_NAME = "suite-v1alpha1.json"
 
 # A table name can never be "all" (kernel_bench.shapes.resolve reserves it
 # for "every table of this op"), and a row's own ID can never collide with
@@ -43,16 +50,16 @@ _DIMS_BY_OP = {
 }
 
 
-def _load_schema(path=_SCHEMA_PATH):
-    with open(path, encoding="utf-8") as f:
-        return json.load(f)
+def _load_schema(name=_SCHEMA_NAME, package=_SCHEMA_PACKAGE):
+    data = resources.files(package).joinpath(name).read_text(encoding="utf-8")
+    return json.loads(data)
 
 
 SCHEMA = _load_schema()
 
 
 class SuiteError(ValueError):
-    """A suite file does not match ``schemas/suite-v1alpha1.json``, fails
+    """A suite file does not match ``kernel_bench/schemas/suite-v1alpha1.json``, fails
     one of the op-conditional rules this module checks itself, or two
     suite files claim the same (op, table) or the same table name."""
 

@@ -1,25 +1,20 @@
-"""schemas/derived-v1alpha1.json and schemas/steps-v1alpha1.json are never
-loaded or validated against anywhere else (review finding 22: "No test
-loads either file, so invalid JSON or a missing required field would
-pass"). Reuses record.py's own generic JSON-Schema-subset walker
+"""kernel_bench.schemas' derived-v1alpha1.json and steps-v1alpha1.json are
+never loaded or validated against anywhere else in production, so invalid
+JSON or a missing required field in either file would otherwise pass
+unnoticed. Reuses record.py's own generic JSON-Schema-subset walker
 (``_walk``) against each file directly, instead of a third, hand-written
 validator -- the same rule as ``record.validate_against_schema`` itself."""
-
-import json
-import os
 
 from conftest import load
 
 record = load("record")
 
 
-def _schema_dir():
-    return os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(record.__file__))), "schemas")
-
-
 def _load_schema(name):
-    with open(os.path.join(_schema_dir(), name), encoding="utf-8") as f:
-        return json.load(f)
+    """The same package-data read ``record._load_schema`` itself uses: the
+    schema files are not a path relative to this repository, they are
+    ``kernel_bench.schemas`` package data."""
+    return record._load_schema(name)
 
 
 def _problems(instance, schema):
@@ -84,10 +79,10 @@ def test_a_valid_step_line_passes():
 
 
 def test_a_step_line_with_a_string_replica_is_rejected():
-    # Review finding 15: replica is an integer everywhere (the same type
-    # the record schema's own replica field already used); this used to
-    # be declared "string" here, so a workload writer sharing ids.py's
-    # env_run_identity (which returns an int) produced an invalid line.
+    # replica is an integer everywhere (the same type the record
+    # schema's own replica field already uses); declaring it "string"
+    # here would make a workload writer sharing ids.py's
+    # env_run_identity (which returns an int) produce an invalid line.
     bad = _valid_step(replica="0")
     assert any("replica" in p for p in _problems(bad, STEPS["$defs"]["step"]))
 
@@ -103,9 +98,9 @@ def test_a_step_line_with_the_wrong_clock_is_rejected():
     assert any("clock" in p for p in _problems(bad, STEPS["$defs"]["step"]))
 
 
-# -- the top-level STEPS schema itself ($ref/oneOf, review finding 20, round
-# 2: "_walk({'x': 1}, STEPS, ...) returns no problems" because oneOf and
-# $ref were both silently skipped) --
+# -- the top-level STEPS schema itself ($ref/oneOf: without handling
+# both, "_walk({'x': 1}, STEPS, ...) returns no problems" since STEPS's
+# own top level is nothing but a oneOf of two $refs) --
 
 def test_a_valid_clock_pair_line_passes_the_top_level_oneof():
     assert _problems(_valid_clock_pair(), STEPS) == []

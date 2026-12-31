@@ -109,9 +109,8 @@ def make_opts(**overrides):
 
 
 def test_harness_version_is_recorded():
-    # Review finding 19: "harness, timing.order and provenance are always
-    # recorded" (RFC #169 section 4) -- every bench record used to carry
-    # harness: {version: null, commit: null}.
+    # "harness, timing.order and provenance are always recorded" (RFC
+    # #169 section 4) -- harness.version must not stay null.
     from kernel_bench import __version__
 
     opts = make_opts()
@@ -144,6 +143,21 @@ def make_ctx(opts, **backend_overrides):
         **backend_overrides,
     )
     return runner.Context(opts, backend)
+
+
+def test_two_ranks_of_one_pod_do_not_share_a_record_id(monkeypatch):
+    # RANK=0 and RANK=1, both inheriting the same run_id, replica and
+    # ACCELBENCH_ATTEMPT from their shared Pod environment, must not
+    # write the identical record_id "r/0/a1/0": each rank's own n
+    # counter starts at 0 independently and record_id never otherwise
+    # carries rank at all.
+    opts = make_opts(attempt="a1")
+    monkeypatch.setenv("RANK", "0")
+    ctx0 = make_ctx(opts)
+    monkeypatch.setenv("RANK", "1")
+    ctx1 = make_ctx(opts)
+    assert ctx0.attempt != ctx1.attempt
+    assert ctx0.next_record_id() != ctx1.next_record_id()
 
 
 SHAPE = shapes.GemmShape("GS1", 1024, 1024, 1024, "smoke")

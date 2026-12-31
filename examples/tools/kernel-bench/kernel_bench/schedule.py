@@ -133,11 +133,17 @@ def _is_balanced_over(orders, impls):
     pair to balance). Counts every ordered pair over the rows actually
     given (not an assumed, unbroken schedule), so a round count that is
     not a whole number of sets, a design that never balances at all (like
-    the plain rotation this one replaced), or a run an implementation
+    the plain rotation this one replaced), a run an implementation
     failure cut short (review finding 10, round 2: ``orders`` can then be
     the actually-executed rows, shorter for the implementations that
-    failed early) is correctly reported as not balanced instead of only
-    checking each name's own predecessors."""
+    failed early), or an odd round count for two implementations (15
+    rounds split 8 versus 7) is correctly reported as not balanced.
+    Counting only "is each implementation preceded equally often by the
+    *other* implementations it was ever preceded by" would be vacuous for
+    exactly two implementations, since each has only one possible
+    predecessor whatever its count -- that check alone would call this
+    ``True`` for ``orders=[["a", "b"]]`` although ``b`` followed ``a``
+    once and ``a`` never followed ``b``."""
     names = list(impls)
     if len(names) <= 1:
         return True
