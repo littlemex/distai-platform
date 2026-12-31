@@ -1,15 +1,13 @@
-"""CPU-only unit tests for accelbench_step (RFC #169 section 14,
-CONTRACT.md #1-#3). No GPU, no NVTX package required: the fallback path
+"""CPU-only unit tests for accelbench_step (RFC #169 section 14). No
+GPU, no NVTX package required: the fallback path
 (``nvtx_compat.NVTX_AVAILABLE`` is False in this CI environment) is what
 every test below actually exercises for the step/phase classes; a
 separate group of tests injects a fake ``nvtx`` module to exercise the
 other branch without needing the real package installed.
 
-Review finding 21: this file used to test accelbench_step's own,
-provisional copy of the run-identity contract (``accelbench_step.ids``).
-That module is gone; the contract is ``kernel_bench.ids`` now, imported
-and re-tested here only insofar as ``accelbench_step`` adapts its return
-shape (``kernel_bench/tests/unit/test_ids.py`` on the schema branch owns
+``accelbench_step`` reads the run-identity fields through
+``kernel_bench.ids``, re-tested here only insofar as ``accelbench_step``
+adapts its return shape (``kernel_bench/tests/unit/test_ids.py`` owns
 testing ``kernel_bench.ids`` itself).
 """
 
@@ -68,8 +66,7 @@ def _validate_step_file_line(obj, schema):
     -- not the ``jsonschema`` PyPI package, to keep this directory's
     stdlib-only policy (see ``writer.py``'s module docstring), but still
     reading the schema file itself rather than a hand copy of its rules,
-    so a future schema edit is caught here too (review's second round,
-    finding 13)."""
+    so a future schema edit is caught here too."""
     errors = []
     for name, defn in schema["$defs"].items():
         try:
@@ -133,11 +130,11 @@ def test_step_file_writer_interval_line_shape(tmp_path):
 
 
 def test_step_file_writer_rejects_reopening_under_a_different_identity(tmp_path):
-    # Review's second round, finding 11: unlike the "same identity" reuse
+    # Unlike the "same identity" reuse
     # above (which must keep working), a second writer that disagrees on
     # run_id/replica/attempt/rank must not silently append its lines into
-    # the file the first writer already started -- that is the "two runs
-    # with the same IDs ... merge silently" failure the review names.
+    # the file the first writer already started -- that would be two
+    # unrelated runs with the same IDs merging silently.
     path = tmp_path / "steps-rank0.jsonl"
     w = StepFileWriter(str(path), "run-1", "0", "0", 0)
     w.write_interval(1, None, 100, 200)
@@ -147,15 +144,14 @@ def test_step_file_writer_rejects_reopening_under_a_different_identity(tmp_path)
 
 
 def test_step_file_writer_rejects_reopening_under_the_same_ids_but_a_different_pid(tmp_path, monkeypatch):
-    # Review's third round, finding 9: the writer's own identity check
-    # used to compare only (run_id, replica, attempt, rank), the same
-    # four fields stepfiles.read_step_file also checks on every later
-    # line -- but the reader checks a fifth, pid (review's second
-    # round, finding 11), so a second, unrelated process sharing this
-    # run's ids (for example two runs that both left ACCELBENCH_ATTEMPT
-    # at its default) was let through *here* and only caught by the
-    # reader once the whole run had finished and the file was already
-    # mixed. The writer must refuse immediately, at construction time.
+    # The writer's own identity check compares five fields, not only the
+    # four (run_id, replica, attempt, rank) stepfiles.read_step_file also
+    # checks on every later line: it checks pid too, so a second,
+    # unrelated process sharing this run's ids (for example two runs
+    # that both left ACCELBENCH_ATTEMPT at its default) is refused
+    # immediately, at construction time, rather than being let through
+    # here and only caught by the reader once the whole run had finished
+    # and the file was already mixed.
     path = tmp_path / "steps-rank0.jsonl"
     w = StepFileWriter(str(path), "run-1", "0", "0", 0)
     w.write_interval(1, None, 100, 200)
@@ -166,7 +162,7 @@ def test_step_file_writer_rejects_reopening_under_the_same_ids_but_a_different_p
 
 
 def test_step_file_writer_pid_is_read_fresh_per_line(tmp_path, monkeypatch):
-    # Review's second round, finding 11: a cached `self.pid` would stamp
+    # A cached `self.pid` would stamp
     # every line with the pid that constructed the writer, even one
     # written by a different process sharing the object across a fork.
     path = tmp_path / "steps-rank0.jsonl"
@@ -189,8 +185,8 @@ def test_step_writes_one_whole_step_line(tmp_path):
     assert len(lines) == 2  # clock_pair + the step interval
     rec = lines[1]
     assert rec["step"] == 5 and rec["phase"] is None
-    # replica is an int here (review finding 15: kernel_bench.ids.env_run_identity
-    # parses ACCELBENCH_REPLICA with _as_int, and the steps schema now agrees).
+    # replica is an int here: kernel_bench.ids.env_run_identity
+    # parses ACCELBENCH_REPLICA with _as_int, and the steps schema agrees.
     assert rec["run_id"] == "run-1" and rec["replica"] == 7 and rec["attempt"] == "attempt-a"
     assert rec["rank"] == 3
     assert rec["start_ns"] <= rec["end_ns"]
@@ -217,11 +213,10 @@ def test_phase_without_enclosing_step_has_null_step(tmp_path):
 
 
 def test_real_writer_output_validates_against_the_steps_schema(tmp_path):
-    # Review's second round, finding 13: schemas/steps-v1alpha1.json's
-    # own "step" field was typed integer-only while still "required"
-    # (the key must be present), which a schema validator correctly
-    # reads as forbidding step: null too -- rejecting every line the
-    # test right above this one writes. Exercise the clock_pair line, a
+    # schemas/steps-v1alpha1.json's
+    # own "step" field is typed to allow null while still "required"
+    # (the key must be present), so a line like the one the
+    # test right above this one writes validates cleanly. Exercise the clock_pair line, a
     # whole-step line, a phase nested inside a step, and a phase with no
     # enclosing step (the null case) against the schema file itself.
     # Read the same way kernel_bench.record._load_schema does (package
@@ -257,8 +252,8 @@ def test_phase_name_is_validated_at_construction():
 
 
 def test_phase_name_with_a_trailing_newline_is_rejected():
-    # Review finding 19: `$`-anchored `match()` lets a trailing newline
-    # through ("forward\n" wrongly passed); `fullmatch()` does not.
+    # `$`-anchored `match()` would let a trailing newline
+    # through ("forward\n" would wrongly pass); `fullmatch()` does not.
     with pytest.raises(ValueError):
         accelbench_step.phase("forward\n")
 
@@ -290,7 +285,7 @@ def test_phase_as_decorator(tmp_path):
 
 
 def test_decorated_step_does_not_share_state_across_recursive_calls(tmp_path):
-    # Review finding 20: `ContextDecorator._recreate_cm()` returns `self`
+    # `ContextDecorator._recreate_cm()` returns `self`
     # by default, so a recursive call through the same decorated function
     # would otherwise clobber the outer call's `_start_ns`/`_cm`/`_token`
     # (and, on the way out, re-enter an already-exited NVTX range / reset
@@ -343,7 +338,7 @@ def test_missing_run_id_is_raised_from_enter_not_after_the_body(tmp_path):
 
 
 def test_a_forked_child_reusing_the_writer_fails_loudly(tmp_path, monkeypatch):
-    # Review's second round, finding 11: a forked child shares this
+    # A forked child shares this
     # module's `_state`, including the parent's already-open writer
     # object, by value -- simulated here (real `os.fork()` is not
     # exercised in a unit test) by advancing `os.getpid()` after the
@@ -358,7 +353,7 @@ def test_a_forked_child_reusing_the_writer_fails_loudly(tmp_path, monkeypatch):
 
 
 def test_two_runs_sharing_an_attempt_do_not_merge_silently(tmp_path):
-    # Review's second round, finding 11's other failing input: two
+    # Two
     # unrelated runs that both leave (or both set) the same
     # ACCELBENCH_ATTEMPT collide on one step file path; the second
     # writer's own identity must be checked against whatever is already
@@ -374,7 +369,7 @@ def test_two_runs_sharing_an_attempt_do_not_merge_silently(tmp_path):
 
 
 def test_attempt_defaults_to_a_random_id_cached_for_the_process(tmp_path):
-    # Review finding 9: a fixed default ("0") let two unrelated runs with
+    # A fixed default ("0") would let two unrelated runs with
     # no ACCELBENCH_ATTEMPT set collide on one step file path. The
     # default must be random, but also *stable* within one process: a
     # fresh random string on every single step/phase write would reopen
@@ -413,11 +408,11 @@ def test_step_file_still_written_without_nvtx(tmp_path, monkeypatch):
 
 
 def test_a_typeerror_raised_inside_the_body_propagates(tmp_path, monkeypatch):
-    # Review finding 7: a TypeError raised by the caller's own code inside
+    # A TypeError raised by the caller's own code inside
     # `with step(...):`/`with phase(...):` must propagate unchanged, not
     # be mistaken for "this NVTX binding does not accept payload=" and
-    # re-entered (which previously raised RuntimeError: generator didn't
-    # stop after throw(), swallowing the real error and skipping cleanup).
+    # re-entered, which would raise RuntimeError: generator didn't
+    # stop after throw(), swallowing the real error and skipping cleanup.
     class _FakeAnnotate:
         def __init__(self, message=None, domain=None, payload=None):
             pass
@@ -471,9 +466,8 @@ def test_annotate_passes_the_payload_through(monkeypatch):
 
 
 def test_annotate_without_payload_passes_none_through(monkeypatch):
-    # Review's third round, finding 15: nvtx_compat no longer branches on
-    # whether a payload was given (that used to pick between a direct
-    # call and the now-deleted fallback wrapper) -- both calls go through
+    # nvtx_compat does not branch on
+    # whether a payload was given -- both calls go through
     # the same, single code path, with `payload=None` the default.
     _FakeAnnotate.calls.clear()
     monkeypatch.setattr(nvtx_compat, "_nvtx", types.SimpleNamespace(annotate=_FakeAnnotate))
@@ -483,7 +477,7 @@ def test_annotate_without_payload_passes_none_through(monkeypatch):
 
 
 def test_annotate_does_not_catch_a_typeerror_raised_inside_the_with_body(monkeypatch):
-    # Review finding 7: entering the range and running the caller's own
+    # Entering the range and running the caller's own
     # `with` body must never share one try/except -- a TypeError raised
     # by the caller's own code must propagate unchanged.
     monkeypatch.setattr(nvtx_compat, "_nvtx", types.SimpleNamespace(annotate=_FakeAnnotate))
@@ -492,7 +486,7 @@ def test_annotate_does_not_catch_a_typeerror_raised_inside_the_with_body(monkeyp
             raise TypeError("from the caller")
 
 
-# ---- step/phase message and payload wiring (review finding 10) ------------
+# ---- step/phase message and payload wiring ---------------------------
 
 def test_step_nvtx_message_is_constant_and_the_step_number_is_the_payload(tmp_path, monkeypatch):
     _FakeAnnotate.calls.clear()
