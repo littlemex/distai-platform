@@ -1,5 +1,5 @@
-"""CPU-only unit tests for accelbench_attribution.stepfiles (CONTRACT.md
-#3)."""
+"""CPU-only unit tests for accelbench_attribution.stepfiles (reading the
+step file)."""
 
 import pytest
 
@@ -62,7 +62,7 @@ def test_read_step_file_skips_blank_lines():
     assert len(intervals) == 1
 
 
-# ---- review finding 9: reject mixed identities ---------------------------
+# ---- reject mixed identities ----------------------------------------------
 
 def test_read_step_file_accepts_two_lines_of_the_same_identity():
     lines = [CLOCK_PAIR_LINE, _interval_line(1, None, 100, 200, run_id="run-1"),
@@ -87,7 +87,7 @@ def test_read_step_file_rejects_a_second_replica_attempt_or_rank():
             read_step_file(lines)
 
 
-# ---- review's second round, finding 11: pid joins the compared fields ---
+# ---- pid joins the compared fields -----------------------------------------
 
 def test_read_step_file_rejects_a_second_pid():
     # A process that forks after its first `step`/`phase` write shares its
@@ -144,7 +144,7 @@ def test_interval_index_picks_the_narrowest_overlapping_phase():
     assert index.attribute(50) == (1, "outer")
 
 
-# ---- review finding 14: a phase's own step number must be honoured -------
+# ---- a phase's own step number must be honoured ------------------------------
 
 def test_a_phase_tagged_with_its_own_step_is_not_matched_to_a_different_step():
     # Step 1 is [0,100), step 2 is [100,200); phase "rollout" is explicitly

@@ -1,6 +1,5 @@
-"""CPU-only unit tests for accelbench_attribution.summary (review's
-third round, direction a: a human-readable view of one attribute()
-result)."""
+"""CPU-only unit tests for accelbench_attribution.summary (a
+human-readable view of one attribute() result)."""
 
 from accelbench_attribution.summary import render_cpu_summary, render_nsys_summary, render_summary
 
@@ -73,7 +72,7 @@ def test_render_nsys_summary_without_any_case_suggestion_still_renders():
 
 
 def test_render_nsys_summary_reports_the_unavailable_reason_instead_of_the_generic_fallback():
-    # Round 3 e2e's real capture (RESULTS3.md, Goal 3): every real
+    # A real capture: every real
     # _vllm_fa2_C::varlen_fwd call has aten_op/aten_shapes but no
     # case_suggestion, only a case_suggestion_unavailable reason -- the
     # generic "re-run with --pytorch=autograd-shapes-nvtx" fallback would

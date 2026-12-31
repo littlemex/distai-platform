@@ -81,7 +81,7 @@
         "step": {
           "type": ["integer", "null"],
           "minimum": 0,
-          "description": "The training or engine iteration this interval belongs to (the NVTX accelbench.step payload), or null when a phase has no enclosing step (accelbench_step.phase() used with no 'with step(...):' around it and no explicit step_n -- review's second round, finding 13: this field was 'required' (the key must be present) but typed as integer-only, which a validator correctly reads as also forbidding null, rejecting every line this already-supported, already-tested case writes).",
+          "description": "The training or engine iteration this interval belongs to (the NVTX accelbench.step payload), or null when a phase has no enclosing step (accelbench_step.phase() used with no 'with step(...):' around it and no explicit step_n). The field is required (the key must be present) but its type allows null, so this already-supported, already-tested case validates cleanly.",
           "x-public": "keep"
         },
         "phase": {
