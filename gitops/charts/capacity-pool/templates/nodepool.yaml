@@ -98,10 +98,13 @@ least one efa-only entry is the actual signal.
         # accelerator.nvidiaVisibility controls -- $nv.activeClassName is
         # either {{ .Values.pool.name | quote }} (legacy, no userData) or
         # its own "-nvfixed" name (userData present), never a third value;
-        # both EC2NodeClass objects are always rendered by
-        # templates/ec2nodeclass.yaml regardless of which one is active
-        # here, so flipping this value never points at an object Helm
-        # has pruned.
+        # templates/ec2nodeclass.yaml's own want_fixed_nc_rendered decides
+        # whether the "-nvfixed" object exists at all (a legacy pool on an
+        # amiFamily the toolkit script is not verified for gets only the
+        # plain object) -- activeClassName only ever resolves to "-nvfixed"
+        # when nvidiaVisibility stays "fixed", and that same amiFamily
+        # check is what decides whether that object renders, so this name
+        # never points at an object Helm has pruned.
         name: {{ (default .Values.pool.name $nv.activeClassName) | quote }}
       requirements:
 {{ include "capacity-pool.requirements" . | fromJsonArray | toYaml | indent 8 }}

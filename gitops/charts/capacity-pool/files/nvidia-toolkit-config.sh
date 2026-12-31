@@ -13,17 +13,21 @@
 # logic; the rendered userData is not a second, hand re-typed copy.
 #
 # Rendered, every full-line comment stripped, into the userData of the
-# "-nvfixed" EC2NodeClass object templates/ec2nodeclass.yaml always
-# renders for a device-plugin-method pool (templates/_helpers.tpl's own
-# capacity-pool.nvidia162) -- unconditionally, regardless of that pool's
-# own resolved accelerator.nvidiaVisibility; what the resolved value
-# actually changes is only which of the two EC2NodeClass objects the
-# pool's own NodePool.spec.template.spec.nodeClassRef points at. A CPU,
-# Neuron, or DRA-method pool gets no userData from this chart at all, so
-# it cannot drift or have running jobs evicted because of a later edit
-# to this script; a device-plugin-method pool that opts out with
-# nvidiaVisibility: legacy still has this script rendered into its own
-# "-nvfixed" object, just not referenced by its NodePool today.
+# "-nvfixed" EC2NodeClass object templates/ec2nodeclass.yaml renders for
+# a device-plugin-method pool (templates/_helpers.tpl's own
+# capacity-pool.nvidia162) on an amiFamily this chart has verified this
+# script for, regardless of that pool's own resolved
+# accelerator.nvidiaVisibility; what the resolved value actually changes
+# is only which of the two EC2NodeClass objects the pool's own
+# NodePool.spec.template.spec.nodeClassRef points at. A CPU, Neuron, or
+# DRA-method pool gets no userData from this chart at all, so it cannot
+# drift or have running jobs evicted because of a later edit to this
+# script; on a supported amiFamily, a device-plugin-method pool that
+# opts out with nvidiaVisibility: legacy still has this script rendered
+# into its own "-nvfixed" object, just not referenced by its NodePool
+# today -- on an amiFamily this chart has not verified this script for,
+# that object (and this script) does not render at all for a pool that
+# opts out.
 # The file-existence check below is a second, independent guard for an
 # opted-in pool whose own node turns out not to have the toolkit
 # installed; nvidia_capable() additionally fails this node's own boot
@@ -73,9 +77,9 @@ CFG="${CFG:-/etc/nvidia-container-runtime/config.toml}"
 # NVIDIA-capable" -- a false negative most likely on a multi-GPU instance
 # with long lspci output (more text for grep to match early), a risk a
 # single-GPU instance's short lspci output would never surface. Reading
-# /sys directly also removes the
-# dependency on the lspci binary existing on PATH at all -- a second,
-# independent false-negative path the pipe version also fell into.
+# /sys directly also removes the dependency on the lspci binary existing
+# on PATH at all -- a second, independent false-negative path an
+# `lspci | grep` approach would also be exposed to.
 NVIDIA_PCI_VENDOR_ID="0x10de"
 # Overridable only so the fixture test suite (check_nvidia_toolkit_config.sh)
 # can point this at an empty directory and get a deterministic "not

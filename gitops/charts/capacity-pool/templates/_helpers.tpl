@@ -205,14 +205,17 @@ upgrade to this chart version). fixedClassName is pool.name + "-nvfixed"
 reads nodeClassRef.name and this label from the one NodePool object a
 pool's own single nvidiaVisibility edit updates together, in one API
 write, so there is no window where a NodeClaim could combine the new
-userData with the old label or vice versa. ec2nodeclass.yaml renders BOTH
-legacyClassName and fixedClassName unconditionally for every
-device-plugin-method pool, regardless of which one is currently
-referenced: neither name ever disappears from this chart's own rendered
-manifest when a pool's nvidiaVisibility flips, so Helm never prunes
-either EC2NodeClass out from under a node that still references it --
-this is what keeps "the old class" present until its own nodes are gone,
-with no separate manual step. fixedClassName must also stay at or under
+userData with the old label or vice versa. ec2nodeclass.yaml renders
+legacyClassName for every device-plugin-method pool, and fixedClassName
+whenever want_fixed_nc_rendered holds there (amiFamily supported, or
+nvidiaVisibility still resolves to "fixed") -- on a supported amiFamily
+both names stay present regardless of which one is currently referenced,
+so flipping nvidiaVisibility there alone never makes Helm prune the
+EC2NodeClass a node still references; on an amiFamily the toolkit script
+is not verified for, fixedClassName renders only while the pool stays on
+"fixed", so flipping to "legacy" there does retire that object, and a
+node still referencing it is expected to be replaced, not kept running
+against a pruned EC2NodeClass. fixedClassName must also stay at or under
 63 characters -- the length Kubernetes caps a label value at, and this
 name is written as both an EC2NodeClass object name and, through
 Karpenter's own node-labeling convention, a node label value -- so the

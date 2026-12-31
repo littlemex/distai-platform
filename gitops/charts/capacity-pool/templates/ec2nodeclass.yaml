@@ -6,24 +6,29 @@
 # the foundation README's own note that every EC2NodeClass should do this
 # rather than rely on the default staying what it is today.
 #
-# issue #162: a device-plugin-method pool (accelerator.methodLabel
-# = device-plugin) gets TWO EC2NodeClass objects below, not one with a
-# conditional userData field -- {{ .Values.pool.name }} (no userData,
-# identical to every pool's EC2NodeClass before issue #162 existed) and
-# {{ .Values.pool.name }}-nvfixed (userData = files/nvidia-toolkit-config.sh,
-# stripped of comments). Both are rendered UNCONDITIONALLY for every
-# device-plugin pool, regardless of which one its NodePool currently
-# references: a pool's single accelerator.nvidiaVisibility field
-# (templates/_helpers.tpl's own "capacity-pool.nvidia162") only changes
-# which name templates/nodepool.yaml's own nodeClassRef.name points to,
-# together with the nvidia.com/device-plugin.config label, in that one
-# NodePool object's one API write -- it never adds or removes an
-# EC2NodeClass object from this chart's own rendered manifest, so Helm
-# never prunes either one out from under a node that still references it.
-# This is what keeps the old (legacy) class present until every node that
-# still references it is gone, with no separate manual step -- see this
+# issue #162: a device-plugin-method pool (accelerator.methodLabel.key ==
+# distai.dev/nvidia-gpu-method and .value == device-plugin -- the key,
+# not the value alone, since a Neuron-method pool's own methodLabel also
+# carries value: device-plugin) gets TWO EC2NodeClass objects below, not
+# one with a conditional userData field, on an amiFamily this chart has
+# verified files/nvidia-toolkit-config.sh for -- {{ .Values.pool.name }}
+# (no userData, identical to every pool's EC2NodeClass before issue #162
+# existed) and {{ .Values.pool.name }}-nvfixed (userData =
+# files/nvidia-toolkit-config.sh, stripped of comments). A pool's single
+# accelerator.nvidiaVisibility field (templates/_helpers.tpl's own
+# "capacity-pool.nvidia162") changes which name
+# templates/nodepool.yaml's own nodeClassRef.name points to, together
+# with the nvidia.com/device-plugin.config label, in that one NodePool
+# object's one API write; on a supported amiFamily that flip alone never
+# adds or removes an EC2NodeClass object from this chart's own rendered
+# manifest, so Helm never prunes either one out from under a node that
+# still references it, which is what keeps the old (legacy) class
+# present until every node that still references it is gone, with no
+# separate manual step. On an amiFamily this chart has not verified that
+# script for, only the plain object renders: see
+# "capacity-pool.ec2nodeclassSpec"'s own amiFamily check below, and this
 # chart's own README "NVIDIA GPU visibility leak" section for the revert
-# procedure this depends on.
+# procedure the supported-amiFamily case depends on.
 #
 # An EC2NodeClass this chart renders must never be referenced by any
 # NodePool outside this chart's own release (not enforced by Karpenter,
@@ -160,9 +165,11 @@ validation would reject anyway.
 
     Rendered only for the "-nvfixed" EC2NodeClass of a device-plugin-method
     pool (capacity-pool.nvidia162), never for the always-present,
-    unsuffixed one -- see this file's own top comment for why both
-    objects exist unconditionally once a pool opts into the device-plugin
-    method, independent of which one its NodePool currently references.
+    unsuffixed one -- see this file's own top comment for why, on a
+    supported amiFamily, both objects stay present regardless of which
+    one its NodePool currently references; see the $amiFamilySupported
+    check below this define block for when the "-nvfixed" object does
+    not render at all.
 
     Bottlerocket and Windows take a userData format entirely unlike
     plain bash (a TOML config and a PowerShell/cmd script respectively);
@@ -172,9 +179,8 @@ validation would reject anyway.
     userData for it; failing loudly for every other family -- including
     AL2 and Custom, neither of which this chart has actually verified
     (Custom passes userData straight through with no EKS bootstrap added
-    at all, so a node would likely never register; AL2 has never actually
-    been evidenced, only assumed similar to AL2023) -- is deliberately
-    stricter than
+    at all, so a node would likely never register; AL2 is not verified,
+    only assumed similar to AL2023) -- is deliberately stricter than
     naming only the two most obviously wrong families, so a future
     amiFamily not yet known at the time of this comment is rejected the
     same way until someone has actually checked it.

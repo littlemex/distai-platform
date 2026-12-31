@@ -493,15 +493,16 @@ GPU on the node regardless) is **not** closed by this advertiser's own
 `deviceListStrategy` setting alone: it needs `capacity-pool`'s own
 `EC2NodeClass.spec.userData` (`charts/capacity-pool/files/
 nvidia-toolkit-config.sh`) as well, which this chart renders for every
-device-plugin-method pool by default (`accelerator.nvidiaVisibility`,
-secure unless a pool explicitly opts out) -- today the two real
-device-plugin-method pools, not a `dra`-method one. A DRA node installs
-the same `nvidia-container-toolkit`, and that toolkit's own prestart
-hook does not care which allocation mechanism assigned the device, so a
-DRA node is likely still exposed to the same leak; this has not been
-tested, and is not claimed either way here. A follow-up Issue
-describing this gap exists as a draft only; it has not yet been filed.
-See `charts/capacity-pool`'s own README
+*NVIDIA* device-plugin-method pool by default (`accelerator.nvidiaVisibility`,
+secure unless a pool explicitly opts out) -- today
+`cells/dp-a19-gpu-r3/capacity-pool/gpu.yaml` and
+`cells/dp-34-jobset-r1/capacity-pool/gpu.yaml`, not
+`cells/dp-a19-trn-r3/capacity-pool/trn.yaml` (Neuron, not NVIDIA) and not
+a `dra`-method pool. A DRA node installs the same
+`nvidia-container-toolkit`, and that toolkit's own prestart hook does
+not care which allocation mechanism assigned the device, so a DRA node
+is likely still exposed to the same leak; this has not been tested, and
+is not claimed either way here (tracked in #188). See `charts/capacity-pool`'s own README
 for the full mechanism and why a boot-time file edit was chosen over a
 DaemonSet.
 

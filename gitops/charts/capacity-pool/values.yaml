@@ -286,8 +286,11 @@ accelerator:
   # the full derivation and every combination this chart fails the
   # render for rather than guessing, rather than this comment repeating
   # it. In short: this only has meaning for a pool whose
-  # accelerator.methodLabel.value is "device-plugin" (#19 Decision 2);
-  # every other pool (CPU, Neuron, DRA-method, or this chart's own
+  # accelerator.methodLabel.key is "distai.dev/nvidia-gpu-method" and
+  # .value is "device-plugin" -- the key, not the value alone, since a
+  # Neuron-method pool's own methodLabel also carries value:
+  # device-plugin (#19 Decision 2); every other pool (CPU, Neuron,
+  # DRA-method, or this chart's own
   # static-check-method test fixture) must leave this unset and is
   # completely unaffected by it. For a device-plugin-method pool, unset
   # resolves to "fixed" -- secure by default, closing issue #162 without
@@ -297,14 +300,13 @@ accelerator:
   # device-plugin.config label's "-fixed" suffix and which of two
   # differently-named EC2NodeClass objects this pool's NodePool
   # references from this one field; a pool never spells "-fixed" itself,
-  # so there is no longer a sharingLabel/nvidiaVisibility combination
-  # this chart can render inconsistently -- it fails the render instead.
+  # so there is no sharingLabel/nvidiaVisibility combination this chart
+  # can render inconsistently -- it fails the render instead.
   # DRA is not given any opt-in here, deliberately: DRA nodes install the
   # same nvidia-container-toolkit, and its prestart hook does not care
   # which allocation mechanism assigned the device, so a DRA node is
   # likely still exposed to the same leak -- untested on a real DRA
-  # node, not applied here on a guess. A follow-up Issue describing this
-  # gap exists as a draft only; it has not yet been filed.
+  # node, not applied here on a guess (tracked in #188).
   nvidiaVisibility: ""
 
 # Optional team-exclusive taint (#22 Decision 3), rendered exactly like
