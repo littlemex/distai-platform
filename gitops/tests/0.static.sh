@@ -527,23 +527,30 @@ if [[ "${#cell_capacity_pool_files[@]}" -ge 1 ]]; then
   # setting some flag: it demands the "-fixed"/"-nvfixed" resolution for
   # EVERY device-plugin cell unless that cell explicitly spells
   # nvidiaVisibility: legacy, checked per cell, not only "at least one
-  # cell still opts in". Whether a device-plugin cell's render gets two
-  # EC2NodeClass documents (the "-nvfixed" one included) or one depends
-  # on cp_want_two_nc() just below, the same condition
-  # templates/ec2nodeclass.yaml and check_chart_renders.py's own
-  # want_fixed_nc_rendered apply: the "-nvfixed" object (and its own
-  # set_bool lines) renders when amiFamily is supported, or regardless of
-  # amiFamily when the pool does not opt out -- a legacy pool on an
-  # amiFamily the toolkit script is not verified for renders only the
-  # plain object, with no userData at all. When two documents are wanted,
+  # cell still opts in". One rule covers every device-plugin cell, the
+  # same one templates/ec2nodeclass.yaml and check_chart_renders.py's own
+  # want_fixed_nc_rendered apply, computed below by cp_want_two_nc():
+  # on a supported amiFamily, both EC2NodeClass documents (the
+  # "-nvfixed" one included, with its own set_bool lines) render
+  # regardless of the pool's own resolved visibility; on an amiFamily the
+  # toolkit script is not verified for, a legacy pool renders only the
+  # plain object with no userData at all, and a fixed pool fails the
+  # render outright -- never reaching this per-cell loop at all, since a
+  # failed `helm template` leaves no ${cp_rendered} file for that cell
+  # (no real committed cell is in this combination; the dedicated
+  # must-fail fixture nvidia162-custom-ami-rejected.yaml pins it
+  # separately, in section 5b below, not here). When two documents are wanted,
   # the NodePool's nodeClassRef must end in "-nvfixed" unless that cell
   # explicitly opted out. A non-device-plugin cell is unaffected, exactly
   # as before issue #162 existed: one EC2NodeClass, no userData.
   #
-  # cp_want_two_nc is exercised directly below, against every input
-  # combination, before the real per-cell loop ever calls it: no
-  # committed cell today is both legacy and on an unsupported amiFamily,
-  # so that combination would otherwise go untested by this loop.
+  # cp_want_two_nc is exercised directly below, against all eight
+  # combinations of its three boolean-ish inputs, compared with a
+  # hand-written table of what templates/ec2nodeclass.yaml's own
+  # condition should produce for each -- not against the template
+  # itself, before the real per-cell loop ever calls it: no committed
+  # cell today is both legacy and on an unsupported amiFamily, so that
+  # combination would otherwise go untested by this loop.
   cp_want_two_nc() {
     local dp="$1" ami_supported="$2" vis="$3"
     if [[ "${dp}" -eq 1 ]] && { [[ "${ami_supported}" -eq 1 ]] || [[ "${vis}" == "fixed" ]]; }; then
@@ -567,12 +574,14 @@ if [[ "${#cell_capacity_pool_files[@]}" -ge 1 ]]; then
 1 0 fixed 1
 1 0 legacy 0
 0 1 fixed 0
+0 1 legacy 0
+0 0 fixed 0
 0 0 legacy 0
 CP_WANT_TWO_NC_CASES
   if [[ "${cp_want_two_nc_failures}" -eq 0 ]]; then
-    echo "PASS cp_want_two_nc() matches templates/ec2nodeclass.yaml's own condition on every input combination"
+    echo "PASS cp_want_two_nc() matches the hand-written table above, on all 8 combinations of its 3 inputs"
   else
-    echo "FAIL cp_want_two_nc() diverges from templates/ec2nodeclass.yaml's own condition on ${cp_want_two_nc_failures} input combination(s)"
+    echo "FAIL cp_want_two_nc() diverges from the hand-written table above on ${cp_want_two_nc_failures} input combination(s)"
     failures=$((failures + cp_want_two_nc_failures))
   fi
   #
@@ -802,10 +811,12 @@ fi
 # Half 1: charts/capacity-pool's EC2NodeClass.spec.userData embeds
 # files/nvidia-toolkit-config.sh (with every full-line comment stripped
 # at render time, not a second, hand re-typed copy of the edit logic),
-# rendered for the "-nvfixed" EC2NodeClass of a device-plugin pool
-# whenever amiFamily is AL2023, or regardless of amiFamily when that
-# pool's own resolved accelerator.nvidiaVisibility is "fixed". The
-# script's own two set_bool calls are checked here; every real cell's
+# rendered for the "-nvfixed" EC2NodeClass of a device-plugin pool on a
+# supported amiFamily (AL2023 today), regardless of that pool's own
+# resolved accelerator.nvidiaVisibility -- on an unsupported amiFamily,
+# a "legacy" pool never gets a "-nvfixed" object at all, and a "fixed"
+# pool fails the render outright instead of getting one. The script's
+# own two set_bool calls are checked here; every real cell's
 # actual rendered output, checked against that same cell's own resolved
 # visibility, is checked above, immediately after the existing per-cell
 # capacity-pool render loop (not duplicated here against a synthetic
@@ -839,10 +850,10 @@ if [[ -f "${TOOLKIT_SCRIPT}" ]]; then
   # not repeated here.
   # nvidia_capable() must not shell out to lspci through a pipe into
   # grep -q: that pipeline is a SIGPIPE/pipefail false-negative hazard
-  # (see the script's own comment) and must have been replaced by a
-  # direct /sys/bus/pci/devices read.
+  # (see the script's own comment); it reads /sys/bus/pci/devices
+  # directly instead.
   if grep -vE '^[[:space:]]*#' "${TOOLKIT_SCRIPT}" | grep -q 'lspci'; then
-    echo "FAIL charts/capacity-pool/files/nvidia-toolkit-config.sh still shells out to lspci -- nvidia_capable() must read /sys/bus/pci/devices/*/vendor directly instead"
+    echo "FAIL charts/capacity-pool/files/nvidia-toolkit-config.sh shells out to lspci -- nvidia_capable() must read /sys/bus/pci/devices/*/vendor directly instead"
     failures=$((failures + 1))
   else
     echo "PASS charts/capacity-pool/files/nvidia-toolkit-config.sh does not depend on lspci"
