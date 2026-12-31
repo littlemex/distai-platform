@@ -590,11 +590,10 @@ if [[ "${#cell_capacity_pool_files[@]}" -ge 1 ]]; then
         fi
       fi
       # Collect this cell's own rendered nvidia.com/device-plugin.config
-      # label value (issue #162, review item 5's cross-check): checked
-      # below, after the device-plugin addon's own config.map is parsed,
-      # to confirm every real cell's resolved label actually names a key
-      # that exists there -- not only that this cell's own render is
-      # internally consistent.
+      # label value: checked below, after the device-plugin addon's own
+      # config.map is parsed, to confirm every real cell's resolved
+      # label actually names a key that exists there -- not only that
+      # this cell's own render is internally consistent.
       # templates/nodepool.yaml renders this key itself quoted
       # ("nvidia.com/device-plugin.config": "whole-fixed"), so the match
       # and strip below both account for the quote landing between the
@@ -727,14 +726,16 @@ fi
 # (or a future edit silently dropping it) must turn this test red.
 #
 # Half 1: charts/capacity-pool's EC2NodeClass.spec.userData embeds
-# files/nvidia-toolkit-config.sh verbatim (not a second, hand re-typed
-# copy of the edit logic), rendered only for a pool whose own effective
-# accelerator.nvidiaVisibility resolves to "fixed". The script's own two
-# set_bool calls are checked here; every real cell's actual rendered
-# output, checked against that same cell's own resolved visibility, is
-# checked above, immediately after the existing per-cell capacity-pool
-# render loop (not duplicated here against a synthetic minimal-values
-# render).
+# files/nvidia-toolkit-config.sh (with every full-line comment stripped
+# at render time, not a second, hand re-typed copy of the edit logic),
+# rendered for the "-nvfixed" EC2NodeClass of a device-plugin pool
+# whenever amiFamily is AL2023, or regardless of amiFamily when that
+# pool's own resolved accelerator.nvidiaVisibility is "fixed". The
+# script's own two set_bool calls are checked here; every real cell's
+# actual rendered output, checked against that same cell's own resolved
+# visibility, is checked above, immediately after the existing per-cell
+# capacity-pool render loop (not duplicated here against a synthetic
+# minimal-values render).
 TOOLKIT_SCRIPT="${GITOPS_ROOT}/charts/capacity-pool/files/nvidia-toolkit-config.sh"
 if [[ -f "${TOOLKIT_SCRIPT}" ]]; then
   if grep -q 'set_bool accept-nvidia-visible-devices-envvar-when-unprivileged false' "${TOOLKIT_SCRIPT}" \
@@ -756,15 +757,12 @@ if [[ -f "${TOOLKIT_SCRIPT}" ]]; then
     echo "FAIL charts/capacity-pool/files/nvidia-toolkit-config.sh does not set -E (errtrace) -- a failure inside set_bool() or nvidia_capable() would not reach fail_closed"
     failures=$((failures + 1))
   fi
-  # fail_closed must mask kubelet before it ever attempts shutdown -- the
-  # new defense-in-depth line for "shutdown itself failed, or the
-  # instance came back instead of powering off".
-  if grep -q 'systemctl mask kubelet' "${TOOLKIT_SCRIPT}"; then
-    echo "PASS charts/capacity-pool/files/nvidia-toolkit-config.sh masks kubelet inside fail_closed before attempting shutdown"
-  else
-    echo "FAIL charts/capacity-pool/files/nvidia-toolkit-config.sh does not mask kubelet inside fail_closed"
-    failures=$((failures + 1))
-  fi
+  # Whether fail_closed actually masks kubelet before attempting
+  # shutdown, in the order that matters, is exercised on a real run by
+  # check_nvidia_toolkit_config.sh's own scenarios (stub call order,
+  # not a grep against this file, which would also match a comment that
+  # merely mentions the command without the code actually calling it);
+  # not repeated here.
   # nvidia_capable() must not shell out to lspci through a pipe into
   # grep -q: that pipeline is a SIGPIPE/pipefail false-negative hazard
   # (see the script's own comment) and must have been replaced by a
@@ -780,14 +778,17 @@ else
   failures=$((failures + 1))
 fi
 
-# Half 1b: the edit logic itself is exercised against three fixture
-# FILES (active key, commented key, missing key with a trailing table),
-# reused across six SCENARIOS (those three, plus a missing config file
-# while not NVIDIA-capable, a missing config file while NVIDIA-capable --
-# the only scenario that must fail closed -- and a second run /
-# idempotency check against the commented fixture) -- see
-# tests/fixtures/capacity-pool/nvidia-toolkit-config/ and
-# tests/check_nvidia_toolkit_config.sh.
+# Half 1b: the edit logic itself is exercised against four fixture FILES
+# (active key, commented key, missing key with a trailing table, key
+# present only inside a later table), reused and combined across this
+# script's own SCENARIOS -- key already set, key commented out, key
+# absent with a trailing table, key hidden inside a later table, a
+# missing config file both while NVIDIA-capable (must fail closed) and
+# while not (a no-op), the mask-escalation path on a kubelet.service
+# that cannot be masked, second-run idempotency, and an injected
+# failure of each of mktemp/awk/the final mv/set_bool's own internal
+# rename -- see tests/fixtures/capacity-pool/nvidia-toolkit-config/ and
+# tests/check_nvidia_toolkit_config.sh for the exact, current list.
 TOOLKIT_CONFIG_FIXTURE_TEST="${GITOPS_ROOT}/tests/check_nvidia_toolkit_config.sh"
 if [[ -f "${TOOLKIT_CONFIG_FIXTURE_TEST}" ]]; then
   run_check "tests/check_nvidia_toolkit_config.sh (issue #162 fixtures)" bash "${TOOLKIT_CONFIG_FIXTURE_TEST}"
@@ -906,6 +907,9 @@ expect_render_failure=(
   "capacity-pool/nvidia162-custom-ami-rejected"
   "capacity-pool/nvidia162-sharing-label-ends-fixed-legacy"
   "capacity-pool/nvidia162-sharing-label-ends-fixed-default"
+  # The 63-character label-value cap: fails strictly above it, not at it
+  # (paired with the passing nvidia162-fixed-name-exactly-63 fixture).
+  "capacity-pool/nvidia162-fixed-name-over-63"
 )
 must_fail() {
   local key="$1" f

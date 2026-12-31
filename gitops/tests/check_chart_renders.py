@@ -166,14 +166,39 @@ def check_capacity_pool(name: str, values: dict, docs: list[dict]) -> None:
 
     accelerator_early = values.get("accelerator") or {}
     method_early = accelerator_early.get("methodLabel") or {}
-    is_device_plugin = str(method_early.get("value")) == "device-plugin"
+    # Scope is exactly key == "distai.dev/nvidia-gpu-method" AND value ==
+    # "device-plugin" -- both, never the value alone. A Neuron-method
+    # pool's own method label (key: distai.dev/neuron-method) also
+    # carries value: device-plugin (#19 Decision 2's own opt-in value,
+    # shared by every vendor's method label), so checking value in
+    # isolation would also match a Neuron pool and wrongly expect the
+    # NVIDIA-only objects from it.
+    is_device_plugin = (
+        str(method_early.get("key")) == "distai.dev/nvidia-gpu-method"
+        and str(method_early.get("value")) == "device-plugin"
+    )
+    raw_visibility_early = str(accelerator_early.get("nvidiaVisibility") or "")
+    resolved_visibility_early = None
+    if is_device_plugin:
+        resolved_visibility_early = "legacy" if raw_visibility_early == "legacy" else "fixed"
+    # templates/ec2nodeclass.yaml skips the "-nvfixed" object entirely for
+    # a legacy-opted-out pool on an amiFamily the toolkit script is not
+    # verified for: such a pool can never
+    # reach "fixed" on this family either without that render failing, so
+    # there is no state it could flip to that would need the object.
+    ami_families_script_supports = ("AL2023",)
+    ami_family_supported = str(values.get("amiFamily") or "") in ami_families_script_supports
+    want_fixed_nc_rendered = is_device_plugin and (
+        ami_family_supported or resolved_visibility_early == "fixed"
+    )
 
     nodepools = only(docs, "NodePool")
     nodeclasses = only(docs, "EC2NodeClass")
     flavors = only(docs, "ResourceFlavor")
-    want_nc_count = 2 if is_device_plugin else 1
+    want_nc_count = 2 if want_fixed_nc_rendered else 1
     check(f"{label} renders exactly one NodePool", len(nodepools) == 1, f"got {len(nodepools)}")
-    check(f"{label} renders exactly {want_nc_count} EC2NodeClass object(s) (is_device_plugin={is_device_plugin})",
+    check(f"{label} renders exactly {want_nc_count} EC2NodeClass object(s) "
+          f"(is_device_plugin={is_device_plugin}, want_fixed_nc_rendered={want_fixed_nc_rendered})",
           len(nodeclasses) == want_nc_count, f"got {len(nodeclasses)}")
     check(f"{label} renders exactly one ResourceFlavor", len(flavors) == 1, f"got {len(flavors)}")
     others = sorted({d.get("kind") for d in docs} - {"NodePool", "EC2NodeClass", "ResourceFlavor"})
@@ -189,7 +214,7 @@ def check_capacity_pool(name: str, values: dict, docs: list[dict]) -> None:
     # pool_name, exactly as before issue #162 existed.
     fixed_name = f"{pool_name}-nvfixed"
     nc_by_name = {(d.get("metadata") or {}).get("name"): d for d in nodeclasses}
-    if is_device_plugin:
+    if want_fixed_nc_rendered:
         check(f"{label} renders an EC2NodeClass named {pool_name!r} (legacy, no userData)",
               pool_name in nc_by_name, f"got names {sorted(nc_by_name)!r}")
         check(f"{label} renders an EC2NodeClass named {fixed_name!r} (userData present)",
@@ -209,8 +234,14 @@ def check_capacity_pool(name: str, values: dict, docs: list[dict]) -> None:
               list(nc_by_name) == [pool_name], f"got names {sorted(nc_by_name)!r}")
         if pool_name in nc_by_name:
             got_ud = (nc_by_name[pool_name].get("spec") or {}).get("userData")
-            check(f"{label} EC2NodeClass {pool_name!r} has no userData (not a device-plugin-method pool)",
+            check(f"{label} EC2NodeClass {pool_name!r} has no userData "
+                  f"(not a device-plugin-method pool, or a legacy pool on an unverified amiFamily)",
                   not got_ud, f"got userData={got_ud!r}")
+        if is_device_plugin:
+            check(f"{label} renders no EC2NodeClass named {fixed_name!r} "
+                  f"(legacy pool on an amiFamily the toolkit script is not verified for -- "
+                  f"it can never reach \"fixed\" here either, so the object is never dangling)",
+                  fixed_name not in nc_by_name, f"got names {sorted(nc_by_name)!r}")
 
     # --- the join (#17's convention) -- the NodePool/ResourceFlavor are
     # always named pool.name; the EC2NodeClass the NodePool's nodeClassRef
@@ -222,10 +253,7 @@ def check_capacity_pool(name: str, values: dict, docs: list[dict]) -> None:
     check(f"{label} NodePool/ResourceFlavor are both named pool.name ({pool_name})",
           np_name == rf_name == pool_name, f"got {np_name!r}/{rf_name!r}")
     np_spec = (np.get("spec") or {}).get("template", {}).get("spec", {}) or {}
-    raw_visibility = str(accelerator_early.get("nvidiaVisibility") or "")
-    resolved_visibility = None
-    if is_device_plugin:
-        resolved_visibility = "legacy" if raw_visibility == "legacy" else "fixed"
+    resolved_visibility = resolved_visibility_early
     want_active_nc_name = fixed_name if resolved_visibility == "fixed" else pool_name
     check(f"{label} NodePool's nodeClassRef names {want_active_nc_name!r} "
           f"(is_device_plugin={is_device_plugin}, resolved nvidiaVisibility={resolved_visibility!r})",
@@ -463,6 +491,9 @@ EXPECTED_FIXTURES = {
         "nvidia162-custom-ami-rejected",
         "nvidia162-sharing-label-ends-fixed-legacy",
         "nvidia162-sharing-label-ends-fixed-default",
+        "nvidia162-neuron-device-plugin-out-of-scope",
+        "nvidia162-fixed-name-exactly-63",
+        "nvidia162-fixed-name-over-63",
     },
     "smoke": {"default", "mem-quota"},
 }
@@ -479,6 +510,7 @@ EXPECTED_MUST_FAIL = {
     "nvidia162-wrong-sharing-label-key", "nvidia162-custom-ami-rejected",
     "nvidia162-sharing-label-ends-fixed-legacy",
     "nvidia162-sharing-label-ends-fixed-default",
+    "nvidia162-fixed-name-over-63",
 }
 
 

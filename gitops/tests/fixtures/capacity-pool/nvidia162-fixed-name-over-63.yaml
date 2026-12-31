@@ -1,0 +1,14 @@
+# Static-check input (0.static.sh), issue #162 non-blocking: pool.name
+# chosen so pool.name + "-nvfixed" is 64 characters, one over the
+# Kubernetes label-value cap templates/_helpers.tpl's own
+# "capacity-pool.nvidia162" enforces. Must fail the render; paired with
+# nvidia162-fixed-name-exactly-63.yaml, which passes at exactly 63.
+clusterName: static-check-cluster
+nodeRole: static-check-node-role
+pool:
+  name: pn64aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+accelerator:
+  resourceName: nvidia.com/gpu
+  methodLabel:
+    key: distai.dev/nvidia-gpu-method
+    value: device-plugin
