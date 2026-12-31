@@ -432,10 +432,10 @@ def test_cli_cpu_reports_a_non_json_pyspy_input_with_a_specific_error(tmp_path, 
 
 
 def test_cli_cpu_reports_a_missing_steps_file_instead_of_a_raw_traceback(tmp_path, capsys):
-    # _reconcile_cpu_identity used to run before main()'s own try, so a
-    # missing --steps file's FileNotFoundError escaped uncaught instead
-    # of getting the same "could not open a required input" message
-    # every other missing file already gets.
+    # _reconcile_cpu_identity runs inside main()'s own try (alongside
+    # every other read), so a missing --steps file's FileNotFoundError
+    # gets the same "could not open a required input" message every
+    # other missing file already gets, rather than escaping uncaught.
     status = main(["attribute", "--extractor", "cpu", "--run-id", "run-1", "--out-dir", str(tmp_path / "run"),
                     "--steps", str(tmp_path / "does-not-exist.jsonl"), "--perf", str(tmp_path / "perf.txt")])
     assert status == 1
@@ -444,10 +444,10 @@ def test_cli_cpu_reports_a_missing_steps_file_instead_of_a_raw_traceback(tmp_pat
 
 def test_cli_cpu_reports_a_malformed_steps_file_with_the_documented_exit_code(tmp_path, capsys):
     # A malformed --steps file is read by _reconcile_cpu_identity before
-    # _run_cpu gets to it; it used to exit 2 via p.error there, even
-    # though the documented exit code for "a required input could not
-    # be read" -- which is exactly what a malformed step file is -- is 1
-    # everywhere else this CLI raises it.
+    # _run_cpu gets to it, and must exit with the same documented code
+    # for "a required input could not be read" -- which is exactly what
+    # a malformed step file is -- as everywhere else this CLI raises it,
+    # not argparse's own exit code 2 for a bad command line.
     steps_path = tmp_path / "steps-rank0.jsonl"
     steps_path.write_text("not valid json at all\n")
     status = main(["attribute", "--extractor", "cpu", "--run-id", "run-1", "--out-dir", str(tmp_path / "run"),
@@ -458,10 +458,10 @@ def test_cli_cpu_reports_a_malformed_steps_file_with_the_documented_exit_code(tm
 
 def test_cli_cpu_refuses_a_steps_file_with_only_the_clock_pair_line(tmp_path, capsys):
     # No interval line means no recorded identity to check --run-id
-    # against at all; silently skipping that check (the file used to be
-    # accepted with nothing further resolved) is worse than refusing
-    # outright, since there is also nothing in it for cpu-step-
-    # attribution to attribute against.
+    # against at all; silently skipping that check instead of refusing
+    # outright would let a stale or mistyped --run-id through unnoticed,
+    # and there is also nothing in such a file for cpu-step-attribution
+    # to attribute against.
     steps_path = tmp_path / "steps-rank0.jsonl"
     steps_path.write_text(
         '{"schema": "accelbench/steps/v1alpha1", "kind": "clock_pair", "CLOCK_MONOTONIC_ns": 0, '

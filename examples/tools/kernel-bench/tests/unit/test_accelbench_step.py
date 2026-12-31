@@ -383,12 +383,12 @@ def test_two_runs_sharing_an_attempt_do_not_merge_silently(tmp_path):
 def test_a_refused_identity_switch_leaves_the_old_writer_open_and_cached(tmp_path):
     # Unlike the test above, this does *not* call accelbench_step.close()
     # between the two identities: _writer_for itself must detect the
-    # identity change and switch writers. Its own switch used to close
-    # the old writer before constructing the new one; when construction
-    # raised (exactly the ValueError case above), the old writer stayed
+    # identity change and switch writers. If its own switch closed the
+    # old writer before constructing the new one, a construction failure
+    # (exactly the ValueError case above) would leave the old writer
     # cached, but already closed, under its own still-unchanged
-    # identity. A later step/phase legitimately returning to that old
-    # identity then tried to write through that closed file handle
+    # identity, so a later step/phase legitimately returning to that old
+    # identity would try to write through that closed file handle
     # instead of getting the same, still-open writer back.
     env_a = {**ENV, "ACCELBENCH_RUN_ID": "run-a"}
     env_b = {**ENV, "ACCELBENCH_RUN_ID": "run-b"}

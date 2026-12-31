@@ -241,11 +241,11 @@ def main(argv=None):
         opts.replica = "0"  # nsys has no step file to read it from; "0" is a plain, unsurprising default
     try:
         # --steps is read here too (inside _reconcile_cpu_identity), not
-        # only inside _run_cpu below: a missing or malformed --steps file
-        # must get the same "required input could not be read" message
-        # and exit code as every other bad input, not a raw traceback
-        # (StepFileError/OSError used to escape uncaught, since this call
-        # used to run before this try even started).
+        # only inside _run_cpu below: this call runs inside the same try
+        # as every other read, so a missing or malformed --steps file
+        # (StepFileError/OSError) gets the same "required input could
+        # not be read" message and exit code as every other bad input,
+        # rather than escaping as a raw traceback.
         if opts.extractor == "cpu":
             _reconcile_cpu_identity(opts, p)
         _validate_id(opts.replica, p)

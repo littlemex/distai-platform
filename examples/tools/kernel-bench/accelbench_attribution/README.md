@@ -403,8 +403,8 @@ true uncertainty, not an exact figure; see
 `python -m accelbench_attribution attribute --extractor {nsys,cpu} ...`
 writes `derived/<replica>-<attempt>/<n>/<extractor>-<extractor_version>.json`
 under `--out-dir` (`kernel_bench.ids.derived_path`), picking the next
-unused `<n>` unless `--n` is given. The write itself is write-once (RFC
-#169 section 7): an explicit `--n` that already names a file raises
+unused `<n>` unless `--n` is given. The write itself is write-once
+(RFC #169 section 7): an explicit `--n` that already names a file raises
 `FileExistsError` rather than overwriting it, so re-running the exact
 same `--n` by hand after a first successful run is refused, loudly, not
 silently replaced. The default `--n` (when `--n` is not given) picks the
