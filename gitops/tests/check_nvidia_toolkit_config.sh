@@ -342,7 +342,7 @@ run_missing_but_capable "nvidia-ctk-alone" "${NVIDIA_CTK_STUB}" "${SYS_PCI_EMPTY
 run_missing_but_capable "pci-alone" "${NO_SUCH_NVIDIA_CTK}" "${SYS_PCI_NVIDIA}"
 
 # --- Scenario 5c: systemctl mask kubelet fails exactly the way it does on
-# the pinned AMI, confirmed on real hardware this round -- kubelet.service
+# the pinned AMI, confirmed on real hardware -- kubelet.service
 # installed as a real (non-symlink) file directly at
 # /etc/systemd/system/kubelet.service, which `systemctl mask` (including
 # `mask --force`) refuses to overwrite. fail_closed() must escalate to a
@@ -433,7 +433,7 @@ else
   failures=$((failures + 1))
 fi
 
-# --- Scenarios 7-9: a real command the edit path depends on fails -------
+# --- Scenarios 7-8 and 10: a real command the edit path depends on fails
 #
 # Each isolates one failing command via a one-command stub directory
 # placed BEFORE PATH_WITH_STUBS (so it shadows even the real binary, not
@@ -554,6 +554,32 @@ else
   echo "FAIL mv-fails: fail_closed did not both mask kubelet and invoke shutdown/poweroff"
   failures=$((failures + 1))
 fi
+
+# Scenario 10: the rename that set_bool() performs on its own
+# (HEAD_FILE.new -> HEAD_FILE), not the top-level final mv onto CFG,
+# fails, while awk itself still succeeds. This is the one failure mode
+# that actually needs set -E (errtrace). When awk itself fails
+# (Scenario 8), set_bool()'s return value already comes from a plain
+# top-level "set_bool ..." statement, so plain set -e unwinds the
+# script and reaches the ERR trap with no need for -E at all. Here awk
+# succeeds and only the mv on the right-hand side of "&&" fails, still
+# strictly inside set_bool(); bash only re-raises an ERR trap out of a
+# function body for a failure like this one when -E is set. Without -E
+# this scenario would still "exit non-zero" from plain set -e alone, so
+# the exit-code assertion inside run_failing_cmd_scenario cannot tell
+# the difference by itself -- it is the mask/shutdown call-count
+# assertions below that catch fail_closed() never having run.
+HEAD_MV_FAIL_BIN="${WORK_DIR}/fail-head-mv-bin"
+mkdir -p "${HEAD_MV_FAIL_BIN}"
+cat >"${HEAD_MV_FAIL_BIN}/mv" <<EOF
+#!/bin/bash
+if [[ "\${@: -1}" == *.head ]]; then
+  exit 1
+fi
+exec "${REAL_MV}" "\$@"
+EOF
+chmod +x "${HEAD_MV_FAIL_BIN}/mv"
+run_failing_cmd_scenario "head-rename-fails" "mv (set_bool's own HEAD_FILE.new -> HEAD_FILE rename)" "${HEAD_MV_FAIL_BIN}"
 
 if [[ "${failures}" -eq 0 ]]; then
   echo "=== check_nvidia_toolkit_config.sh: ALL PASS ==="

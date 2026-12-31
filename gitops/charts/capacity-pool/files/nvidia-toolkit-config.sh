@@ -7,10 +7,10 @@
 # `systemctl is-active containerd` and `...kubelet` report "inactive" with
 # an empty ActiveEnterTimestamp, so no container can exist and no Pod can
 # be scheduled on this node before this script has already finished.
-# Embedded verbatim into EC2NodeClass.spec.userData by
-# templates/ec2nodeclass.yaml's own {{ .Files.Get }} call -- this file is
-# the one copy of the logic; the rendered userData is not a second, hand
-# re-typed copy.
+# Embedded into EC2NodeClass.spec.userData by templates/ec2nodeclass.yaml's
+# own {{ .Files.Get }} call, with every full-line comment stripped at
+# render time (see below) -- this file is still the one copy of the
+# logic; the rendered userData is not a second, hand re-typed copy.
 #
 # Rendered, every full-line comment stripped, into the userData of the
 # "-nvfixed" EC2NodeClass object templates/ec2nodeclass.yaml always
@@ -71,9 +71,9 @@ CFG="${CFG:-/etc/nvidia-container-runtime/config.toml}"
 # the whole pipeline register as "failed", which this script would
 # otherwise read as "lspci itself failed" and fall through to "not
 # NVIDIA-capable" -- a false negative most likely on a multi-GPU instance
-# with long lspci output (more text for grep to match early), and one this
-# script's own earlier g4dn.xlarge test (one GPU, short output) would
-# never have triggered or caught. Reading /sys directly also removes the
+# with long lspci output (more text for grep to match early), a risk a
+# single-GPU instance's short lspci output would never surface. Reading
+# /sys directly also removes the
 # dependency on the lspci binary existing on PATH at all -- a second,
 # independent false-negative path the pipe version also fell into.
 NVIDIA_PCI_VENDOR_ID="0x10de"
