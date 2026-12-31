@@ -412,13 +412,11 @@ def _row(sample, base, name, units, warnings, toolchain, collisions=None):
         "accuracy_failed": acc_failed,
         "launch_bound": launch_bound,
         "run_ids": sorted(run_ids),
-        # Review round 2 finding 3: the one real record a published table
-        # would otherwise read "shape"/"input"/"accelerator"/"toolchain"
-        # straight off of, with no rule of its own -- kept so a publishing
-        # caller can run it through export_record first instead of a
-        # second, restated set of per-column rules. Never read by
-        # anything that is not publishing (format_table's own "text"/
-        # "json" paths already use the plain cells above).
+        # The one real record a published table reads "shape"/"input"/
+        # "accelerator"/"toolchain" off of, run through export_record
+        # first, instead of a second, restated set of per-column rules.
+        # Never read by anything that is not publishing (format_table's
+        # own "text"/"json" paths already use the plain cells above).
         "_sample": sample, "_collided_ids": collided_ids,
     }
 
@@ -442,12 +440,12 @@ def _opaque_run_ids(values, state):
     """Every run_id in ``values``, replaced with its per-call-consistent
     opaque substitute (``kernel_bench.export.ExportState.opaque``, the
     same rule ``export_record`` applies to a record's own ``run_id`` on
-    export, RFC #169 section 9). A published (md/csv) table must never
-    carry more than ``export`` would publish (review finding 6: these
-    used to be the raw run_id text itself), so this reuses that rule
+    export, RFC #169 section 9). A published (md/csv) table never
+    carries the raw run_id text itself, so this reuses that rule
     directly instead of restating it; ``state`` is one ``ExportState``
     per ``format_table*`` call, so two rows of the same run get the same
-    substitute and two different calls never collide (review finding 11)."""
+    substitute within that call, and (item 5) a different call never
+    produces the same substitute for the same value."""
     seen = sorted({str(v) for v in values if v is not None})
     return ", ".join(state.opaque("run_id", v) for v in seen) or "-"
 
@@ -494,8 +492,8 @@ def _publish_warnings_cell(warnings):
 
 def _export_sample(row, state):
     """The one real record a row's own ``"_sample"``/``"_record"`` names
-    (``_row``/``compare_a``/``compare_b2``, review round 2 finding 3),
-    scrubbed through ``export.export_record`` with the caller's shared
+    (``_row``/``compare_a``/``compare_b2``), scrubbed through
+    ``export.export_record`` with the caller's shared
     ``state`` -- the same rule every other publishing helper in this
     module already applies to a run_id or a layout cell, extended to the
     columns none of them covered (``shape``, ``input``, ``accelerator``,
@@ -539,7 +537,17 @@ def _csv_safe_cell(cell):
     never a formula on its own and the apostrophe would otherwise
     corrupt a numeric column; a leading ``+`` gets no such exception --
     every one of those readers evaluates it as a formula regardless of
-    whether the rest happens to parse as a number, e.g. "+1")."""
+    whether the rest happens to parse as a number, e.g. "+1").
+
+    ``;`` immediately followed by a formula-start character is also
+    neutralised the same way, wherever it sits in the cell, not only at
+    the start: ``_render_rows``'s own QUOTE_ALL stops a comma-delimited
+    reader from ever splitting a quoted cell apart, but a reader
+    configured for ``;`` as its field separator decides where one quoted
+    field ends by the same doubled-``"`` rule this writer already uses --
+    a reader that gets that rule wrong still treats the text right after
+    an in-cell ``;`` as the start of the *next* field, which must not be
+    allowed to read as a formula either."""
     if cell == "-":
         return cell
     if not cell.startswith("+"):
@@ -549,21 +557,23 @@ def _csv_safe_cell(cell):
         except ValueError:
             pass
     if cell.startswith(_CSV_FORMULA_START):
-        return "'" + cell
+        cell = "'" + cell
+    for start in _CSV_FORMULA_START:
+        cell = cell.replace(";" + start, ";'" + start)
     return cell
 
 
 _MD_CELL_ESCAPE = str.maketrans({
     "\\": "\\\\", "|": "\\|", "<": "&lt;", ">": "&gt;",
     "&": "&amp;", "`": "\\`", "[": "\\[", "]": "\\]",
-    # Review round 2 finding 13: GFM emphasis/strikethrough markers, so a
-    # cell like "*impl*" or "a_b_c" never changes how the surrounding
-    # cells of the same row render.
+    # GFM's own emphasis/strikethrough markers, so a cell like "*impl*" or
+    # "a_b_c" never changes how the surrounding cells of the same row
+    # render.
     "*": "\\*", "_": "\\_", "~": "\\~",
 })
 
-# Review round 2 finding 13: GFM autolinks a bare "www." prefix, a
-# "scheme://" and an "@" the same way it autolinks "https://...", with no
+# GFM autolinks a bare "www." prefix, a "scheme://" and an "@" the same
+# way it autolinks "https://...", with no
 # "[...]" of its own to escape -- a cell starting a sentence this way
 # becomes a clickable link (and, on GitHub specifically, "@name" becomes
 # an issue/PR mention) even though the table itself is plain data, never
@@ -597,8 +607,7 @@ def _md_safe_cell(cell):
 
 
 def _scan_rendered_cells_for_leaks(header, body):
-    """Review round 2 finding 3's second half, "then scan the finished
-    cells": a last-resort net over every cell of a published table, after
+    """A last-resort net over every cell of a published table, after
     every record that built it already went through ``export_record``
     (``cli.py``'s own compare path). Catches a leak this module's own
     aggregation introduces that no single record field carries on its own
@@ -637,17 +646,17 @@ def _render_rows(header, body, fmt):
         header = [_csv_safe_cell(c) for c in header]
         body = [[_csv_safe_cell(c) for c in row] for row in body]
         buf = io.StringIO()
-        # Review round 2 finding 13: an unquoted field is only a formula
-        # risk in a comma-delimited reader when it starts with one of
-        # _CSV_FORMULA_START (handled by _csv_safe_cell above), but a
-        # semicolon-locale reader (Excel configured for ";" as the field
-        # separator) treats the *comma* itself as plain text and instead
-        # splits on a literal ";", so a cell such as "a;=1+1" -- no comma,
-        # nothing _csv_safe_cell's own prefix-only check catches -- still
-        # reaches that reader as two unquoted fields, the second one a
-        # formula. QUOTE_ALL always quotes every field, which such a
-        # reader treats as one opaque text value regardless of what
-        # separator character it is configured to split on.
+        # An unquoted field is only a formula risk in a comma-delimited
+        # reader when it starts with one of _CSV_FORMULA_START (handled
+        # by _csv_safe_cell's own prefix check), but a semicolon-locale
+        # reader (Excel configured for ";" as the field separator) treats
+        # the *comma* itself as plain text and instead splits on a
+        # literal ";". QUOTE_ALL always quotes every field, which a
+        # reader correctly implementing RFC 4180's doubled-quote escaping
+        # treats as one opaque text value regardless of separator -- but
+        # _csv_safe_cell's own in-cell ";" neutralising (item 13) is
+        # still what protects a reader that gets that escaping wrong and
+        # splits the quoted field apart anyway.
         writer = csv.writer(buf, lineterminator="\n", quoting=csv.QUOTE_ALL)
         writer.writerow(header)
         writer.writerows(body)
@@ -661,10 +670,10 @@ def format_table(rows, fmt="text"):
               "mean abs err"]
     # md and csv are meant to be published (RFC #169 section 4, finding
     # F4); they carry one more column, the row's own source run_id(s),
-    # opaqued the same way export.py would (review finding 6), and the
-    # layout cell is likewise opaqued rather than shown raw (export fails
-    # closed on this field; applied here to what compare publishes, not
-    # only to what export writes).
+    # opaqued the same way export.py would, and the layout cell is
+    # likewise opaqued rather than shown raw (layout is x-public:
+    # "replace"; applied here to what compare publishes, not only to
+    # what export writes).
     publish = fmt in ("md", "csv")
     state = export_mod.ExportState() if publish else None
     if publish:
@@ -997,7 +1006,7 @@ def compare_a(records, baseline=None):
                 "launch_bound": (rec.get("timing") or {}).get("launch_bound"),
                 "accuracy_error": comparability.accuracy_error(rec.get("accuracy")),
                 "warnings": row_warnings,
-                # Review round 2 finding 3 (see _row's own comment above).
+                # See _row's own "_sample"/"_collided_ids" comment above.
                 "_sample": rec, "_collided_ids": collisions.get((key, name), []),
             })
     return {"rows": rows, "warnings": comparability.dedupe_counted(warnings), "errors": errors,
@@ -1090,7 +1099,7 @@ def compare_b2(records, baseline=None):
                 "ms_median": percentile(medians, 50) if medians else None,
                 "tflops_median": percentile(tflops, 50) if tflops else None,
                 "accuracy_error": "; ".join(acc_errors) or None, "nonfinite": nonfinite,
-                # Review round 2 finding 3 (see _row's own comment above);
+                # See _row's own "_sample"/"_collided_ids" comment above;
                 # (B2) tracks no shape.id collision of its own.
                 "_sample": sample, "_collided_ids": [],
             })

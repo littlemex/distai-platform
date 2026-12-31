@@ -1,16 +1,15 @@
 """compare --format md/csv publishes only what export would (RFC #169
-section 4, finding F4; adversarial review of the export branch, findings
-6/12/13/14/15): every run_id a published table carries -- its own
-"run"/"replica" columns in (A), its own "run_ids" column in (B2), a new
+section 4, finding F4): every run_id a published table carries -- its own
+"run"/"replica" columns in (A), its own "run_ids" column in (B2), a
 "source_run_ids" column in (B1), which has no run_id column of its own at
-all -- is opaqued the same way ``kernel_bench.export`` would on export,
-not the raw table-footer line the earlier implementation used; the open,
-unbounded ``layout`` field and a free-text accuracy error or warning are
+all -- is opaqued the same way ``kernel_bench.export`` would on export;
+the ``layout`` field and a free-text accuracy error or warning are
 reduced the same way ``export`` reduces them. Every cell -- in every
 format -- is also safe against CSV formula injection and markdown
 cell/row injection. ``--format text`` and ``--json`` are not "published"
-the same way and keep every value raw, the same as before this file
-existed."""
+the same way and keep every row field raw; the underscore-prefixed
+internal bookkeeping keys (``_sample``, ``_collided_ids``) are a
+different matter and never reach either format's own output."""
 
 import csv
 import io
@@ -33,7 +32,7 @@ def _known_clock(record):
     return dict(record, clock_policy=dict(record["clock_policy"], mode="default"))
 
 
-# -- cell-escaping helpers, tested directly (review findings 14/15) -------
+# -- cell-escaping helpers, tested directly ------------------------------
 
 @pytest.mark.parametrize("cell,expected", [
     ("=1+1", "'=1+1"),
@@ -60,13 +59,13 @@ def test_csv_safe_cell(cell, expected):
     ("back`tick", "back\\`tick"),
     ("[link](evil)", "\\[link\\](evil)"),
     ("back\\slash", "back\\\\slash"),
-    # Review round 2 finding 13: "*", "_" and "~" are GFM emphasis/
-    # strikethrough markers, escaped the same way "[", "]" and "`" are.
+    # "*", "_" and "~" are GFM emphasis/strikethrough markers, escaped
+    # the same way "[", "]" and "`" are.
     ("*bold*", "\\*bold\\*"),
     ("a_b_c", "a\\_b\\_c"),
     ("~strike~", "\\~strike\\~"),
-    # Review round 2 finding 13: GFM autolinks "www.", "scheme://" and
-    # "@name" with no markdown syntax of its own -- each trigger is cut
+    # GFM autolinks "www.", "scheme://" and "@name" with no markdown
+    # syntax of its own -- each trigger is cut
     # by a zero-width space (invisible once rendered) right after its
     # first character, so none of them autolinks on its own.
     ("see www.example.com", "see w\u200bww.example.com"),
@@ -78,22 +77,37 @@ def test_md_safe_cell(cell, expected):
 
 
 def test_csv_quotes_every_field_so_a_semicolon_locale_reader_cannot_split_a_cell():
-    # Review round 2 finding 13: a reader configured for ";" as its field
-    # separator (a semicolon-locale Excel) splits on a literal ";" even
-    # though this writer uses ",". A cell like "a;=1+1" has no comma for
-    # _csv_safe_cell's own prefix-only check to catch, but still reaches
-    # such a reader as two unquoted fields, the second one a formula.
-    # QUOTE_ALL makes every field -- including this one -- one double-
-    # quoted token no separator character splits.
-    table = compare._render_rows(["col"], [["a;=1+1"]], "csv")  # noqa: SLF001
-    assert '"a;=1+1"' in table
+    # A reader configured for ";" as its field separator (a semicolon-
+    # locale Excel) splits on a literal ";" even though this writer uses
+    # ",". QUOTE_ALL makes every field one double-quoted token, which a
+    # reader that correctly implements RFC 4180's doubled-quote escaping
+    # never splits on an in-cell ";" either way -- but _csv_safe_cell's
+    # own ";"-neutralising (item 13, the next test) still runs, so the
+    # text right after the ";" is never a bare formula character even if
+    # the reader gets that escaping rule wrong.
+    table = compare._render_rows(["col"], [["a;plain text"]], "csv")  # noqa: SLF001
+    assert '"a;plain text"' in table
 
 
-# -- source_run_ids: a column, not a footer (review findings 6/12/13) -----
+def test_csv_safe_cell_neutralises_a_formula_after_an_in_cell_semicolon_too():
+    # item 13: QUOTE_ALL alone assumes the reader's own quote-escaping is
+    # correct; a semicolon-locale reader that instead splits a quoted
+    # cell at a literal ";" inside it still must not find a bare formula
+    # character starting what it then treats as the next field -- not
+    # only at the cell's own first character, which _csv_safe_cell's
+    # prefix check already covers. "b" here stands in for a middle
+    # column: the formula character is never the first thing in the
+    # whole cell, only right after an in-cell ";".
+    assert compare._csv_safe_cell("a;=1+1;b") == "a;'=1+1;b"  # noqa: SLF001
+    assert compare._csv_safe_cell("x;+1;y;-SUM(A1)") == "x;'+1;y;'-SUM(A1)"  # noqa: SLF001
+    assert compare._csv_safe_cell("plain;text") == "plain;text"  # noqa: SLF001 - no formula char follows ";"
+
+
+# -- source_run_ids: a column, not a footer -------------------------------
 
 def test_format_table_a_md_opaques_the_run_and_replica_columns_in_place():
-    # (A)'s table already has its own "run"/"replica" columns (round 3
-    # finding 5); a published table redacts them in place -- the same
+    # (A)'s table already has its own "run"/"replica" columns; a
+    # published table redacts them in place -- the same
     # substitute export.ExportState would produce -- rather than adding a
     # second, redundant column next to the one that already exists.
     records = [rec("cublas", [1.0, 1.0, 1.0], run_id="run-alpha")]
@@ -101,9 +115,8 @@ def test_format_table_a_md_opaques_the_run_and_replica_columns_in_place():
     table = compare.format_table_a(result["rows"], "md")
     assert "run-alpha" not in table
     # Exactly a header, a separator and one body row -- no trailing
-    # footer line of any kind (review finding 12: a two-line gap used to
-    # make GFM parse the footer as part of the table; there is no footer
-    # left to parse as one).
+    # footer line of any kind, and so no two-line gap of the kind that
+    # used to make GFM parse a footer as part of the table either.
     assert len(table.splitlines()) == 3
 
 
@@ -138,8 +151,8 @@ def test_format_table_b1_md_has_a_source_run_ids_column():
     summary = compare.summarize(records)
     table = compare.format_table(summary["rows"], "md")
     header = table.splitlines()[0]
-    # Review round 2 finding 13: "_" is a GFM emphasis marker, escaped the
-    # same way every other cell's own "_" is -- including the header's,
+    # "_" is a GFM emphasis marker, escaped the same way every other
+    # cell's own "_" is -- including the header's,
     # so the literal text in a rendered md table is "source\_run\_ids",
     # not "source_run_ids".
     assert "source\\_run\\_ids" in header
