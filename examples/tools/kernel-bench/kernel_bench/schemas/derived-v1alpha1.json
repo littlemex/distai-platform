@@ -28,7 +28,7 @@
     },
     "extractor": {
       "type": "string",
-      "description": "Which extractor wrote this file (for example nsys-step-attribution, cpu-step-attribution; the workload worker owns these two names).",
+      "description": "Which extractor wrote this file (for example nsys-step-attribution, cpu-step-attribution). Not a closed enum: a project adds extractor names over time, and extractor_version already distinguishes versions of one name.",
       "x-compare": "key",
       "x-public": "keep"
     },

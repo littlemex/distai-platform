@@ -104,25 +104,6 @@ else
     check "python: no .py files found under ${BASE_DIR}" 1
 fi
 
-echo "=== no internal review-history references ==="
-# --exclude keeps this check from matching its own pattern string below.
-# "finding [0-9]" alone (not only "review finding") catches every other
-# way a citation was actually phrased in this tree -- "bug finding 7",
-# "(finding 20)", "(finding 1)", or "review" and "finding" split onto two
-# lines by an 79-column comment wrap ("...any more (review\n# finding 9,
-# round 2: ...")), none of which the literal two-word phrase "review
-# finding" on one line would have caught. "finding" with no number after
-# it is never itself a citation (nor used as the English verb anywhere in
-# this tree), so this cannot flag a legitimate sentence.
-REVIEW_HISTORY_MATCHES="$(grep -rniE --exclude="$(basename "${BASH_SOURCE[0]}")" \
-    "finding [0-9]+|strict round" "${BASE_DIR}/README.md" "${BASE_DIR}/kernel_bench" "${BASE_DIR}/tests" 2>/dev/null || true)"
-if [[ -n "${REVIEW_HISTORY_MATCHES}" ]]; then
-    echo "${REVIEW_HISTORY_MATCHES}"
-    check "no internal review-history references (review finding / round) in README.md, kernel_bench, tests" 1
-else
-    check "no internal review-history references (review finding / round) in README.md, kernel_bench, tests" 0
-fi
-
 echo "=== image, requirements, pins, manifests and README ==="
 # PyYAML is required: a missing parser fails the check, it does not skip it.
 python3 - "${BASE_DIR}" <<'PYEOF'
@@ -557,6 +538,29 @@ for path in files:
         for m in re.finditer(pat, text):
             fail(f"{rel}: {label}: {m.group(0)}")
 ok(f"scanned {len(files)} files for environment-specific values")
+
+# 7. No process-history language (which review round or finding something came
+#    from, what a file "used to" say) anywhere outside third_party/, which
+#    this project does not control. A description belongs in the PR body as
+#    the technical reason alone, not as a citation of how it was found.
+history_patterns = {
+    "REPORT.md/CONTRACT.md/RESULTSn/worker": r"REPORT\.md|CONTRACT\.md|RESULTS[0-9]|(?<!oci-)\bworker\b",
+    "finding N": r"finding [0-9]+",
+    "round N's / round N of|review": r"round [0-9]+'s|round [0-9]+ (?:of|review)",
+    "review round|finding": r"review (?:round|finding)",
+    "previous version / used to": r"previous version|used to ",
+    "strict round": r"strict round",
+}
+history_files = [p for p in files if "/third_party/" not in p.replace(os.sep, "/")
+                  and not p.replace(os.sep, "/").endswith("tests/0.static.sh")]
+for path in sorted(history_files):
+    text = open(path, encoding="utf-8", errors="replace").read()
+    rel = os.path.relpath(path, base)
+    for label, pat in history_patterns.items():
+        for m in re.finditer(pat, text):
+            line_no = text.count("\n", 0, m.start()) + 1
+            fail(f"{rel}:{line_no}: process-history language ({label}): {m.group(0)!r}")
+ok(f"scanned {len(history_files)} files (excluding third_party/) for process-history language")
 
 sys.exit(1 if failures else 0)
 PYEOF

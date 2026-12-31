@@ -4,8 +4,8 @@ same syntax ``CUDA_VISIBLE_DEVICES`` takes) turns into an ``array`` or
 ``null``, never a bare string -- the schema declares
 ``accelerator.details.visible_devices`` ``["array", "null"]``, and a real
 Kubernetes Pod's NVIDIA device plugin sets ``NVIDIA_VISIBLE_DEVICES=void``,
-which a bare-string write fails validation against (schema error
-`$.accelerator.details.visible_devices: expected type ['array',
+which a bare-string write fails validation against
+(`$.accelerator.details.visible_devices: expected type ['array',
 'null'], got str`). ``envinfo.py`` lives under ``kernel_bench.backends.cuda``
 on this branch (the core/backend split moved it), where
 ``feat/accelbench-schema`` still has it at the core's own
