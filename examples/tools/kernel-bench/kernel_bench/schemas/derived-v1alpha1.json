@@ -36,27 +36,29 @@
     },
     "extractor": {
       "type": "string",
-      "description": "Which extractor wrote this file (for example nsys-step-attribution, cpu-step-attribution; the workload worker owns these two names).",
+      "description": "Which extractor wrote this file (for example nsys-step-attribution, cpu-step-attribution).",
       "x-compare": "key",
-      "x-public": "keep",
-      "enum": [
-        "nsys-step-attribution",
-        "cpu-step-attribution"
-      ]
+      "x-public": "keep"
     },
     "extractor_version": {
       "type": "string",
       "description": "The extractor's own version; a corrected extractor gets a new version and a new file rather than overwriting this one.",
       "x-compare": "key",
-      "x-public": "keep",
-      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.+-]{0,63}$"
+      "x-public": "keep"
     },
     "details_schema": {
       "type": "string",
       "pattern": "^[A-Za-z0-9][A-Za-z0-9_./-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$",
       "description": "Name and version of the schema that 'data' follows (for example accelbench/details/nsys-step-attribution/v1alpha1); this envelope's own validator checks only this tag, never the content of 'data'. The same non-empty name/version pattern as accelbench-v1alpha1.json's own details_schema fields: an empty tag is rejected.",
       "x-compare": "key",
-      "x-public": "keep"
+      "x-public": "keep",
+      "x-public-allow": {
+        "enum": [
+          "accelbench/details/nsys-step-attribution/v1alpha1",
+          "accelbench/details/cpu-step-attribution/v1alpha1"
+        ],
+        "description": "The two extractor tags named by the extractor field above (test_export.py checks this list stays in sync with the test fixtures that use them)."
+      }
     },
     "data": {
       "type": "object",

@@ -163,10 +163,9 @@ def test_format_table_a_md_never_shows_the_raw_layout_object():
     result = compare.compare_a(records)
     assert result["rows"][0]["layout"]  # the fixture's own layout is non-empty.
     table = compare.format_table_a(result["rows"], "md")
-    # layout (kernel_bench/schemas/accelbench-v1alpha1.json) has no
-    # declared children at all (RFC #169 section 3, PROVISIONAL):
-    # export.is_bounded never keeps an unbounded field raw, and neither
-    # does a published table.
+    # layout (kernel_bench/schemas/accelbench-v1alpha1.json) is
+    # x-public: "replace" (RFC #169 section 3): export never keeps it
+    # raw, and neither does a published table.
     assert str(result["rows"][0]["layout"]) not in table
 
 

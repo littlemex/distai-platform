@@ -67,9 +67,10 @@ three (RFC
 ``--include-profile``.
 
 A published (``--format md``/``csv``) table never carries more than
-``export --public`` would publish (the task's own words): ``run_id``,
-``replica`` and the open, unbounded ``layout`` field are opaqued the same
-way ``export.ExportState``/``export.is_bounded`` already decide, and a
+``export --public`` would publish for a field it has its own rule for:
+``run_id``, ``replica`` and ``layout`` are opaqued the same way
+``export.ExportState``/each field's own ``x-public`` already decide
+(``export --public`` substitutes them too), and a
 free-text accuracy error or per-row warning is reduced the same way
 ``export.exception_type_only`` reduces one -- read from ``export`` directly
 (``_opaque_run_ids``, ``_opaque_layout_cell``, ``_publish_error_cell``,
@@ -464,12 +465,10 @@ def _opaque_replica_cell(run_id, replica, state):
 
 def _opaque_layout_cell(value, state):
     """``layout`` (``kernel_bench/schemas/accelbench-v1alpha1.json``) is
-    an open extension point with no declared children; ``export.is_bounded``
-    never keeps an open object's content raw on export (export fails
-    closed), so a published table does not either -- the one derived
-    string this module reads out of it (``stored``) gets the same opaque
-    substitution as a run_id, under its own field name so it can never
-    collide with one."""
+    ``x-public: "replace"``; a published table does not keep it raw
+    either -- the one derived string this module reads out of it
+    (``stored``) gets the same opaque substitution as a run_id, under its
+    own field name so it can never collide with one."""
     if not value or value == "-":
         return "-"
     return state.opaque("layout", str(value))

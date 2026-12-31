@@ -136,85 +136,84 @@ def test_a_record_whose_record_id_disagrees_with_its_own_identity_fields_is_refu
         export.export_record(rec, export.ExportState())
 
 
-# -- export fails closed: a field may be "keep" only if its schema -------
-# bounds its content (review's structural fix) -----------------------------
+# -- publication limits never restrict what can be recorded --------------
+# (item 7): record.check must accept every value RFC #169 names, and a
+# "keep" scalar crosses raw unless its own schema node carries an
+# "x-public-allow" the value fails to match.
 
-def test_every_keep_field_is_bounded():
-    """A future field annotated ``x-public: "keep"`` without being bounded
-    (an ``enum``, a ``pattern``, a plain scalar type, or a declared object/
-    array whose own children are each annotated and, if themselves
-    "keep", themselves bounded) must fail this test before it can ever
-    reach export.py's runtime fallback silently. Walks both schemas with
-    the exact same ``export.is_bounded`` the runtime scrubber (``_walk``)
-    itself calls, so the two can never disagree."""
+def test_record_check_accepts_every_value_publication_limits_must_not_block(valid_record):
+    """The four inputs the review's item 7 names as wrongly refused:
+    record.check (never export) is the only gate on what can be
+    recorded, and none of these reasonably refuses any of them."""
+    cases = [
+        ("toolchain", {"versions": {"jax": "0.5.0"}}),
+        ("accelerator", {"type": "fake-cpu"}),
+        ("timing", {"method": "sustained"}),
+        ("profile", {"clock_control": "idle"}),
+    ]
+    for field, patch in cases:
+        rec = copy.deepcopy(valid_record)
+        rec[field] = dict(rec[field], **patch)
+        record.check(rec)  # must not raise
+
+
+def test_neither_schema_file_declares_propertynames():
+    """A dict's keys are never bounded by the recording schema itself --
+    publication limits for a field's keys, if any, live only in that
+    field's own "x-public-allow-keys"/"x-public-allow", never in a
+    propertyNames record.check would enforce."""
+    assert "propertyNames" not in json.dumps(record.SCHEMA)
+    assert "propertyNames" not in json.dumps(export.DERIVED_SCHEMA)
+
+
+def test_every_schema_node_has_an_explicit_x_public():
+    """Every node either schema declares a shape for carries its own
+    explicit ``x-public`` -- never a silent default to "keep" for one
+    that omits it (item 11)."""
 
     def walk(node, path):
         if not isinstance(node, dict):
             return
-        if node.get("x-public") == "keep":
-            assert export.is_bounded(node), (
-                f"{path or '<root>'}: x-public is \"keep\" but this field's own schema node does not "
-                "bound its content (no enum/pattern/const, a free string, or an object/array with no "
-                "declared, fully-annotated shape) -- free text and open objects are never \"keep\"")
+        has_shape = "type" in node or "enum" in node or "const" in node
+        if has_shape:
+            assert "x-public" in node, f"{path or '<root>'}: no x-public annotation at all"
         for key, sub in (node.get("properties") or {}).items():
             walk(sub, f"{path}.{key}" if path else key)
         addl = node.get("additionalProperties")
         if isinstance(addl, dict):
             walk(addl, f"{path}.<*>" if path else "<*>")
         items = node.get("items")
-        if items:
+        if isinstance(items, dict):
             walk(items, f"{path}[]" if path else "[]")
 
     walk(record.SCHEMA, "")
     walk(export.DERIVED_SCHEMA, "")
 
 
-def test_is_bounded_rejects_free_text_and_open_objects():
-    assert export.is_bounded({"type": "string"}) is False
-    assert export.is_bounded({"type": "object", "additionalProperties": True}) is False
-    assert export.is_bounded({"type": "array"}) is False
+def test_walk_raises_on_a_schema_node_with_no_x_public_at_all():
+    """Item 11's own example: a new field with no annotation must raise
+    at the point ``_walk`` reaches it, not default to "keep"."""
+    with pytest.raises(ValueError, match="no x-public annotation"):
+        export._walk(  # noqa: SLF001 - the function under test
+            "hostile value", {"type": "string", "pattern": ".*"}, "a_new_field", export.ExportState(), {})
 
 
-def test_is_bounded_accepts_scalars_enums_and_patterns():
-    assert export.is_bounded({"type": "integer"}) is True
-    assert export.is_bounded({"type": "boolean"}) is True
-    assert export.is_bounded({"type": "string", "enum": ["a", "b"]}) is True
-    assert export.is_bounded({"type": "string", "pattern": "^[a-z]+$"}) is True
-    assert export.is_bounded({"const": "accelbench/v1alpha1"}) is True
+def test_a_keep_scalar_with_no_allow_list_crosses_raw_even_as_free_text():
+    """A "keep" scalar with no "x-public-allow" crosses unchanged,
+    whatever its value looks like -- the pattern scanner and the
+    known-value check, not a front-door schema shape, are this module's
+    defence for free text now."""
+    state = export.ExportState()
+    out = export._walk(  # noqa: SLF001 - the function under test
+        "anything at all, not an enum, not a pattern", {"type": "string", "x-public": "keep"},
+        "some_free_field", state, {})
+    assert out == "anything at all, not an enum, not a pattern"
 
 
-def test_a_record_whose_own_value_does_not_match_its_declared_pattern_is_refused(valid_record):
-    # toolchain.name is bounded by a safe-label pattern; a value that
-    # does not actually match that pattern -- a path smuggled in despite
-    # the schema's own claim -- is refused by record_mod.check (finding
-    # 9's validate-before-scrub) before export even has a chance to
-    # decide whether to trust it, let alone publish it: the record never
-    # reaches _walk at all. (shape.id carried this same example before
-    # review round 2 finding 1 reclassified it to "replace" -- its own
-    # pattern is still enforced by record_mod.check regardless of
-    # x-public, but it no longer demonstrates the "keep" path below.)
-    rec = copy.deepcopy(valid_record)
-    rec["toolchain"] = dict(rec["toolchain"], name="/home/svc-kernelbench/.config/private-toolchain.json")
-    with pytest.raises(record.InvalidRecord):
-        export.export_record(rec, export.ExportState())
-
-
-def test_a_keep_field_whose_value_does_not_match_its_own_pattern_is_opaqued_not_leaked():
-    # The companion check _walk itself makes, exercised directly rather
-    # than through export_record/record_mod.check (which, since review
-    # finding 9, would refuse this value before _walk ever sees it --
-    # the test above): is_bounded says a node is safe to keep only when
-    # it also checks the actual value against that same bound
-    # (_value_matches), so a value that merely *looks* bounded because
-    # its own schema node has a pattern, but does not actually match it,
-    # still never crosses raw. Defence in depth: this is the layer that
-    # would catch the leak even if record_mod.check's own pattern
-    # enforcement were ever out of sync with export.is_bounded's.
-    # toolchain.name is still x-public: "keep" after review round 2 (it
-    # was not one of the fields that finding 1 reclassified).
+def test_a_keep_scalar_with_an_x_public_allow_is_opaqued_off_the_list():
     name_schema = record.SCHEMA["properties"]["toolchain"]["properties"]["name"]
     assert name_schema["x-public"] == "keep"
-    assert export.is_bounded(name_schema)  # it has a pattern -- is_bounded trusts the schema's claim.
+    assert "upstream" in name_schema["x-public-allow"]["enum"]
     state = export.ExportState()
     out = export._walk(  # noqa: SLF001 - the function under test
         "/home/svc-kernelbench/.config/private-toolchain.json", name_schema, "toolchain.name", state, {})
@@ -222,37 +221,64 @@ def test_a_keep_field_whose_value_does_not_match_its_own_pattern_is_opaqued_not_
     assert "svc-kernelbench" not in out
 
 
-@pytest.mark.parametrize("instance_type,accepted", [
-    ("p5.48xlarge", True),  # a plain family, no hyphen.
-    ("p6-b200.48xlarge", True),  # review round 2 finding 6's own example: a hyphenated
-    # NodePool-family name (this repository's own README GPU_NODEPOOL convention), the
-    # target hardware the old `^[a-z0-9]+\.[a-z0-9]+$` pattern refused outright.
-    ("p6-b300.metal-24xl", True),
-    ("g5.xlarge", True),
-    ("t3.nano", True),
-    ("gpu07.corp", False),  # finding 6's companion: a bare hostname must not be mistaken
-    # for an instance type just because it has the same "word.word" shape.
-    ("p6-b200.48xlarge.corp", False),
+def test_a_keep_scalar_with_an_x_public_allow_crosses_raw_on_the_list():
+    name_schema = record.SCHEMA["properties"]["toolchain"]["properties"]["name"]
+    state = export.ExportState()
+    out = export._walk("upstream", name_schema, "toolchain.name", state, {})  # noqa: SLF001
+    assert out == "upstream"
+
+
+def test_impl_outside_the_registry_allow_list_is_opaqued():
+    impl_schema = record.SCHEMA["properties"]["impl"]
+    state = export.ExportState()
+    out = export._walk(  # noqa: SLF001 - the function under test
+        "GPU-12345678-90ab-cdef-1234-567890abcdef", impl_schema, "impl", state, {})
+    assert out != "GPU-12345678-90ab-cdef-1234-567890abcdef"
+
+
+def test_toolchain_versions_local_part_is_replaced(valid_record):
+    """item 2: the local part of a version (after "+") is replaced
+    unconditionally, whatever the rest of the string is, and whatever
+    the package name is -- jax included, since record.check must accept
+    it (item 7) and export must not need a key allow list to publish it
+    safely."""
+    rec = copy.deepcopy(valid_record)
+    rec["toolchain"] = dict(rec["toolchain"], versions={"torch": "2.6.0+team-shadow-ops", "jax": "0.5.0"})
+    out = export.export_record(rec, export.ExportState())
+    assert out["toolchain"]["versions"]["torch"] == "2.6.0"
+    assert out["toolchain"]["versions"]["jax"] == "0.5.0"
+
+
+@pytest.mark.parametrize("instance_type,leaked", [
+    ("p5.48xlarge", False),
+    ("p6-b200.48xlarge", False),  # a hyphenated NodePool-family name must not be mistaken
+    # for a hostname just because it has the same "word.word" shape.
+    ("p6-b300.metal-24xl", False),
+    ("gpu07.corp", True),  # a bare hostname must still be caught.
+    ("gpu07.corp.internal", True),
 ])
-def test_context_instance_type_pattern_matches_ec2_sizes_not_hostnames(valid_record, instance_type, accepted):
+def test_instance_type_hostnames_are_caught_but_ec2_sizes_are_not(valid_record, instance_type, leaked):
+    """record.check must accept any instance_type text (item 7); the
+    scanner, not a recording-side pattern, is what still catches a real
+    hostname written into this field."""
     rec = copy.deepcopy(valid_record)
     rec["context"] = dict(rec["context"], instance_type=instance_type)
-    if accepted:
-        export.export_record(rec, export.ExportState())  # must not raise record.InvalidRecord
-    else:
-        with pytest.raises(record.InvalidRecord):
+    record.check(rec)  # must not raise regardless of leaked
+    if leaked:
+        with pytest.raises(export.PublicExportLeak):
             export.export_record(rec, export.ExportState())
+    else:
+        export.export_record(rec, export.ExportState())  # must not raise
 
 
 def test_drop_wins_over_an_override_prepared_for_the_same_path():
-    """Review finding 17: ``overrides`` (prepared for run_id/replica/
-    attempt/record_id/accelerator.index/accelerator.details/artifacts)
-    used to be consulted before a schema's own "drop", so flipping a
-    field's annotation to "drop" would not actually drop it if this
-    module also happened to override that same path. ``accelerator.
-    index`` is one of the overridden paths; this patches its own schema
-    node to "drop" just for this test and checks the override no longer
-    wins."""
+    """``overrides`` (prepared for run_id/replica/attempt/record_id/
+    accelerator.index/accelerator.details/artifacts) is consulted after a
+    schema's own "drop", never before: flipping a field's annotation to
+    "drop" must actually drop it even when this module also happens to
+    override that same path. ``accelerator.index`` is one of the
+    overridden paths; this patches its own schema node to "drop" just
+    for this test and checks the override does not win."""
     import copy as _copy
 
     patched = _copy.deepcopy(record.SCHEMA)
@@ -277,11 +303,8 @@ def test_export_record_still_runs_find_internal_leaks_as_a_last_resort(valid_rec
     bypassed) is still caught rather than published.
 
     ``clock_policy.evidence`` (an array of free-text strings, ``x-public:
-    "replace"``, no pattern on its items) carries the leak here, not
-    ``shape.table``/``shape.id``: either of those would make
-    ``record_mod.check`` itself refuse the record before ``_walk`` is
-    ever called (review finding 9), which is a real, separate protection
-    -- but it would make this test unable to reach the scanner at all."""
+    "replace"``) carries the leak here: a field ``_walk``'s own
+    monkeypatch cannot otherwise opaque."""
     rec = copy.deepcopy(valid_record)
     rec["clock_policy"] = dict(rec["clock_policy"],
                                 evidence=["node /home/svc-kernelbench reported power_limit_w 300"])
@@ -290,15 +313,19 @@ def test_export_record_still_runs_find_internal_leaks_as_a_last_resort(valid_rec
         export.export_record(rec, export.ExportState())
 
 
-def test_the_leak_scanner_does_not_re_scan_a_schema_proven_safe_path():
-    """Review finding 20: a value a bounded schema node already proved
-    safe (an enum/pattern) is not re-examined by the regex scanner, so a
-    version string that happens to parse like an IPv4 address is not
-    misidentified as one. ``accelerator.driver`` is one such path."""
-    assert export.find_internal_leaks({"accelerator": {"driver": "9.5.1.17"}}) == []
-    # The same literal string, under a path the schema does not prove
-    # safe, is still caught -- "exempt" is per-path, not per-value.
-    assert export.find_internal_leaks({"some_other_field": "9.5.1.17"}) != []
+def test_version_fields_are_ipv4_exempt_but_driver_is_not():
+    """A genuinely version-shaped field (``compiler_version``) is not
+    misidentified as an IPv4 address just because a real value happens
+    to have four dot-separated numeric parts. ``accelerator.driver`` is
+    deliberately *not* exempt (item 2): a real driver version's first
+    segment is always above 255, so the exemption only ever hid a real
+    IPv4 address written into that field, never a false positive."""
+    assert export.find_internal_leaks(
+        {"implementation": {"provenance": {"compiler_version": "12.4.1.2"}}}) == []
+    assert export.find_internal_leaks({"accelerator": {"driver": _FAKE_PRIVATE_IP}}) != []
+    # A real driver version itself still reads clean -- its first octet
+    # (550) already fails the IPv4 range check on its own merits.
+    assert export.find_internal_leaks({"accelerator": {"driver": "550.54.14"}}) == []
 
 
 def test_the_leak_scanner_validates_ipv4_octets():
@@ -310,17 +337,15 @@ def test_the_leak_scanner_validates_ipv4_octets():
 
 
 def test_a_four_part_package_version_under_an_additional_properties_scope_is_not_a_leak():
-    # Finding 20's own failing input, exactly as named: a package version
-    # under toolchain.versions (an additionalProperties: {pattern: ...}
-    # scope, not a directly declared property like accelerator.driver).
-    # The scanner (round 2's _scan_for_leaks) walks the value and the
-    # schema together and recognises this scope by its own key name
-    # ("versions", in _VERSION_DICT_NAMES) rather than a reconstructed
-    # path string, so every real package key is exempted from the IPv4
-    # check here regardless of what that key's own text looks like --
-    # "nvidia-cudnn-cu13" is one of envinfo.PACKAGES's own 12 names (round
-    # 2 finding 2's propertyNames enum on toolchain.versions), so it is
-    # also the one key this exact test can still reach _walk through.
+    # A package version under toolchain.versions (a bare additionalProperties:
+    # true scope with no declared per-key schema, not a directly declared
+    # property like accelerator.driver). The scanner (_scan_for_leaks) walks
+    # the value and the schema together and recognises this scope by its own
+    # key name ("versions", in _VERSION_DICT_NAMES) rather than a
+    # reconstructed path string, so every real package key is exempted from
+    # the IPv4 check here regardless of what that key's own text looks like --
+    # "nvidia-cudnn-cu13" is one of envinfo.PACKAGES's own 12 names, which is
+    # also why export's own x-public-allow-keys enum keeps this exact key.
     assert export.find_internal_leaks({"toolchain": {"versions": {"nvidia-cudnn-cu13": "9.5.1.17"}}}) == []
     rec = _small_record("run-a", 0, "att-1")
     rec["toolchain"]["versions"]["nvidia-cudnn-cu13"] = "9.5.1.17"
@@ -343,43 +368,59 @@ def test_the_leak_scanner_catches_file_and_cache_uris_and_dict_keys():
 
 
 @pytest.mark.parametrize("path,bad_key", [
-    # Review round 2 finding 2's own failing inputs: a dict whose values
-    # are bounded by additionalProperties but whose keys were not,
-    # before propertyNames closed this on every one of these six fields.
-    (("accuracy", "outputs"), "s3://team-shadow-ops-tuned/b200"),
+    # record.check must accept any key here now (item 7): a dict whose
+    # values are bounded by additionalProperties but whose keys are not
+    # closed at recording time -- export's own "x-public-allow-keys"
+    # drops an unexpected key instead, so the key never publishes raw.
     (("toolchain", "versions"), "team-shadow-ops-kernels"),
     (("toolchain", "versions"), "results/team-shadow-ops/x.json"),
     (("shape", "dims"), "team-shadow-ops"),
     (("input", "params"), "team-shadow-ops"),
 ])
-def test_an_unbounded_dictionary_key_is_refused_before_export(path, bad_key):
+def test_an_unlisted_dictionary_key_is_recorded_but_dropped_at_export(path, bad_key):
     rec = _small_record("run-a", 0, "att-1")
     node = rec
     for key in path[:-1]:
         node = node[key]
     leaf = path[-1]
-    if leaf == "outputs":
-        node[leaf] = {bad_key: {"max_abs": 1e-2, "mean_abs": 1.5e-4}}
-    elif leaf == "versions":
+    if leaf == "versions":
         node[leaf] = {bad_key: "1.0"}
     elif leaf == "dims":
         node[leaf] = {bad_key: 1}
     else:
         node[leaf] = {bad_key: 1.0}
-    with pytest.raises(record.InvalidRecord):
-        export.export_record(rec, export.ExportState())
+    record.check(rec)  # must not raise: publication limits never restrict recording.
+    out = export.export_record(rec, export.ExportState())
+    out_node = out
+    for key in path:
+        out_node = out_node[key]
+    assert bad_key not in out_node
 
 
-def test_timing_order_positions_and_predecessors_keys_are_also_bounded():
-    # positions/predecessors share the safe-label pattern (not an enum,
+def test_accuracy_outputs_is_opaqued_wholesale_so_no_key_or_value_survives():
+    """accuracy.outputs is x-public: "replace" as a whole (reverted to
+    its original, undeclared shape): a hostile key or value anywhere
+    inside it is never individually examined, because none of it crosses
+    raw -- the entire field becomes one opaque token."""
+    rec = _small_record("run-a", 0, "att-1")
+    rec["accuracy"]["outputs"] = {"s3://team-shadow-ops-tuned/b200": {"max_abs": 1e-2, "mean_abs": 1.5e-4}}
+    record.check(rec)  # must not raise.
+    out = export.export_record(rec, export.ExportState())
+    assert "s3://team-shadow-ops-tuned/b200" not in json.dumps(out["accuracy"]["outputs"])
+    assert export.find_internal_leaks(out) == []
+
+
+def test_timing_order_positions_and_predecessors_keys_are_also_bounded_at_export():
+    # positions/predecessors share a safe-label pattern (not an enum,
     # since implementation names are open-ended), keyed by impl name
-    # (schedule.py); a key that is not itself a safe label -- a path
-    # smuggled in as a fake implementation name -- is refused the same
-    # way the enum-bounded dict keys above are.
+    # (schedule.py); record.check accepts any key now, but export's own
+    # "x-public-allow-keys" still drops a key that is not itself a safe
+    # label -- a path smuggled in as a fake implementation name.
     rec = _small_record("run-a", 0, "att-1")
     rec["timing"]["order"]["positions"] = {"/home/alice/x": 0}
-    with pytest.raises(record.InvalidRecord):
-        export.export_record(rec, export.ExportState())
+    record.check(rec)  # must not raise.
+    out = export.export_record(rec, export.ExportState())
+    assert "/home/alice/x" not in out["timing"]["order"]["positions"]
 
 
 def test_layout_and_clock_policy_evidence_survive_export_as_their_own_declared_type():
@@ -590,12 +631,15 @@ def test_error_fields_are_reduced_to_the_exception_type_in_a_real_record():
     assert out["error"] == "ValueError"
 
 
-def test_a_per_output_accuracy_error_is_reduced_the_same_as_the_top_level_one():
+def test_a_per_output_accuracy_error_is_opaqued_along_with_the_rest_of_outputs():
+    """accuracy.outputs is x-public: "replace" as a whole; a per-output
+    error nested inside it is not individually reduced to its exception
+    type the way the top-level error is -- it is opaqued along with
+    everything else in the field, which is at least as safe."""
     rec = _small_record("run-a", 0, "att-1")
     rec["accuracy"]["outputs"]["c"]["error"] = f"RuntimeError: worker {_FAKE_EC2_NODE} in team-shadow-ops died"
     out = export.export_record(rec, export.ExportState())
-    assert out["accuracy"]["outputs"]["c"]["error"] == "RuntimeError"
-    assert out["accuracy"]["outputs"]["c"]["max_abs"] == 1e-2
+    assert "team-shadow-ops" not in json.dumps(out["accuracy"]["outputs"])
     assert export.find_internal_leaks(out) == []
 
 

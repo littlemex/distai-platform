@@ -123,13 +123,10 @@ def _walk(value, schema, path, problems, root=None):
     ``additionalProperties`` (``false``, meaning no undeclared key at all,
     or a schema, meaning every undeclared key's own value is checked
     against it and, when the object also declares ``propertyNames``, the
-    key string itself is checked against that sub-schema too -- review
-    round 2 finding 2: a dict whose values are bounded by
-    ``additionalProperties`` but whose keys are not is not actually
-    bounded, so a record carrying an unexpected key under an open dict,
-    for example a path used as a fake package name under
-    ``toolchain.versions``, used to validate cleanly here and only be
-    caught, if at all, by export's own later and separate scanner), and
+    key string itself is checked against that sub-schema too -- this
+    package's own schema files never add ``propertyNames`` to restrict
+    recording; publication limits live only in export's own ``x-public``/
+    ``x-public-allow`` annotations, never in ``record.SCHEMA`` itself), and
     for arrays ``items``. Anything the schema does not constrain (no
     ``type``, e.g. ``config.values``) passes. ``root`` is the document a
     ``$ref`` here resolves against; it defaults to ``schema`` itself,

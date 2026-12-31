@@ -144,16 +144,17 @@
         "B1": "info",
         "B2": "info"
       },
-      "x-public": "keep",
-      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
-      "description": "record.utc_now()'s own strftime format (RFC 3339 / ISO 8601, UTC only)."
+      "x-public": "keep"
     },
     "interleave_group_id": {
       "type": "string",
-      "description": "Opaque id for one process's schedule on one device in one attempt (RFC #169 section 4); never derived from a GPU UUID or Pod name by the one place that creates it (ids.new_interleave_group_id()), but not schema-bounded either (tests build their own descriptive, human-readable values here) -- export still never trusts it raw, and replaces it with a per-export-consistent opaque substitute the same as run_id. The RFC's own table describes (B1) as 'ratios per group' in prose, not one of the four values x-compare actually defines: this field does not gate which records a (B1) group pools (a group spans every unit, by design), but it does scope the ratio pairing and the unit-spread diagnostic within that group, so its B1 annotation carries the extra token 'unit' alongside 'info' -- comparability.unit_key(rec, which) reads every path carrying 'unit' for that comparison, so kernel_bench/compare.py no longer reads this field's name directly.",
+      "description": "Opaque id for one process's schedule on one device in one attempt (RFC #169 section 4); never derived from a GPU UUID or Pod name. The RFC's own table describes (B1) as 'ratios per group' in prose, not one of the four values x-compare actually defines: this field does not gate which records a (B1) group pools (a group spans every unit, by design), but it does scope the ratio pairing and the unit-spread diagnostic within that group, so its B1 annotation carries the extra token 'unit' alongside 'info' -- comparability.unit_key(rec, which) reads every path carrying 'unit' for that comparison, so kernel_bench/compare.py no longer reads this field's name directly.",
       "x-compare": {
         "A": "key",
-        "B1": ["info", "unit"],
+        "B1": [
+          "info",
+          "unit"
+        ],
         "B2": "info"
       },
       "x-public": "replace"
@@ -180,12 +181,7 @@
         "B1": "key",
         "B2": "key"
       },
-      "x-public": "keep",
-      "enum": [
-        "gemm",
-        "attention"
-      ],
-      "description": "The closed set shapes.OPS defines (review: export's 'keep' fields must be schema-bounded -- enum, number, pattern, or a declared object whose children are all annotated -- so this needs a closed vocabulary like mode's, not a bare string)."
+      "x-public": "keep"
     },
     "shape": {
       "type": "object",
@@ -211,7 +207,7 @@
             "B2": "info"
           },
           "x-public": "replace",
-          "description": "The shape's own label, chosen by whoever wrote the suite row; provenance only, like table and source, not part of the case's identity -- renaming a row's id must not change shape_key/case_id, the same reasoning as table/source. A free label a suite author chooses is not bounded by any pattern loose enough to stay readable (review round 2 finding 1: the shared safe-label pattern matches a team name, a host name, a GPU UUID and other internal shapes just as well as a real shape row id), so this is replaced with a per-export opaque token instead of kept raw."
+          "description": "The shape's own label, chosen by whoever wrote the suite row; provenance only, like table and source, not part of the case's identity -- renaming a row's id must not change shape_key/case_id, the same reasoning as table/source."
         },
         "table": {
           "type": "string",
@@ -220,27 +216,30 @@
             "B1": "info",
             "B2": "info"
           },
-          "x-public": "replace",
-          "description": "The shape table (suite file) this row came from, chosen by whoever wrote it; same reasoning as id just above (review round 2 finding 1)."
+          "x-public": "replace"
         },
         "dims": {
           "type": "object",
-          "additionalProperties": {
-            "type": "integer",
-            "x-public": "keep"
-          },
-          "propertyNames": {
-            "type": "string",
-            "enum": ["M", "N", "K", "B", "H", "S_q", "S_kv", "D"],
-            "description": "Every dimension name shapes.py's own GemmShape/AttentionShape ever construct a dims dict with (review round 2 finding 2: additionalProperties alone bounds a dict's values, never its keys)."
-          },
+          "additionalProperties": true,
           "x-compare": {
             "A": "key",
             "B1": "key",
             "B2": "key"
           },
           "x-public": "keep",
-          "description": "Op-specific dimension name -> size (M/N/K for gemm, B/H/S/D for attention); every value is an integer regardless of the (op-dependent) key name, so this stays schema-bounded without declaring each op's own key names (review: an open object cannot be 'keep' unless its content is bounded some other way)."
+          "x-public-allow-keys": {
+            "enum": [
+              "M",
+              "N",
+              "K",
+              "B",
+              "H",
+              "S_q",
+              "S_kv",
+              "D"
+            ],
+            "description": "Every dimension name shapes.py's own GemmShape/AttentionShape ever construct a dims dict with (test_export.py checks this list stays in sync); a key outside this list is dropped, never kept raw or replaced."
+          }
         },
         "phase": {
           "type": [
@@ -252,12 +251,7 @@
             "B1": "key",
             "B2": "key"
           },
-          "x-public": "keep",
-          "enum": [
-            "fwd",
-            "bwd"
-          ],
-          "description": "The closed set shapes.PHASES defines."
+          "x-public": "keep"
         },
         "causal": {
           "type": [
@@ -278,16 +272,14 @@
             "B1": "info",
             "B2": "info"
           },
-          "x-public": "keep",
-          "pattern": "^arXiv:\\d{4}\\.\\d{4,5}$",
-          "description": "shapes.PAPER's own shape (the only value this package's own writer produces today)."
+          "x-public": "keep"
         }
       }
     },
     "shape_key": {
       "type": "string",
       "pattern": "^[0-9a-f]{64}$",
-      "description": "SHA-256 of a canonical JSON of {op, shape, dtype, layout} (RFC #169 section 4), checked against this pattern on input. Review round 2 finding 9: layout is replaced on export, but this hash is computed over the original, unreplaced layout -- an unsalted SHA-256 of a low-entropy input (a candidate layout guess) is a weak commitment, since a reader can recompute the same hash from a guess and compare it character-for-character against the published value. Replaced on export, the same per-export-consistent opaque substitute run_id already gets, so a guessed layout can no longer be confirmed this way; comparisons inside one export still work (two records of the same case still get matching substitutes), the same documented scope run_id's own substitution already has.",
+      "description": "SHA-256 of a canonical JSON of {op, shape, dtype, layout} (RFC #169 section 4).",
       "x-compare": {
         "A": "key",
         "B1": "key",
@@ -298,7 +290,7 @@
     "case_id": {
       "type": "string",
       "pattern": "^[0-9a-f]{64}$",
-      "description": "SHA-256 of a canonical JSON of {op, shape, dtype, layout, input, seed} (RFC #169 section 4), checked against this pattern on input. Replaced on export, same reasoning as shape_key just above (review round 2 finding 9).",
+      "description": "SHA-256 of a canonical JSON of {op, shape, dtype, layout, input, seed} (RFC #169 section 4).",
       "x-compare": {
         "A": "key",
         "B1": "key",
@@ -313,12 +305,7 @@
         "B1": "key",
         "B2": "key"
       },
-      "x-public": "keep",
-      "enum": [
-        "bf16",
-        "fp16"
-      ],
-      "description": "The closed set runner.DTYPES defines."
+      "x-public": "keep"
     },
     "layout": {
       "type": "object",
@@ -353,33 +340,26 @@
             "B1": "key",
             "B2": "key"
           },
-          "x-public": "keep",
-          "enum": [
-            "normal",
-            "uniform",
-            "int",
-            "zeros"
-          ],
-          "description": "The closed set inputs.NAMES defines."
+          "x-public": "keep"
         },
         "params": {
           "type": "object",
-          "additionalProperties": {
-            "type": "number",
-            "x-public": "keep"
-          },
-          "propertyNames": {
-            "type": "string",
-            "enum": ["mean", "std", "low", "high"],
-            "description": "Every parameter name inputs.parse_distribution's own normal/uniform/int branches ever build a params dict with (review round 2 finding 2)."
-          },
+          "additionalProperties": true,
           "x-compare": {
             "A": "key",
             "B1": "key",
             "B2": "key"
           },
           "x-public": "keep",
-          "description": "Every distribution's own numeric parameter (mean/std, lo/hi, ...); every value is a number regardless of the (distribution-dependent) key name, so this stays schema-bounded the same way shape.dims does (review: an open object cannot be 'keep' unless its content is bounded some other way)."
+          "x-public-allow-keys": {
+            "enum": [
+              "mean",
+              "std",
+              "low",
+              "high"
+            ],
+            "description": "Every key inputs.py's own distribution samplers ever write (test_export.py checks this list stays in sync); a key outside this list is dropped."
+          }
         },
         "seed": {
           "type": "integer",
@@ -416,8 +396,7 @@
             "B1": "info",
             "B2": "info"
           },
-          "x-public": "replace",
-          "description": "The suite file's own name, chosen by whoever wrote it; same reasoning as shape.table (review round 2 finding 1)."
+          "x-public": "replace"
         },
         "sha256": {
           "type": [
@@ -436,14 +415,40 @@
     },
     "impl": {
       "type": "string",
-      "description": "The implementation this record measured; the axis comparisons (A)/(B1)/(B2)/(C)/(D) vary. impls.REGISTRY grows over time, so this is bounded by a safe-label pattern rather than an enum. The RFC's own table calls this 'the compared item' for (A), in prose, not one of the four values x-compare actually defines: every comparison varies over distinct implementation values (one row each), so this field can never gate group membership the way an ordinary 'key' field does -- it carries the extra token 'item' on every comparison alongside its literal value (info for (A), key for (B1)/(B2), matching the RFC's own table) so that comparability.py's own group_key and differing_warnings read 'item' generically to find and exclude/scope this one field, instead of kernel_bench/compare.py or comparability.py naming 'impl' directly.",
+      "description": "The implementation this record measured; the axis comparisons (A)/(B1)/(B2)/(C)/(D) vary. The RFC's own table calls this 'the compared item' for (A), in prose, not one of the four values x-compare actually defines: every comparison varies over distinct implementation values (one row each), so this field can never gate group membership the way an ordinary 'key' field does -- it carries the extra token 'item' on every comparison alongside its literal value (info for (A), key for (B1)/(B2), matching the RFC's own table) so that comparability.py's own group_key and differing_warnings read 'item' generically to find and exclude/scope this one field, instead of kernel_bench/compare.py or comparability.py naming 'impl' directly.",
       "x-compare": {
-        "A": ["info", "item"],
-        "B1": ["key", "item"],
-        "B2": ["key", "item"]
+        "A": [
+          "info",
+          "item"
+        ],
+        "B1": [
+          "key",
+          "item"
+        ],
+        "B2": [
+          "key",
+          "item"
+        ]
       },
       "x-public": "keep",
-      "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._+-]{0,127}$"
+      "x-public-allow": {
+        "enum": [
+          "cublas",
+          "triton",
+          "triton-09-tma-persistent",
+          "triton-09-tma-persistent-ws",
+          "tlx-heuristic",
+          "tlx-autotune",
+          "tlx-hopper",
+          "inductor",
+          "inductor-tlx",
+          "sdpa-cudnn",
+          "sdpa-flash",
+          "fa4",
+          "tlx"
+        ],
+        "description": "kernel_bench.impls.REGISTRY's own implementation names (test_export.py checks this list stays in sync); an impl name outside this list is replaced, never dropped, since impl is required."
+      }
     },
     "impl_source": {
       "type": [
@@ -489,8 +494,6 @@
           "x-public": "keep"
         },
         "values": {
-          "type": ["object", "null"],
-          "description": "impls.triton_config/_matmul_flags/the manual 'recorded' dicts of impls.py: always an object or null, never a bare scalar (review round 2 finding 8 -- the generic opaque fallback must know this field's own declared type to wrap its substitute in a type-correct container).",
           "x-compare": {
             "A": "info",
             "B1": "warn",
@@ -535,9 +538,7 @@
                 "B1": "info",
                 "B2": "info"
               },
-              "x-public": "keep",
-              "pattern": "^[A-Za-z0-9][A-Za-z0-9 _.,=+-]{0,255}$",
-              "description": "tuned_store.shape_key's own canonical 'name=value,...' format."
+              "x-public": "keep"
             },
             "hit": {
               "type": "boolean",
@@ -585,8 +586,7 @@
                 "B1": "info",
                 "B2": "info"
               },
-              "x-public": "replace",
-              "description": "The tuned shape's own row id; same reasoning as shape.id just above (review round 2 finding 1)."
+              "x-public": "replace"
             },
             "distribution": {
               "x-compare": {
@@ -594,18 +594,7 @@
                 "B1": "info",
                 "B2": "info"
               },
-              "x-public": "keep",
-              "enum": [
-                "normal",
-                "uniform",
-                "int",
-                "zeros"
-              ],
-              "description": "The closed set inputs.NAMES defines.",
-              "type": [
-                "string",
-                "null"
-              ]
+              "x-public": "keep"
             }
           }
         },
@@ -634,14 +623,13 @@
           }
         },
         "candidates": {
-          "type": ["array", "null"],
           "x-compare": {
             "A": "info",
             "B1": "info",
             "B2": "info"
           },
           "x-public": "replace",
-          "description": "tune mode only: the autotuner candidates it measured (impls.autotune_candidates: a list of {config, ms} rows, or null); free-form per implementation, but always an array or null, never a bare scalar (review round 2 finding 8)."
+          "description": "tune mode only: the autotuner candidates it measured; free-form per implementation."
         }
       }
     },
@@ -695,9 +683,7 @@
                 "B1": "warn",
                 "B2": "warn"
               },
-              "x-public": "keep",
-              "pattern": "^[0-9a-f]{40}$",
-              "description": "A git commit hash, full length only (review round 2 finding 1: a 7-40-char hex range also matches a bare 12-digit decimal string, for example an account id)."
+              "x-public": "keep"
             },
             "library_sha256": {
               "type": [
@@ -709,9 +695,7 @@
                 "B1": "warn",
                 "B2": "warn"
               },
-              "x-public": "keep",
-              "pattern": "^[0-9a-f]{64}$",
-              "description": "A SHA-256 hex digest, the same shape record.py's own _sha256_of produces."
+              "x-public": "keep"
             },
             "compiler_version": {
               "type": [
@@ -723,9 +707,7 @@
                 "B1": "warn",
                 "B2": "warn"
               },
-              "x-public": "keep",
-              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.+-]{0,63}$",
-              "description": "A compiler/library version string, the same shape toolchain.versions' own values take."
+              "x-public": "keep"
             },
             "compiler_flags": {
               "type": [
@@ -733,7 +715,8 @@
                 "null"
               ],
               "items": {
-                "type": "string"
+                "type": "string",
+                "x-public": "drop"
               },
               "description": "May hold local paths; dropped on export (RFC #169 section 9).",
               "x-compare": {
@@ -753,9 +736,7 @@
                 "B1": "warn",
                 "B2": "warn"
               },
-              "x-public": "keep",
-              "pattern": "^[A-Za-z0-9_]{1,32}$",
-              "description": "A short architecture token (for example sm_90, gfx942)."
+              "x-public": "keep"
             }
           }
         }
@@ -796,23 +777,17 @@
             "B1": "key",
             "B2": "key"
           },
-          "x-public": "keep",
-          "enum": [
-            "events",
-            "do_bench"
-          ],
-          "description": "The closed set timing.METHODS defines."
+          "x-public": "keep"
         },
         "method_version": {
           "type": "string",
-          "description": "Separate from harness.version (RFC #169 section 4): the timing method can be reimplemented without the harness release changing. runner.TIMING_METHOD_VERSION's own shape: a short digit string.",
+          "description": "Separate from harness.version (RFC #169 section 4): the timing method can be reimplemented without the harness release changing.",
           "x-compare": {
             "A": "key",
             "B1": "key",
             "B2": "key"
           },
-          "x-public": "keep",
-          "pattern": "^[0-9]+$"
+          "x-public": "keep"
         },
         "interleaved": {
           "type": "boolean",
@@ -893,13 +868,7 @@
             "B1": "warn",
             "B2": "warn"
           },
-          "x-public": "keep",
-          "enum": [
-            "warm: the same inputs back to back, L2 not cleared",
-            "cold: triton.testing.do_bench clears L2 before every call",
-            "unknown (kernel-bench/v1 did not record l2 for every method)"
-          ],
-          "description": "runner.L2_NOTE's own closed set of two sentences, one per timing.method, plus the one legacy fallback migrate.py writes for a kernel-bench/v1 record (#168) that never recorded this at all."
+          "x-public": "keep"
         },
         "order": {
           "type": "object",
@@ -926,12 +895,7 @@
                 "B1": "warn",
                 "B2": "warn"
               },
-              "x-public": "keep",
-              "enum": [
-                "rotate-one",
-                "carry-over-balanced"
-              ],
-              "description": "schedule.order_record's own design names (RFC #169 section 6)."
+              "x-public": "keep"
             },
             "seed": {
               "type": [
@@ -970,60 +934,41 @@
             },
             "positions": {
               "type": "object",
-              "additionalProperties": {
-                "type": "array",
-                "items": {
-                  "type": "integer",
-                  "x-public": "keep"
-                },
-                "x-public": "keep"
-              },
-              "propertyNames": {
-                "type": "string",
-                "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._+-]{0,127}$",
-                "description": "schedule.positions keys this dict by implementation name, the same value space impl itself is bounded to (review round 2 finding 2)."
-              },
+              "additionalProperties": true,
               "description": "impl name -> its 0-based position per round.",
               "x-compare": {
                 "A": "info",
                 "B1": "info",
                 "B2": "info"
               },
-              "x-public": "keep"
+              "x-public": "keep",
+              "x-public-allow-keys": {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
+                "description": "Every impls.py implementation name shape (schedule.py keys this dict by impl name); a key outside this shape is dropped."
+              }
             },
             "predecessors": {
               "type": "object",
-              "additionalProperties": {
-                "type": "array",
-                "items": {
-                  "type": [
-                    "string",
-                    "null"
-                  ],
-                  "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._+-]{0,127}$",
-                  "x-public": "keep"
-                },
-                "x-public": "keep"
-              },
-              "propertyNames": {
-                "type": "string",
-                "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._+-]{0,127}$",
-                "description": "schedule.predecessors keys this dict by implementation name, same as positions above (review round 2 finding 2)."
-              },
+              "additionalProperties": true,
               "description": "impl name -> its predecessor per round (null for position 0).",
               "x-compare": {
                 "A": "info",
                 "B1": "info",
                 "B2": "info"
               },
-              "x-public": "keep"
+              "x-public": "keep",
+              "x-public-allow-keys": {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
+                "description": "Same as positions above."
+              }
             }
           }
         },
         "ms_rounds": {
           "type": "array",
           "items": {
-            "type": "number"
+            "type": "number",
+            "x-public": "keep"
           },
           "x-compare": {
             "A": "result",
@@ -1065,7 +1010,8 @@
             "type": [
               "number",
               "null"
-            ]
+            ],
+            "x-public": "keep"
           },
           "x-compare": {
             "A": "result",
@@ -1112,8 +1058,7 @@
                 "B1": "info",
                 "B2": "info"
               },
-              "x-public": "replace",
-              "description": "Which clock-sampling backend produced this reading; a legacy field read from a #168 record this module never validates field-by-field (review round 2 finding 1: a safe-label pattern alone does not bound a value this package did not itself write from a closed set, so this is replaced rather than kept)."
+              "x-public": "replace"
             },
             "sm_mhz_median": {
               "type": [
@@ -1131,14 +1076,7 @@
               "type": "array",
               "items": {
                 "type": "string",
-                "enum": [
-                  "sw_power_cap",
-                  "hw_slowdown",
-                  "sw_thermal_slowdown",
-                  "hw_thermal_slowdown",
-                  "hw_power_brake_slowdown"
-                ],
-                "description": "clocks.SLOWDOWN's own closed set of NVML throttle reasons."
+                "x-public": "keep"
               },
               "x-compare": {
                 "A": "info",
@@ -1183,12 +1121,7 @@
         "B1": "key",
         "B2": "key"
       },
-      "x-public": "keep",
-      "enum": [
-        "2*M*N*K",
-        "forward 4*B*H*S_q*S_kv*D (two matrix products), halved when causal; backward 2.5 times the forward count"
-      ],
-      "description": "shapes.GEMM_FLOPS_CONVENTION/ATTENTION_FLOPS_CONVENTION, the only two literal values this package's own writer produces."
+      "x-public": "keep"
     },
     "ms_median": {
       "type": [
@@ -1278,90 +1211,18 @@
             "B1": "info",
             "B2": "info"
           },
-          "x-public": "keep",
-          "enum": [
-            "float64 matmul on the GPU",
-            "float64 scaled_dot_product_attention (math backend) on the GPU",
-            "float64"
-          ],
-          "description": "accuracy.py's own literal descriptions of the reference computation (the third is runner.py's exception-path fallback)."
+          "x-public": "keep"
         },
         "outputs": {
           "type": "object",
-          "additionalProperties": {
-            "type": "object",
-            "additionalProperties": false,
-            "description": "One output tensor's accuracy (review finding 2: this entry's own shape is declared, instead of being free-form, so export can scrub its 'error' the same as the top-level error field).",
-            "x-compare": {
-              "A": "result",
-              "B1": "result",
-              "B2": "result"
-            },
-            "x-public": "keep",
-            "properties": {
-              "max_abs": {
-                "type": [
-                  "number",
-                  "null"
-                ],
-                "x-compare": {
-                  "A": "result",
-                  "B1": "result",
-                  "B2": "result"
-                },
-                "x-public": "keep"
-              },
-              "mean_abs": {
-                "type": [
-                  "number",
-                  "null"
-                ],
-                "x-compare": {
-                  "A": "result",
-                  "B1": "result",
-                  "B2": "result"
-                },
-                "x-public": "keep"
-              },
-              "nonfinite": {
-                "type": [
-                  "integer",
-                  "null"
-                ],
-                "x-compare": {
-                  "A": "info",
-                  "B1": "info",
-                  "B2": "info"
-                },
-                "x-public": "keep"
-              },
-              "error": {
-                "type": [
-                  "string",
-                  "null"
-                ],
-                "description": "Raw text of why this one output's own accuracy check failed; replaced on export the same as the top-level error field (RFC #169 section 9, review finding 2).",
-                "x-compare": {
-                  "A": "result",
-                  "B1": "result",
-                  "B2": "result"
-                },
-                "x-public": "replace"
-              }
-            }
-          },
-          "propertyNames": {
-            "type": "string",
-            "enum": ["c", "o", "dq", "dk", "dv"],
-            "description": "Every output-tensor key this package's own implementations ever report accuracy for: 'c' (impls.py's gemm outputs, every 'lambda c: {\"c\": c}'), 'o' (attention forward, 'lambda o: {\"o\": o}'), and 'dq'/'dk'/'dv' (attention backward, zip(('dq', 'dk', 'dv'), grads) in impls.py). Review round 2 finding 2: the value's own shape was already declared in round 1, but the key itself -- 'free per op' -- was not bounded at all, so an arbitrary key (for example a path used as a tensor name) survived export raw."
-          },
-          "description": "Free-form key per op (c, o, or dq/dk/dv); each entry's own value is declared (review finding 2).",
+          "additionalProperties": true,
+          "description": "Free-form per op (c, o, or dq/dk/dv).",
           "x-compare": {
             "A": "result",
             "B1": "result",
             "B2": "result"
           },
-          "x-public": "keep"
+          "x-public": "replace"
         }
       }
     },
@@ -1430,12 +1291,7 @@
             "B1": "key",
             "B2": "key"
           },
-          "x-public": "keep",
-          "enum": [
-            "nvidia-gpu",
-            "neuron"
-          ],
-          "description": "envinfo.py's own closed set (README, 'Neuron': accelerator.type: neuron for that backend)."
+          "x-public": "keep"
         },
         "name": {
           "type": "string",
@@ -1444,9 +1300,7 @@
             "B1": "key",
             "B2": "key"
           },
-          "x-public": "keep",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._+-]{0,127}$",
-          "description": "The driver-reported product name (for example 'NVIDIA B200'); bounded by a safe-label pattern, not an enum, since new GPU models ship continuously (review: export's 'keep' must be schema-bounded)."
+          "x-public": "keep"
         },
         "driver": {
           "type": [
@@ -1458,8 +1312,7 @@
             "B1": "warn",
             "B2": "warn"
           },
-          "x-public": "keep",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.+-]{0,63}$"
+          "x-public": "keep"
         },
         "index": {
           "type": [
@@ -1494,7 +1347,14 @@
                 "B2": "info"
               },
               "x-public": "keep",
-              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$"
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_./-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$",
+              "x-public-allow": {
+                "enum": [
+                  "cuda-accelerator/1",
+                  "cuda-toolchain/1"
+                ],
+                "description": "runner.py's own CUDA_ACCELERATOR_DETAILS_SCHEMA/CUDA_TOOLCHAIN_DETAILS_SCHEMA constants (test_export.py checks this list stays in sync)."
+              }
             },
             "node": {
               "type": [
@@ -1565,31 +1425,45 @@
             "B2": "key"
           },
           "x-public": "keep",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._+-]{0,127}$"
+          "x-public-allow": {
+            "enum": [
+              "upstream",
+              "tlx"
+            ],
+            "description": "selfcheck.py's own --toolchain choices (test_export.py checks this list stays in sync)."
+          }
         },
         "versions": {
           "type": "object",
-          "additionalProperties": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.+-]{0,63}$",
-            "x-public": "keep"
-          },
-          "propertyNames": {
-            "type": "string",
-            "enum": [
-              "torch", "triton", "flash-attn-4", "nvidia-cutlass-dsl", "nvidia-cutlass-dsl-libs-base",
-              "quack-kernels", "apache-tvm-ffi", "cuda-bindings", "cuda-toolkit", "nvidia-cublas",
-              "nvidia-cudnn-cu13", "numpy", "python", "torch_cuda", "cudnn", "triton_module_version"
-            ],
-            "description": "envinfo.PACKAGES (12 names) plus runner._TOOLCHAIN_VERSION_KEYS (4 names) -- the only two places this package's own writer ever puts a key into toolchain.versions. Review round 2 finding 2: the value was already bounded to a version-token shape, but the key itself was free, so an open key (for example a path used as a fake package name) survived export raw; finding 12's dotted-key false positive ('ruamel.yaml' is not one of these 16 names) is also closed by this, since that key is now rejected before the export's own leak scanner ever sees it."
-          },
-          "description": "Package name -> version; the backend chooses the names, the core only tests equality (RFC #169 section 3). Every value is bounded to a version/package-token shape (letters, digits, '.', '_', '+', '-'; no '/', ':' or whitespace), so this stays schema-bounded without declaring each backend's own package names (review: an open object cannot be 'keep' unless its content is bounded some other way).",
+          "additionalProperties": true,
+          "description": "Package name -> version; the backend chooses the names, the core only tests equality (RFC #169 section 3).",
           "x-compare": {
             "A": "key",
             "B1": "warn",
             "B2": "key"
           },
-          "x-public": "keep"
+          "x-public": "keep",
+          "x-public-allow-keys": {
+            "enum": [
+              "torch",
+              "triton",
+              "flash-attn-4",
+              "nvidia-cutlass-dsl",
+              "nvidia-cutlass-dsl-libs-base",
+              "quack-kernels",
+              "apache-tvm-ffi",
+              "cuda-bindings",
+              "cuda-toolkit",
+              "nvidia-cublas",
+              "nvidia-cudnn-cu13",
+              "numpy",
+              "python",
+              "torch_cuda",
+              "cudnn",
+              "triton_module_version"
+            ],
+            "description": "envinfo.PACKAGES plus runner._TOOLCHAIN_VERSION_KEYS (test_export.py checks this list stays in sync); a key outside this list is dropped, never kept raw -- a future backend's own new package name is recorded (record.check never restricts this), published once this list is updated to match."
+          }
         },
         "details": {
           "type": "object",
@@ -1611,7 +1485,14 @@
                 "B2": "info"
               },
               "x-public": "keep",
-              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$"
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_./-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$",
+              "x-public-allow": {
+                "enum": [
+                  "cuda-accelerator/1",
+                  "cuda-toolchain/1"
+                ],
+                "description": "runner.py's own CUDA_ACCELERATOR_DETAILS_SCHEMA/CUDA_TOOLCHAIN_DETAILS_SCHEMA constants (test_export.py checks this list stays in sync)."
+              }
             }
           },
           "required": [
@@ -1671,13 +1552,13 @@
             "B1": "info",
             "B2": "info"
           },
-          "x-public": "replace",
-          "description": "Nothing in runner.py or migrate.py ever sets this to anything but null today; free text with no closed set to enum, so replaced like run_id rather than kept under a label pattern broad enough to also match a team or project name."
+          "x-public": "replace"
         },
         "evidence": {
           "type": "array",
           "items": {
-            "type": "string"
+            "type": "string",
+            "x-public": "keep"
           },
           "description": "The declaration and the observations that led to 'mode' (RFC #169 section 5).",
           "x-compare": {
@@ -1718,14 +1599,7 @@
                   "B1": "warn",
                   "B2": "key"
                 },
-                "x-public": "keep",
-                "enum": [
-                  "power_limit_w",
-                  "clocks_max_sm_mhz",
-                  "sm_clock_mhz",
-                  "mem_clock_mhz"
-                ],
-                "description": "The backend-defined names this schema's own description for this field lists."
+                "x-public": "keep"
               },
               "value": {
                 "type": [
@@ -1746,11 +1620,7 @@
                   "B1": "warn",
                   "B2": "key"
                 },
-                "x-public": "keep",
-                "enum": [
-                  "W",
-                  "MHz"
-                ]
+                "x-public": "keep"
               }
             }
           }
@@ -1786,14 +1656,7 @@
                   "B1": "warn",
                   "B2": "key"
                 },
-                "x-public": "keep",
-                "enum": [
-                  "power_limit_w",
-                  "clocks_max_sm_mhz",
-                  "sm_clock_mhz",
-                  "mem_clock_mhz"
-                ],
-                "description": "The backend-defined names this schema's own description for this field lists."
+                "x-public": "keep"
               },
               "value": {
                 "type": [
@@ -1814,11 +1677,7 @@
                   "B1": "warn",
                   "B2": "key"
                 },
-                "x-public": "keep",
-                "enum": [
-                  "W",
-                  "MHz"
-                ]
+                "x-public": "keep"
               }
             }
           }
@@ -1890,8 +1749,7 @@
             "B1": "info",
             "B2": "info"
           },
-          "x-public": "replace",
-          "description": "Nothing in runner.py ever sets this to anything but null today; free text with no closed set to enum, so replaced rather than kept under a label pattern broad enough to also match an internal hostname or team name."
+          "x-public": "replace"
         },
         "data": {
           "type": [
@@ -1916,7 +1774,14 @@
                 "B2": "info"
               },
               "x-public": "keep",
-              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$"
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_./-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$",
+              "x-public-allow": {
+                "enum": [
+                  "cuda-accelerator/1",
+                  "cuda-toolchain/1"
+                ],
+                "description": "runner.py's own CUDA_ACCELERATOR_DETAILS_SCHEMA/CUDA_TOOLCHAIN_DETAILS_SCHEMA constants (test_export.py checks this list stays in sync)."
+              }
             }
           },
           "required": [
@@ -1957,8 +1822,7 @@
               "B1": "info",
               "B2": "info"
             },
-            "x-public": "keep",
-            "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._+-]{0,127}$"
+            "x-public": "keep"
           },
           "round": {
             "type": "integer",
@@ -2013,12 +1877,7 @@
             "B1": "key",
             "B2": "key"
           },
-          "x-public": "keep",
-          "enum": [
-            "nsys",
-            "ncu"
-          ],
-          "description": "profile.PROFILERS' own closed set."
+          "x-public": "keep"
         },
         "tool_version": {
           "type": [
@@ -2030,8 +1889,7 @@
             "B1": "key",
             "B2": "key"
           },
-          "x-public": "replace",
-          "description": "profile.tool_version()/profile.py tool_version(): the last non-empty line of `nsys --version`/`ncu --version`, whatever that tool happens to print -- not a single fixed format across tool versions, and the tool path itself can come from KERNEL_BENCH_NSYS/KERNEL_BENCH_NCU (profile.tool()), so this is not safe to bound with a pattern. Export never trusts it raw (export fails closed); replaced the same way run_id is."
+          "x-public": "replace"
         },
         "capture": {
           "type": [
@@ -2043,11 +1901,7 @@
             "B1": "key",
             "B2": "key"
           },
-          "x-public": "keep",
-          "enum": [
-            "cudaProfilerStart/Stop around the timed rounds; NVTX ranges kernel_bench/IMPL/roundN"
-          ],
-          "description": "profile.py's own literal description of how it captures a profile."
+          "x-public": "keep"
         },
         "clock_control": {
           "type": [
@@ -2060,10 +1914,7 @@
             "B1": "key",
             "B2": "key"
           },
-          "x-public": "keep",
-          "enum": [
-            "boost"
-          ]
+          "x-public": "keep"
         },
         "command": {
           "type": [
@@ -2100,8 +1951,7 @@
             "B1": "info",
             "B2": "info"
           },
-          "x-public": "replace",
-          "description": "profile.py always writes null here today; free text with no closed set to enum, so replaced rather than kept under a label pattern broad enough to also match a team or project name."
+          "x-public": "replace"
         },
         "ncu_set": {
           "type": [
@@ -2113,8 +1963,7 @@
             "B1": "key",
             "B2": "key"
           },
-          "x-public": "replace",
-          "description": "cli.py's own --ncu-set is free operator input with no fixed choices, so a short-identifier pattern still lets through anything an operator chooses to type, including an internal team or project name; replaced instead."
+          "x-public": "replace"
         },
         "ncu_launch_count": {
           "type": [
@@ -2193,11 +2042,7 @@
               "B1": "info",
               "B2": "info"
             },
-            "x-public": "keep",
-            "enum": [
-              "profile-report"
-            ],
-            "description": "The only kind this package's own writer (profile.py) produces today."
+            "x-public": "keep"
           },
           "tool": {
             "type": [
@@ -2209,12 +2054,7 @@
               "B1": "info",
               "B2": "info"
             },
-            "x-public": "keep",
-            "enum": [
-              "nsys",
-              "ncu"
-            ],
-            "description": "profile.PROFILERS' own closed set."
+            "x-public": "keep"
           },
           "tool_version": {
             "type": [
@@ -2226,8 +2066,7 @@
               "B1": "info",
               "B2": "info"
             },
-            "x-public": "replace",
-            "description": "profile.tool_version()/profile.py tool_version(): the last non-empty line of `nsys --version`/`ncu --version`, whatever that tool happens to print -- not a single fixed format across tool versions, and the tool path itself can come from KERNEL_BENCH_NSYS/KERNEL_BENCH_NCU (profile.tool()), so this is not safe to bound with a pattern. Export never trusts it raw (export fails closed); replaced the same way run_id is."
+            "x-public": "replace"
           }
         }
       }
@@ -2257,9 +2096,7 @@
             "B1": "info",
             "B2": "info"
           },
-          "x-public": "keep",
-          "pattern": "^\\d+\\.\\d+\\.\\d+$",
-          "description": "kernel_bench.__version__'s own semver shape."
+          "x-public": "keep"
         },
         "commit": {
           "type": [
@@ -2271,9 +2108,7 @@
             "B1": "info",
             "B2": "info"
           },
-          "x-public": "keep",
-          "pattern": "^[0-9a-f]{40}$",
-          "description": "A git commit hash of this harness release, full length only (review round 2 finding 1)."
+          "x-public": "keep"
         },
         "plugins": {
           "type": "array",
@@ -2304,8 +2139,7 @@
                   "B1": "info",
                   "B2": "info"
                 },
-                "x-public": "keep",
-                "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._+-]{0,127}$"
+                "x-public": "replace"
               },
               "version": {
                 "type": [
@@ -2317,8 +2151,7 @@
                   "B1": "info",
                   "B2": "info"
                 },
-                "x-public": "keep",
-                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.+-]{0,63}$"
+                "x-public": "replace"
               }
             }
           }
@@ -2352,9 +2185,7 @@
             "B1": "info",
             "B2": "info"
           },
-          "x-public": "keep",
-          "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)?\\.(nano|micro|small|medium|large|[0-9]*xlarge|metal(-[0-9]+xl)?)$",
-          "description": "An AWS-style EC2 instance type ('family.size', for example g6e.xlarge, or this repository's own NodePool-style family name, for example p6-b200.48xlarge -- README.md's own GPU_NODEPOOL examples). Review round 2 finding 6: the previous pattern ('any lowercase token.any lowercase token') rejected a real hyphenated family name while accepting an ordinary hostname ('gpu07.corp'); the size half is now the closed set of AWS's own documented size suffixes instead of an arbitrary token, which a hostname's second label essentially never matches."
+          "x-public": "keep"
         },
         "namespace": {
           "type": [
@@ -2526,9 +2357,18 @@
       ],
       "description": "A record with an error is never compared. On export, only the exception type name is kept (RFC #169 section 9). The RFC's table has no literal token for 'never reaches comparison' either, so this field carries 'info' plus the extra token 'exclude_error' on every comparison: comparability.exclusion_category(rec, which) reads every path carrying 'exclude_error' (or 'exclude_skipped', on skipped below) and returns which bucket a non-null value belongs in, so kernel_bench/compare.py's own record-filtering loops ask the schema instead of checking this field's name directly.",
       "x-compare": {
-        "A": ["info", "exclude_error"],
-        "B1": ["info", "exclude_error"],
-        "B2": ["info", "exclude_error"]
+        "A": [
+          "info",
+          "exclude_error"
+        ],
+        "B1": [
+          "info",
+          "exclude_error"
+        ],
+        "B2": [
+          "info",
+          "exclude_error"
+        ]
       },
       "x-public": "replace"
     },
@@ -2537,11 +2377,20 @@
         "string",
         "null"
       ],
-      "description": "Legacy field from #168: set when an implementation was not run because it cannot run here; not a #169 comparability field, but every field in this schema is annotated regardless. Replaced on export since this is free text and free text is never keep; is_skipped() only needs this field's presence, not its text. Excluded from every comparison the same as error, through the same comparability.exclusion_category(rec, which) lookup, by carrying 'info' plus 'exclude_skipped' instead of 'exclude_error'.",
+      "description": "Legacy field from #168: set when an implementation was not run because it cannot run here; not a #169 comparability field, but every field in this schema is annotated regardless. Excluded from every comparison the same as error, through the same comparability.exclusion_category(rec, which) lookup, by carrying 'info' plus 'exclude_skipped' instead of 'exclude_error'.",
       "x-compare": {
-        "A": ["info", "exclude_skipped"],
-        "B1": ["info", "exclude_skipped"],
-        "B2": ["info", "exclude_skipped"]
+        "A": [
+          "info",
+          "exclude_skipped"
+        ],
+        "B1": [
+          "info",
+          "exclude_skipped"
+        ],
+        "B2": [
+          "info",
+          "exclude_skipped"
+        ]
       },
       "x-public": "replace"
     }
