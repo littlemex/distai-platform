@@ -578,6 +578,8 @@ def _sweep_aten_ranges(ranges, ns_sorted):
         return [(None, None) for _ in ns_sorted]
     events = []
     for r in ranges:
+        if r["start_ns"] >= r["end_ns"]:
+            continue  # zero-length: its pop would sort before its own push and never close it
         events.append((r["start_ns"], 1, r))  # push: processed after a pop at the same ns
         events.append((r["end_ns"], 0, r))  # pop: a range ending exactly at ns is not active at ns
     events.sort(key=lambda e: (e[0], e[1]))
@@ -801,7 +803,11 @@ def attribute(conn, pid=None):
     range occurrence of this ``(step, phase)``),
     ``executions`` (how many such occurrences there were), ``kernel_time_ms``
     (kernel device time only, launched anywhere inside this interval,
-    inclusive of any nested phase for a whole-step row),
+    inclusive of any nested phase for a whole-step row, and, for a
+    whole-step row itself, inclusive of every step nested inside it
+    too: a kernel launched during a nested ``step(1)`` still counts
+    toward the outer ``step(0)``'s own row, since that outer row's
+    ``wall_time_ms`` already includes the inner step's span),
     ``copy_time_ms`` (memcpy/memset device time, kept out of
     ``kernel_time_ms`` but reported separately and not subtracted from
     ``non_kernel_gap_per_execution_ms``, so copy time can remain inside
@@ -828,15 +834,18 @@ def attribute(conn, pid=None):
     could not be placed in any step interval of their own process (no
     ``correlationId``, no matching runtime row, a launch time outside
     every ``accelbench.step`` range of that process, or a process this
-    capture has no step/phase ranges for at all). That last cause can
-    only happen when the result is not scoped to one ``pid`` (``pid``
-    is ``None`` and the capture has exactly one process, the common
-    case needing no ``--pid`` at all): a ``pid`` given explicitly, or
-    implied when scoping to the capture's only process, instead drops
-    every op decoded to any *other* process outright, before it can
-    reach ``unattributed`` -- see the loop below's own comment -- so a
-    scoped result never explains another process's missing ranges this
-    way."""
+    capture has no step/phase ranges for at all). That last cause is
+    reachable two different ways, not only when the result is unscoped:
+    an *explicit* ``pid`` drops every op decoded to any *other* process
+    outright, before it can reach ``unattributed`` -- see the loop
+    below's own comment -- so an explicitly scoped result never
+    explains another process's missing ranges this way; but ``pid=None``
+    on a capture with exactly one process (the common case needing no
+    ``--pid`` at all) does *not* drop another, uninstrumented process's
+    ops the same way -- with no ``pid`` filter active, they are not
+    excluded up front, so an op decoded to a process this capture has no
+    ranges for falls through to ``unattributed`` instead, for this same
+    underlying reason."""
     by_pid = load_step_phase_intervals(conn)
     filter_pid = pid
     if filter_pid is not None and filter_pid not in by_pid:
@@ -976,7 +985,7 @@ def attribute(conn, pid=None):
         launch = launches_by_pid.get(pid, {}).get(corr) if pid is not None and corr is not None else None
         resolved.append({
             "pid": pid, "duration_ns": max(0, end - start), "name": name, "kind": kind, "launch": launch,
-            "step_n": None, "phase_names": (),
+            "step_n": None, "phase_names": (), "enclosing_steps": (),
         })
 
     by_pid_ops = {}
@@ -989,8 +998,8 @@ def attribute(conn, pid=None):
             continue
         ops.sort(key=lambda r: r["launch"][0])
         launch_times = [op["launch"][0] for op in ops]
-        for op, (step_n, phase_names) in zip(ops, index.attribute_many(launch_times)):
-            op["step_n"], op["phase_names"] = step_n, phase_names
+        for op, (step_n, phase_names, enclosing_steps) in zip(ops, index.attribute_many(launch_times)):
+            op["step_n"], op["phase_names"], op["enclosing_steps"] = step_n, phase_names, enclosing_steps
 
     # One sweep per (pid, tid) instead
     # of one O(ranges) scan per kernel, twice: see ``_sweep_aten_ranges``.
@@ -1023,21 +1032,33 @@ def attribute(conn, pid=None):
             target_step_phase = []
         else:
             # Inclusive at every nesting level, not only the narrowest
-            # phase: a kernel launched
+            # one -- for steps and phases alike. A kernel launched inside
+            # a nested `step(1)` itself nested inside `step(0)` counts
+            # toward *every* enclosing step's own whole-step row
+            # (`enclosing_steps`, outer-to-inner, from `attribute_many`),
+            # not only the innermost (`r["step_n"]`): crediting it only
+            # to the innermost step would leave the outer step's own
+            # `wall_time_ms` (which already includes the inner step's
+            # span, since NVTX ranges nest physically) with no matching
+            # `kernel_time_ms` for that time, making it look like an
+            # idle, non-kernel gap when it was not. A kernel launched
             # inside a 3-level-deep phase counts toward its own phase,
-            # every phase enclosing it, and the whole-step row. A
-            # recursive, same-named phase (``["forward", "forward"]`` in
-            # ``phase_names``, from a recursive `@phase("forward")`)
-            # would otherwise appear twice here, crediting this one
-            # kernel's time and count to that one row twice over; de-
-            # duplicate the keys -- `dict.fromkeys` keeps the first
-            # occurrence's own position, preserving the outer-to-inner
-            # order the step row and the loop below both rely on --
-            # so one launch is credited to each distinct row exactly
-            # once no matter how many of its enclosing ranges share a
-            # name.
+            # every phase enclosing it, and the whole-step row the same
+            # way; phase rows stay keyed by the single narrowest step
+            # (`r["step_n"]`), since a phase is a specific numbered
+            # step's own sub-range, not itself repeated once per
+            # enclosing step. A recursive, same-named phase
+            # (``["forward", "forward"]`` in ``phase_names``, from a
+            # recursive `@phase("forward")`) would otherwise appear
+            # twice here, crediting this one kernel's time and count to
+            # that one row twice over; de-duplicate the keys --
+            # `dict.fromkeys` keeps the first occurrence's own position,
+            # preserving the outer-to-inner order the step rows and the
+            # loop below both rely on -- so one launch is credited to
+            # each distinct row exactly once no matter how many of its
+            # enclosing ranges share a name.
             target_step_phase = list(dict.fromkeys(
-                [(pid, r["step_n"], None)]
+                [(pid, step_number, None) for step_number in r["enclosing_steps"]]
                 + [(pid, r["step_n"], phase_name) for phase_name in r["phase_names"]]))
         if not target_step_phase:
             unattributed["device_ops"] += 1

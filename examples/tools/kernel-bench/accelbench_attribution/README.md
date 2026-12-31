@@ -96,11 +96,15 @@ for any of several unrelated reasons, not only "no step was open": its
 own CUDA runtime launch call has no `correlationId` at all; the capture
 has no runtime row matching the `correlationId` it does have; its
 process has no `accelbench.step`/`accelbench.phase.*` ranges in this
-capture at all (only possible when the result is not scoped to one
-`--pid` -- see "Scoping one `nsys` capture..." below -- since a
-`--pid`, explicit or implied by the capture having only one process,
-drops every op decoded to a *different* process outright, before it
-could ever reach `unattributed` this way); or -- the time-based case --
+capture at all (reachable two ways: an *explicit* `--pid` drops every op
+decoded to a *different* process outright, before it could ever reach
+`unattributed` this way -- see "Scoping one `nsys` capture..." below --
+but a single-process capture needing no `--pid` at all does not drop
+another, uninstrumented process's ops the same way: with no `--pid`
+given, they are not excluded up front, so they fall through to this
+same `unattributed` bucket instead, for the same underlying reason --
+no `accelbench.step`/`accelbench.phase.*` ranges of their own to be
+attributed against); or -- the time-based case --
 its own launch timestamp falls outside every `accelbench.step` range of
 its own process (a phase
 being open at that instant is not enough on its own; only whether a
@@ -284,18 +288,19 @@ available) -- the two captures are not comparable to each other.
 
 ## `cpu-step-attribution`
 
-Joins `perf script` output (recorded with `perf record -k
-CLOCK_MONOTONIC`, the same clock the step file uses) and `py-spy record
---format chrometrace` output (converted from its own capture-relative
-clock through a sidecar file, read from `--pyspy-sidecar`) to one rank's
-step file by time, and reports the top CPU frames by sample count and
-share, per step and phase.
+Joins `perf script` output (recorded with a time-based event -- `perf
+record -e task-clock` or `-e cpu-clock` -- and `-k CLOCK_MONOTONIC`, the
+same clock the step file uses) and `py-spy record --format chrometrace`
+output (converted from its own capture-relative clock through a sidecar
+file, read from `--pyspy-sidecar`) to one rank's step file by time, and
+reports the top CPU frames by sample count and share, per step and
+phase.
 
 Both profilers must attach to the *same* training process (launching
 `python train.py` twice, once under each profiler, gives two unrelated
 runs, not one run seen through two tools), and `perf script` must be read
-with `-F comm,pid,tid,time,event,ip,sym,dso` explicitly -- without it,
-`perf script`'s own default columns give a TID but no PID, so this
+with `-F comm,pid,tid,time,period,event,ip,sym,dso` explicitly -- without
+it, `perf script`'s own default columns give a TID but no PID, so this
 extractor's `--pid` filter cannot tell this process's samples from
 another one's on the same host, and `unfiltered_samples` in the derived
 output (see `cpu_attribution.attribute_perf`'s own docstring) would be
@@ -305,29 +310,33 @@ same way either way.)
 
 `perf`'s own samples are discrete points with no duration of their own,
 so each `per_interval` row (and the `unattributed` bucket) reports both a
-raw `samples` count and a derived `sampled_ms`, estimating CPU time from
-each kept sample's own *thread*'s observed sampling rate (the gap
-between that one thread's own consecutive samples), not from
-`mean_sample_interval_ms` directly -- `mean_sample_interval_ms` pools
-every thread's samples into one capture-wide rate, which is close to
-the capture's own *elapsed* wall-clock span divided by sample count
-however many threads ran, not the *sum* of CPU time each thread
-actually used; a multi-threaded process's own threads run concurrently,
-so their CPU time must add up, and only a per-thread rate recovers
-that. A thread with fewer than two kept samples of its own falls back
-to the capture-wide `mean_sample_interval_ms` for its own samples
-instead (the best remaining estimate). `mean_sample_interval_ms` is
-still reported, for visibility into the capture's own sampling density,
-but is not `perf record`'s configured sampling rate either, which
-`perf script` output never states. `sampled_ms` (and
-`mean_sample_interval_ms`) is `null` when fewer than two samples survive
-filtering *in total*, rather than a misleading `0.0`: a single point, or
-none, has no gap to measure any rate from. `py-spy`'s own rows report
-`sampled_ms` directly (summed real span durations, not an estimate); the
-field name is the same across both sources so a caller does not need to
-branch on `source` just to read "how much CPU time landed here" -- but
-see `cpu_attribution.attribute_perf`'s own docstring for exactly how
-`perf`'s own figure is estimated versus `py-spy`'s measured one.
+raw `samples` count and a derived `sampled_ms`, summing each kept
+sample's own `period` column (a time-based event's period is already in
+nanoseconds, so `sampled_ms` is `sum(period_ns) / 1e6`). A per-thread
+mean gap between that thread's own consecutive samples was tried first
+and rejected: that measures a thread's *elapsed* span, not its CPU time,
+and a multi-threaded process's own threads run concurrently, so their
+spans overlap and summing them overcounts -- confirmed on real hardware,
+where it produced a combined "CPU time" far larger than the capture's
+own wall-clock duration times its CPU count allows. `perf script` input
+recorded with a column list that drops `period` (or with a sampling
+frequency and no period field at all) is refused with
+`cpu_attribution.MissingSamplePeriodError` rather than silently
+estimating a wrong number this way again, unless `--perf-frequency <hz>`
+is given to derive a fixed period (`1 / frequency` seconds) to use for
+every sample instead. `mean_sample_interval_ms` is still reported, for
+visibility into the capture's own sampling density, but is not used to
+compute `sampled_ms` and is not `perf record`'s configured sampling rate
+either, which `perf script` output never states on its own; it is `null`
+when fewer than two samples survive filtering, since a single point, or
+none, has no gap to measure any rate from (`sampled_ms` itself does not
+depend on there being two samples -- one sample's own period is already
+enough). `py-spy`'s own rows report `sampled_ms` directly (summed real
+span durations, not an estimate); the field name is the same across both
+sources so a caller does not need to branch on `source` just to read
+"how much CPU time landed here" -- but see
+`cpu_attribution.attribute_perf`'s own docstring for exactly how `perf`'s
+own figure is computed versus `py-spy`'s measured one.
 
 `py-spy` attribution merges a frame that recurses on its own call stack
 into one span per thread instead of double-counting each level of
@@ -356,7 +365,7 @@ export ACCELBENCH_RUN_ID=run1 ACCELBENCH_RUN_KIND=workload ACCELBENCH_ATTEMPT=a1
 
 python train.py &
 train_pid=$!
-perf record -k CLOCK_MONOTONIC -g -p "$train_pid" -o perf.data &
+perf record -e task-clock -k CLOCK_MONOTONIC -g -p "$train_pid" -o perf.data &
 perf_pid=$!
 python -m accelbench_step pyspy-sidecar --out pyspy.sidecar.json -- \
     py-spy record --pid "$train_pid" --format chrometrace --output pyspy.json &
@@ -364,7 +373,7 @@ pyspy_pid=$!
 wait "$train_pid"
 kill "$perf_pid" 2>/dev/null; wait "$perf_pid" 2>/dev/null
 wait "$pyspy_pid"
-perf script -i perf.data -F comm,pid,tid,time,event,ip,sym,dso > perf.script.txt
+perf script -i perf.data -F comm,pid,tid,time,period,event,ip,sym,dso > perf.script.txt
 python -m accelbench_attribution attribute --extractor cpu \
     --run-id "$ACCELBENCH_RUN_ID" --attempt "$ACCELBENCH_ATTEMPT" \
     --out-dir /path/to/run/directory \
@@ -465,7 +474,7 @@ For `nsys-step-attribution`, over a capture with one step holding a
 `forward` and a `backward` phase, it looks like this (the exact text
 `render_nsys_summary` produces for `tests/unit/test_nsys_attribution.py`'s
 own `test_readme_sample_summary_is_generated_not_hand_written`, pinned
-there so this sample cannot drift from the real code's own output again):
+there so this sample cannot drift from the real code's own output):
 
 ```text
 nsys-step-attribution summary

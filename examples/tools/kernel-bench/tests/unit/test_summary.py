@@ -138,9 +138,11 @@ def test_render_cpu_summary_perf():
 
 
 def test_render_cpu_summary_perf_reports_unknown_sampled_ms_rather_than_zero():
-    # Fewer than two samples survive filtering (see attribute_perf's own
-    # docstring): there is no gap to measure a rate from, so sampled_ms
-    # must read as "could not be measured", not a misleading 0.0.
+    # render_cpu_summary's own rendering of a perf row whose sampled_ms
+    # is None (attribute_perf itself no longer produces this -- every
+    # kept sample's own period makes sampled_ms a real number even with
+    # only one sample -- but this is still a defensive rendering path
+    # for a None value, not a misleading 0.0).
     data = {"source": "perf", "per_interval": [
         {"step": 1, "phase": None, "samples": 1, "sampled_ms": None,
          "top_frames": [{"frame": "mine", "count": 1, "share": 1.0}]}],

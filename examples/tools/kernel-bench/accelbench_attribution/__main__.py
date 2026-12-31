@@ -79,7 +79,9 @@ def _parser():
     a.add_argument("--n", type=int, default=None, help="default: the next unused derived file number")
     a.add_argument("--sqlite", help="nsys: the `nsys export --type sqlite` database")
     a.add_argument("--steps", help="cpu: one rank's steps-rank<rank>.jsonl")
-    a.add_argument("--perf", help="cpu: perf script output (perf record -k CLOCK_MONOTONIC)")
+    a.add_argument("--perf", help="cpu: perf script output (perf record -e task-clock -k "
+                                   "CLOCK_MONOTONIC; perf script -F "
+                                   "comm,pid,tid,time,period,event,ip,sym,dso)")
     a.add_argument("--pid", type=int, default=None,
                     help="cpu/perf: filter samples to this process id (default: the step file's "
                          "own pid, from its first interval line). nsys: scope the derived file to "
@@ -89,6 +91,12 @@ def _parser():
                          "ranges for is refused, not silently ignored")
     a.add_argument("--include-other-processes", action="store_true",
                     help="cpu/perf only: do not filter perf samples by process id")
+    a.add_argument("--perf-frequency", type=float, default=None,
+                    help="cpu/perf only: a fixed sampling frequency in Hz, used as every kept "
+                         "sample's own period (1/frequency seconds) when the perf script input "
+                         "has no `period` field at all; without this, a `--perf` input recorded "
+                         "with a column list that drops `period` is refused rather than silently "
+                         "estimating CPU time from a mean gap between samples")
     a.add_argument("--pyspy", help="cpu: py-spy record --format chrometrace JSON")
     a.add_argument("--pyspy-sidecar", help="cpu: the capture-start sidecar for --pyspy (required with it)")
     a.add_argument("--report", help="the artifact this extractor read, for the derived file's sha256 "
@@ -195,7 +203,10 @@ def _run_cpu(opts, p):
             pid = intervals[0].get("pid")
         with open(opts.perf, encoding="utf-8") as f:
             samples = cpu_attribution.parse_perf_script(f.read())
-        data = cpu_attribution.attribute_perf(index, samples, pid=None if opts.include_other_processes else pid)
+        default_period_ns = round(1e9 / opts.perf_frequency) if opts.perf_frequency else None
+        data = cpu_attribution.attribute_perf(
+            index, samples, pid=None if opts.include_other_processes else pid,
+            default_period_ns=default_period_ns)
         report_path = opts.report or opts.perf
         yield data, cpu_attribution.DETAILS_SCHEMA, cpu_attribution.EXTRACTOR, cpu_attribution.EXTRACTOR_VERSION, \
             derived.sha256_of_file(report_path)
@@ -252,7 +263,8 @@ def main(argv=None):
         _validate_id(opts.attempt, p)
         record_id = kb_ids.derived_record_id(opts.run_id, opts.replica, opts.attempt)
         results = list(_run_nsys(opts, p) if opts.extractor == "nsys" else _run_cpu(opts, p))
-    except (nsys_attribution.NsysAttributionError, cpu_attribution.AggregatedFormatError) as e:
+    except (nsys_attribution.NsysAttributionError, cpu_attribution.AggregatedFormatError,
+            cpu_attribution.MissingSamplePeriodError) as e:
         print(f"{opts.extractor}-step-attribution: {e}", file=sys.stderr)
         return EXIT_REFUSED
     except StepFileError as e:

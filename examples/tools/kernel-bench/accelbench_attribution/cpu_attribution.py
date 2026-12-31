@@ -1,9 +1,11 @@
 """``cpu-step-attribution``: the CPU attribution extractor of RFC #169
 section 14 ("CPU profiles").
 
-Joins ``perf script`` output recorded with ``-k CLOCK_MONOTONIC`` and
-``py-spy record --format chrometrace`` output to the step file by
-time, and reports, per (step, phase), the top CPU
+Joins ``perf script`` output recorded with ``-k CLOCK_MONOTONIC`` (and,
+for ``attribute_perf``, a time-based ``task-clock``/``cpu-clock`` event
+with its ``period`` column kept -- see ``attribute_perf``'s own
+docstring for why) and ``py-spy record --format chrometrace`` output to
+the step file by time, and reports, per (step, phase), the top CPU
 frames.
 
 The two sources are never combined into one result.
@@ -96,13 +98,16 @@ TOP_FRAMES = 20
 #                                                                         in 16 columns)
 _PERF_HEADER_RE = re.compile(
     r"^\s*(?P<comm>\S.*?)\s+(?:(?P<pid>\d+)/)?(?P<tid>\d+)\s+(?:\[\d+\]\s*)?(?P<ts>\d+\.\d+):\s*(?P<rest>.*)$")
-# The sample count and event name between the timestamp and the symbol,
-# e.g. "1 cycles:ppp: ". The count is optional: this directory's own
-# README asks for `-F comm,pid,tid,time,
-# event,ip,sym,dso`, which has no `period` column at all, so the rest of
-# the line is just "cycles:ppp:  ..." with no leading count; requiring one
-# would leave the event name itself (`cycles:ppp:`) misread as the leaf symbol.
-_PERF_EVENT_PREFIX_RE = re.compile(r"^(?:\d+\s+)?\S+:\s*")
+# The sample's own period and event name between the timestamp and the
+# symbol, e.g. "250000 task-clock:ppp: ". The period is optional: `-F
+# comm,pid,tid,time,event,ip,sym,dso` (missing `period` from its column
+# list) has no leading count at all, so the rest of the line is just
+# "cycles:ppp:  ..." with no number before the event name; this
+# directory's README now asks for `-F
+# comm,pid,tid,time,period,event,ip,sym,dso` instead, specifically so
+# `attribute_perf` has this number to read (see its own docstring for
+# why a mean gap between samples cannot stand in for it).
+_PERF_EVENT_PREFIX_RE = re.compile(r"^(?:(?P<period>\d+)\s+)?\S+:\s*")
 # A trailing symbol. `[^(]*?` for the frame name would not match a
 # symbol that itself
 # contains a parenthesis (`c10::(anonymous namespace)::run`,
@@ -125,6 +130,13 @@ class AggregatedFormatError(ValueError):
     aggregated flame graph cannot be split by step")."""
 
 
+class MissingSamplePeriodError(ValueError):
+    """``attribute_perf`` was given samples with no ``period`` (RFC #169
+    section 14: CPU time must come from the sample period, not a mean
+    gap between samples) and no ``default_period_ns``/``--perf-frequency``
+    fallback to use instead."""
+
+
 def _perf_symbol(rest):
     s = rest.strip()
     s = _PERF_TRAILING_DSO_RE.sub("", s)
@@ -134,8 +146,8 @@ def _perf_symbol(rest):
 
 
 def parse_perf_script(text):
-    """``[(monotonic_ns, pid, tid, frame), ...]`` of a ``perf script``
-    text output recorded with ``-k CLOCK_MONOTONIC``. ``pid`` is
+    """``[(monotonic_ns, pid, tid, frame, period_ns), ...]`` of a ``perf
+    script`` text output recorded with ``-k CLOCK_MONOTONIC``. ``pid`` is
     ``None`` when the header line carried only a TID (perf script's own
     default column set); callers that need to filter by process
     can only do so for samples whose ``pid`` is not
@@ -144,19 +156,23 @@ def parse_perf_script(text):
     everything. ``tid`` is always present -- the header's thread id
     column is required by this function's own accepted format (``comm
     [pid/]tid [cpu] timestamp:``), unlike ``pid``, which is only there
-    when the "pid/tid" form was used -- and is one process's own
-    distinct threads, which ``attribute_perf`` needs to measure each
-    thread's own sampling rate separately (see its own docstring for
-    why pooling every thread's samples into one rate is wrong for a
-    multi-threaded process). Raises ``AggregatedFormatError`` when
-    ``text`` looks like an aggregated ``perf report`` instead, or when
-    it has no recognizable per-sample lines at all."""
+    when the "pid/tid" form was used. ``period_ns`` is the sample's own
+    ``period`` field (the leading count before the event name, e.g. the
+    ``250000`` in ``250000 task-clock:ppp:``) when the line carries one,
+    or ``None`` when it does not (the event name has no leading count at
+    all) -- this function does not convert or validate it (it is only a
+    number in whatever unit the recorded event counts, ns for a
+    ``task-clock``/``cpu-clock`` event); see ``attribute_perf`` for how
+    it is used and why a mean gap between samples cannot stand in for
+    it. Raises ``AggregatedFormatError`` when ``text`` looks like an
+    aggregated ``perf report`` instead, or when it has no recognizable
+    per-sample lines at all."""
     if any(p.search(text) for p in _PERF_REPORT_MARKERS):
         raise AggregatedFormatError(
             "this looks like an aggregated `perf report` (percentages, no per-sample times); "
             "`perf script` output recorded with `perf record -k CLOCK_MONOTONIC` is required")
     samples = []
-    current = None  # [ts_ns, pid, tid, frames]
+    current = None  # [ts_ns, pid, tid, frames, period_ns]
     for line in text.splitlines():
         header = _PERF_HEADER_RE.match(line)
         if header:
@@ -165,9 +181,12 @@ def parse_perf_script(text):
             ts_ns = int(round(float(header.group("ts")) * 1e9))
             pid = int(header.group("pid")) if header.group("pid") else None
             tid = int(header.group("tid"))
-            rest = _PERF_EVENT_PREFIX_RE.sub("", header.group("rest").strip(), count=1)
+            rest_text = header.group("rest").strip()
+            prefix = _PERF_EVENT_PREFIX_RE.match(rest_text)
+            period_ns = int(prefix.group("period")) if prefix and prefix.group("period") else None
+            rest = rest_text[prefix.end():] if prefix else rest_text
             leaf = _perf_symbol(rest)
-            current = [ts_ns, pid, tid, [leaf] if leaf else []]
+            current = [ts_ns, pid, tid, [leaf] if leaf else [], period_ns]
             continue
         if current is None:
             continue
@@ -185,8 +204,8 @@ def parse_perf_script(text):
             "no per-sample `perf script` lines found (comm [pid/]tid [cpu] timestamp:); an "
             "aggregated report or an unsupported perf output format is not accepted")
     out = []
-    for ts_ns, pid, tid, frames in samples:
-        out.append((ts_ns, pid, tid, frames[0] if frames else "(unknown)"))
+    for ts_ns, pid, tid, frames, period_ns in samples:
+        out.append((ts_ns, pid, tid, frames[0] if frames else "(unknown)", period_ns))
     return out
 
 
@@ -338,10 +357,10 @@ def parse_pyspy_chrometrace(obj, capture_start_ns):
     return spans
 
 
-def attribute_perf(index, samples, pid=None):
-    """Attribute perf's point samples (``[(monotonic_ns, pid, tid, frame),
-    ...]``, as returned by ``parse_perf_script``) against ``index`` (a
-    ``stepfiles.IntervalIndex``).
+def attribute_perf(index, samples, pid=None, default_period_ns=None):
+    """Attribute perf's point samples (``[(monotonic_ns, pid, tid, frame,
+    period_ns), ...]``, as returned by ``parse_perf_script``) against
+    ``index`` (a ``stepfiles.IntervalIndex``).
 
     When ``pid`` is given, a sample whose own ``pid`` is not ``None`` and
     does not equal it is excluded and counted under
@@ -357,8 +376,25 @@ def attribute_perf(index, samples, pid=None):
     against the requested process" rather than imply every attributed
     sample has already been confirmed to belong to it; a caller asking
     for a pid filter who sees ``unfiltered_samples > 0`` knows the
-    capture needs `-F comm,pid,tid,time,event,ip,sym,dso` or better, not
-    that the result is already clean).
+    capture needs `-F comm,pid,tid,time,period,event,ip,sym,dso` or
+    better, not that the result is already clean).
+
+    CPU time comes from each kept sample's own ``period_ns`` (the
+    ``perf script`` ``period`` field, recorded with a time-based
+    ``task-clock``/``cpu-clock`` event so it is already nanoseconds of
+    that thread's own CPU time, not an event count), summed per bucket
+    -- *not* from a mean gap between samples times a sample count. A
+    thread with two samples 100s apart and a 0.25ms period each used
+    about 0.5ms of CPU in that span, not 100s: a gap-based estimate
+    (``samples * mean_gap``) reports roughly the thread's own *elapsed*
+    span instead, which this function's own earlier implementation did,
+    and which summed to far more "CPU time" than the capture's own
+    wall-clock span times its CPU count actually allows. ``default_period_ns``
+    (normally derived from ``--perf-frequency`` on the CLI, ``round(1e9
+    / frequency_hz)``) is used for a sample whose own ``period_ns`` is
+    ``None``; when any kept sample has neither its own ``period_ns`` nor
+    this fallback, this function raises ``MissingSamplePeriodError``
+    rather than silently falling back to a mean-gap estimate again.
 
     Returns ``{"source": "perf", "per_interval": [...], "unattributed":
     {...}, "other_process_samples": int, "unfiltered_samples": int,
@@ -366,40 +402,21 @@ def attribute_perf(index, samples, pid=None):
     row: ``step``, ``phase``, ``samples`` (total attributed, a raw point
     count), ``sampled_ms`` -- CPU time, in the same sense
     ``py-spy``'s ``attribute_pyspy`` already reports time under that
-    field name: *not* ``samples * mean_sample_interval_ms``, which
-    would only be CPU time for a single-threaded process. A
-    multi-threaded process's samples interleave in time across threads
-    -- pooling every thread's samples into one capture-wide rate makes
-    that rate roughly ``elapsed_time / total_samples`` regardless of
-    thread count, so ``count * pooled_rate`` approaches the capture's
-    own *elapsed* wall-clock span, not the *sum* of CPU time each
-    thread actually used (which is what concurrently running threads
-    should add up to). ``sampled_ms`` is instead each kept sample's own
-    *thread*'s observed rate (``mean_sample_interval_ms`` computed
-    separately per ``tid``, the same way, over that thread's own kept
-    samples only) summed per bucket, so two threads with their own
-    samples both landing in one step/phase sum their own CPU time
-    instead of being diluted by each other's sample density. A thread
-    with fewer than two kept samples has no gap of its own to measure a
-    rate from; its own samples fall back to the capture-wide
-    ``mean_sample_interval_ms`` instead (the best remaining estimate,
-    rather than contributing nothing and silently undercounting).
-    ``top_frames`` (up to ``TOP_FRAMES`` rows of ``{"frame", "count",
-    "share"}``, ``share`` = ``count / samples`` for that row, leaf-only
-    -- a perf sample names only the one frame executing at that
-    instant). ``unattributed`` has the same ``samples``/``sampled_ms``/
-    ``top_frames`` shape, for samples outside every step interval.
-    ``mean_sample_interval_ms`` (this whole capture's own observed
-    average gap between consecutive kept samples' timestamps, pooled
-    across every thread -- reported for visibility into the capture's
-    own sampling density, not used directly for ``sampled_ms`` above;
-    neither this nor `perf record`'s configured `-F`/`-c` rate, which
-    `perf script` output never carries, is a per-thread figure) and
-    every row's ``sampled_ms`` are ``None`` when fewer than two samples
-    survive filtering in total -- a single point, or none, has no gap
-    to measure any rate from, and reporting ``0.0`` there would read as
-    "this interval had no CPU time" rather than "this capture's own
-    rate could not be measured"."""
+    field name, the sum of every kept sample's own resolved period in
+    that bucket, in milliseconds; a bucket with no samples reports
+    ``0.0`` (a true statement here -- unlike a gap-based rate, a period
+    sum needs no second sample to be meaningful). ``top_frames`` (up to
+    ``TOP_FRAMES`` rows of ``{"frame", "count", "share"}``, ``share`` =
+    ``count / samples`` for that row, leaf-only -- a perf sample names
+    only the one frame executing at that instant). ``unattributed`` has
+    the same ``samples``/``sampled_ms``/``top_frames`` shape, for
+    samples outside every step interval. ``mean_sample_interval_ms``
+    (this whole capture's own observed average gap between consecutive
+    kept samples' timestamps, pooled across every thread -- reported
+    only for visibility into the capture's own sampling density, no
+    longer used for ``sampled_ms`` at all; ``None`` when fewer than two
+    samples survive filtering, since a single point, or none, has no gap
+    to measure any rate from)."""
     buckets = {}
     unattributed = {"frames": Counter(), "ms": 0.0}
     other_process = 0
@@ -409,14 +426,28 @@ def attribute_perf(index, samples, pid=None):
         return buckets.setdefault((step, phase), {"frames": Counter(), "ms": 0.0})
 
     kept = []
-    for ns, sample_pid, tid, frame in samples:
+    for ns, sample_pid, tid, frame, period_ns in samples:
         if pid is not None:
             if sample_pid is not None and sample_pid != pid:
                 other_process += 1
                 continue
             if sample_pid is None:
                 unfiltered += 1
-        kept.append((ns, tid, frame))
+        kept.append((ns, tid, frame, period_ns))
+
+    missing_period = sum(1 for *_, period_ns in kept if period_ns is None and default_period_ns is None)
+    if missing_period:
+        raise MissingSamplePeriodError(
+            f"{missing_period} of {len(kept)} kept perf samples have no `period` field, and no "
+            "--perf-frequency was given to derive one; CPU time cannot be estimated from a mean "
+            "gap between samples (RFC #169 section 14). Re-record with a time-based event and "
+            "ask `perf script` to print its period -- `perf record -e task-clock -k "
+            "CLOCK_MONOTONIC ...`, then `perf script -F "
+            "comm,pid,tid,time,period,event,ip,sym,dso ...` -- or pass --perf-frequency <hz> to "
+            "derive a fixed period from a known sampling frequency instead")
+
+    def resolved_period_ns(period_ns):
+        return period_ns if period_ns is not None else default_period_ns
 
     # One sweep over the index's own step/phase boundaries, samples sorted
     # by time first, instead of one point query per sample: a
@@ -427,36 +458,23 @@ def attribute_perf(index, samples, pid=None):
     # list is outer-to-inner), the same "narrowest wins" rule `index.
     # attribute`/`phase_at` used.
     kept.sort(key=lambda s: s[0])
-    ns_list = [ns for ns, _, _ in kept]
+    ns_list = [ns for ns, _, _, _ in kept]
     # This capture's own average gap between consecutive kept samples, in
-    # milliseconds, pooled across every thread -- see the docstring
-    # above for why `sampled_ms` below does not use this rate directly.
+    # milliseconds, pooled across every thread -- visibility only, see
+    # the docstring above for why `sampled_ms` below does not use this.
     mean_interval_ms = ((ns_list[-1] - ns_list[0]) / (len(ns_list) - 1) / 1e6) if len(ns_list) > 1 else None
-    # The same rate, computed separately per thread: a multi-threaded
-    # process's own threads run concurrently, so each thread's own CPU
-    # time must be estimated from that thread's own samples, not from
-    # every thread's samples pooled together (see the docstring above).
-    tid_ns = {}
-    for ns, tid, _ in kept:
-        tid_ns.setdefault(tid, []).append(ns)
-    tid_rate_ms = {}
-    for tid, ns_group in tid_ns.items():
-        tid_rate_ms[tid] = ((ns_group[-1] - ns_group[0]) / (len(ns_group) - 1) / 1e6) if len(ns_group) > 1 else None
-    for (ns, tid, frame), (step_n, phase_names) in zip(kept, index.attribute_many(ns_list)):
+    for (ns, tid, frame, period_ns), (step_n, phase_names, _step_names) in zip(kept, index.attribute_many(ns_list)):
         phase_n = phase_names[-1] if phase_names else None
         bucket = unattributed if step_n is None else bucket_for(step_n, phase_n)
         bucket["frames"][frame] += 1
-        if mean_interval_ms is not None:
-            rate = tid_rate_ms.get(tid)
-            bucket["ms"] += rate if rate is not None else mean_interval_ms
+        bucket["ms"] += resolved_period_ns(period_ns) / 1e6
 
     def rows(bucket):
         counter = bucket["frames"]
         total = sum(counter.values())
         ranked = counter.most_common(TOP_FRAMES)
-        sampled_ms = bucket["ms"] if mean_interval_ms is not None else None
-        return total, sampled_ms, [{"frame": frame, "count": count, "share": count / total if total else None}
-                                    for frame, count in ranked]
+        return total, bucket["ms"], [{"frame": frame, "count": count, "share": count / total if total else None}
+                                      for frame, count in ranked]
 
     per_interval = []
     for (step_n, phase_n), bucket in sorted(buckets.items(), key=lambda kv: (kv[0][0], kv[0][1] or "")):

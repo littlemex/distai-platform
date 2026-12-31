@@ -290,13 +290,12 @@ how the engine gets started. The vLLM project's own serving image's entry
 point (`vllm serve`) is a plain CLI process that does no GPU/CUDA work of
 its own before constructing the engine, so a preload that calls
 `install()` before that construction keeps the default `fork` start
-method in effect without needing the entry-point route at all; this is
-the configuration the hardware evidence in the PR this module shipped
-with was run under (see that PR's "Real hardware" section). Setting
-`VLLM_ENABLE_V1_MULTIPROCESSING=0` runs `EngineCore` in this same process
-instead, sidestepping this fork/spawn question entirely, at the cost of
-the isolation and restart behavior the second process otherwise gives
-vLLM.
+method in effect without needing the entry-point route at all; the
+entry-point route is the one that also reaches a *spawned* `EngineCore`
+process, which `install()` alone cannot do (see above). Setting `VLLM_ENABLE_V1_MULTIPROCESSING=0` runs
+`EngineCore` in this same process instead, sidestepping this fork/spawn
+question entirely, at the cost of the isolation and restart behavior the
+second process otherwise gives vLLM.
 
 ## What it does not do
 
@@ -350,9 +349,12 @@ Ending the capture by sending `SIGINT` or `SIGTERM` to the target process
 same as running `py-spy record` directly. `pyspy-sidecar` also accepts
 either signal sent to *itself*: it installs `SIGINT`/`SIGTERM` handlers
 before launching `py-spy` and forwards whichever one it receives straight
-to the `py-spy` child instead of swallowing it, so `Ctrl-C`, or a plain
-`kill <pid>`, on the wrapper's own process ends the capture the same way
-signaling `py-spy`'s pid directly would -- the wrapper does not sit in
-`wait()` ignoring the signal until `py-spy` is signaled separately. Either
-way, the sidecar is written once `py-spy` actually exits, and the previous
-signal handlers are restored before `pyspy-sidecar` returns.
+to the `py-spy` child instead of swallowing it. Without this, Python's own
+default handling of either signal (raising `KeyboardInterrupt` for
+`SIGINT`, terminating the process outright for `SIGTERM`) ends the wrapper
+without forwarding anything to `py-spy`, leaving it running, orphaned,
+with no sidecar ever written for it; sending `Ctrl-C`, or a plain
+`kill <pid>`, to the wrapper's own process now ends the capture the same
+way signaling `py-spy`'s pid directly would. Either way, the sidecar is
+written once `py-spy` actually exits, and the previous signal handlers
+are restored before `pyspy-sidecar` returns.

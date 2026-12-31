@@ -171,6 +171,65 @@ def test_a_phase_with_no_step_field_still_matches_on_time_alone():
     assert index.attribute(50) == (1, "forward")
 
 
+# ---- attribute_many: zero-length intervals, enclosing steps -------------
+
+def test_attribute_many_skips_a_zero_length_interval():
+    # A zero-length step (start_ns == end_ns) must never be reported as
+    # active anywhere: at the one instant its push and pop events both
+    # sort, the pop (kind 0) is ordered before the push (kind 1) by
+    # IntervalIndex's own sort key, exactly as it would be for a real,
+    # positive-length interval closing right where another opens. For a
+    # zero-length interval, that pop fires before there is anything in
+    # the active set to remove (a no-op), and the push right after it
+    # then adds the interval -- with no later pop event left to remove
+    # it, since the only one it had already fired. Without this
+    # function's own zero-length skip, the interval would stay in the
+    # active set for the rest of the sweep, winning "narrowest" over
+    # every later, real interval for good.
+    intervals = [
+        {"step": 1, "phase": None, "start_ns": 100, "end_ns": 100},  # zero-length
+        {"step": 2, "phase": None, "start_ns": 200, "end_ns": 300},
+    ]
+    index = IntervalIndex(intervals)
+    results = list(index.attribute_many([50, 150, 250, 350]))
+    steps = [step_n for step_n, _phases, _enclosing in results]
+    assert steps == [None, None, 2, None]
+    # Step 1 never shows up as an enclosing step either, at any of these
+    # timestamps, including 150 -- the one instant right where its own
+    # zero-length range sits.
+    assert all(1 not in enclosing for _s, _p, enclosing in results)
+
+
+def test_attribute_many_skips_a_zero_length_phase():
+    # The same zero-length skip applies to phases, independently of steps.
+    intervals = [
+        {"step": 1, "phase": None, "start_ns": 0, "end_ns": 1000},
+        {"step": None, "phase": "rollout", "start_ns": 400, "end_ns": 400},  # zero-length
+    ]
+    index = IntervalIndex(intervals)
+    results = list(index.attribute_many([400, 500]))
+    phases = [phase_names for _step, phase_names, _enclosing in results]
+    assert phases == [[], []]
+
+
+def test_attribute_many_enclosing_steps_is_outer_to_inner():
+    # A kernel launched inside step(1), itself nested inside step(0),
+    # is reported under the single narrowest `step` (1, for phase-tag
+    # matching and single-bucket callers), but `enclosing_steps` lists
+    # every step currently open, outer-to-inner, so a caller that
+    # credits a row to every enclosing step (RFC #169 section 8:
+    # inclusive at every nesting level) has both available.
+    intervals = [
+        {"step": 0, "phase": None, "start_ns": 0, "end_ns": 1000},
+        {"step": 1, "phase": None, "start_ns": 100, "end_ns": 900},
+    ]
+    index = IntervalIndex(intervals)
+    step_n, phase_names, enclosing = next(index.attribute_many([500]))
+    assert step_n == 1
+    assert phase_names == []
+    assert enclosing == [0, 1]
+
+
 # ---- IntervalIndex.split: dividing a duration at an interval boundary ----
 
 def test_split_divides_a_range_at_every_boundary_it_crosses():

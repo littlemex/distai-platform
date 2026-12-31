@@ -26,6 +26,7 @@ from accelbench_attribution.nsys_attribution import (
     _case_suggestion,
     _parse_aten_text,
     _pid_of,
+    _sweep_aten_ranges,
     attribute,
 )
 from accelbench_attribution.summary import render_nsys_summary
@@ -258,6 +259,35 @@ def test_a_kernel_in_a_three_level_nested_phase_credits_every_level():
     assert by_bucket[(9, "forward")]["non_kernel_gap_per_execution_ms"] == pytest.approx(2.0)  # 8ms - 6ms, not 8ms - 0ms
     assert by_bucket[(9, "attention")]["non_kernel_gap_per_execution_ms"] == pytest.approx(0.0)
     assert by_bucket[(9, None)]["non_kernel_gap_per_execution_ms"] == pytest.approx(4.0)  # 10ms - 6ms
+
+
+def test_attribute_credits_an_inner_steps_kernel_to_every_enclosing_step_row():
+    # step(0) wraps step(1) (RFC #169 section 8 allows nested step()
+    # ranges, not only nested phase() ranges). A kernel launched inside
+    # the inner step 1 physically runs inside the outer step 0's own
+    # NVTX range too, so step 0's own whole-step row must be credited
+    # with it as well -- crediting only the single narrowest step
+    # (step 1) would leave step 0's row reporting the kernel's own time
+    # as an uncredited "non-kernel gap" instead, even though step 0's
+    # own wall_time_ms (built from its own NVTX range) already spans it.
+    conn = _connect()
+    _strings(conn, {1: "accelbench.step", 2: "innerKernel"})
+    _domain_create(conn, 100, 1)
+    _nvtx_range(conn, 100, 0, 10_000_000, int64_value=0)              # outer step 0, 10ms
+    _nvtx_range(conn, 100, 2_000_000, 8_000_000, int64_value=1)       # inner step 1, 6ms, nested in step 0
+    _runtime_call(conn, correlation_id=1, start=4_000_000, end=4_000_010)
+    _kernel(conn, correlation_id=1, start=0, end=1_000_000, name_string_id=2)  # 1ms kernel, inside step 1
+    data = attribute(conn)
+    by_bucket = {(row["step"], row["phase"]): row for row in data["per_interval"]}
+    assert set(by_bucket) == {(0, None), (1, None)}
+    assert by_bucket[(1, None)]["device_ops"] == 1
+    assert by_bucket[(1, None)]["kernel_time_ms"] == pytest.approx(1.0)
+    # The inner step's kernel is also credited to the outer step's own
+    # whole-step row (inclusive at every nesting level, the same rule
+    # already documented for nested phases above).
+    assert by_bucket[(0, None)]["device_ops"] == 1
+    assert by_bucket[(0, None)]["kernel_time_ms"] == pytest.approx(1.0)
+    assert data["unattributed"]["device_ops"] == 0
 
 
 # ---- step numbers repeat across epochs --------------------------------
@@ -966,6 +996,26 @@ def test_case_suggestion_reports_an_unsupported_dtype_separately():
     assert suggestion["observed_dtype"] == "fp32"
 
 
+# ---- _sweep_aten_ranges(): zero-length ATen ranges ---------------------
+
+def test_sweep_aten_ranges_skips_a_zero_length_range():
+    # A zero-length ATen range (start_ns == end_ns -- an op nsys recorded
+    # with no measurable duration of its own) must never be reported as
+    # enclosing anything: at the one instant its push and pop events
+    # both sort, the pop is ordered before the push, exactly the same
+    # bug pattern `stepfiles.IntervalIndex.attribute_many` guards
+    # against. Without this function's own zero-length skip, the range
+    # would stay on the stack for the rest of the sweep, winning
+    # "narrowest" over every later, real range for good.
+    ranges = [
+        {"start_ns": 100, "end_ns": 100, "op": "aten::relu"},   # zero-length
+        {"start_ns": 200, "end_ns": 300, "op": "aten::mm"},
+    ]
+    results = _sweep_aten_ranges(ranges, [50, 150, 250, 350])
+    narrowest_ops = [r["op"] if r else None for r, _mappable in results]
+    assert narrowest_ops == [None, None, "aten::mm", None]
+
+
 # ---- integration: the enclosing op recorded on a real top_kernels row ----
 
 def test_top_kernels_row_carries_the_enclosing_aten_op_and_a_case_suggestion():
@@ -1043,12 +1093,12 @@ def test_top_kernels_row_has_no_aten_op_when_the_capture_has_none():
 def test_readme_sample_summary_is_generated_not_hand_written():
     # accelbench_attribution/README.md's "How to read the derived file"
     # section shows render_nsys_summary's own output for a worked
-    # example. A hand-edited sample drifted from what the real code
-    # produces (a wall/kernel pair whose arithmetic difference did not
-    # match the printed gap at all); this test pins the exact text this
-    # module's own attribute()/render_nsys_summary() produce for one
-    # concrete, internally-consistent capture, so the README's copy can
-    # be regenerated from a real run instead of recomputed by hand.
+    # example, and a hand-picked wall/kernel pair whose arithmetic
+    # difference does not match the printed gap is exactly the error
+    # this guards against; this test pins the exact text this module's
+    # own attribute()/render_nsys_summary() produce for one concrete,
+    # internally-consistent capture, so the README's copy can be
+    # regenerated from a real run instead of recomputed by hand.
     conn = _connect()
     _strings(conn, {
         1: "accelbench.step", 2: "accelbench.phase.forward", 3: "accelbench.phase.backward",
@@ -1086,8 +1136,8 @@ def test_readme_sample_summary_is_generated_not_hand_written():
     forward, backward = by_bucket[(3, "forward")], by_bucket[(3, "backward")]
     assert forward["wall_time_ms"] == pytest.approx(42.100)
     assert forward["kernel_time_ms"] == pytest.approx(31.550)
-    # The gap the README's own sample got wrong: real arithmetic, not a
-    # hand-picked number.
+    # This gap is real arithmetic (wall minus kernel), not a hand-picked
+    # number.
     assert forward["non_kernel_gap_per_execution_ms"] == pytest.approx(42.100 - 31.550)
     assert backward["wall_time_ms"] == pytest.approx(55.300)
     assert backward["kernel_time_ms"] == pytest.approx(48.020)

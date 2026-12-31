@@ -144,26 +144,47 @@ class IntervalIndex:
         return step_interval["step"], (phase_interval["phase"] if phase_interval else None)
 
     def attribute_many(self, ns_sorted):
-        """``(step, [phase, ...])`` for each ``ns`` in ``ns_sorted`` (an
-        iterable already sorted ascending), computed with one sweep over
-        this index's own boundaries instead of one linear scan per
-        ``ns`` (a real serving capture had about 11,000 step/phase
-        intervals against about 650,000 perf samples, so a per-sample
-        scan is roughly 7 billion point-in-interval tests; this is
-        O(intervals + samples) once the samples are sorted, which every
-        caller of this method already needs to do for its own output
-        ordering). ``step`` is the single narrowest (innermost) step
-        range open at ``ns`` -- the same "narrowest wins" rule
-        ``step_at`` uses -- not every open step: unlike phases, a sample
-        or launch is reported under exactly one step number, so nested
-        ``step()`` ranges (legal; see ``step_at``'s own docstring) must
-        pick a winner the same way both callers of this method do, or
-        they would disagree with each other and with ``attribute``/
-        ``step_at`` on which step a nested launch belongs to. ``phase``
-        is every phase interval actually containing ``ns`` at every
-        nesting level, not only the narrowest one (RFC #169 section 8's
-        "kernels launched in that interval" is true of every phase a
-        launch is nested inside, not only the innermost), in
+        """``(step, [phase, ...], [enclosing_step, ...])`` for each ``ns``
+        in ``ns_sorted`` (an iterable already sorted ascending), computed
+        with one sweep over this index's own boundaries instead of one
+        linear scan per ``ns`` (a real serving capture had about 11,000
+        step/phase intervals against about 650,000 perf samples, so a
+        per-sample scan is roughly 7 billion point-in-interval tests;
+        this is O(intervals + samples) once the samples are sorted,
+        which every caller of this method already needs to do for its
+        own output ordering).
+
+        A zero-length interval (``start_ns == end_ns``) is never active
+        at any ``ns`` and contributes to neither ``step``,
+        ``phase``, nor ``enclosing_step`` -- its end event is skipped
+        rather than scheduled to fire at the same instant its start
+        event does (both sorting at the same ``ns``, ends ordered before
+        starts so a real, positive-length interval's own close is seen
+        before the next one's open), which would otherwise add it to
+        the active set and then never remove it, since there is no
+        later end event left for it: the active set would carry a
+        phantom entry for the rest of this sweep, winning "narrowest"
+        over every real interval for good.
+
+        ``step`` is the single narrowest (innermost) step range open at
+        ``ns`` -- the same "narrowest wins" rule ``step_at`` uses -- not
+        every open step: unlike phases, a sample or launch is reported
+        under exactly one step number for phase-tag matching (below) and
+        for a caller, such as ``cpu_attribution``, that buckets by one
+        step number per sample, so nested ``step()`` ranges (legal; see
+        ``step_at``'s own docstring) must pick a winner the same way
+        every such caller does, or they would disagree with each other
+        and with ``attribute``/``step_at`` on which step a nested launch
+        belongs to. ``enclosing_step`` is the different question "every
+        step row this launch's time should be credited to" -- every
+        currently-open step's own number, outer-to-inner, so a caller
+        that credits a kernel to every step row it is nested inside
+        (RFC #169 section 8: rows are inclusive at every nesting level)
+        is not limited to the narrowest one the way ``step`` is.
+        ``phase`` is every phase interval actually containing ``ns`` at
+        every nesting level, not only the narrowest one (RFC #169
+        section 8's "kernels launched in that interval" is true of every
+        phase a launch is nested inside, not only the innermost), in
         outer-to-inner order, each honoring its own ``step`` tag exactly
         as ``phase_at`` does. Do not call ``step_at``/``phase_at``/
         ``attribute`` in a loop over many timestamps against one index;
@@ -171,9 +192,13 @@ class IntervalIndex:
         """
         events = []
         for i in self.steps:
+            if i["start_ns"] >= i["end_ns"]:
+                continue  # zero-length: never active at any ns, see the docstring above
             events.append((i["start_ns"], 1, i))
             events.append((i["end_ns"], 0, i))
         for i in self.phases:
+            if i["start_ns"] >= i["end_ns"]:
+                continue
             events.append((i["start_ns"], 2, i))
             events.append((i["end_ns"], 0, i))
         # At one timestamp: an ending interval (0) is removed before a
@@ -183,7 +208,7 @@ class IntervalIndex:
         # opened at the same instant, so the phase's own step tag can
         # already see its step active.
         events.sort(key=lambda e: (e[0], e[1]))
-        active_steps = []  # every currently-open step range; step_n below picks the narrowest one
+        active_steps = []  # every currently-open step range, outer-to-inner (push order; see below)
         active_phases = []  # insertion order is nesting order: NVTX push/pop is well-nested on one thread
         ei, n_events = 0, len(events)
         for ns in ns_sorted:
@@ -206,7 +231,14 @@ class IntervalIndex:
                 p["phase"] for p in active_phases
                 if p.get("step") is None or step_n is None or p["step"] == step_n
             ]
-            yield step_n, phase_names
+            # `active_steps`' own append order is outer-to-inner, the same
+            # reasoning already relied on for `active_phases` above: NVTX
+            # push/pop is well-nested on one thread, so an outer step is
+            # always pushed before an inner one and popped after it,
+            # and removing a popped step by identity (not by position)
+            # never disturbs the relative order of the steps that remain.
+            enclosing_steps = [s["step"] for s in active_steps]
+            yield step_n, phase_names, enclosing_steps
 
     def split(self, start_ns, end_ns):
         """Split ``[start_ns, end_ns)`` at every step/phase boundary it
