@@ -884,9 +884,10 @@
           "x-public": "keep",
           "enum": [
             "warm: the same inputs back to back, L2 not cleared",
-            "cold: triton.testing.do_bench clears L2 before every call"
+            "cold: triton.testing.do_bench clears L2 before every call",
+            "unknown (kernel-bench/v1 did not record l2 for every method)"
           ],
-          "description": "runner.L2_NOTE's own closed set of two sentences, one per timing.method."
+          "description": "runner.L2_NOTE's own closed set of two sentences, one per timing.method, plus the one legacy fallback migrate.py writes for a kernel-bench/v1 record (#168) that never recorded this at all."
         },
         "order": {
           "type": "object",
@@ -1993,8 +1994,8 @@
             "B1": "key",
             "B2": "key"
           },
-          "x-public": "keep",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.+-]{0,63}$"
+          "x-public": "replace",
+          "description": "profile.tool_version()/profile.py tool_version(): the last non-empty line of `nsys --version`/`ncu --version`, whatever that tool happens to print -- not a single fixed format across tool versions, and the tool path itself can come from KERNEL_BENCH_NSYS/KERNEL_BENCH_NCU (profile.tool()), so this is not safe to bound with a pattern. Export never trusts it raw (export fails closed); replaced the same way run_id is."
         },
         "capture": {
           "type": [
@@ -2190,8 +2191,8 @@
               "B1": "info",
               "B2": "info"
             },
-            "x-public": "keep",
-            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.+-]{0,63}$"
+            "x-public": "replace",
+            "description": "profile.tool_version()/profile.py tool_version(): the last non-empty line of `nsys --version`/`ncu --version`, whatever that tool happens to print -- not a single fixed format across tool versions, and the tool path itself can come from KERNEL_BENCH_NSYS/KERNEL_BENCH_NCU (profile.tool()), so this is not safe to bound with a pattern. Export never trusts it raw (export fails closed); replaced the same way run_id is."
           }
         }
       }

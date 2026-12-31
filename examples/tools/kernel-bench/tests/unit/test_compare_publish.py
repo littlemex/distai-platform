@@ -23,6 +23,15 @@ from conftest import make_record as rec
 compare = load("compare")
 
 
+def _known_clock(record):
+    """``compare_b2`` refuses a record outright when ``clock_policy.mode``
+    is "unknown" (RFC #169 section 5) -- ``make_record``'s own default,
+    since it has no way to know which a real run would report. A (B2)
+    test needs at least one row to check anything, so it asks for a
+    known mode instead."""
+    return dict(record, clock_policy=dict(record["clock_policy"], mode="default"))
+
+
 # -- cell-escaping helpers, tested directly (review findings 14/15) -------
 
 @pytest.mark.parametrize("cell,expected", [
@@ -81,8 +90,10 @@ def test_format_table_a_text_keeps_the_raw_run_id():
 
 
 def test_format_table_b2_csv_opaques_every_pooled_run_id():
-    records = [rec("cublas", [1.0], run_id="run-one"), rec("cublas", [1.0], run_id="run-two")]
+    records = [_known_clock(rec("cublas", [1.0], run_id="run-one")),
+               _known_clock(rec("cublas", [1.0], run_id="run-two"))]
     result = compare.compare_b2(records)
+    assert result["rows"]  # both records have a known clock_policy.mode; neither is refused.
     table = compare.format_table_b2(result["rows"], "csv")
     assert "run-one" not in table
     assert "run-two" not in table
@@ -90,8 +101,9 @@ def test_format_table_b2_csv_opaques_every_pooled_run_id():
 
 
 def test_format_table_b2_text_keeps_the_raw_run_ids_column():
-    records = [rec("cublas", [1.0], run_id="run-one")]
+    records = [_known_clock(rec("cublas", [1.0], run_id="run-one"))]
     result = compare.compare_b2(records)
+    assert result["rows"]
     table = compare.format_table_b2(result["rows"])
     assert "run-one" in table
 

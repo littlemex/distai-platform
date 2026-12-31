@@ -64,7 +64,11 @@ def test_realistic_internal_values_do_not_survive_export(valid_record):
     rec["origin"] = {"run_id": "team-shadow-ops-prior-run", "replica": 0, "attempt": "attempt-0",
                       "rank": 0, "step": 1, "phase": "forward", "kernel_name": "gemm",
                       "profile_sha256": "a" * 64}
-    rec["error"] = "FileNotFoundError: /home/svc-kernelbench/configs/secret.json not found"
+    # A record with an error has no timing result (record.TIMING_RESULT);
+    # valid_record is a successful measurement, so every one of those
+    # must be cleared alongside "error" for record_mod.check to accept it.
+    rec.update(error="FileNotFoundError: /home/svc-kernelbench/configs/secret.json not found",
+               ms_median=None, ms_p10=None, ms_p90=None, tflops=None)
     rec["accuracy"] = {"reference": "float64", "outputs": {"c": {"max_abs": 1e-2, "mean_abs": 1.5e-4}},
                         "error": "reference: ValueError: bad tensor at /home/svc-kernelbench/x.pt"}
     rec["warmup"] = {"calls": 10, "first_call_error": "RuntimeError: CUDA OOM at /home/svc-kernelbench/y.bin"}
@@ -77,7 +81,7 @@ def test_realistic_internal_values_do_not_survive_export(valid_record):
     rec["implementation"] = {"provenance": {
         "source_uri": f"https://{_FAKE_ACCOUNT_ID}.dkr.ecr.us-west-2.amazonaws.com/kernel-bench/image",
         "commit": "deadbeef", "library_sha256": "b" * 64, "compiler_version": "12.4",
-        "compiler_flags": "-I/home/svc-kernelbench/include", "target_architecture": "sm_90",
+        "compiler_flags": ["-I/home/svc-kernelbench/include"], "target_architecture": "sm_90",
     }}
     rec["artifacts"] = [{"path": f"/results/run-7f8d/profile-{_FAKE_EC2_NODE}.nsys-rep", "sha256": "c" * 64,
                           "bytes": 1024, "kind": "profile-report", "tool": "nsys", "tool_version": "2026.4"}]
@@ -175,18 +179,38 @@ def test_is_bounded_accepts_scalars_enums_and_patterns():
     assert export.is_bounded({"const": "accelbench/v1alpha1"}) is True
 
 
-def test_a_keep_field_whose_value_does_not_match_its_own_pattern_is_opaqued_not_leaked(valid_record):
+def test_a_record_whose_own_value_does_not_match_its_declared_pattern_is_refused(valid_record):
     # shape.id is bounded by a safe-label pattern (review finding 14,
     # round 2's own reasoning: it is provenance, chosen by whoever wrote
-    # the suite row); a value that does not actually match that pattern
-    # -- a path smuggled in despite the schema's own claim -- must still
-    # never cross raw just because the schema node "looks" bounded.
+    # the suite row); a value that does not actually match that pattern --
+    # a path smuggled in despite the schema's own claim -- is refused by
+    # record_mod.check (finding 9's validate-before-scrub) before export
+    # even has a chance to decide whether to trust it, let alone publish
+    # it: the record never reaches _walk at all.
     rec = copy.deepcopy(valid_record)
     rec["shape"] = dict(rec["shape"], id="/home/svc-kernelbench/.config/private-shapes.json")
-    out = export.export_record(rec, export.ExportState())
-    assert out["shape"]["id"] != rec["shape"]["id"]
-    assert "svc-kernelbench" not in _dump(out)
-    assert export.find_internal_leaks(out) == []
+    with pytest.raises(record.InvalidRecord):
+        export.export_record(rec, export.ExportState())
+
+
+def test_a_keep_field_whose_value_does_not_match_its_own_pattern_is_opaqued_not_leaked():
+    # The companion check _walk itself makes, exercised directly rather
+    # than through export_record/record_mod.check (which, since review
+    # finding 9, would refuse this value before _walk ever sees it --
+    # the test above): is_bounded says a node is safe to keep only when
+    # it also checks the actual value against that same bound
+    # (_value_matches), so a value that merely *looks* bounded because
+    # its own schema node has a pattern, but does not actually match it,
+    # still never crosses raw. Defence in depth: this is the layer that
+    # would catch the leak even if record_mod.check's own pattern
+    # enforcement were ever out of sync with export.is_bounded's.
+    shape_id_schema = record.SCHEMA["properties"]["shape"]["properties"]["id"]
+    assert export.is_bounded(shape_id_schema)  # it has a pattern -- is_bounded trusts the schema's claim.
+    state = export.ExportState()
+    out = export._walk(  # noqa: SLF001 - the function under test
+        "/home/svc-kernelbench/.config/private-shapes.json", shape_id_schema, "shape.id", state, {})
+    assert out != "/home/svc-kernelbench/.config/private-shapes.json"
+    assert "svc-kernelbench" not in out
 
 
 def test_drop_wins_over_an_override_prepared_for_the_same_path():
@@ -212,18 +236,24 @@ def test_drop_wins_over_an_override_prepared_for_the_same_path():
 # -- the value scanner is a second line of defence, not the first --------
 
 def test_export_record_still_runs_find_internal_leaks_as_a_last_resort(valid_record, monkeypatch):
-    """``_check_no_leaks`` (the value scanner, ``find_internal_leaks``) is
-    the second line of defence, not the first (review): ``_walk``'s own
-    bounded-keep rule is what actually stops a leak in normal operation
-    (see ``test_a_keep_field_whose_value_does_not_match_its_own_pattern_
-    is_opaqued_not_leaked`` above), but ``export_record`` still runs its
-    result back through the scanner before returning -- so a bug
-    elsewhere in this module (simulated here by monkeypatching ``_walk``
-    itself to simply return the record unchanged, as if every field's own
-    bounding had somehow been bypassed) is still caught rather than
-    published."""
+    """``find_internal_leaks`` is the second line of defence, not the
+    first (review): ``_walk``'s own bounded-keep rule is what actually
+    stops a leak in normal operation (see the two tests above), but
+    ``export_record`` still runs its result back through the scanner
+    before returning -- so a bug elsewhere in this module (simulated
+    here by monkeypatching ``_walk`` itself to simply return every value
+    unchanged, as if every field's own bounding had somehow been
+    bypassed) is still caught rather than published.
+
+    ``clock_policy.evidence`` (an array of free-text strings, ``x-public:
+    "replace"``, no pattern on its items) carries the leak here, not
+    ``shape.table``/``shape.id``: either of those would make
+    ``record_mod.check`` itself refuse the record before ``_walk`` is
+    ever called (review finding 9), which is a real, separate protection
+    -- but it would make this test unable to reach the scanner at all."""
     rec = copy.deepcopy(valid_record)
-    rec["shape"] = dict(rec["shape"], table="/home/svc-kernelbench/.config/private-shapes.json")
+    rec["clock_policy"] = dict(rec["clock_policy"],
+                                evidence=["node /home/svc-kernelbench reported power_limit_w 300"])
     monkeypatch.setattr(export, "_walk", lambda value, schema_node, path, state, overrides: value)
     with pytest.raises(export.PublicExportLeak):
         export.export_record(rec, export.ExportState())
@@ -336,7 +366,7 @@ def test_source_uri_on_an_allowlisted_host_survives():
     rec = _small_record("run-a", 0, "att-1")
     rec["implementation"] = {"provenance": {
         "source_uri": "https://github.com/facebookexperimental/triton", "commit": "deadbeef",
-        "library_sha256": "b" * 64, "compiler_version": "12.4", "compiler_flags": "-O3",
+        "library_sha256": "b" * 64, "compiler_version": "12.4", "compiler_flags": ["-O3"],
         "target_architecture": "sm_90",
     }}
     out = export.export_record(rec, export.ExportState())
@@ -348,7 +378,7 @@ def test_source_uri_on_an_internal_host_is_replaced():
     rec = _small_record("run-a", 0, "att-1")
     rec["implementation"] = {"provenance": {
         "source_uri": "https://gitlab.internal.example.corp/team/repo", "commit": "deadbeef",
-        "library_sha256": "b" * 64, "compiler_version": "12.4", "compiler_flags": "-O3",
+        "library_sha256": "b" * 64, "compiler_version": "12.4", "compiler_flags": ["-O3"],
         "target_architecture": "sm_90",
     }}
     out = export.export_record(rec, export.ExportState())
@@ -413,7 +443,12 @@ def test_exception_type_only(raw, expected):
 
 def test_error_fields_are_reduced_to_the_exception_type_in_a_real_record():
     rec = _small_record("run-a", 0, "att-1")
-    rec["error"] = "ValueError: /home/user/x.pt is not a tensor"
+    # A record with an error has no timing result (record.TIMING_RESULT);
+    # _small_record's own fixture is a *successful* measurement, so every
+    # one of those must be cleared alongside "error" for record_mod.check
+    # to still accept it.
+    rec.update(error="ValueError: /home/user/x.pt is not a tensor",
+                ms_median=None, ms_p10=None, ms_p90=None, tflops=None)
     out = export.export_record(rec, export.ExportState())
     assert out["error"] == "ValueError"
 
@@ -432,7 +467,11 @@ def test_artifact_path_is_replaced_with_a_generated_name_keeping_the_extension()
     assert out["artifacts"][0]["path"] == "artifact-0.nsys-rep"
     assert out["artifacts"][1]["path"] == "artifact-1"
     assert out["artifacts"][0]["sha256"] == "c" * 64
-    assert out["artifacts"][0]["tool_version"] == "2026.4"  # a declared "keep" field still survives.
+    assert out["artifacts"][0]["tool"] == "nsys"  # a declared, enum-bounded "keep" field still survives.
+    # tool_version is "replace" (profile.py's tool_version() is the last
+    # line of `nsys --version`, whatever that tool happens to print --
+    # not safe to bound with a pattern); still present, but substituted.
+    assert out["artifacts"][0]["tool_version"] != "2026.4"
 
 
 def test_artifact_path_fake_extension_built_from_an_internal_value_is_not_kept():

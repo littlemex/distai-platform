@@ -494,17 +494,20 @@ def _csv_safe_cell(cell):
     Excel/Sheets/LibreOffice, not text, regardless of what RFC 4180 says)
     -- prefixed with an apostrophe, which every one of those readers
     treats as "force text" and drops from the display. Left alone when
-    the whole cell is a plain number or the literal ``-`` placeholder,
-    since neither can ever be a formula and the apostrophe would
-    otherwise corrupt a numeric column (e.g. "-3.14" becoming the text
-    "'-3.14")."""
+    the whole cell is the literal ``-`` placeholder or a plain number
+    that does *not* start with ``+`` (a negative number like "-3.14" is
+    never a formula on its own and the apostrophe would otherwise
+    corrupt a numeric column; a leading ``+`` gets no such exception --
+    every one of those readers evaluates it as a formula regardless of
+    whether the rest happens to parse as a number, e.g. "+1")."""
     if cell == "-":
         return cell
-    try:
-        float(cell)
-        return cell
-    except ValueError:
-        pass
+    if not cell.startswith("+"):
+        try:
+            float(cell)
+            return cell
+        except ValueError:
+            pass
     if cell.startswith(_CSV_FORMULA_START):
         return "'" + cell
     return cell
