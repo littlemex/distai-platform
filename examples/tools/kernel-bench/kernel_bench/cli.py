@@ -495,10 +495,19 @@ def main(argv=None):
                     records_in.append(obj)
                 else:
                     # Named outright, rather than falling through to
-                    # per-line parsing and silently finding nothing.
-                    p.error(f"{path}: this file is neither a {record.SCHEMA_ID!r} record (field "
-                            f"\"record\" {obj.get('record')!r}) nor a {export_mod.DERIVED_SCHEMA_ID!r} "
-                            f"derived file (field \"schema\" {obj.get('schema')!r})")
+                    # per-line parsing and silently finding nothing. The
+                    # field's own value is an arbitrary, unvalidated
+                    # string from the input file at this point -- shown
+                    # only with --show-secrets, the same as every other
+                    # identity-revealing message this mode can print.
+                    if opts.show_secrets:
+                        p.error(f"{path}: this file is neither a {record.SCHEMA_ID!r} record (field "
+                                f"\"record\" {obj.get('record')!r}) nor a {export_mod.DERIVED_SCHEMA_ID!r} "
+                                f"derived file (field \"schema\" {obj.get('schema')!r})")
+                    else:
+                        p.error(f"{path}: this file is neither a {record.SCHEMA_ID!r} record nor a "
+                                f"{export_mod.DERIVED_SCHEMA_ID!r} derived file (pass --show-secrets to "
+                                "see its \"record\"/\"schema\" field)")
                 continue
             for lineno, line in enumerate(text.splitlines(), start=1):
                 line = line.strip()
@@ -513,11 +522,16 @@ def main(argv=None):
                 elif isinstance(line_obj, dict) and line_obj.get("schema") == export_mod.DERIVED_SCHEMA_ID:
                     derived_in.append(line_obj)
                 else:
-                    rec_field = line_obj.get("record") if isinstance(line_obj, dict) else None
-                    schema_field = line_obj.get("schema") if isinstance(line_obj, dict) else None
-                    p.error(f"{path}:{lineno}: this line is neither a {record.SCHEMA_ID!r} record "
-                            f"(field \"record\" {rec_field!r}) nor a {export_mod.DERIVED_SCHEMA_ID!r} "
-                            f"derived file (field \"schema\" {schema_field!r})")
+                    if opts.show_secrets:
+                        rec_field = line_obj.get("record") if isinstance(line_obj, dict) else None
+                        schema_field = line_obj.get("schema") if isinstance(line_obj, dict) else None
+                        p.error(f"{path}:{lineno}: this line is neither a {record.SCHEMA_ID!r} record "
+                                f"(field \"record\" {rec_field!r}) nor a {export_mod.DERIVED_SCHEMA_ID!r} "
+                                f"derived file (field \"schema\" {schema_field!r})")
+                    else:
+                        p.error(f"{path}:{lineno}: this line is neither a {record.SCHEMA_ID!r} record "
+                                f"nor a {export_mod.DERIVED_SCHEMA_ID!r} derived file (pass "
+                                "--show-secrets to see its \"record\"/\"schema\" field)")
         if derived_in and not opts.derived_out_dir:
             p.error("--derived-out-dir is required when a derived/ file is among the inputs")
         if derived_in and os.path.isdir(opts.derived_out_dir) and os.listdir(opts.derived_out_dir):
@@ -530,28 +544,6 @@ def main(argv=None):
             # instead.
             p.error(f"--derived-out-dir {opts.derived_out_dir!r} already exists and is not empty; write "
                     "one export to one new directory")
-        # Collected from every input of this batch before any of them is
-        # scrubbed, so a value that leaks only from a *different* record
-        # than the one being checked is still caught, the same as one
-        # that record's own "drop"/"replace" fields hold. Kept strictly
-        # apart from deny_known below: batch_known is auto-collected
-        # (export_mod.collect_sensitive_values already subtracts this
-        # schema's own vocabulary and the public op/phase taxonomy from
-        # it, and export_record/export_derived subtract it further still
-        # -- a field's own allow-list exemption applies to this half),
-        # while deny_known is an operator's own named list, checked on
-        # every field regardless of that field's own allow-list, and
-        # never subtracted at all. Merging the two into one set here, as
-        # a single "known" bucket, would let an ordinary batch-collected
-        # schema word (for example the literal key "config", collected
-        # because it is wholesale "replace" inside another record's own
-        # free-form candidates[] entry) wrongly abort a *different*
-        # record's own, perfectly legitimate same-named field.
-        batch_known = set()
-        for r in records_in:
-            batch_known |= export_mod.collect_sensitive_values(r, record.SCHEMA)
-        for d in derived_in:
-            batch_known |= export_mod.collect_sensitive_values(d, export_mod.DERIVED_SCHEMA)
         deny_known = set()
         if opts.deny_file:
             try:
@@ -561,7 +553,45 @@ def main(argv=None):
                 p.error(f"--deny-file {opts.deny_file!r} could not be read: {e}")
             except UnicodeDecodeError as e:
                 p.error(f"--deny-file {opts.deny_file!r} is not valid UTF-8 text: {e}")
+        batch_known = set()
         try:
+            # Every input is validated against its own schema before
+            # anything about it is collected or exported: collect_
+            # sensitive_values' own recursion assumes record.check/
+            # _check_derived already accepted the shape it is walking,
+            # so a malformed input (a list where this schema declares a
+            # string, for example) reaching the collector first -- or
+            # reaching it outside this try at all -- could raise an
+            # uncaught exception instead of the same clean, caught
+            # refusal every other invalid input gets below.
+            for r in records_in:
+                record.check(r, opts.show_secrets)
+            for d in derived_in:
+                export_mod._check_derived(d, opts.show_secrets)  # noqa: SLF001
+            # Collected from every input of this batch before any of
+            # them is scrubbed, so a value that leaks only from a
+            # *different* record than the one being checked is still
+            # caught, the same as one that record's own "drop"/
+            # "replace" fields hold. Kept strictly apart from
+            # deny_known above: batch_known is auto-collected
+            # (export_mod.collect_sensitive_values already subtracts
+            # this schema's own vocabulary and the public op/phase
+            # taxonomy from it, and export_record/export_derived
+            # subtract it further still -- a field's own allow-list
+            # exemption applies to this half), while deny_known is an
+            # operator's own named list, checked on every field
+            # regardless of that field's own allow-list, and never
+            # subtracted at all. Merging the two into one set here, as
+            # a single "known" bucket, would let an ordinary batch-
+            # collected schema word (for example the literal key
+            # "config", collected because it is wholesale "replace"
+            # inside another record's own free-form candidates[]
+            # entry) wrongly abort a *different* record's own,
+            # perfectly legitimate same-named field.
+            for r in records_in:
+                batch_known |= export_mod.collect_sensitive_values(r, record.SCHEMA)
+            for d in derived_in:
+                batch_known |= export_mod.collect_sensitive_values(d, export_mod.DERIVED_SCHEMA)
             exported_records = [export_mod.export_record(r, state, batch_known, deny_known, opts.show_secrets)
                                 for r in records_in]
             exported_derived = [export_mod.export_derived(d, state, batch_known, deny_known, opts.show_secrets)
@@ -585,6 +615,35 @@ def main(argv=None):
                 p.error(f"two derived inputs both resolve to {out_path!r} after export; "
                         "each record_id/extractor/extractor_version combination needs its own output path")
             seen_paths[out_path] = True
+        # --out is opened exclusively (O_CREAT | O_EXCL), not a plain
+        # "a" (append) open: the same race-safety guarantee --map-out's
+        # own reservation above already has. "a" never refuses an
+        # existing file, so a second, concurrent "export --out
+        # existing.jsonl" could still have both invocations append
+        # their own, differently-numbered records into one file,
+        # mixing two unrelated ExportStates' opaque substitutes the way
+        # the early, non-atomic existence check above cannot by itself
+        # prevent (that check and this open are two separate syscalls,
+        # with a window between them).
+        # An existing, but already-confirmed-*empty*, --out is still
+        # allowed (one export into a file a caller already touched),
+        # so a bare O_EXCL open that FileExistsErrors on *any* existing
+        # path is retried once, O_WRONLY only, re-checking emptiness on
+        # the open file descriptor itself -- never on the path a second
+        # time, which would reopen the exact same TOCTOU window.
+        try:
+            out_fd = os.open(opts.out, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+            out_is_new = True
+        except FileExistsError:
+            out_is_new = False
+            try:
+                out_fd = os.open(opts.out, os.O_WRONLY)
+            except OSError as e:
+                p.error(f"--out {opts.out!r} could not be opened: {e}")
+            if os.fstat(out_fd).st_size > 0:
+                os.close(out_fd)
+                p.error(f"--out {opts.out!r} already exists and is not empty; write one export to one "
+                        "new file")
         # os.path.realpath's own string comparison, above, cannot see a
         # collision that is only a matter of letter case on a
         # case-insensitive filesystem (the macOS/Windows default): two
@@ -593,14 +652,13 @@ def main(argv=None):
         # never asks the filesystem itself. os.path.samefile does ask the
         # filesystem (by device/inode, immune to case-folding), but it
         # needs both paths to already exist -- true here for the first
-        # time, now that --out itself is about to be created/opened, so
-        # it is checked once more right before the write that would
-        # otherwise silently land in --map-out's own reserved file.
-        out_exists_already = os.path.exists(opts.out)
-        with open(opts.out, "a", encoding="utf-8") as f:
+        # time, now that --out itself is created/opened, so it is
+        # checked once more right before the write that would otherwise
+        # silently land in --map-out's own reserved file.
+        with os.fdopen(out_fd, "a", encoding="utf-8") as f:
             if opts.map_out and os.path.exists(opts.map_out) and os.path.samefile(opts.out, opts.map_out):
                 f.close()
-                if not out_exists_already:
+                if out_is_new:
                     os.remove(opts.out)
                 os.close(map_out_fd)
                 os.remove(opts.map_out)

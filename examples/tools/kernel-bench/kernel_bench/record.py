@@ -112,7 +112,7 @@ def _resolve_ref(ref, root):
     return node
 
 
-def _walk(value, schema, path, problems, root=None):
+def _walk(value, schema, path, problems, root=None, reveal=True):
     """Generic JSON Schema conformance for the subset this schema uses:
     ``type`` (string or list, ``null`` included), ``const``, ``enum``,
     ``pattern``, ``$ref``/``$defs`` and ``oneOf``: without handling these
@@ -139,14 +139,23 @@ def _walk(value, schema, path, problems, root=None):
     ``root`` is the document a ``$ref`` here resolves against; it defaults to
     ``schema`` itself, which is correct for every call site in this
     package (no schema file this subset reads splits ``$ref`` and the
-    ``$defs`` it points into across two different root documents)."""
+    ``$defs`` it points into across two different root documents).
+    ``reveal`` (default ``True``, the right default for every one of
+    this module's own callers, which validate the caller's *own* local
+    record and want to see exactly what is wrong) only ever changes the
+    one message an undeclared key produces: with ``reveal=False``, the
+    key itself -- not a value this schema declared or governed in any
+    way, so there is nothing else about it to check -- is never printed,
+    since the key's own text is the one thing a caller crossing a public
+    boundary (``export.py``, with ``--show-secrets`` as its own gate)
+    must not put in an error message by default."""
     root = schema if root is None else root
     if "$ref" in schema:
         schema = _resolve_ref(schema["$ref"], root)
     if "oneOf" in schema:
         branches = [[] for _ in schema["oneOf"]]
         for branch, branch_problems in zip(schema["oneOf"], branches):
-            _walk(value, branch, path, branch_problems, root)
+            _walk(value, branch, path, branch_problems, root, reveal)
         if not any(not bp for bp in branches):
             problems.append(f"{path}: matches none of the {len(branches)} oneOf alternatives; "
                             + "; or ".join(f"as alternative {i}: {', '.join(bp)}"
@@ -176,24 +185,29 @@ def _walk(value, schema, path, problems, root=None):
         if addl is False:
             for key in value:
                 if key not in props:
-                    problems.append(f"{path}.{key}: not a field of this schema")
+                    if reveal:
+                        problems.append(f"{path}.{key}: not a field of this schema")
+                    else:
+                        problems.append(f"{path}.<key>: not a field of this schema "
+                                        "(pass --show-secrets to see it)")
         for key, sub in props.items():
             if key in value:
-                _walk(value[key], sub, f"{path}.{key}", problems, root)
+                _walk(value[key], sub, f"{path}.{key}", problems, root, reveal)
     elif isinstance(value, list) and "items" in schema:
         for i, item in enumerate(value):
-            _walk(item, schema["items"], f"{path}[{i}]", problems, root)
+            _walk(item, schema["items"], f"{path}[{i}]", problems, root, reveal)
 
 
-def validate_against_schema(rec):
+def validate_against_schema(rec, reveal=True):
     """Problems of ``rec`` against ``SCHEMA`` alone (type, required,
     unknown-field and enum/pattern checks); does not check the business
     rules ``validate`` adds on top. ``_walk`` already handles an object's
     own ``required``/``properties``/``additionalProperties`` generically,
     including at this top level, so this is the one call that needed --
-    no separate hand-written required/unknown-field loop duplicating it."""
+    no separate hand-written required/unknown-field loop duplicating it.
+    ``reveal`` is ``_walk``'s own -- see its docstring."""
     problems = []
-    _walk(rec, SCHEMA, "$", problems)
+    _walk(rec, SCHEMA, "$", problems, reveal=reveal)
     return problems
 
 
@@ -278,13 +292,14 @@ def new_record(**values):
     return rec
 
 
-def validate(rec):
+def validate(rec, reveal=True):
     """Problems with a record, as a list of strings; empty when it is
     valid. First checks ``rec`` against the JSON Schema file, then the
     business rules it cannot express (a record either has a timing result,
     an error or a skip reason, never more than one of those; percentiles in
-    order; identity fields that are empty strings instead of missing)."""
-    problems = validate_against_schema(rec)
+    order; identity fields that are empty strings instead of missing).
+    ``reveal`` is ``_walk``'s own -- see its docstring."""
+    problems = validate_against_schema(rec, reveal)
     if problems:
         return problems
     if rec["record"] != SCHEMA_ID:
@@ -349,9 +364,10 @@ class InvalidRecord(ValueError):
     """A record that ``validate`` rejects."""
 
 
-def check(rec):
-    """Raise ``InvalidRecord`` (a ``ValueError``) when ``validate`` finds problems."""
-    problems = validate(rec)
+def check(rec, reveal=True):
+    """Raise ``InvalidRecord`` (a ``ValueError``) when ``validate`` finds
+    problems. ``reveal`` is ``_walk``'s own -- see its docstring."""
+    problems = validate(rec, reveal)
     if problems:
         raise InvalidRecord("; ".join(problems))
 

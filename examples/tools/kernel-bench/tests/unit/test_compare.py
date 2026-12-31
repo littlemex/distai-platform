@@ -182,6 +182,23 @@ def test_nonfinite_output_is_marked_not_reported_as_exact():
     assert "nonfinite=100" in compare.format_table(s["rows"])
 
 
+@pytest.mark.parametrize("bad_nonfinite", ["not-a-number", [1, 2], {"n": 1}, -3, 1.5, float("nan"), None])
+def test_a_non_numeric_nonfinite_value_degrades_to_zero_not_a_crash(bad_nonfinite):
+    # accuracy.outputs[*].nonfinite is read from an unvalidated record (a
+    # hand-edited or legacy-migrated one, not something accuracy_summary
+    # itself ever produces) -- int(o.get("nonfinite") or 0) raises on a
+    # non-numeric string, silently miscounts a list/dict as truthy
+    # garbage, and a negative or fractional count is not a real count of
+    # anything either. None of these may ever crash compare; each one
+    # degrades to a plain 0, the same as a record with no accuracy
+    # problem at all.
+    broken = {"reference": "float64", "outputs": {"c": {"max_abs": None, "mean_abs": None,
+                                                          "nonfinite": bad_nonfinite}}}
+    s = compare.summarize([rec("cublas", [1.0, 1.0, 1.0]), rec("triton", [1.0, 1.0, 1.0], accuracy=broken)])
+    row = one(s, impl="triton")
+    assert row["nonfinite"] == 0
+
+
 def test_failed_accuracy_check_is_listed():
     failed = {"reference": "float64", "outputs": {}, "error": "reference: OutOfMemoryError"}
     s = compare.summarize([rec("cublas", [1.0, 1.0, 1.0], accuracy=failed)])

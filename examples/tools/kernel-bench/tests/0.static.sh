@@ -561,6 +561,10 @@ review_patterns = {
     "round N's / round N of/review": r"\bround\s+[0-9]+'s\b|\bround\s+[0-9]+\s+(?:of|review)\b",
     "review's/(review)": r"review['\u2019]s\b|\(review\)",
     "previous version/used to": r"\bprevious\s+version\b|\bused to\b",
+    "was removed/that removal": r"\bwas\s+removed\b|\bthat\s+removal\b",
+    "Before <clause>, <past-tense history>": r"\bBefore\s+[\w\s]{1,60},\s*(?:[\w']+\s+){0,4}(?:was|were|had\s+been|used\s+to)\b",
+    "the fix above/this fix": r"\bthe\s+fix\s+above\b|\bthis\s+fix\s+(?:must|above)\b",
+    "the gap that let": r"\bthe\s+gap\s+that\s+let\b",
 }
 review_files = [p for p in files if "/third_party/" not in p.replace(os.sep, "/")
                 and not p.replace(os.sep, "/").endswith("tests/0.static.sh")]

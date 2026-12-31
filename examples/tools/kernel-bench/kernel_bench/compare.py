@@ -91,6 +91,7 @@ above).
 
 import csv
 import io
+import math
 
 from . import comparability
 from . import export as export_mod
@@ -132,16 +133,38 @@ def unit_key(rec):
     return comparability.unit_key(rec, "B1")
 
 
+def _nonfinite_count(value):
+    """``value`` as a non-negative element count, or ``0`` for anything
+    that is not actually a whole number: ``accuracy.outputs`` has no
+    declared shape at the schema level (free-form per implementation),
+    so a malformed or hand-edited record's own ``nonfinite`` entry could
+    be a string, a dict, a negative number or a fractional one -- never
+    trusted as a count without checking first, and never raised on
+    either (``int("whatever")`` would crash the whole comparison on one
+    bad record), the same "a cell printed in a published table must
+    actually be the type it claims to be" rule ``export.py``'s own
+    numeric-output check applies."""
+    if isinstance(value, bool):
+        return 0
+    if isinstance(value, int):
+        return value if value >= 0 else 0
+    if isinstance(value, float) and value.is_integer() and math.isfinite(value):
+        return int(value) if value >= 0 else 0
+    return 0
+
+
 def accuracy_summary(rec):
     """``(mean_abs, nonfinite, error)`` of a record: the largest mean absolute
     error over its outputs (None when none was computed or none was finite),
     the number of NaN or infinite elements over its outputs, and the error of
     its accuracy check -- the same single source ``comparability.accuracy_error``
-    is, not a second, separately hand-written extraction of it."""
+    is, not a second, separately hand-written extraction of it. ``nonfinite``
+    is always a genuine non-negative integer (``_nonfinite_count``),
+    whatever shape the input record's own ``nonfinite`` entry actually has."""
     acc = rec.get("accuracy") or {}
     outs = acc.get("outputs") or {}
     means = [o.get("mean_abs") for o in outs.values() if o.get("mean_abs") is not None]
-    nonfinite = sum(int(o.get("nonfinite") or 0) for o in outs.values())
+    nonfinite = sum(_nonfinite_count(o.get("nonfinite")) for o in outs.values())
     if outs and len(means) < len(outs):
         nonfinite = max(nonfinite, 1)
     return (max(means) if means else None), nonfinite, comparability.accuracy_error(acc)
@@ -678,15 +701,22 @@ def _scan_rendered_cells_for_leaks(header, body, version_columns=frozenset(), re
 
     ``version_columns`` names header cells (for example
     ``format_table_b2``'s own "versions (differing only)") whose own
-    body column is known, by construction, to hold nothing but real
-    package version strings -- a four-part version like
-    "nvidia-cudnn-cu13=9.5.1.17" parses exactly like an IPv4 address the
-    same way ``export.py``'s own ``_VERSION_EXEMPT_LEAF_NAMES`` grants a
-    field-name IPv4 exemption, but this scanner has no field name to
-    check, only a rendered cell -- so the caller grants the exemption by
-    column instead, the narrowest grain this function can check. Every
-    other leak category still applies to that same column; only "IPv4
-    address" is exempt."""
+    body column is known, by construction, to hold nothing but
+    "pkg=version" pairs built from already-*exported* ``toolchain.
+    versions`` maps -- never anything this scanner has not already seen
+    through ``export_record``'s own ``_replace_version_local_part``. A
+    four-part version like "nvidia-cudnn-cu13=9.5.1.17" parses exactly
+    like an IPv4 address the same way ``export.py``'s own
+    ``_VERSION_EXEMPT_LEAF_NAMES`` grants a field-name IPv4 exemption,
+    and a pre-release or dev-dated one ("triton=3.3.0rc1") parses
+    exactly like a three-label hostname the same way export's own
+    per-value exemption does for ``toolchain.versions`` -- but this
+    scanner has no field name or per-value check to run, only a
+    rendered cell, so the caller grants both exemptions by column
+    instead, the narrowest grain this function can check (every value
+    in it already crossed export's own type/shape checks, so nothing
+    unsafe can be hiding behind either shape). Every other leak category
+    still applies to that same column."""
     found = []
     for h_i, cell in enumerate(header):
         for leak in export_mod.scan_text_for_leaks(cell, reveal=reveal):
@@ -695,7 +725,7 @@ def _scan_rendered_cells_for_leaks(header, body, version_columns=frozenset(), re
     version_idx = {i for i, h in enumerate(header) if h in version_columns}
     for r_i, row in enumerate(body):
         for i, cell in enumerate(row):
-            exempt = frozenset({"IPv4 address"}) if i in version_idx else frozenset()
+            exempt = frozenset({"IPv4 address", "internal hostname"}) if i in version_idx else frozenset()
             for leak in export_mod.scan_text_for_leaks(cell, exempt=exempt, reveal=reveal):
                 prefix = f"{cell!r}" if reveal else f"row {r_i} column {i}"
                 found.append(f"{prefix}: {leak}")

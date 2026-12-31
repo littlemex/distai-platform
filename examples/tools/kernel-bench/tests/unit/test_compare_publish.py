@@ -143,7 +143,7 @@ def test_format_table_b2_md_does_not_abort_on_a_real_four_part_library_version()
     # dot-separated numeric parts, each 0-255, so it parses exactly like
     # an IPv4 address to a scanner with no column context -- export
     # itself already exempts a version field from this same false
-    # positive (_VERSION_EXEMPT_LEAF_NAMES/_VERSION_DICT_NAMES); the
+    # positive (_VERSION_EXEMPT_LEAF_NAMES/_VERSION_DICT_PATHS); the
     # rendered "versions (differing only)" column needs the identical
     # exemption, or the whole table aborts on an ordinary record export
     # would accept without complaint.
@@ -155,6 +155,26 @@ def test_format_table_b2_md_does_not_abort_on_a_real_four_part_library_version()
     assert result["rows"]
     table = compare.format_table_b2(result["rows"], "md")  # must not raise PublicExportLeak
     assert "9.5.1.17" in table and "9.6.0.1" in table
+
+
+def test_format_table_b2_md_does_not_abort_on_a_prerelease_or_dev_dated_version():
+    # A pre-release/dev-dated version string ("3.3.0rc1",
+    # "2.7.0.dev20250101") has at least two dots and a letter after the
+    # last digit run -- the exact shape the generic "internal hostname"
+    # pattern looks for. export's own leak scanner already exempts
+    # toolchain.versions' own children by value (_version_release_shaped,
+    # not by package name the way the IPv4 exemption above is scoped);
+    # the rendered "versions (differing only)" column needs the same
+    # per-value exemption, or the whole table aborts on an ordinary
+    # record export itself would accept without complaint.
+    one = _known_clock(rec("cublas", [1.0], run_id="run-one"))
+    one["toolchain"] = dict(one["toolchain"], versions={"torch": "3.3.0rc1"})
+    two = _known_clock(rec("cublas", [1.0], run_id="run-two"))
+    two["toolchain"] = dict(two["toolchain"], versions={"torch": "2.7.0.dev20250101"})
+    result = compare.compare_b2([one, two])
+    assert result["rows"]
+    table = compare.format_table_b2(result["rows"], "md")  # must not raise PublicExportLeak
+    assert "3.3.0rc1" in table and "2.7.0.dev20250101" in table
 
 
 def test_format_table_b2_md_still_catches_a_real_ipv4_address_elsewhere_in_the_row():
@@ -333,7 +353,7 @@ def test_format_table_b1_validates_every_pooled_record_not_only_the_displayed_on
 
 
 def test_format_table_b1_still_publishes_when_every_pooled_record_is_clean():
-    # The fix above must not make an otherwise-valid, multi-unit row
+    # This safeguard must not make an otherwise-valid, multi-unit row
     # unpublishable: two clean units of the same case/impl/toolchain
     # still produce a table.
     good_a = rec("cublas", [1.0, 1.0, 1.0], run_id="run-one")

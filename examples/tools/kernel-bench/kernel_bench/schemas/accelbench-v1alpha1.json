@@ -1475,10 +1475,10 @@
             "enum": [
               "NVIDIA A10G",
               "NVIDIA B200",
-              "NVIDIA H100",
+              "NVIDIA H100 80GB HBM3",
               "NVIDIA L40S"
             ],
-            "description": "Every literal GPU model name string this package's own code or tests actually name (grep -rhoE '\"NVIDIA [A-Za-z0-9 ]+\"|\"Tesla [A-Za-z0-9 ]+\"' across the repo); no closed vocabulary covers every real GPU model that could ever run this benchmark, so an unlisted name still degrades to the generic opaque substitute rather than being refused outright -- this allow list only lets the ones this project already knows about cross raw."
+            "description": "The exact name string the vendor's own driver tool reports for a model this package's code or tests already name (for example nvidia-smi's --query-gpu=name output), not a shortened label; no closed vocabulary covers every real GPU model that could ever run this benchmark, so an unlisted name still degrades to the generic opaque substitute rather than being refused outright -- this allow list only lets the ones this project already knows about cross raw."
           },
           "description": "The accelerator model name a backend reports (for example nvidia-smi's own name)."
         },

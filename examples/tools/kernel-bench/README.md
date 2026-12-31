@@ -71,6 +71,17 @@ A replica of the Job does the same on another GPU. `compare` takes ratios to the
 
 The shape tables (`--shapes`): `paper` is Table 3 (GEMM, GB1 to GB16) and Table 6 (attention, AFC/AFN/ABC 1 to 5) of the TLX paper, [arXiv:2605.10905](https://arxiv.org/abs/2605.10905); `extra` are shapes outside those tables (a sequence length that is not a power of two, head dimension 64, M and N that are not a multiple of 128); `smoke` are small shapes for any GPU. Rows of the paper's attention table carry their own phase and mask; every other attention row takes `--phase` and `--mask`. Explicit shapes are `MxNxK` and `BxHxSxD`.
 
+## Exit status
+
+| Status | Meaning |
+|---|---|
+| 0 | At least one record was measured, and no record has an error or a failed accuracy check. Records of implementations that cannot run here (`skipped`) do not change this |
+| 1 | A record has an error or a failed accuracy check (`compare` lists them) |
+| 2 | An argument error (for example an implementation name that does not exist) |
+| 3 | Nothing was measured: every selected implementation was skipped, or none is available for this op on this GPU and toolchain. For example `tune` with only `triton-09-tma-persistent-ws` on a GPU of compute capability 8.9 |
+
+A Kubernetes Job shows 1 and 3 alike as `Failed`; the Pod's exit code and the records tell them apart.
+
 ## Prerequisites
 
 - A cell built with [`infra/foundation/`](../../../infra/foundation/README.md) and [`gitops/`](../../../gitops/README.md), and `kubectl` pointing at it.
@@ -359,13 +370,13 @@ kernel_bench export --public records.jsonl derived.json \
 |---|---|---|
 | `--out PATH` | yes | Where the scrubbed records are written, one JSONL line each. Must not already exist and be non-empty — one export call writes one new file, never appends to a file an earlier export already wrote |
 | `--derived-out-dir DIR` | only when a `derived/` file is among the inputs | Where each scrubbed `derived/` file is written, at its own rebuilt `derived/<replica>-<attempt>/<n>/<extractor>-<version>.json` path. Must itself be empty up front; two inputs of the same batch resolving to the same output path are refused before `--out` is touched at all |
-| `--map-out PATH` | no | Opt-in and private: `{field: {real_value: published_value}}` for every substitute this call handed out, so the operator who ran the export can trace a published value back to the real one later. Must not already exist, must not resolve to the same file as `--out` (checked by filesystem device/inode, not only by path string, so a collision that is only a matter of letter case on a case-insensitive filesystem is still caught) or to anywhere inside `--derived-out-dir`, and is created exclusively with owner-only (`0600`) permissions before any public content is written |
+| `--map-out PATH` | no | Opt-in and private: `{field: {key: published_value}}` for every substitute this call handed out, so the operator who ran the export can trace a published value back to the real one later. `key` is the real value's own JSON form for most fields; for a handful scoped per record (`accelerator.index`, `accelerator.details.uuid`, `replica`, `artifacts[].path`) it is instead a `[record_id, real_value]` pair, so two different records that happen to report the same raw value never collide into one entry. Must not already exist, must not resolve to the same file as `--out` (checked by filesystem device/inode, not only by path string, so a collision that is only a matter of letter case on a case-insensitive filesystem is still caught) or to anywhere inside `--derived-out-dir`, and is created exclusively with owner-only (`0600`) permissions before any public content is written |
 | `--deny-file PATH` | no | One internal team/customer name per line that no field of this schema holds on its own. Checked against every field of every record in the batch, matched case-insensitively, **even a field that is otherwise allow-listed or governed** — unlike the batch's own auto-collected known values, a deny-file term is never exempted and never subtracted |
 | `--show-secrets` | no | Includes the actual matched text in a `PublicExportLeak` refusal's error message and in `compare`'s own notes; without it, a refusal or a note names only a field path, a category or a count, so a CI log never becomes a second place the value it is refusing to publish gets written to |
 
 Every input file's own `"schema"`/`"schema_version"` says which kind it is; `export` refuses a file whose major schema version it does not recognize rather than guess at its shape.
 
-**The known-value check has one operational limit: it only ever looks for a value of 6 characters or more.** A shorter internal name (a two- or three-letter team abbreviation) is not harmless just because it is short, since a short name can still be distinctive in context — this limit exists only so the check does not flag every short, ordinary word in a record as "known sensitive" by accident. Once the allow-lists and formats above are correctly closed, this limit is acceptable as defence in depth, not as the primary defence; an operator who knows of a short internal name should put it in `--deny-file`, which has no length limit of its own.
+**The known-value check has one operational limit: it only ever looks for a value of 6 characters or more.** A shorter internal name (a two- or three-letter team abbreviation) is not harmless just because it is short, since a short name can still be distinctive in context — this limit exists only so the check does not flag every short, ordinary word in a record as "known sensitive" by accident. With the allow-lists and formats above closed, this limit is acceptable as defence in depth, not as the primary defence; an operator who knows of a short internal name should put it in `--deny-file`, which has no length limit of its own.
 
 ### What each field becomes
 
@@ -391,17 +402,6 @@ A second, independent check (`export._check_no_leaks`) also refuses a record who
 `export.safe_context_env` is the environment-variable allow list of section 9 ("environment variables are recorded from an allow list only"), built from the run-identity variables `kernel_bench/ids.py` already defines (`ACCELBENCH_RUN_ID`, `ACCELBENCH_RUN_KIND`, `ACCELBENCH_REPLICA`, `ACCELBENCH_ATTEMPT`, `ACCELBENCH_ORIGIN_RUN_ID`) plus `CI`/`GITHUB_ACTIONS`. `context.env` is always `{}` in this example today (no caller fills it in from the process environment yet), so this function has nothing to filter in practice yet; it exists so a future caller that does populate `context.env` has one place to apply the allow list rather than inventing its own.
 
 Section 9's history scan ("before extraction, the full history is scanned for secrets, internal paths, account identifiers, e-mail addresses and IP addresses") is step 7 of [RFC #169](https://github.com/littlemex/distai-platform/issues/169) and applies to a future repository extracted *from* this one, not to this directory today; it is not implemented here.
-
-### Exit status
-
-| Status | Meaning |
-|---|---|
-| 0 | At least one record was measured, and no record has an error or a failed accuracy check. Records of implementations that cannot run here (`skipped`) do not change this |
-| 1 | A record has an error or a failed accuracy check (`compare` lists them) |
-| 2 | An argument error (for example an implementation name that does not exist) |
-| 3 | Nothing was measured: every selected implementation was skipped, or none is available for this op on this GPU and toolchain. For example `tune` with only `triton-09-tma-persistent-ws` on a GPU of compute capability 8.9 |
-
-A Kubernetes Job shows 1 and 3 alike as `Failed`; the Pod's exit code and the records tell them apart.
 
 ## Known issues
 

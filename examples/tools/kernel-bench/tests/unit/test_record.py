@@ -281,6 +281,22 @@ def test_profile_rejects_an_unknown_field(valid_record):
     assert any("not a field" in p for p in record.validate(valid_record))
 
 
+def test_undeclared_field_name_is_withheld_unless_reveal_is_true(valid_record):
+    # record.validate defaults to reveal=True, unchanged for every
+    # existing non-export caller (local debugging wants the real key
+    # name); export.py's own callers pass reveal=opts.show_secrets, so
+    # an undeclared key's own name -- which could be anything a hand-
+    # edited input chose, including something sensitive -- is withheld
+    # from export's error text by default, the same gate every other
+    # export refusal message already observes.
+    valid_record["origin"] = {"attacker-controlled-field-name": 1}
+    revealed = record.validate(valid_record, reveal=True)
+    assert any("attacker-controlled-field-name" in p for p in revealed)
+    redacted = record.validate(valid_record, reveal=False)
+    assert not any("attacker-controlled-field-name" in p for p in redacted)
+    assert any("<key>" in p and "--show-secrets" in p for p in redacted)
+
+
 # -- schema_warnings --
 
 def test_schema_warnings_names_an_unexpected_major_version(valid_record):
