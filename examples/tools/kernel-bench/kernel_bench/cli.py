@@ -129,8 +129,8 @@ def parser():
                         "takes priority over --format")
     c.add_argument("--format", choices=("text", "md", "csv"), default="text",
                    help="text (default, fixed-width columns), md (GitHub-flavoured markdown table) or csv "
-                        "(RFC 4180); md and csv carry the source run_id(s) of every row under the table "
-                        "(RFC #169 section 4, finding F4); ignored when --json is given")
+                        "(RFC 4180); md and csv add a source_run_ids column naming the opaque run id(s) "
+                        "behind every row (RFC #169 section 4); ignored when --json is given")
     ls = sub.add_parser("list", help="shape tables and implementations")
     ls.add_argument("--op", choices=shapes.OPS, default=None)
     m = sub.add_parser("migrate", help="convert kernel-bench/v1 (#168) records to accelbench/v1alpha1")
@@ -149,7 +149,8 @@ def parser():
                    help="the only export this implements (RFC #169 section 9); required so a future, less "
                         "strict export mode is never reached just by omitting a flag")
     e.add_argument("--out", required=True,
-                   help="scrubbed accelbench/v1alpha1 JSONL file to write the records to (created or appended)")
+                   help="scrubbed accelbench/v1alpha1 JSONL file to write the records to (created fresh; "
+                        "refuses an existing, non-empty file rather than appending to it)")
     e.add_argument("--derived-out-dir", default=None, metavar="DIR",
                    help="directory to write each scrubbed derived/ file under, at its own rebuilt "
                         "derived/<replica>-<attempt>/<n>/<extractor>-<version>.json path; required when a "
@@ -386,12 +387,12 @@ def main(argv=None):
         from . import export as export_mod
 
         if os.path.exists(opts.out) and os.path.getsize(opts.out) > 0:
-            # Review finding 11: two separate "export --out existing.jsonl"
-            # invocations each start a fresh ExportState, so two different
-            # real runs could each become, for example, run_id-0 and
-            # collide under the very same opaque substitute; refuse rather
-            # than risk that, instead of trying to make substitutes
-            # consistent across two separate calls.
+            # Two separate "export --out existing.jsonl" invocations each
+            # start a fresh ExportState, so two different real runs could
+            # each become, for example, run_id-0 and collide under the
+            # very same opaque substitute; refuse rather than risk that,
+            # instead of trying to make substitutes consistent across two
+            # separate calls.
             p.error(f"--out {opts.out!r} already exists and is not empty; write one export to one new file")
         state = export_mod.ExportState()
         records_in, derived_in = [], []
@@ -406,18 +407,17 @@ def main(argv=None):
                 # A record's own identifying field is "record" (its value
                 # record.SCHEMA_ID); a derived/ envelope's is "schema" (its
                 # value export_mod.DERIVED_SCHEMA_ID) -- two different key
-                # names on purpose (schema worker: "record", matching RFC
-                # #169 section 4's field table and #168's own legacy key),
-                # so both are checked by their own field, never by assuming
-                # the two envelopes share one key name.
+                # names on purpose ("record" matches RFC #169 section 4's
+                # field table and #168's own legacy key), so both are
+                # checked by their own field, never by assuming the two
+                # envelopes share one key name.
                 if obj.get("schema") == export_mod.DERIVED_SCHEMA_ID:
                     derived_in.append(obj)
                 elif obj.get("record") == record.SCHEMA_ID:
                     records_in.append(obj)
                 else:
-                    # Review finding 19: this used to fall straight through
-                    # to per-line parsing and silently find nothing instead
-                    # of naming the file whose shape it does not recognize.
+                    # Named outright, rather than falling through to
+                    # per-line parsing and silently finding nothing.
                     p.error(f"{path}: this file is neither a {record.SCHEMA_ID!r} record (field "
                             f"\"record\" {obj.get('record')!r}) nor a {export_mod.DERIVED_SCHEMA_ID!r} "
                             f"derived file (field \"schema\" {obj.get('schema')!r})")
@@ -443,13 +443,13 @@ def main(argv=None):
         if derived_in and not opts.derived_out_dir:
             p.error("--derived-out-dir is required when a derived/ file is among the inputs")
         if derived_in and os.path.isdir(opts.derived_out_dir) and os.listdir(opts.derived_out_dir):
-            # Review round 2 finding 11: the same "--out must not already
-            # hold content" reasoning above, for --derived-out-dir -- a
-            # second export into a directory a previous one already
-            # populated could land a derived file at a path review
-            # finding 10's own exclusive-create would not catch (this
-            # run's own records_in is unrelated to what wrote the
-            # existing files), so the directory starts empty instead.
+            # The same "--out must not already hold content" reasoning
+            # above, for --derived-out-dir -- a second export into a
+            # directory a previous one already populated could land a
+            # derived file at a path the exclusive-create below would
+            # not catch (this run's own records_in is unrelated to what
+            # wrote the existing files), so the directory starts empty
+            # instead.
             p.error(f"--derived-out-dir {opts.derived_out_dir!r} already exists and is not empty; write "
                     "one export to one new directory")
         try:
@@ -458,14 +458,14 @@ def main(argv=None):
         except (export_mod.UnknownSchemaVersion, export_mod.PublicExportLeak, export_mod.InvalidDerivedFile,
                 record.InvalidRecord) as e:
             p.error(str(e))
-        # Review round 2 finding 11: every derived file's own output path
-        # is computed and checked for an in-batch collision (two derived
-        # inputs of *this* invocation resolving to the same path) before
-        # --out is touched at all -- the directory-emptiness check above
-        # already rules out a collision with an *earlier* invocation's
-        # files, but not with each other. A partial export (--out written,
-        # then aborted partway through the derived files) is exactly the
-        # failure finding 11 reports.
+        # Every derived file's own output path is computed and checked
+        # for an in-batch collision (two derived inputs of *this*
+        # invocation resolving to the same path) before --out is touched
+        # at all -- the directory-emptiness check above already rules
+        # out a collision with an *earlier* invocation's files, but not
+        # with each other, and a partial export (--out written, then
+        # aborted partway through the derived files) is worse than
+        # refusing up front.
         derived_out_paths = [os.path.join(opts.derived_out_dir, export_mod.derived_output_path(rec))
                               for rec in exported_derived]
         seen_paths = {}
@@ -480,9 +480,9 @@ def main(argv=None):
         for rec, out_path in zip(exported_derived, derived_out_paths):
             os.makedirs(os.path.dirname(out_path), exist_ok=True)
             try:
-                # Exclusive create, not "w" (review finding 10): still the
-                # race-safety backstop for a collision the pre-checks above
-                # cannot see (a concurrent process, or a symlink) -- the
+                # Exclusive create, not "w": still the race-safety
+                # backstop for a collision the pre-checks above cannot
+                # see (a concurrent process, or a symlink) -- the
                 # in-batch and directory-emptiness checks above are what
                 # catch the ordinary case before any file is written.
                 with open(out_path, "x", encoding="utf-8") as f:
@@ -525,13 +525,13 @@ def main(argv=None):
         comparison_fn = {"ratios": compare.summarize, "per-group": compare.compare_a,
                         "absolute": compare.compare_b2}[opts.comparison]
         fn_kwargs = {"include_profile": opts.include_profile} if opts.comparison == "ratios" else {}
-        # Review round 2 finding 3: a published (md/csv) table used to
-        # build its rows straight from the raw records and redact only a
-        # few hand-picked fields (run_id, replica, layout, accuracy error,
-        # warnings) at render time -- every other cell (input, impl,
-        # accelerator, toolchain, shape, ...) carried whatever the raw
-        # record held, with no rule of its own. The comparison itself
-        # (ratios, medians, accuracy, ...) still runs on the real records
+        # A published (md/csv) table never builds its rows straight from
+        # the raw records and redacts only a few hand-picked fields
+        # (run_id, replica, layout, accuracy error, warnings) at render
+        # time -- every other cell (input, impl, accelerator, toolchain,
+        # shape, ...) would then carry whatever the raw record held, with
+        # no rule of its own. The comparison itself (ratios, medians,
+        # accuracy, ...) still runs on the real records
         # -- those numbers are not secret, and an aggregate like a pooled
         # median has no single record to run through export.export_record
         # in the first place -- but every one of ``table_fn``'s own
@@ -555,8 +555,15 @@ def main(argv=None):
         table_fn = {"ratios": compare.format_table, "per-group": compare.format_table_a,
                     "absolute": compare.format_table_b2}[opts.comparison]
         if opts.json:
+            # Every row carries "_sample"/"_record"/"_collided_ids" --
+            # the one real record a published table's own formatters
+            # read before scrubbing it, and bookkeeping for those same
+            # formatters -- internal to compare.py, never part of
+            # --json's own row shape; stripped the same way regardless
+            # of whether this row's own comparison even reduces a real
+            # record to a cell at all (an aggregate row has none).
             for row in result["rows"]:
-                print(json.dumps(row))
+                print(json.dumps({k: v for k, v in row.items() if not k.startswith("_")}))
             # Standard output holds only the rows; the errors, accuracy
             # failures and warnings go to standard error.
             notes = compare.format_notes(result)
