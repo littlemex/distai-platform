@@ -37,6 +37,7 @@ this chart derives or suffixes).
 */}}
 {{- $nv := include "capacity-pool.nvidia162" . | fromJson }}
 {{- $hasSharingLabel := or (and $sharingLabel $sharingLabel.key) $nv.isDevicePlugin }}
+{{- $hasMpsLabel := and $mpsLabel $mpsLabel.key }}
 {{- /*
 distai.dev/efa-attached must mean an EFA device is actually attached, not
 merely that pool.networkInterfaces is non-empty: Karpenter's own CEL
