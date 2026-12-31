@@ -517,10 +517,12 @@ if [[ "${#cell_capacity_pool_files[@]}" -ge 1 ]]; then
     run_check "helm template charts/capacity-pool (values from ${cp_label}/$(basename "${cp_file}"))" \
       bash -c "'${HELM}' template capacity-pool-e2e '${GITOPS_ROOT}/charts/capacity-pool' -f '${CP_VALUES}' > '${RENDERED_DIR}/capacity-pool-${cp_label}.yaml'"
   done
-  # A cell's own accelerator.methodLabel.value == "device-plugin" is the
-  # ONLY trigger (secure by default, templates/_helpers.tpl's own
-  # "capacity-pool.nvidia162") -- there is no separate opt-in field a
-  # real cell can lose while still being a device-plugin pool, so this
+  # A cell's own accelerator.methodLabel.key == "distai.dev/nvidia-gpu-method"
+  # and .value == "device-plugin" together are the ONLY trigger (secure by
+  # default, templates/_helpers.tpl's own "capacity-pool.nvidia162") -- a
+  # Neuron-method cell carries the same value under a different key and
+  # must not trigger it; there is no separate opt-in field a
+  # real NVIDIA cell can lose while still being a device-plugin pool, so this
   # check cannot pass vacuously just because both real cells stopped
   # setting some flag: it demands the "-fixed"/"-nvfixed" resolution for
   # EVERY device-plugin cell unless that cell explicitly spells
