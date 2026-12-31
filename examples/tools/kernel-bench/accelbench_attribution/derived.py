@@ -11,7 +11,7 @@ derived_record_id(run_id, replica, attempt)``, always ``<run_id>/
 enforces).
 
 An earlier version of ``envelope`` computed ``record_id`` from the same
-``n`` used to pick this file's own name (``derived_path``, below), so
+``n`` that picks this file's own name (``derived_path``, below), so
 running the nsys extractor and then the cpu extractor on one run gave
 ``record_id``s of ``.../0`` and ``.../1`` for what RFC #169 section 8
 calls one record -- "readers join on ``record_id``" -- and ``.../1``
@@ -26,7 +26,7 @@ section 8, without changing what record either of them summarizes).
 The path of one derived file is ``kernel_bench.ids.derived_path``:
 ``derived/<replica>-<attempt>/<n>/<extractor>-<extractor_version>.json``,
 one definition shared with that module rather than duplicated here --
-the path this module used to build by hand (``<n>.<extractor>.json``,
+the hand-built path this module relied on before (``<n>.<extractor>.json``,
 with no room for a version) is gone.
 
 Imports nothing beyond the standard library, plus ``kernel_bench.ids``

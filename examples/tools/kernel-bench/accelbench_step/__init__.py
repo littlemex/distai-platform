@@ -120,7 +120,7 @@ def _writer_for(environ):
     # it" -- accelbench_step is exactly such a caller for run_id and
     # attempt (both share the Pod-label-safe id rule, kernel_bench.ids.
     # validate_run_id's own docstring), so both are validated here, once,
-    # before either is used to open a writer or build a path.
+    # before either opens a writer or is woven into a path.
     environ = os.environ if environ is None else environ
     raw = kb_ids.env_run_identity(environ)
     if raw["run_id"] is None:

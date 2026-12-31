@@ -112,13 +112,13 @@ class StepFileWriter:
 
     def write_interval(self, step, phase, start_ns, end_ns):
         """One line: ``phase`` is ``None`` for a whole-step interval,
-        ``step`` is ``None`` when no enclosing step is known (CONTRACT.md
-        #3 marks the field, not the line, optional; this module always
+        ``step`` is ``None`` when no enclosing step is known (the field,
+        not the line, is optional; this module always
         writes the key with a possibly-null value). ``pid`` is read fresh
         from ``os.getpid()`` on every call, not from ``self.pid``
         (constructor time): a process that forks after its first call
         into this writer must have its own, distinct lines carry its own,
-        distinct pid (review's second round, finding 11) -- a cached
+        distinct pid -- a cached
         constructor-time value would instead stamp every line, from every
         process sharing this object across the fork, with whichever one
         process happened to construct it, breaking any downstream
