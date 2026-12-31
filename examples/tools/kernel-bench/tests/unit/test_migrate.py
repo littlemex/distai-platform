@@ -141,3 +141,57 @@ def test_migrate_maps_an_old_profile_report_into_artifacts():
     assert artifact["path"] == "run-1-cublas-GS1.nsys-rep"
     assert artifact["sha256"] == "0" * 64 and artifact["bytes"] == 12345
     assert artifact["kind"] == "profile-report"
+
+
+# -- review findings, round 2 --
+
+def test_migrate_does_not_merge_two_differently_unsafe_ids_that_sanitise_alike():
+    # Review finding 2, round 2: "a/b" and "a.b" both sanitise to "a-b" --
+    # grouping and numbering by the mapped id used to merge them into one
+    # interleave group and one record_id sequence.
+    old1 = legacy_record(run_id="a/b", impl="cublas")
+    old2 = legacy_record(run_id="a.b", impl="triton")
+    new1, new2 = migrate.migrate_records([old1, old2], attempt="att-1")
+    assert new1["run_id"] != new2["run_id"]
+    assert new1["interleave_group_id"] != new2["interleave_group_id"]
+    assert new1["record_id"] == f"{new1['run_id']}/0/att-1/0"
+    assert new2["record_id"] == f"{new2['run_id']}/0/att-1/0"
+    record.check(new1)
+    record.check(new2)
+
+
+def test_migrate_does_not_leave_a_trailing_dash_after_truncation():
+    # Review finding 3, round 2: 62 "a"s plus "/b" sanitises to 62 "a"s
+    # plus "-", and truncating to 63 chars before stripping left that
+    # trailing "-" in place, which validate_run_id then rejected.
+    old = legacy_record(run_id="a" * 62 + "/b")
+    [new] = migrate.migrate_records([old], attempt="att-1")
+    record.check(new)
+    assert not new["run_id"].endswith("-")
+
+
+def test_migrate_skips_a_report_with_no_sha256_or_bytes_instead_of_crashing():
+    # Review finding 3, round 2: #168 set profile.report before the run
+    # and added report_sha256/report_bytes only once a report was
+    # actually written; an artifact with sha256: null, bytes: null is one
+    # the schema rejects outright.
+    old = legacy_record(profile={"profiler": "nsys", "version": "2026.1", "report": "run-1.nsys-rep"})
+    [new] = migrate.migrate_records([old])
+    record.check(new)
+    assert new["artifacts"] == []
+
+
+def test_migrate_rejects_a_malformed_attempt_as_a_migration_error_not_a_run_identity_error():
+    with pytest.raises(migrate.MigrationError):
+        migrate.migrate_records([legacy_record()], attempt="a/b")
+
+
+def test_migrate_treats_a_null_replica_as_zero():
+    # Review finding 13, round 2: a legacy record with replica: null used
+    # to migrate to run/None/<attempt>/0 -- replica is non-null everywhere
+    # in accelbench/v1alpha1 (review finding 15).
+    old = legacy_record(replica=None)
+    [new] = migrate.migrate_records([old], attempt="att-1")
+    record.check(new)
+    assert new["replica"] == 0
+    assert new["record_id"] == f"{new['run_id']}/0/att-1/0"

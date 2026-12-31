@@ -75,6 +75,33 @@ def test_explicit_replica_flag_wins_over_both_environment_variables(monkeypatch)
     assert opts.replica == 9
 
 
+def test_negative_accelbench_replica_is_an_argument_error(monkeypatch):
+    # Review finding 13, round 2: os.environ.get(ENV_REPLICA, "").lstrip("-")
+    # .isdigit() stripped the leading minus away before checking digits, so
+    # ACCELBENCH_REPLICA=-1 passed the check and was accepted as -1.
+    monkeypatch.delenv("JOB_COMPLETION_INDEX", raising=False)
+    monkeypatch.setenv("ACCELBENCH_REPLICA", "-1")
+    with pytest.raises(SystemExit) as e:
+        finish(["bench", "--op", "gemm", "--shapes", "GS1"])
+    assert e.value.code == 2
+
+
+def test_non_numeric_accelbench_replica_is_an_argument_error(monkeypatch):
+    monkeypatch.delenv("JOB_COMPLETION_INDEX", raising=False)
+    monkeypatch.setenv("ACCELBENCH_REPLICA", "abc")
+    with pytest.raises(SystemExit) as e:
+        finish(["bench", "--op", "gemm", "--shapes", "GS1"])
+    assert e.value.code == 2
+
+
+def test_negative_replica_flag_is_an_argument_error(monkeypatch):
+    monkeypatch.delenv("JOB_COMPLETION_INDEX", raising=False)
+    monkeypatch.delenv("ACCELBENCH_REPLICA", raising=False)
+    with pytest.raises(SystemExit) as e:
+        finish(["bench", "--op", "gemm", "--shapes", "GS1", "--replica", "-5"])
+    assert e.value.code == 2
+
+
 def test_multi_rank_without_a_shared_run_id_is_an_argument_error(monkeypatch):
     # Review finding 10: "a multi-rank run without a shared ID is an
     # error" (RFC #169 section 14) -- multi_rank was hard-coded False, so
@@ -122,6 +149,20 @@ def test_profile_forwards_origin_to_the_child(monkeypatch):
     opts = finish(PROFILE + ["--origin", "wl-1"])
     args = profile.child_args(opts, "/tmp/child.jsonl")
     assert "--origin" in args and args[args.index("--origin") + 1] == "wl-1"
+
+
+def test_run_id_flag_wins_through_the_cli_even_when_the_environment_is_malformed(monkeypatch):
+    # Review finding 1, round 2: --run-id already won inside resolve_run_id
+    # (finding 11, round 1), but _finish_case_opts then called
+    # ids.resolve_origin separately, with no --origin of its own, and that
+    # second call read the same malformed ACCELBENCH_RUN_ID from the real
+    # environment and raised before ever reaching the origin_warning print
+    # below -- the CLI exited 2 even though a valid --run-id was given.
+    monkeypatch.setenv("ACCELBENCH_RUN_ID", "bad/id")
+    monkeypatch.delenv("ACCELBENCH_RUN_KIND", raising=False)
+    opts = finish(["bench", "--op", "gemm", "--shapes", "GS1", "--run-id", "good-run"])
+    assert opts.run_id == "good-run"
+    assert opts.origin_run_id is None
 
 
 def test_unknown_implementation_is_an_argument_error():

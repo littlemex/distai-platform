@@ -32,6 +32,7 @@ family-specific content into ``details``). Every choice below for a field
   versioning existed).
 """
 
+import hashlib
 import re
 
 from . import ids, record
@@ -53,14 +54,26 @@ def _safe_run_id(run_id):
     would otherwise produce the ambiguous ``record_id``
     ``"team/run/0/<attempt>/0"`` -- indistinguishable from a run named
     ``"team"`` with replica ``"run/0"`` -- instead of being rejected or
-    rewritten. Characters outside the Pod-label-safe set become ``-``;
-    an old run_id that was *already* safe is returned unchanged."""
+    rewritten. Characters outside the Pod-label-safe set become ``-``,
+    then an 8-character hex digest of the *original* value is appended
+    (review finding 2, round 2: "two unsafe IDs that map to the same safe
+    one still do not collide" was not actually true -- ``"a/b"`` and
+    ``"a.b"`` both sanitise to ``"a-b"`` -- so the digest, not the
+    sanitised text alone, is what makes the result unique per distinct
+    input). The digest is appended *after* truncating the sanitised part
+    to leave room for it, and that truncated part is stripped again
+    (review finding 3, round 2: truncating first and stripping first, in
+    that order, could leave a trailing ``-`` the original ``.strip()``
+    never saw, which ``validate_run_id`` then rejected). An old run_id
+    that was *already* safe is returned unchanged, with no digest."""
     try:
         return ids.validate_run_id(run_id)
     except ids.RunIdentityError:
         pass
-    safe = _UNSAFE_RUN_ID_CHARS.sub("-", str(run_id)).strip("-._")[:63] or "legacy-run"
-    return ids.validate_run_id(safe)
+    digest = hashlib.sha256(str(run_id).encode("utf-8")).hexdigest()[:8]
+    base = _UNSAFE_RUN_ID_CHARS.sub("-", str(run_id)).strip("-._")
+    base = base[:63 - len(digest) - 1].strip("-._") or "legacy-run"
+    return ids.validate_run_id(f"{base}-{digest}")
 
 
 def _group_key(old, run_id):
@@ -105,10 +118,17 @@ def _migrated_profile_and_artifacts(old_profile):
         new_profile["ncu_set"] = old_profile.get("ncu_set") if profiler == "ncu" else None
         new_profile["ncu_launch_count"] = old_profile.get("ncu_launch_count") if profiler == "ncu" else None
     artifacts = []
-    if old_profile.get("report"):
+    # Review finding 3, round 2: #168 set profile.report before the run and
+    # added report_sha256/report_bytes only once a report was actually
+    # written -- an artifact with report set but sha256/bytes still None
+    # (the run errored before the report finished) is not an artifact the
+    # schema accepts at all (both are required once "artifacts" has an
+    # entry), so one is only emitted once every field it needs is present.
+    if old_profile.get("report") and old_profile.get("report_sha256") is not None \
+            and old_profile.get("report_bytes") is not None:
         artifacts.append({
-            "path": old_profile["report"], "sha256": old_profile.get("report_sha256"),
-            "bytes": old_profile.get("report_bytes"), "kind": "profile-report",
+            "path": old_profile["report"], "sha256": old_profile["report_sha256"],
+            "bytes": old_profile["report_bytes"], "kind": "profile-report",
             "tool": profiler, "tool_version": old_profile.get("version"),
         })
     return new_profile, artifacts
@@ -150,9 +170,16 @@ def migrate_one(old, run_id, attempt, interleave_group_id, n):
         "sm_clock": old_timing.get("sm_clock"),
     }
     new_profile, artifacts = _migrated_profile_and_artifacts(old.get("profile"))
+    # Review finding 13, round 2: a legacy record with replica: null (or no
+    # replica field at all) used to migrate to run/None/<attempt>/0 --
+    # replica is non-null everywhere in accelbench/v1alpha1 (review finding
+    # 15), and 0 is the same single-replica default the CLI itself falls
+    # back to.
+    replica = old.get("replica")
+    replica = 0 if replica is None else replica
     values = dict(
-        record_id=ids.record_id(run_id, old.get("replica"), attempt, n),
-        run_id=run_id, replica=old.get("replica"), attempt=attempt,
+        record_id=ids.record_id(run_id, replica, attempt, n),
+        run_id=run_id, replica=replica, attempt=attempt,
         interleave_group_id=interleave_group_id, mode=old["mode"], time_utc=old.get("time_utc"),
         accelerator=to_record_accelerator(old["accelerator"]), toolchain=to_record_toolchain(old["toolchain"]),
         impl=old["impl"], impl_source=old.get("impl_source"),
@@ -184,21 +211,34 @@ def migrate_records(records, attempt=None):
     """Every ``accelbench/v1alpha1`` record of the given ``kernel-bench/v1``
     records, as one migration attempt (default: a fresh one, shared by
     every record returned). Raises ``MigrationError`` on the first record
-    that is not ``kernel-bench/v1`` or lacks a field with no fallback. An
-    old ``run_id`` that is not Pod-label-safe (section 9) -- #168 never
-    validated it -- is mapped to one that is (review finding 11,
-    ``_safe_run_id``); every record of one old ``run_id`` is grouped and
-    numbered by the *mapped* id, so two differently-unsafe old ids that
-    happen to map to the same safe one still do not collide silently
-    (mapped once per distinct old value, not reapplied independently)."""
-    attempt = ids.validate_run_id(attempt) if attempt else ids.default_attempt()
+    that is not ``kernel-bench/v1``, lacks a field with no fallback, or
+    whose ``attempt`` (when given) is not Pod-label-safe (review finding 3,
+    round 2 -- ``ids.RunIdentityError`` used to propagate past this
+    module's own boundary uncaught). An old ``run_id`` that is not
+    Pod-label-safe (section 9) -- #168 never validated it -- is mapped to
+    one that is (review finding 11, ``_safe_run_id``); every record is
+    grouped and numbered by its *own original* ``run_id`` (review finding
+    2, round 2: grouping and numbering by the *mapped* id meant two
+    differently-unsafe old ids that happened to map to the same safe
+    string were merged into one interleave group and one record_id
+    sequence -- grouping by the id #168 itself actually wrote keeps them
+    apart regardless of what they sanitise to; ``_safe_run_id``'s own
+    digest suffix, above, is a second, independent guard against the same
+    collision)."""
+    try:
+        attempt = ids.validate_run_id(attempt) if attempt else ids.default_attempt()
+    except ids.RunIdentityError as e:
+        raise MigrationError(str(e)) from e
     group_ids, counters, safe_run_ids, out = {}, {}, {}, []
     for old in records:
         old_run_id = old.get("run_id")
-        run_id = safe_run_ids.setdefault(old_run_id, _safe_run_id(old_run_id))
+        try:
+            run_id = safe_run_ids.setdefault(old_run_id, _safe_run_id(old_run_id))
+        except ids.RunIdentityError as e:
+            raise MigrationError(str(e)) from e
         key = _group_key(old, run_id)
         group_id = group_ids.setdefault(key, ids.new_interleave_group_id())
-        n = counters.get(run_id, 0)
-        counters[run_id] = n + 1
+        n = counters.get(old_run_id, 0)
+        counters[old_run_id] = n + 1
         out.append(migrate_one(old, run_id, attempt, group_id, n))
     return out

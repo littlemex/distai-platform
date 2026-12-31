@@ -155,6 +155,42 @@ def test_to_record_accelerator_always_carries_a_details_schema():
     assert already["details"]["details_schema"] == runner.CUDA_ACCELERATOR_DETAILS_SCHEMA
 
 
+def test_to_record_accelerator_does_not_tag_a_non_cuda_type_as_cuda():
+    # Review finding 19, round 2: "accelerator.type: 'neuron' is tagged
+    # cuda-accelerator/1 ... choose the tag by type" -- an info dict of
+    # any other accelerator.type, with no details_schema of its own, must
+    # come back without one, so the schema's own required details_schema
+    # rejects it instead of this function silently mislabeling it CUDA.
+    flat = runner.to_record_accelerator({"type": "neuron", "name": "trn2", "driver": "0", "uuid": "neuron-0"})
+    assert "details_schema" not in flat["details"]
+    already = runner.to_record_accelerator({"type": "neuron", "name": "trn2", "driver": "0", "index": 0,
+                                            "details": {"serial": "neuron-0"}})
+    assert "details_schema" not in already["details"]
+
+
+def test_to_record_accelerator_keeps_a_non_cuda_types_own_details_schema():
+    flat = runner.to_record_accelerator({"type": "neuron", "name": "trn2", "driver": "0", "uuid": "neuron-0",
+                                         "details_schema": "neuron-accelerator/1"})
+    assert flat["details"]["details_schema"] == "neuron-accelerator/1"
+
+
+def test_to_record_accelerator_keeps_the_index_envinfo_itself_already_writes():
+    # Review finding 18, round 2: "accelerator.index is probably always
+    # null ... write the index passed to accelerator_info(0)". Not
+    # reproducible against the current envinfo.accelerator_info, which
+    # already writes {"index": index} into the flat dict it returns
+    # (envinfo.py line ~140) -- this test is the evidence for REPORT.md
+    # that the reshaping step this finding points at (to_record_accelerator)
+    # reads that field through, unchanged, same as every other common
+    # field; an index of 0 for every replica (one physical GPU each, via
+    # CUDA_VISIBLE_DEVICES, README "Known issues") is the same number
+    # torch itself would report inside that process, not a bug in this
+    # package's own reshaping.
+    flat = runner.to_record_accelerator({"type": "nvidia-gpu", "name": "fake", "driver": "0", "index": 0,
+                                         "uuid": "GPU-a"})
+    assert flat["index"] == 0
+
+
 def warm_up(ctx, opts, chosen, dist, shape=SHAPE):
     writer = runner.Writer(stdout=False)
     case = SimpleNamespace(shape=shape, dist=dist)

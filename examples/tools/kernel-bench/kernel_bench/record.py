@@ -89,12 +89,44 @@ def _type_ok(value, schema):
     return False
 
 
-def _walk(value, schema, path, problems):
+def _resolve_ref(ref, root):
+    """``#/a/b/c`` resolved against ``root`` (the document ``ref`` is
+    written relative to): JSON Pointer, the only form this subset's own
+    schema files use (``$defs``)."""
+    if not ref.startswith("#/"):
+        raise ValueError(f"only a same-document JSON Pointer $ref is supported, got {ref!r}")
+    node = root
+    for part in ref[2:].split("/"):
+        node = node[part]
+    return node
+
+
+def _walk(value, schema, path, problems, root=None):
     """Generic JSON Schema conformance for the subset this schema uses:
     ``type`` (string or list, ``null`` included), ``const``, ``enum``,
-    ``pattern``, and for objects ``required``/``properties``/
+    ``pattern``, ``$ref``/``$defs`` and ``oneOf`` (review finding 20, round
+    2: these two used to be silently skipped, so ``_walk({"x": 1}, STEPS,
+    ...)`` -- the top-level schema of steps-v1alpha1.json, which is
+    nothing but a ``oneOf`` of two ``$ref``s -- reported no problems at
+    all, valid or not), and for objects ``required``/``properties``/
     ``additionalProperties: false``, and for arrays ``items``. Anything the
-    schema does not constrain (no ``type``, e.g. ``config.values``) passes."""
+    schema does not constrain (no ``type``, e.g. ``config.values``) passes.
+    ``root`` is the document a ``$ref`` here resolves against; it defaults
+    to ``schema`` itself, which is correct for every call site in this
+    package (no schema file this subset reads splits ``$ref`` and the
+    ``$defs`` it points into across two different root documents)."""
+    root = schema if root is None else root
+    if "$ref" in schema:
+        schema = _resolve_ref(schema["$ref"], root)
+    if "oneOf" in schema:
+        branches = [[] for _ in schema["oneOf"]]
+        for branch, branch_problems in zip(schema["oneOf"], branches):
+            _walk(value, branch, path, branch_problems, root)
+        if not any(not bp for bp in branches):
+            problems.append(f"{path}: matches none of the {len(branches)} oneOf alternatives; "
+                            + "; or ".join(f"as alternative {i}: {', '.join(bp)}"
+                                          for i, bp in enumerate(branches)))
+        return
     if not _type_ok(value, schema):
         problems.append(f"{path}: expected type {schema.get('type')!r}, got {type(value).__name__}")
         return
@@ -121,10 +153,10 @@ def _walk(value, schema, path, problems):
                     problems.append(f"{path}.{key}: not a field of this schema")
         for key, sub in props.items():
             if key in value:
-                _walk(value[key], sub, f"{path}.{key}", problems)
+                _walk(value[key], sub, f"{path}.{key}", problems, root)
     elif isinstance(value, list) and "items" in schema:
         for i, item in enumerate(value):
-            _walk(item, schema["items"], f"{path}[{i}]", problems)
+            _walk(item, schema["items"], f"{path}[{i}]", problems, root)
 
 
 def validate_against_schema(rec):
@@ -166,15 +198,20 @@ def _layout_for_case(layout):
 # only, RFC #169 section 4): hashed out of shape_key/case_id the same way
 # _layout_for_case hashes "outputs" out of layout (review finding 7 --
 # these used to be hashed in, so renaming a shape table changed the
-# identity of every existing case under it).
-_SHAPE_PROVENANCE_KEYS = ("table", "source")
+# identity of every existing case under it). ``id`` joined this list in
+# review finding 14, round 2: it is the shape's own display label inside
+# its table, not one of the dims/phase/causal that actually define the
+# case, and two rows that differ only in id (e.g. a renumbered table) must
+# still produce the same shape_key/case_id.
+_SHAPE_PROVENANCE_KEYS = ("table", "source", "id")
 
 
 def _shape_for_case(shape):
-    """``shape`` without its provenance-only members (``table``, ``source``;
-    RFC #169 section 4 says the suite's SHA-256 is "provenance only, so
-    adding a row does not make existing cases incomparable" -- the same
-    reasoning applies to the table name and source itself)."""
+    """``shape`` without its provenance-only members (``table``, ``source``,
+    ``id``; RFC #169 section 4 says the suite's SHA-256 is "provenance only,
+    so adding a row does not make existing cases incomparable" -- the same
+    reasoning applies to the table name, the source, and the row's own id
+    inside that table)."""
     return {k: v for k, v in (shape or {}).items() if k not in _SHAPE_PROVENANCE_KEYS}
 
 
@@ -315,13 +352,54 @@ def is_legacy_record_line(line):
     return line.startswith('{"record": "' + LEGACY_SCHEMA_ID + '"')
 
 
+def _unknown_schema_fields(value, schema, path):
+    """Every dotted path under ``value`` whose key is not one of ``schema``'s
+    declared ``properties`` where that object's own ``additionalProperties``
+    is ``False`` -- the same rule ``_walk`` (``validate_against_schema``)
+    already applies, but walked here purely to collect names, not to fail a
+    strict validation (review finding 16, round 2: ``schema_warnings`` only
+    ever looked at ``rec``'s own top-level keys, so ``timing: {"future": 1}``
+    produced no warning at all)."""
+    found = []
+    if isinstance(value, dict) and schema.get("type") in ("object", ["object", "null"], ["object"]):
+        props = schema.get("properties", {})
+        if schema.get("additionalProperties") is False:
+            found.extend(f"{path}.{key}" for key in value if key not in props)
+        for key, sub in props.items():
+            if key in value:
+                found.extend(_unknown_schema_fields(value[key], sub, f"{path}.{key}"))
+    elif isinstance(value, list) and "items" in schema:
+        for i, item in enumerate(value):
+            found.extend(_unknown_schema_fields(item, schema["items"], f"{path}[{i}]"))
+    return found
+
+
+def schema_major_refusal(rec):
+    """Why a reader refuses ``rec`` outright, or ``None``: its own
+    ``schema_version`` description is explicit -- "major changes the
+    record's meaning (a reader refuses an unknown major)" -- which
+    ``schema_warnings`` alone did not act on (review finding 16, round 2:
+    an unexpected major used to be *warned* about and read anyway, with no
+    reader actually refusing it as the schema's own text promises)."""
+    version = rec.get("schema_version") or {}
+    major = version.get("major")
+    if major != SCHEMA_VERSION["major"]:
+        where = rec.get("record_id") or rec.get("run_id") or "<unknown record>"
+        return (f"{where}: schema_version.major is {major!r}, this package reads major "
+                f"{SCHEMA_VERSION['major']!r}; refused, not read")
+    return None
+
+
 def schema_warnings(rec):
     """Warnings about ``rec``'s schema version and fields, for a reader
     rather than a writer (RFC #169 section 2: readers "accept unknown
     fields within the same major version and report them as warnings";
-    review finding 13 -- nothing checked this before). Returns a list of
-    strings naming ``rec``'s ``record_id`` (or ``run_id`` when that is
-    missing too); empty when there is nothing to report."""
+    review finding 13 -- nothing checked this before). An unexpected major
+    version is named here too (``schema_major_refusal`` decides whether the
+    record is also excluded from reading -- see ``parse_lines``; this list
+    is purely informational). Returns a list of strings naming ``rec``'s
+    ``record_id`` (or ``run_id`` when that is missing too); empty when
+    there is nothing to report."""
     warnings = []
     where = rec.get("record_id") or rec.get("run_id") or "<unknown record>"
     version = rec.get("schema_version") or {}
@@ -330,6 +408,11 @@ def schema_warnings(rec):
         warnings.append(f"{where}: schema_version.major is {major!r}, this package reads major "
                         f"{SCHEMA_VERSION['major']!r}; fields may be missing or mean something different")
     unknown = sorted(set(rec) - set(FIELDS))
+    nested_unknown = []
+    for key, sub in SCHEMA["properties"].items():
+        if key in rec:
+            nested_unknown.extend(_unknown_schema_fields(rec[key], sub, key))
+    unknown = sorted(set(unknown) | set(nested_unknown))
     if unknown:
         warnings.append(f"{where}: unknown field(s) {', '.join(unknown)} (schema_version {major}.{minor}); "
                         "ignored")
@@ -342,7 +425,13 @@ def parse_lines(lines, unreadable=None, warnings=None):
     object (for example cut off when a log stream stopped) is skipped too,
     and its 1-based line number is appended to ``unreadable`` when given.
     When ``warnings`` is given, ``schema_warnings`` of every record parsed
-    (an unexpected major version, or unknown fields) is appended to it."""
+    (an unexpected major version, or unknown fields) is appended to it. A
+    record whose ``schema_version.major`` this package does not read is
+    named in ``warnings`` the same way, but left out of the returned list
+    entirely (``schema_major_refusal``, RFC #169 section 2's own
+    ``schema_version`` description, "a reader refuses an unknown major";
+    review finding 16, round 2 -- it used to be warned about and read
+    anyway)."""
     out = []
     for n, line in enumerate(lines, 1):
         line = line.strip()
@@ -353,9 +442,11 @@ def parse_lines(lines, unreadable=None, warnings=None):
         except ValueError:
             rec = None
         if isinstance(rec, dict):
-            out.append(rec)
             if warnings is not None:
                 warnings.extend(schema_warnings(rec))
+            if schema_major_refusal(rec) is not None:
+                continue
+            out.append(rec)
         elif unreadable is not None:
             unreadable.append(n)
     return out

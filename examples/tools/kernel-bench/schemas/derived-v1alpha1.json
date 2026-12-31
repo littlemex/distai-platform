@@ -40,7 +40,8 @@
     },
     "details_schema": {
       "type": "string",
-      "description": "Name and version of the schema that 'data' follows (for example accelbench/details/nsys-step-attribution/v1alpha1); this envelope's own validator checks only this tag, never the content of 'data'.",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_./-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$",
+      "description": "Name and version of the schema that 'data' follows (for example accelbench/details/nsys-step-attribution/v1alpha1); this envelope's own validator checks only this tag, never the content of 'data'. The same non-empty name/version pattern as accelbench-v1alpha1.json's own details_schema fields (review finding 19, round 2 -- an empty tag used to validate).",
       "x-compare": "key",
       "x-public": "keep"
     },

@@ -169,19 +169,32 @@ def _finish_case_opts(p, opts):
         p.error("--launches must be >= 1")
     if opts.replica is None and os.environ.get("JOB_COMPLETION_INDEX", "").isdigit():
         opts.replica = int(os.environ["JOB_COMPLETION_INDEX"])
-    elif opts.replica is None and os.environ.get(ids.ENV_REPLICA, "").lstrip("-").isdigit():
+    elif opts.replica is None and ids.ENV_REPLICA in os.environ:
         # Review finding 15: ACCELBENCH_REPLICA (section 14) was accepted
         # by ids.env_run_identity but never actually read here -- only
         # Kubernetes' own JOB_COMPLETION_INDEX was, so a caller that sets
         # only the accelbench variable (a non-Kubernetes launcher, or a
-        # test) was silently given replica: null.
-        opts.replica = int(os.environ[ids.ENV_REPLICA])
+        # test) was silently given replica: null. Review finding 13,
+        # round 2: ``.lstrip("-").isdigit()`` accepted "-1" (the leading
+        # minus was stripped away before the digit check), and a non-
+        # numeric value fell straight through to the default-0 path with
+        # no diagnostic at all -- plain ``.isdigit()`` (never true for a
+        # leading "-") plus an explicit error on anything else.
+        raw = os.environ[ids.ENV_REPLICA]
+        if not raw.isdigit():
+            p.error(f"{ids.ENV_REPLICA}={raw!r} is not a non-negative integer")
+        opts.replica = int(raw)
     if opts.replica is None:
         # A non-null default (review finding 15): most invocations are a
         # single replica, and record_id/derived_record_id both embed
         # replica positionally, so null would otherwise appear inside
         # them as the literal text "None".
         opts.replica = 0
+    elif opts.replica < 0:
+        # Review finding 13, round 2: a directly-supplied --replica -5
+        # used to survive this function and surface as an uncaught
+        # InvalidRecord later, instead of a clean argument error here.
+        p.error(f"--replica must be >= 0, got {opts.replica}")
     # RFC #169 section 14, "Which run_id a benchmark uses". kernel-bench
     # itself runs one process per invocation and has no distributed
     # rendezvous of its own, but a caller can still start several
@@ -310,26 +323,38 @@ def main(argv=None):
         if opts.comparison != "b1":
             # (A) and (B2) (review finding 2 -- the task asked for both to
             # be reachable through this CLI, not only through the Python
-            # API); each returns {"rows": [...], "warnings": [...]}, not
-            # summarize()'s richer dict (no errors/skipped/accuracy_failures
-            # split -- excluded records are simply left out, same as
-            # summarize() but without a second report section for them).
+            # API); each returns {"rows": [...], "warnings": [...],
+            # "errors": [...], "skipped": [...]} -- a record left out
+            # because of an error or a skip is named below, the same as
+            # summarize()'s own report (review finding 5, round 2: these
+            # used to be simply left out with no diagnostic at all).
             comparison_fn = compare.compare_a if opts.comparison == "a" else compare.compare_b2
             try:
                 result = comparison_fn(records, opts.baseline)
             except ValueError as e:
                 p.error(str(e))
             all_warnings = unreadable + schema_warnings + result["warnings"]
+            notes = []
+            if result["errors"]:
+                notes.append(f"{len(result['errors'])} record(s) with an error:")
+                notes.append(compare.format_errors(result["errors"]))
+            if result["skipped"]:
+                notes.append(f"{len(result['skipped'])} record(s) skipped (not an error):")
+                notes.append("\n".join(f"{compare._where(r)}: {r['skipped']}" for r in result["skipped"]))
             if opts.json:
                 import json
 
                 for row in result["rows"]:
                     print(json.dumps(row))
+                for note in notes:
+                    print(note, file=sys.stderr)
                 if all_warnings:
                     print(f"\n{len(all_warnings)} warning(s):\n" + "\n".join(all_warnings), file=sys.stderr)
             else:
                 print(compare.format_table_a(result["rows"]) if opts.comparison == "a"
                       else compare.format_table_b2(result["rows"]))
+                for note in notes:
+                    print("\n" + note)
                 if all_warnings:
                     print(f"\n{len(all_warnings)} warning(s):\n" + "\n".join(all_warnings))
             return 0

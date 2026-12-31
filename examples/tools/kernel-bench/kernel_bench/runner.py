@@ -42,6 +42,14 @@ TIMING_METHOD_VERSION = "1"
 # values explicitly (``Context.__init__`` does, below, when it has one).
 _ACCELERATOR_COMMON = ("type", "name", "driver", "index")
 
+# The one accelerator.type to_record_accelerator ever tags cuda-accelerator/1
+# on its own (review finding 19, round 2: "accelerator.type: 'neuron' is
+# tagged cuda-accelerator/1" -- an accelerator info dict of any other type,
+# built by hand or by a future non-CUDA backend reusing this CUDA-specific
+# shaper by mistake, must fail the schema's own required details_schema
+# instead of being silently mislabeled CUDA).
+CUDA_ACCELERATOR_TYPE = "nvidia-gpu"
+
 # Review finding 9: every package version the core's comparisons key or
 # warn on (RFC #169 section 4's table) belongs in toolchain.versions, not
 # toolchain.details -- "whatever the core compares, the backend writes into
@@ -57,21 +65,42 @@ def _is_record_accelerator(info):
     return "details" in info and "index" in info
 
 
-def to_record_accelerator(info, details_schema=CUDA_ACCELERATOR_DETAILS_SCHEMA):
+def to_record_accelerator(info, details_schema=None):
     """A backend's flat ``accelerator_info()`` dict, reshaped into
     accelbench/v1alpha1's ``accelerator`` (common fields only, everything
     else under ``details``, which always carries ``details_schema``);
     idempotent on a dict already in that shape (``details_schema`` is
     added even then, when missing, so a caller that built ``details`` by
     hand -- a test, or a backend reusing this helper by mistake on an
-    already-shaped dict -- cannot silently skip it)."""
+    already-shaped dict -- cannot silently skip it). A backend that knows
+    its own schema (``Backend.details_schema_accelerator``) passes it
+    explicitly and it is always used, whatever ``type`` says -- that is
+    how the fake CPU backend's own ``fake-cpu-accelerator/1`` gets applied
+    to ``accelerator.type == "cpu"``. With no explicit schema (every
+    legacy caller that builds a ``Context`` with no backend object at
+    all), the ``cuda-accelerator/1`` default is only ever added for
+    ``accelerator.type == "nvidia-gpu"`` (review finding 19, round 2); a
+    record of any other type with no ``details_schema`` of its own, and
+    no backend to say otherwise, is left exactly as it was handed in, so
+    the schema's own ``required: [details_schema]`` rejects it instead of
+    this function silently mislabeling it CUDA."""
+
+    def _default_for(type_):
+        if details_schema is not None:
+            return details_schema
+        return CUDA_ACCELERATOR_DETAILS_SCHEMA if type_ == CUDA_ACCELERATOR_TYPE else None
+
     if _is_record_accelerator(info):
         details = dict(info.get("details") or {})
-        details.setdefault("details_schema", details_schema)
+        schema = _default_for(info.get("type"))
+        if schema is not None:
+            details.setdefault("details_schema", schema)
         return {**info, "details": details}
     common = {k: info.get(k) for k in _ACCELERATOR_COMMON}
     details = {k: v for k, v in info.items() if k not in _ACCELERATOR_COMMON}
-    details.setdefault("details_schema", details_schema)
+    schema = _default_for(common.get("type"))
+    if schema is not None:
+        details.setdefault("details_schema", schema)
     common["details"] = details
     return common
 

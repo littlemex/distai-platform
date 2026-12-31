@@ -101,3 +101,23 @@ def test_a_step_line_missing_a_required_field_is_rejected():
 def test_a_step_line_with_the_wrong_clock_is_rejected():
     bad = dict(_valid_step(), clock="CLOCK_REALTIME")
     assert any("clock" in p for p in _problems(bad, STEPS["$defs"]["step"]))
+
+
+# -- the top-level STEPS schema itself ($ref/oneOf, review finding 20, round
+# 2: "_walk({'x': 1}, STEPS, ...) returns no problems" because oneOf and
+# $ref were both silently skipped) --
+
+def test_a_valid_clock_pair_line_passes_the_top_level_oneof():
+    assert _problems(_valid_clock_pair(), STEPS) == []
+
+
+def test_a_valid_step_line_passes_the_top_level_oneof():
+    assert _problems(_valid_step(), STEPS) == []
+
+
+def test_a_line_matching_neither_alternative_is_rejected_by_the_top_level_oneof():
+    assert _problems({"x": 1}, STEPS) != []
+
+
+def test_a_step_line_with_a_string_replica_is_rejected_by_the_top_level_oneof():
+    assert _problems(_valid_step(replica="0"), STEPS) != []

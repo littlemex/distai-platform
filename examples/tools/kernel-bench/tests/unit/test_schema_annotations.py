@@ -29,7 +29,7 @@ _ALLOWED_X_PUBLIC = {"keep", "drop", "replace"}
 # as the only ones the comparison engine understands.
 _ALLOWED_X_COMPARE_TOKENS = {"key", "warn", "result", "info", "compared_item", "ratios_per_group",
                              "never_compared", "warn_if_false", "warn_if_true", "warn_if_unknown",
-                             "refuse_if_unknown", "warn_if_error"}
+                             "refuse_if_unknown", "refuse_unless_true", "warn_if_error"}
 
 
 def _allowed_x_compare_tokens():
@@ -139,8 +139,17 @@ def test_every_top_level_required_field_is_declared():
     (("schema_version", "major"), "B1", "key"),
     (("schema_version", "minor"), "B1", "info"),
     (("clock_policy", "mode"), "B2", ["key", "refuse_if_unknown"]),
-    (("impl",), "B1", "compared_item"),
+    (("clock_policy", "mode"), "B1", ["warn", "warn_if_unknown"]),
+    (("impl",), "A", "compared_item"),
+    # Review finding 7, round 2: the RFC's own table (section 4) spells
+    # impl literally "key" for (B1)/(B2) -- not "the compared item", which
+    # it reserves for (A) -- and that "key"-ness is what licenses scoping
+    # differing_warnings to one implementation at a time.
+    (("impl",), "B1", "key"),
+    (("impl",), "B2", "key"),
     (("interleave_group_id",), "B1", "ratios_per_group"),
+    (("shape", "id"), "B1", "info"),
+    (("timing", "interleaved"), "A", ["key", "refuse_unless_true"]),
 ])
 def test_pinned_x_compare_assignments(path, which, expected):
     comparability = load("comparability")
@@ -171,6 +180,29 @@ def test_derived_schema_loads_and_is_annotated():
     assert schema["title"] == "accelbench/derived/v1alpha1"
     problems = [f"{k}: missing x-public" for k, v in schema["properties"].items() if "x-public" not in v]
     assert problems == []
+
+
+# Review finding 21, round 2: "it also never checks x-compare at all" --
+# the derived envelope's own x-compare is simpler than the record schema's
+# (no A/B1/B2 split, just one token), so it is pinned to its actual
+# value, not only checked for presence, the same as x-public below.
+_DERIVED_X_COMPARE = {
+    "schema": "key", "record_id": "key", "sha256": "info", "extractor": "key",
+    "extractor_version": "key", "details_schema": "key", "data": "info",
+}
+_DERIVED_X_PUBLIC = {
+    "schema": "keep", "record_id": "replace", "sha256": "keep", "extractor": "keep",
+    "extractor_version": "keep", "details_schema": "keep", "data": "drop",
+}
+
+
+def test_derived_schema_x_compare_and_x_public_values_are_pinned():
+    with open(os.path.join(_schema_dir(), "derived-v1alpha1.json"), encoding="utf-8") as f:
+        schema = json.load(f)
+    assert set(schema["properties"]) == set(_DERIVED_X_COMPARE) == set(_DERIVED_X_PUBLIC)
+    for key, node in schema["properties"].items():
+        assert node["x-compare"] == _DERIVED_X_COMPARE[key], key
+        assert node["x-public"] == _DERIVED_X_PUBLIC[key], key
 
 
 def test_steps_schema_loads():
