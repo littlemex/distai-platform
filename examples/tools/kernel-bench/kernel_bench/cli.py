@@ -335,10 +335,13 @@ def main(argv=None):
     if opts.mode == "migrate":
         from . import migrate
 
-        unreadable, sources = [], []
+        # One note per input line that was not migrated (already in the
+        # new format, not a kernel-bench record at all, or unreadable --
+        # see record.parse_legacy_lines), never a silent drop.
+        drop_notes, sources = [], []
         old_records = []
         for path in opts.files:
-            old_records.extend(record.read_legacy_jsonl(path, unreadable, sources))
+            old_records.extend(record.read_legacy_jsonl(path, drop_notes, sources))
         try:
             new_records = migrate.migrate_records(old_records, attempt=opts.attempt, sources=sources)
         except migrate.MigrationError as e:
@@ -365,7 +368,7 @@ def main(argv=None):
             p.error(f"{opts.out} already exists; migrate never appends to an existing file (it would "
                     "create a second, unrelated set of interleave group ids) -- pick a new --out, or "
                     "pass every input file to one migrate run")
-        for note in unreadable:
+        for note in drop_notes:
             print(f"kernel-bench: {note}", file=sys.stderr)
         print(f"kernel-bench: migrated {len(new_records)} record(s) to {opts.out}", file=sys.stderr)
         if not new_records:
