@@ -205,7 +205,24 @@ fi
 # top-level pair inserted.
 CFG3B="${WORK_DIR}/key-inside-table.toml"
 cp "${FIXTURES}/key-inside-table.toml" "${CFG3B}"
-run_one "key-inside-table" "${CFG3B}"
+# Not run_one(): its own assert_key/assert_no_commented_duplicate are not
+# table-aware (they grep the whole file, column-0-anchored, for the key's
+# own name) and this fixture deliberately leaves the in-table occurrence
+# at column 0 too (TOML does not require table members to be indented),
+# so a naive "exactly one active occurrence" check would see both the
+# untouched in-table line and the new top-level line and fail on a result
+# that is actually correct. The checks below are this scenario's own,
+# position-aware replacement for what run_one would otherwise assert.
+: >"${STUB_LOG}"
+CFG="${CFG3B}" NVIDIA_TOOLKIT_CONFIG_SYS_PCI_DEVICES_DIR="${SYS_PCI_EMPTY}" \
+  NVIDIA_TOOLKIT_CONFIG_NVIDIA_CTK_CMD="${NO_SUCH_NVIDIA_CTK}" \
+  PATH="${PATH_WITH_STUBS}" bash "${SCRIPT}"
+if [[ "$(stub_call_count 'shutdown\|poweroff')" -eq 0 ]]; then
+  echo "PASS key-inside-table: shutdown/poweroff were never invoked"
+else
+  echo "FAIL key-inside-table: shutdown or poweroff was invoked while editing a config that exists -- fail_closed fired when it must not have"
+  failures=$((failures + 1))
+fi
 TABLE_LINE_VOLUME_MOUNTS="$(grep -n '^accept-nvidia-visible-devices-as-volume-mounts' "${CFG3B}" | tail -1 | cut -d: -f1)"
 TABLE_LINE_ENVVAR="$(grep -n '^accept-nvidia-visible-devices-envvar-when-unprivileged' "${CFG3B}" | tail -1 | cut -d: -f1)"
 FIRST_TABLE_LINE_3B="$(grep -n '^\[' "${CFG3B}" | head -1 | cut -d: -f1)"
@@ -232,6 +249,21 @@ if grep -qE '^accept-nvidia-visible-devices-as-volume-mounts[[:space:]]*=[[:spac
   echo "PASS key-inside-table: the original, wrong in-table value (false) survives untouched"
 else
   echo "FAIL key-inside-table: the in-table occurrence's own original value did not survive untouched"
+  failures=$((failures + 1))
+fi
+# The new top-level line (necessarily before the first [table] header,
+# since the in-table occurrence of each key's own name is confirmed above
+# to sit after it) must carry the required, corrected value -- not the
+# table's own wrong one.
+NEW_LINE_VOLUME_MOUNTS="$(grep -n '^accept-nvidia-visible-devices-as-volume-mounts' "${CFG3B}" | head -1 | cut -d: -f1)"
+NEW_LINE_ENVVAR="$(grep -n '^accept-nvidia-visible-devices-envvar-when-unprivileged' "${CFG3B}" | head -1 | cut -d: -f1)"
+if [[ "${NEW_LINE_VOLUME_MOUNTS}" -lt "${FIRST_TABLE_LINE_3B}" ]] \
+    && sed -n "${NEW_LINE_VOLUME_MOUNTS}p" "${CFG3B}" | grep -qE '^accept-nvidia-visible-devices-as-volume-mounts[[:space:]]*=[[:space:]]*true[[:space:]]*$' \
+    && [[ "${NEW_LINE_ENVVAR}" -lt "${FIRST_TABLE_LINE_3B}" ]] \
+    && sed -n "${NEW_LINE_ENVVAR}p" "${CFG3B}" | grep -qE '^accept-nvidia-visible-devices-envvar-when-unprivileged[[:space:]]*=[[:space:]]*false[[:space:]]*$'; then
+  echo "PASS key-inside-table: the new top-level line for each key carries the required, corrected value"
+else
+  echo "FAIL key-inside-table: the new top-level line does not carry the required value (volume-mounts line ${NEW_LINE_VOLUME_MOUNTS}, envvar line ${NEW_LINE_ENVVAR}, first table header ${FIRST_TABLE_LINE_3B})"
   failures=$((failures + 1))
 fi
 

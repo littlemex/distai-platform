@@ -595,9 +595,13 @@ if [[ "${#cell_capacity_pool_files[@]}" -ge 1 ]]; then
       # to confirm every real cell's resolved label actually names a key
       # that exists there -- not only that this cell's own render is
       # internally consistent.
+      # templates/nodepool.yaml renders this key itself quoted
+      # ("nvidia.com/device-plugin.config": "whole-fixed"), so the match
+      # and strip below both account for the quote landing between the
+      # key and the colon, not only around the value.
       cp_dp_label_value="$( [[ -f "${cp_rendered}" ]] && awk '
-        /nvidia\.com\/device-plugin\.config:/ {
-          sub(/^.*nvidia\.com\/device-plugin\.config:[[:space:]]*/, "")
+        /"nvidia\.com\/device-plugin\.config"[[:space:]]*:/ {
+          sub(/^.*"nvidia\.com\/device-plugin\.config"[[:space:]]*:[[:space:]]*/, "")
           gsub(/"/, "")
           print
           exit

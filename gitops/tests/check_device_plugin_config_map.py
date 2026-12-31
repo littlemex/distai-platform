@@ -273,9 +273,17 @@ def selftest() -> int:
         _write_addon(path, cm)
 
     case(
-        "deviceListStrategy leaking into one plain entry fails only that entry",
+        # The leak itself fails the plain entry's own "does not set the
+        # strategy key" rule; it also now makes mps-2 (with the leaked key)
+        # differ from its stripped mps-2-fixed twin by more than that one
+        # key, so the pairing check fails too -- two checks, not one.
+        "deviceListStrategy leaking into one plain entry fails that entry "
+        "and its own pairing against its \"-fixed\" twin",
         _leaked_into_plain,
-        "config.map['mps-2'] (no \"-fixed\" suffix) does not set flags.plugin.deviceListStrategy: volume-mounts",
+        [
+            "config.map['mps-2'] (no \"-fixed\" suffix) does not set flags.plugin.deviceListStrategy: volume-mounts",
+            "config.map['mps-2-fixed'] is identical to config.map['mps-2'] except for flags.plugin.deviceListStrategy",
+        ],
     )
 
     case(
