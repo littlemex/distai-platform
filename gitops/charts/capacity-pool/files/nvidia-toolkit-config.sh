@@ -47,7 +47,7 @@ set_bool() {
         sed -i -E "s|^[[:space:]]*${key}[[:space:]]*=.*|${key} = ${val}|" "${STAGE}"
     elif grep -qE "^[[:space:]]*#[[:space:]]*${key}[[:space:]]*=" "${STAGE}"; then
         # Commented placeholder present (this is the real shape on this
-        # platform's own AMI today, confirmed in DESIGN-162.md): uncomment
+        # platform's own AMI today, confirmed on a real node): uncomment
         # and set it in place, at its own existing, correct table position.
         sed -i -E "s|^[[:space:]]*#[[:space:]]*${key}[[:space:]]*=.*|${key} = ${val}|" "${STAGE}"
     else
