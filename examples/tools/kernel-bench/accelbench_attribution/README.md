@@ -68,8 +68,11 @@ the training process itself ran with a non-default `ACCELBENCH_REPLICA`.
 `--attempt` has no such default -- it must match whatever
 `ACCELBENCH_ATTEMPT` the training process ran under (see
 [`../accelbench_step/README.md`](../accelbench_step/README.md#what-it-does-not-do)
-for why that is not the literal `"0"` by default), or this command reads
-the wrong run's (or no) step/phase information.
+for why that is not the literal `"0"` by default). A wrong `--attempt`
+does not make this command read the wrong run's step/phase information
+-- that always comes from the capture's own NVTX events, regardless of
+`--attempt` -- it only mislabels the derived file's own output path and
+`record_id` as belonging to the wrong attempt.
 
 NVTX tracing (`-t cuda,nvtx` or the Nsight Systems GUI's NVTX option) must
 be on: without it, the capture has no `accelbench.step`/
@@ -83,7 +86,41 @@ tagged with step 5 is still attributed to step 5 even once that phase
 outlives step 5's own NVTX range, and still gets its own `per_interval`
 row with zero `wall_time_ms` if it never overlaps step 5's range at all,
 rather than being matched to whichever different step happens to be
-open at the time.
+open at the time. A phase recorded with `step: null` has no explicit tag
+to take precedence, so it matches purely on time overlap: it is
+attributed to whichever step's own range contains its launch's
+timestamp, the same as an untagged device op would be.
+
+A device op ends up in `unattributed` (not in any `per_interval` row)
+for any of several unrelated reasons, not only "no step was open": its
+own CUDA runtime launch call has no `correlationId` at all; the capture
+has no runtime row matching the `correlationId` it does have; its
+process has no `accelbench.step`/`accelbench.phase.*` ranges in this
+capture at all; or -- the time-based case -- its own launch timestamp
+falls outside every `accelbench.step` range of its own process (a phase
+being open at that instant is not enough on its own; only whether a
+*step* range contains it decides this, independent of whether any
+phase also covers that instant). A launch inside a phase that is explicitly tagged
+to a step which has, by that point, already ended is `unattributed` for
+this same reason, even though the tagged phase's own NVTX range is
+itself still open.
+
+`per_interval` rows are inclusive at every nesting level a launch falls
+inside: a kernel counts toward its own innermost phase's row, toward
+every phase enclosing it, and toward the whole-step row, all at once.
+Summing `kernel_time_ms`/`wall_time_ms`/`executions` (or any other
+field) across rows at different nesting levels double- or triple-counts
+that time; read each row on its own instead. An interval can have
+`device_ops >= 1` while `executions` is `0` -- and `non_kernel_gap_per_execution_ms`
+is then `null`, since that gap is per-execution and there were none --
+when an untagged phase's own NVTX range opens *before* the step it ends
+up overlapping: the row-seeding pass (keyed by each interval's own
+start) never seeds a bucket for that phase, but a kernel launched once
+the step has also opened is still attributed into it by the separate,
+purely time-based device-op pass. `python -m accelbench_attribution
+attribute`'s own human-readable summary renders that `null` gap as
+`n/a (0 executions)` rather than raising; a caller reading the derived
+file's JSON directly must handle a `null` there itself.
 
 ### Scoping one `nsys` capture shared by several processes to one of them
 
@@ -269,7 +306,15 @@ two different modules are not merged into one row just because they
 share a name). Time is summed across every thread an interval's own
 samples came from, so `sampled_ms` on a row can exceed that interval's
 own `wall_time_ms` when more than one thread was active inside it at
-once. Each `per_interval` row (`perf` or `py-spy` alike) keeps its 20
+once. Time within half of `uncertainty_ns` (the `--pyspy-sidecar`'s own
+clock uncertainty) of either side of a step/phase boundary a piece
+actually crosses is credited to neither the step/phase before nor the
+one after, but reported in the top-level `boundary_uncertain_inclusive_ms`/
+`boundary_uncertain_leaf_ms` totals instead (inclusive and leaf keep
+separate totals -- they measure different things and must not be
+added together), measured as that piece's own distance from the
+boundary it was cut at, not the length of the resulting piece. Each
+`per_interval` row (`perf` or `py-spy` alike) keeps its 20
 highest-time/highest-count frames; the printed summary shows the top 5
 of those per step/phase.
 
@@ -358,7 +403,15 @@ true uncertainty, not an exact figure; see
 `python -m accelbench_attribution attribute --extractor {nsys,cpu} ...`
 writes `derived/<replica>-<attempt>/<n>/<extractor>-<extractor_version>.json`
 under `--out-dir` (`kernel_bench.ids.derived_path`), picking the next
-unused `<n>` unless `--n` is given. stdout prints exactly one line per
+unused `<n>` unless `--n` is given. The write itself is write-once (RFC
+#169 section 7): an explicit `--n` that already names a file raises
+`FileExistsError` rather than overwriting it, so re-running the exact
+same `--n` by hand after a first successful run is refused, loudly, not
+silently replaced. The default `--n` (when `--n` is not given) picks the
+smallest directory number not already used under that `--replica`/
+`--attempt` and retries at the next one if a concurrent invocation
+claims it first, so only an *explicit* `--n` can ever surface
+`FileExistsError` to the caller. stdout prints exactly one line per
 derived file written: the path -- this is the stable, scriptable part of
 the contract. Everything described below goes to stderr instead, so a
 script that only wants the path can still pipe stdout without filtering.

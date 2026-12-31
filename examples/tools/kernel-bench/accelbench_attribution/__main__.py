@@ -145,14 +145,21 @@ def _reconcile_cpu_identity(opts, p):
     own. Pairing a profile with the wrong rank's step file, or a stale
     ``--replica``/``--attempt``,
     must be a loud error, not a silent default neither side actually
-    used)."""
-    try:
-        _, intervals = read_step_file(opts.steps)
-    except StepFileError as e:
-        p.error(f"--steps: {e}")
-        return
+    used). Raises ``StepFileError`` (caught by ``main``'s own
+    ``try``, alongside every other "this input could not be used"
+    failure) when ``--steps`` cannot be read or parsed, or holds only
+    the ``clock_pair`` line: a step file with no interval lines yet has
+    no recorded identity to check ``--run-id`` (or ``--replica``/
+    ``--attempt``) against at all, so silently skipping that check,
+    rather than refusing outright, would let a stale or mistyped
+    ``--run-id`` through unnoticed."""
+    _, intervals = read_step_file(opts.steps)
     if not intervals:
-        return  # a step file with only the clock_pair line has no identity to read yet
+        raise StepFileError(
+            f"{opts.steps!r} has no step/phase interval lines yet (only the clock_pair line); "
+            "there is no recorded identity to check --run-id against, and nothing for "
+            "cpu-step-attribution to attribute against -- run at least one step()/phase() in "
+            "the profiled workload before attributing its capture")
     recorded_run_id = intervals[0]["run_id"]
     recorded_replica = str(intervals[0]["replica"])
     recorded_attempt = str(intervals[0]["attempt"])
@@ -196,7 +203,21 @@ def _run_cpu(opts, p):
         with open(opts.pyspy_sidecar, encoding="utf-8") as f:
             capture_start_ns, uncertainty_ns = cpu_attribution.read_pyspy_sidecar(json.load(f))
         with open(opts.pyspy, encoding="utf-8") as f:
-            spans = cpu_attribution.parse_pyspy_chrometrace(json.load(f), capture_start_ns)
+            pyspy_text = f.read()
+        try:
+            pyspy_obj = json.loads(pyspy_text)
+        except ValueError as e:
+            # A non-JSON --pyspy input (a flame graph, a folded-stack
+            # text file, ...) must get the same kind of specific,
+            # named-format error --perf's own parse_perf_script already
+            # gives for its own aggregated formats, not json.load's raw
+            # decode error escaping through main()'s generic "a required
+            # input could not be read" handler below.
+            raise cpu_attribution.AggregatedFormatError(
+                f"--pyspy {opts.pyspy!r} is not valid JSON ({e}); `py-spy record --format "
+                "chrometrace` output is required, not an aggregated flame graph or another "
+                "py-spy output format") from e
+        spans = cpu_attribution.parse_pyspy_chrometrace(pyspy_obj, capture_start_ns)
         data = cpu_attribution.attribute_pyspy(index, spans, uncertainty_ns=uncertainty_ns)
         report_path = opts.report or opts.pyspy
         yield data, cpu_attribution.DETAILS_SCHEMA, cpu_attribution.EXTRACTOR, cpu_attribution.EXTRACTOR_VERSION, \
@@ -218,12 +239,18 @@ def main(argv=None):
                 "guess on nsys's behalf")
     if opts.extractor == "nsys" and opts.replica is None:
         opts.replica = "0"  # nsys has no step file to read it from; "0" is a plain, unsurprising default
-    if opts.extractor == "cpu":
-        _reconcile_cpu_identity(opts, p)
-    _validate_id(opts.replica, p)
-    _validate_id(opts.attempt, p)
-    record_id = kb_ids.derived_record_id(opts.run_id, opts.replica, opts.attempt)
     try:
+        # --steps is read here too (inside _reconcile_cpu_identity), not
+        # only inside _run_cpu below: a missing or malformed --steps file
+        # must get the same "required input could not be read" message
+        # and exit code as every other bad input, not a raw traceback
+        # (StepFileError/OSError used to escape uncaught, since this call
+        # used to run before this try even started).
+        if opts.extractor == "cpu":
+            _reconcile_cpu_identity(opts, p)
+        _validate_id(opts.replica, p)
+        _validate_id(opts.attempt, p)
+        record_id = kb_ids.derived_record_id(opts.run_id, opts.replica, opts.attempt)
         results = list(_run_nsys(opts, p) if opts.extractor == "nsys" else _run_cpu(opts, p))
     except (nsys_attribution.NsysAttributionError, cpu_attribution.AggregatedFormatError) as e:
         print(f"{opts.extractor}-step-attribution: {e}", file=sys.stderr)
@@ -257,11 +284,35 @@ def main(argv=None):
                 "per source, so --n cannot be given with both (let each pick its own next number)")
 
     for data, details_schema, extractor, version, report_sha256 in results:
-        n = opts.n if opts.n is not None else derived.next_n(opts.out_dir, opts.replica, opts.attempt)
         env = derived.envelope(record_id=record_id, report_sha256=report_sha256, extractor=extractor,
                                 extractor_version=version, details_schema=details_schema, data=data)
-        out_path = derived.derived_path(opts.out_dir, opts.replica, opts.attempt, n, extractor, version)
-        derived.write(out_path, env)
+        if opts.n is not None:
+            # The caller asked for this exact n; a collision here is the
+            # caller's own mistake (rerunning the same --n by hand, or a
+            # genuine two-writer bug) and must fail loudly, not retry
+            # under a different n the caller never asked for.
+            out_path = derived.derived_path(opts.out_dir, opts.replica, opts.attempt, opts.n, extractor, version)
+            derived.write(out_path, env)
+        else:
+            # derived.next_n and derived.write are two separate steps:
+            # picking "the smallest n with no existing directory yet"
+            # and then creating that directory's file leaves a window
+            # where two concurrent invocations (same --replica/
+            # --attempt/extractor/extractor_version) can both pick the
+            # same n. derived.write's own exclusive link() still keeps
+            # each file write-once -- the loser must not overwrite the
+            # winner -- so retrying with the next n instead of raising
+            # straight out of a default (not caller-chosen) pick is
+            # safe: it can only ever land on an n nothing has used.
+            for retry in range(1000):
+                n = derived.next_n(opts.out_dir, opts.replica, opts.attempt)
+                out_path = derived.derived_path(opts.out_dir, opts.replica, opts.attempt, n, extractor, version)
+                try:
+                    derived.write(out_path, env)
+                    break
+                except FileExistsError:
+                    if retry == 999:
+                        raise
         print(out_path)
         if not opts.no_summary:
             # To stderr, not stdout: a caller that parses this command's

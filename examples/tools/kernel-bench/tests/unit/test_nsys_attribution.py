@@ -746,7 +746,7 @@ def test_parse_aten_text_returns_none_on_a_malformed_sizes_literal():
 
 def test_parse_aten_text_strips_an_op_id_field_from_the_op_name():
     # A fixed-order regex would leave ", op_id = 12" stuck onto the op
-    # name, so it matched nothing in _ATEN_OP_KINDS.
+    # name, so it would match nothing in _ATEN_OP_KINDS.
     op, shapes = _parse_aten_text("aten::mm, op_id = 12, sizes = [[2, 3], [3, 4]]")
     assert op == "aten::mm"
     assert shapes == [[2, 3], [3, 4]]

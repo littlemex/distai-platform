@@ -146,7 +146,7 @@ from .stepfiles import IntervalIndex
 
 DETAILS_SCHEMA = "accelbench/details/nsys-step-attribution/v1alpha1"
 EXTRACTOR = "nsys-step-attribution"
-EXTRACTOR_VERSION = "2"
+EXTRACTOR_VERSION = "1"
 
 TOP_KERNELS = 10
 

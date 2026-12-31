@@ -14,6 +14,7 @@ import sqlite3
 
 import pytest
 
+from accelbench_attribution import derived
 from accelbench_attribution.__main__ import main
 
 PUSH_POP, DOMAIN_CREATE = 900, 901
@@ -74,7 +75,7 @@ def test_cli_nsys_writes_a_derived_envelope(tmp_path):
                     "--attempt", "0", "--out-dir", str(out_dir), "--sqlite", str(sqlite_path),
                     "--report", str(report_path)])
     assert status == 0
-    written = out_dir / "derived" / "0-0" / "0" / "nsys-step-attribution-2.json"
+    written = out_dir / "derived" / "0-0" / "0" / "nsys-step-attribution-1.json"
     assert written.exists()
     env = json.loads(written.read_text())
     assert env["schema"] == "accelbench/derived/v1alpha1"
@@ -97,7 +98,7 @@ def test_cli_nsys_prints_a_human_readable_summary_to_stderr_not_stdout(tmp_path,
                     "--report", str(report_path)])
     assert status == 0
     captured = capsys.readouterr()
-    written = out_dir / "derived" / "0-0" / "0" / "nsys-step-attribution-2.json"
+    written = out_dir / "derived" / "0-0" / "0" / "nsys-step-attribution-1.json"
     assert captured.out.strip() == str(written)
     assert "nsys-step-attribution summary" in captured.err
     assert "step 1" in captured.err
@@ -158,7 +159,7 @@ def test_cli_cpu_writes_a_derived_envelope(tmp_path):
                     "--attempt", "0", "--out-dir", str(out_dir), "--steps", str(steps_path),
                     "--perf", str(perf_path)])
     assert status == 0
-    written = out_dir / "derived" / "0-0" / "0" / "cpu-step-attribution-2.json"
+    written = out_dir / "derived" / "0-0" / "0" / "cpu-step-attribution-1.json"
     env = json.loads(written.read_text())
     assert env["data"]["source"] == "perf"
     assert env["data"]["per_interval"][0]["top_frames"][0]["frame"] == "my_function"
@@ -197,7 +198,7 @@ def test_cli_cpu_takes_attempt_from_the_step_file_when_not_given(tmp_path):
     status = main(["attribute", "--extractor", "cpu", "--run-id", "run-1", "--out-dir", str(out_dir),
                     "--steps", str(steps_path), "--perf", str(perf_path)])
     assert status == 0
-    written = out_dir / "derived" / "0-a1b2c3" / "0" / "cpu-step-attribution-2.json"
+    written = out_dir / "derived" / "0-a1b2c3" / "0" / "cpu-step-attribution-1.json"
     assert written.exists()
     assert json.loads(written.read_text())["record_id"] == "run-1/0/a1b2c3/0"
 
@@ -248,7 +249,7 @@ def test_cli_cpu_takes_replica_from_the_step_file_when_not_given(tmp_path):
     status = main(["attribute", "--extractor", "cpu", "--run-id", "run-1", "--out-dir", str(out_dir),
                     "--steps", str(steps_path), "--perf", str(perf_path)])
     assert status == 0
-    written = out_dir / "derived" / "1-0" / "0" / "cpu-step-attribution-2.json"
+    written = out_dir / "derived" / "1-0" / "0" / "cpu-step-attribution-1.json"
     assert written.exists()
     assert json.loads(written.read_text())["record_id"] == "run-1/1/0/0"
 
@@ -274,7 +275,7 @@ def test_cli_nsys_defaults_replica_to_0_without_a_step_file(tmp_path):
     status = main(["attribute", "--extractor", "nsys", "--run-id", "run-1", "--attempt", "0",
                     "--out-dir", str(out_dir), "--sqlite", str(sqlite_path), "--report", str(report_path)])
     assert status == 0
-    assert (out_dir / "derived" / "0-0" / "0" / "nsys-step-attribution-2.json").exists()
+    assert (out_dir / "derived" / "0-0" / "0" / "nsys-step-attribution-1.json").exists()
 
 
 def test_cli_cpu_refuses_ambiguous_report_with_both_sources(tmp_path):
@@ -309,7 +310,7 @@ def test_cli_cpu_filters_perf_samples_by_the_step_files_own_pid(tmp_path):
     out_dir = tmp_path / "run"
     main(["attribute", "--extractor", "cpu", "--run-id", "run-1", "--out-dir", str(out_dir),
           "--steps", str(steps_path), "--perf", str(perf_path)])
-    env = json.loads((out_dir / "derived" / "0-0" / "0" / "cpu-step-attribution-2.json").read_text())
+    env = json.loads((out_dir / "derived" / "0-0" / "0" / "cpu-step-attribution-1.json").read_text())
     assert env["data"]["other_process_samples"] == 1
     frames = {f["frame"] for row in env["data"]["per_interval"] for f in row["top_frames"]}
     assert frames == {"mine"}
@@ -340,8 +341,8 @@ def test_cli_cpu_both_perf_and_pyspy_write_two_files_sharing_one_record_id(tmp_p
     # Each source got its own `n` subdirectory (`n` is
     # a directory, not a filename prefix).
     written = sorted(str(p.relative_to(derived_dir)) for p in derived_dir.glob("*/*"))
-    assert written == [os.path.join("0", "cpu-step-attribution-2.json"),
-                        os.path.join("1", "cpu-step-attribution-2.json")]
+    assert written == [os.path.join("0", "cpu-step-attribution-1.json"),
+                        os.path.join("1", "cpu-step-attribution-1.json")]
     envs = [json.loads((derived_dir / name).read_text()) for name in written]
     record_ids = {env["record_id"] for env in envs}
     assert record_ids == {"run-1/0/0/0"}
@@ -407,6 +408,105 @@ def test_cli_cpu_reports_a_bad_pyspy_sidecar_schema_instead_of_a_raw_traceback(t
                     "--steps", str(steps_path), "--pyspy", str(pyspy_path), "--pyspy-sidecar", str(sidecar_path)])
     assert status == 1
     assert "a required input could not be read" in capsys.readouterr().err
+
+
+def test_cli_cpu_reports_a_non_json_pyspy_input_with_a_specific_error(tmp_path, capsys):
+    # --perf's own aggregated formats already get a named error
+    # (AggregatedFormatError, from parse_perf_script); a non-JSON
+    # --pyspy input (a flame graph, a folded-stack file, ...) used to
+    # fail inside json.load with the same generic "a required input
+    # could not be read" message every other malformed-JSON input gets,
+    # rather than a message that names --pyspy and the format it needs.
+    steps_path = tmp_path / "steps-rank0.jsonl"
+    _steps_file(steps_path, pid=1)
+    pyspy_path = tmp_path / "pyspy.flamegraph.txt"
+    pyspy_path.write_text("main;foo;bar 12\nmain;foo;baz 34\n")  # a folded stack, not JSON at all
+    sidecar_path = tmp_path / "pyspy.sidecar.json"
+    sidecar_path.write_text(json.dumps({"schema": "accelbench/pyspy-sidecar/v1alpha1",
+                                         "capture_start_CLOCK_MONOTONIC_ns": 0, "uncertainty_ns": 0}))
+    status = main(["attribute", "--extractor", "cpu", "--run-id", "run-1", "--out-dir", str(tmp_path / "run"),
+                    "--steps", str(steps_path), "--pyspy", str(pyspy_path), "--pyspy-sidecar", str(sidecar_path)])
+    assert status == 1
+    err = capsys.readouterr().err
+    assert "not valid JSON" in err and "--pyspy" in err and "chrometrace" in err
+
+
+def test_cli_cpu_reports_a_missing_steps_file_instead_of_a_raw_traceback(tmp_path, capsys):
+    # _reconcile_cpu_identity used to run before main()'s own try, so a
+    # missing --steps file's FileNotFoundError escaped uncaught instead
+    # of getting the same "could not open a required input" message
+    # every other missing file already gets.
+    status = main(["attribute", "--extractor", "cpu", "--run-id", "run-1", "--out-dir", str(tmp_path / "run"),
+                    "--steps", str(tmp_path / "does-not-exist.jsonl"), "--perf", str(tmp_path / "perf.txt")])
+    assert status == 1
+    assert "could not open a required input" in capsys.readouterr().err
+
+
+def test_cli_cpu_reports_a_malformed_steps_file_with_the_documented_exit_code(tmp_path, capsys):
+    # A malformed --steps file is read by _reconcile_cpu_identity before
+    # _run_cpu gets to it; it used to exit 2 via p.error there, even
+    # though the documented exit code for "a required input could not
+    # be read" -- which is exactly what a malformed step file is -- is 1
+    # everywhere else this CLI raises it.
+    steps_path = tmp_path / "steps-rank0.jsonl"
+    steps_path.write_text("not valid json at all\n")
+    status = main(["attribute", "--extractor", "cpu", "--run-id", "run-1", "--out-dir", str(tmp_path / "run"),
+                    "--steps", str(steps_path), "--perf", str(tmp_path / "perf.txt")])
+    assert status == 1
+    assert "--steps" in capsys.readouterr().err
+
+
+def test_cli_cpu_refuses_a_steps_file_with_only_the_clock_pair_line(tmp_path, capsys):
+    # No interval line means no recorded identity to check --run-id
+    # against at all; silently skipping that check (the file used to be
+    # accepted with nothing further resolved) is worse than refusing
+    # outright, since there is also nothing in it for cpu-step-
+    # attribution to attribute against.
+    steps_path = tmp_path / "steps-rank0.jsonl"
+    steps_path.write_text(
+        '{"schema": "accelbench/steps/v1alpha1", "kind": "clock_pair", "CLOCK_MONOTONIC_ns": 0, '
+        '"CLOCK_REALTIME_ns": 0, "uncertainty_ns": 0}\n')
+    status = main(["attribute", "--extractor", "cpu", "--run-id", "run-1", "--replica", "0", "--attempt", "0",
+                    "--out-dir", str(tmp_path / "run"), "--steps", str(steps_path),
+                    "--perf", str(tmp_path / "perf.txt")])
+    assert status == 1
+    assert "--steps" in capsys.readouterr().err
+
+
+def test_cli_default_n_retries_past_an_n_another_writer_claimed_in_the_race_window(tmp_path, monkeypatch):
+    # derived.next_n (pick the smallest n with no existing directory)
+    # and derived.write (create that n's own file, exclusively) are two
+    # separate steps, with a window between them where a concurrent
+    # writer can claim the same n. Simulated here by making the CLI's
+    # own *first* next_n call return a stale 0 regardless of the real
+    # filesystem state (as if this call had raced ahead of another
+    # writer's own write()), while n=0's file already exists on disk --
+    # so the first write() attempt must fail with FileExistsError, and
+    # a retry's next_n call (the real function, every call after the
+    # first) must see that directory and move on to n=1.
+    sqlite_path = tmp_path / "profile.sqlite"
+    _nsys_sqlite(str(sqlite_path))
+    report_path = tmp_path / "profile.nsys-rep"
+    report_path.write_bytes(b"not a real report, just hashed")
+    out_dir = tmp_path / "run"
+    claimed = out_dir / "derived" / "0-0" / "0" / "nsys-step-attribution-1.json"
+    claimed.parent.mkdir(parents=True)
+    claimed.write_text("not a real derived file, just claiming this n")
+    real_next_n = derived.next_n
+    calls = {"n": 0}
+
+    def fake_next_n(*args, **kwargs):
+        calls["n"] += 1
+        return 0 if calls["n"] == 1 else real_next_n(*args, **kwargs)
+
+    monkeypatch.setattr(derived, "next_n", fake_next_n)
+    status = main(["attribute", "--extractor", "nsys", "--run-id", "run-1", "--replica", "0",
+                    "--attempt", "0", "--out-dir", str(out_dir), "--sqlite", str(sqlite_path),
+                    "--report", str(report_path)])
+    assert status == 0
+    assert calls["n"] >= 2  # the first (stale) pick and at least one real retry
+    assert (out_dir / "derived" / "0-0" / "1" / "nsys-step-attribution-1.json").exists()
+    assert claimed.read_text() == "not a real derived file, just claiming this n"  # untouched, not overwritten
 
 
 def test_cli_nsys_reports_a_sqlite_path_that_is_not_a_database_instead_of_a_raw_traceback(tmp_path, capsys):

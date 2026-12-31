@@ -380,6 +380,29 @@ def test_two_runs_sharing_an_attempt_do_not_merge_silently(tmp_path):
             pass
 
 
+def test_a_refused_identity_switch_leaves_the_old_writer_open_and_cached(tmp_path):
+    # Unlike the test above, this does *not* call accelbench_step.close()
+    # between the two identities: _writer_for itself must detect the
+    # identity change and switch writers. Its own switch used to close
+    # the old writer before constructing the new one; when construction
+    # raised (exactly the ValueError case above), the old writer stayed
+    # cached, but already closed, under its own still-unchanged
+    # identity. A later step/phase legitimately returning to that old
+    # identity then tried to write through that closed file handle
+    # instead of getting the same, still-open writer back.
+    env_a = {**ENV, "ACCELBENCH_RUN_ID": "run-a"}
+    env_b = {**ENV, "ACCELBENCH_RUN_ID": "run-b"}
+    with accelbench_step.step(1, environ=env_a):
+        pass
+    with pytest.raises(ValueError, match="different identity|run-a"):
+        with accelbench_step.step(1, environ=env_b):
+            pass
+    with accelbench_step.step(2, environ=env_a):
+        pass
+    lines = _lines(tmp_path)
+    assert len(lines) == 2  # both of run-a's own interval lines, not an I/O-on-closed-file error
+
+
 def test_attempt_defaults_to_a_random_id_cached_for_the_process(tmp_path):
     # A fixed default ("0") would let two unrelated runs with
     # no ACCELBENCH_ATTEMPT set collide on one step file path. The

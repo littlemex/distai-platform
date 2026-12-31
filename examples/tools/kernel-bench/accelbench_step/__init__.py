@@ -162,13 +162,24 @@ def _writer_for(environ):
                 "example a distinct RANK or ACCELBENCH_ATTEMPT) if it needs to write its own "
                 "step file.")
         if _state["writer"] is None or _state["identity"] != identity:
-            if _state["writer"] is not None:
-                _state["writer"].close()
+            # Built before anything is mutated, and before the old
+            # writer (if any) is closed: StepFileWriter's own
+            # constructor can raise (the new identity's path already
+            # holds a different identity's lines), and closing the old
+            # writer first would then leave it cached, but closed,
+            # under its own still-unchanged identity -- a later call
+            # that legitimately returns to that old identity would get
+            # back a writer whose file handle is already closed, instead
+            # of either reopening cleanly or failing loudly again.
             path = os.path.join("artifacts", f"{identity['replica']}-{identity['attempt']}",
                                  f"steps-rank{identity['rank']}.jsonl")
-            _state["writer"] = StepFileWriter(path, identity["run_id"], identity["replica"],
-                                               identity["attempt"], identity["rank"])
+            new_writer = StepFileWriter(path, identity["run_id"], identity["replica"],
+                                         identity["attempt"], identity["rank"])
+            old_writer = _state["writer"]
+            _state["writer"] = new_writer
             _state["identity"] = identity
+            if old_writer is not None:
+                old_writer.close()
         return _state["writer"]
 
 

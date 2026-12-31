@@ -62,8 +62,14 @@ class StepFileWriter:
     as the file's first line when the file is new or was empty, and appends
     one line per finished step or phase interval after that. RFC #169
     section 7: "One file per Pod attempt; no two writers append to one
-    file" -- this class does not itself enforce that (it is a property of
-    how the process is launched), it only assumes it."""
+    file" -- the constructor below (``_existing_identity``) refuses to
+    open under an identity that disagrees with whatever is already
+    recorded at ``path``, which catches a second writer that opens
+    *after* the first one has already written a line there, but not two
+    writers racing to create the same new file at nearly the same
+    moment (there is nothing recorded yet for either to disagree with);
+    that narrower case remains a property of how the process is
+    launched, which this class only assumes."""
 
     def __init__(self, path, run_id, replica, attempt, rank):
         self.path = path

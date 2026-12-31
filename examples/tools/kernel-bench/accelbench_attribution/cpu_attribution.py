@@ -77,7 +77,7 @@ from collections import Counter
 
 DETAILS_SCHEMA = "accelbench/details/cpu-step-attribution/v1alpha1"
 EXTRACTOR = "cpu-step-attribution"
-EXTRACTOR_VERSION = "2"
+EXTRACTOR_VERSION = "1"
 PYSPY_SIDECAR_SCHEMA = "accelbench/pyspy-sidecar/v1alpha1"
 
 TOP_FRAMES = 20

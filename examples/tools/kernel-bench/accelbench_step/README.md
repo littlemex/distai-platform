@@ -93,6 +93,40 @@ def training_step(batch):
     ...
 ```
 
+Each process keeps exactly one step-file writer open at a time, cached in
+module state and reused across calls. A fork inherits that cached writer
+by value; this is only detected -- and refused -- the *next* time the
+forked process itself enters `step()`/`phase()` (not at fork time
+itself), when the cached writer's own recorded pid (captured when it was
+constructed) no longer matches the current process's pid, and
+`accelbench_step` raises `RuntimeError` naming both pids. A fork landing
+between one block's own `__enter__` and that same block's `__exit__` is
+not caught there: `__exit__` writes through the already-resolved writer
+object directly, so the child's own interval line is still appended,
+under its own real pid, to the same file the parent is writing to. That
+particular mix is only caught afterwards, by `stepfiles.read_step_file`
+(below), not by this package at write time. Call `accelbench_step.close()`
+in a newly forked child before its first `step()`/`phase()`, and give the
+child its own identity (a distinct `RANK` or `ACCELBENCH_ATTEMPT`) if it
+needs to write its own step file.
+
+Changing replica, attempt, or rank mid-process moves to that identity's
+own `steps-rank<rank>.jsonl` path, under a different `<replica>-<attempt>`
+directory, opening (or reopening) a writer there. If that path already
+has an interval line written under a different `(run_id, replica,
+attempt, rank, pid)`, the writer's own constructor refuses with
+`ValueError` rather than silently merging the two; a process returning
+to an identity it already used earlier in the same run appends normally,
+since its pid and the other four fields are unchanged from before. This
+check only looks at interval lines -- a file holding nothing but its own
+`clock_pair` line (the schema line written once, before the first
+interval) has no identity recorded yet, and accepts any writer. A refused
+switch leaves the *previous* identity's writer intact: still open,
+cached, and usable again under its own identity, because the new writer
+is built, and only swapped in, before the old one is closed -- a failed
+switch does not leave a closed-but-still-cached writer behind for the
+next call that legitimately returns to the old identity.
+
 ## Wrapping a training loop (forward / backward / optimizer)
 
 ```python
