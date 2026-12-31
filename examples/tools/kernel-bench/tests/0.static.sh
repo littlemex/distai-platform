@@ -104,6 +104,15 @@ else
     check "python: no .py files found under ${BASE_DIR}" 1
 fi
 
+echo "=== no internal review-history references ==="
+REVIEW_HISTORY_MATCHES="$(grep -rniE "review finding|strict round" "${BASE_DIR}/README.md" "${BASE_DIR}/kernel_bench" "${BASE_DIR}/tests" 2>/dev/null || true)"
+if [[ -n "${REVIEW_HISTORY_MATCHES}" ]]; then
+    echo "${REVIEW_HISTORY_MATCHES}"
+    check "no internal review-history references (review finding / round) in README.md, kernel_bench, tests" 1
+else
+    check "no internal review-history references (review finding / round) in README.md, kernel_bench, tests" 0
+fi
+
 echo "=== image, requirements, pins, manifests and README ==="
 # PyYAML is required: a missing parser fails the check, it does not skip it.
 python3 - "${BASE_DIR}" <<'PYEOF'
