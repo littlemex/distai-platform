@@ -603,10 +603,11 @@ _FOUR_PART_VERSION_PACKAGE_NAMES = frozenset({"cudnn", "nvidia-cudnn-cu13"})
 # flops and bytes are real measurement fields whose own magnitude is
 # unbounded by design (a large GEMM's own FLOP count, a large profile's
 # own file size) and routinely lands on exactly twelve digits in
-# perfectly ordinary data -- 2*8192*8192*1024 is 137438953472, twelve
-# digits, and ordinary for a realistic kernel. The "12-digit account id"
-# pattern cannot tell that count apart from an actual AWS account id by
-# shape alone, so, the same way a version field is exempted from the
+# perfectly ordinary data -- an 8192x8192x1024 GEMM's own doubled
+# multiply-add count happens to be exactly twelve digits long, and that
+# is ordinary for a realistic kernel, not unusual. The "12-digit account
+# id" pattern cannot tell that count apart from an actual AWS account id
+# by shape alone, so, the same way a version field is exempted from the
 # IPv4 check by name rather than by declared type, these two fields are
 # exempted from the account-id check by name. A field whose own
 # magnitude normally stays small (a seed, a millisecond timing, a clock
