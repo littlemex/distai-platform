@@ -65,7 +65,10 @@ With that flag, `nsys-step-attribution`'s `top_kernels` rows gain
 thread that launched the kernel, through the same correlation ID this
 extractor already uses for step/phase attribution) and, when the op is one
 `kernel_bench` has (`gemm`: `aten::mm`/`addmm`/`matmul`/`linear`, 2D only;
-`attention`: `aten::scaled_dot_product_attention`), a `case_suggestion`
+`attention`: `aten::scaled_dot_product_attention`'s own padded
+`[B, H, S, D]` shape, or vLLM's own `_vllm_fa2_C::varlen_fwd` custom kernel
+and its packed, batch-less one -- `nsys_attribution.py`'s `_ATEN_OP_KINDS`
+is the one place this mapping is kept), a `case_suggestion`
 (`{"op", "shapes", "dtype", "layout"}`) ready to paste into
 `python -m kernel_bench bench --op ... --shapes ... --dtype ...`.
 `case_suggestion["dtype"]` is a best-effort read of the *kernel's own name*
@@ -79,15 +82,50 @@ being forced into one of those two. `case_suggestion["layout"]` is always
 layout guess is worse than none; see `nsys_attribution.py`'s
 `_case_suggestion` docstring and REPORT.md.
 
-PROVISIONAL: this reading of `emit_nvtx`'s text format
-(`"<op>[, seq = N][, sizes = <shapes>]"`, from PyTorch's own
-`getNvtxStr`) has not been checked against a real
-`--pytorch=autograd-shapes-nvtx` capture (the e2e run that found the
-grid/block gap above profiled without this flag); `_parse_aten_text`'s
-unit tests exercise this module's own reading of the format, not a
-fixture. The next GPU run should save a small real sample of this output
-to `e2e/fixtures/` the same way the real `perf script`/`py-spy` samples
-were, so this can move from PROVISIONAL to confirmed.
+Confirmed against a real capture (round 2's e2e run, issue #180,
+`e2e/RESULTS2.md`): PyTorch 2.14.0's real `emit_nvtx(record_shapes=True)`
+text is `"<op>[, seq = N], op_id = N, sizes = <shapes>, input_op_ids =
+<list>"` -- an `op_id` field always sits between the op name and `sizes`,
+and a trailing `input_op_ids` field always follows `sizes`, neither of
+which the original, PROVISIONAL `"<op>[, seq = N][, sizes = <shapes>]"`
+reading accounted for. `_parse_aten_text` now strips the scalar fields by
+regex and finds `sizes`/`input_op_ids` by bracket-depth matching rather
+than a fixed-order one, so the three can appear in any combination;
+`tests/unit/test_nsys_attribution.py`'s
+`test_parse_aten_text_of_the_real_capture_text_quoted_in_results2` uses
+RESULTS2.md's own real text verbatim. A real vLLM attention kernel
+(`_vllm_fa2_C::varlen_fwd`, round 2's own capture's single largest kernel
+by total device time) is mapped onto `kernel_bench`'s `attention` op too,
+reading its own packed `[total_tokens, num_heads, head_dim]` shape as one
+packed sequence (`b=1`) rather than guessing where `cu_seqlens_q`/
+`cu_seqlens_k` sit in the call's own argument list -- see
+`_case_suggestion`'s own comment for why. The repository has no literal
+captured sample of this op's own `emit_nvtx` text yet (only RESULTS2.md's
+prose description of the op's name and its real argument order from
+Dao-AILab/flash-attention's public `mha_varlen_fwd`); the next GPU run
+should save one to `tests/unit/fixtures/`, the same way this round's
+`real-train.sqlite.sql` replaced a hand-written nsys fixture.
+
+### Known issue: capturing shapes under vLLM needs `--enforce-eager`
+
+Round 2's e2e run (`e2e/RESULTS2.md`, `e2e/round2/fixtures/README.md`)
+found that vLLM's default, `torch.compile`-based engine crashes at engine
+start (`EngineCoreProc.profile_run`/`_dummy_run`) under `nsys profile
+--pytorch=autograd-shapes-nvtx`:
+```
+torch.fx.experimental.symbolic_shapes.ConstraintViolationError: Constraints violated
+(L['input_ids'].size()[0], L['positions'].size()[0])! ... You marked
+L['input_ids'].size()[0] as dynamic but your code specialized it to be a
+constant (2048)
+```
+on vllm 0.34.0 / torch 2.14.0+cu130: `torch.autograd.profiler.emit_nvtx
+(record_shapes=True)` (what `--pytorch=autograd-shapes-nvtx` turns on)
+conflicts with Dynamo's dynamic-shape guard building. Passing
+`--enforce-eager` to `vllm serve` (skipping `torch.compile` entirely) lets
+the capture run; this is an interaction between vLLM, PyTorch Dynamo and
+Nsight Systems' own PyTorch profiling hook at these versions, not a defect
+in this repository's code, and future vLLM/PyTorch/nsys releases may no
+longer need it.
 
 ## `cpu-step-attribution`
 

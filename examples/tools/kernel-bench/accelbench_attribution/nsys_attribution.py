@@ -382,14 +382,36 @@ def _runtime_launch_times(conn):
 # is available.
 _ATEN_SCALAR_FIELD_RE = re.compile(r", (?:seq|op_id) = -?\d+")
 
-# kernel_bench's own op vocabulary this maps an ATen op onto (one
-# definition: `kernel_bench/shapes.py`'s own `OPS`); the ATen op names
-# themselves are this module's own closed list, since kernel_bench has no
-# equivalent table to import (it is agnostic to which ATen op produced a
-# shape it is given).
-_GEMM_ATEN_OPS = ("aten::mm", "aten::addmm", "aten::matmul", "aten::linear")
-_ATTENTION_ATEN_OPS = ("aten::scaled_dot_product_attention",)
-_MAPPABLE_ATEN_OPS = _GEMM_ATEN_OPS + _ATTENTION_ATEN_OPS
+# kernel_bench's own op vocabulary this maps an ATen (or, for attention, a
+# vLLM custom dispatcher) op onto (one definition: `kernel_bench/shapes.py`'s
+# own `OPS`): a single map from op name to kernel_bench op kind, not two
+# separate lists (round 2's e2e follow-up on Defect C/finding 5's attention
+# gap -- an op maps onto exactly one kernel_bench op kind, so there is only
+# one fact to record per op, not an "is it in list A" and a separate "is it
+# in list B"). The op names themselves are this module's own closed list,
+# since kernel_bench has no equivalent table to import (it is agnostic to
+# which op produced a shape it is given).
+_ATEN_OP_KINDS = {
+    "aten::mm": "gemm",
+    "aten::addmm": "gemm",
+    "aten::matmul": "gemm",
+    "aten::linear": "gemm",
+    "aten::scaled_dot_product_attention": "attention",
+    # A real vLLM 0.34.0 serving capture's single largest kernel
+    # (round 2's e2e run, RESULTS2.md "Defect C"/the coordinator's
+    # attention-op follow-up): vLLM calls its own vendored flash-attention
+    # kernel directly through `torch.ops._vllm_fa2_C.varlen_fwd`, never
+    # through `aten::scaled_dot_product_attention`, so it was invisible to
+    # this map before this entry -- `case_suggestion` stayed `None` for the
+    # single largest kernel in that capture even once Defect B's own
+    # parsing fix landed. The op's own argument order (`q, k, v, ...`, the
+    # packed/varlen shape convention `_case_suggestion` reads below) is
+    # Dao-AILab/flash-attention's own, long-stable `mha_varlen_fwd`
+    # (`csrc/flash_attn/flash_api.cpp`), which vLLM vendors and registers
+    # under this name.
+    "_vllm_fa2_C::varlen_fwd": "attention",
+}
+_MAPPABLE_ATEN_OPS = tuple(_ATEN_OP_KINDS)
 
 # kernel_bench/cli.py's own argparse `choices=` for `--dtype`: mirrored
 # here, not imported, because importing the CLI module to read one
@@ -556,11 +578,13 @@ def _dtype_hint(kernel_name):
 def _case_suggestion(op, shapes, kernel_name):
     """A ``kernel_bench bench`` case to try next (RFC #169 section 14's
     loop closing on itself), when ``op`` is one this module knows how to
-    turn into one of ``kernel_bench``'s own ops (``gemm``: ``aten::mm``/
-    ``addmm``/``matmul``/``linear``, 2D only -- a batched ``matmul``'s
-    shapes are reported as-is in ``aten_shapes`` but no case is suggested
-    for it, since ``kernel_bench``'s own gemm case is not batched;
-    ``attention``: ``aten::scaled_dot_product_attention``), or ``None``
+    turn into one of ``kernel_bench``'s own ops, per ``_ATEN_OP_KINDS``
+    (``gemm``: ``aten::mm``/``addmm``/``matmul``/``linear``, 2D only -- a
+    batched ``matmul``'s shapes are reported as-is in ``aten_shapes`` but
+    no case is suggested for it, since ``kernel_bench``'s own gemm case is
+    not batched; ``attention``: ``aten::scaled_dot_product_attention``'s
+    own padded ``[B, H, S, D]`` convention, or ``_vllm_fa2_C::varlen_fwd``'s
+    packed, batch-less one), or ``None``
     when it is not (an op outside this mapping, or a shape this mapping
     cannot read with confidence -- reporting nothing is preferred over a
     wrong shape).
@@ -576,7 +600,7 @@ def _case_suggestion(op, shapes, kernel_name):
     base = {"dtype": dtype, "layout": None}
     if dtype_token is not None and dtype is None:
         base["observed_dtype"] = dtype_token  # named in the kernel but not one `--dtype` accepts
-    if op in _GEMM_ATEN_OPS and shapes:
+    if _ATEN_OP_KINDS.get(op) == "gemm" and shapes:
         dims = None
         if op in ("aten::mm", "aten::matmul") and len(shapes) == 2 and len(shapes[0]) == 2 and len(shapes[1]) == 2:
             (m, k1), (k2, n) = shapes[0], shapes[1]
@@ -610,10 +634,45 @@ def _case_suggestion(op, shapes, kernel_name):
             return None
         m, n, k = dims
         return {"op": "gemm", "shapes": f"{m}x{n}x{k}", **base}
-    if op in _ATTENTION_ATEN_OPS and shapes and len(shapes[0]) == 4:
-        b, h, s_q, d = shapes[0]
-        s_kv = shapes[1][2] if len(shapes) > 1 and len(shapes[1]) == 4 else s_q
-        return {"op": "attention", "shapes": f"{b}x{h}x{s_q}x{s_kv}x{d}", **base}
+    if _ATEN_OP_KINDS.get(op) == "attention" and shapes:
+        if len(shapes[0]) == 4:
+            # `aten::scaled_dot_product_attention`'s own padded convention:
+            # query/key/value are each `[B, H, S, D]`.
+            b, h, s_q, d = shapes[0]
+            s_kv = shapes[1][2] if len(shapes) > 1 and len(shapes[1]) == 4 else s_q
+            return {"op": "attention", "shapes": f"{b}x{h}x{s_q}x{s_kv}x{d}", **base}
+        if len(shapes[0]) == 3 and len(shapes) > 1 and len(shapes[1]) == 3:
+            # `_vllm_fa2_C::varlen_fwd`'s own packed convention: query/key
+            # are each `[total_tokens, num_heads, head_dim]`, every
+            # sequence's tokens concatenated along dim 0, not a padded
+            # `[B, H, S, D]` -- there is no batch dimension in the shape
+            # itself. The real per-sequence boundaries live in
+            # `cu_seqlens_q`/`cu_seqlens_k`, two more tensor arguments of
+            # this same call; this module does not read them, because
+            # their own position in the real argument list (after how
+            # many, if any, optional arguments such as `out` precede them)
+            # was not confirmed against a real capture, and guessing it
+            # wrong would silently substitute some other tensor's shape for
+            # a sequence-length count -- exactly the kind of wrong-shape
+            # guess this function exists to avoid making (see this
+            # function's own docstring). Lacking that, the packed call is
+            # reported as a single sequence of its own total length
+            # (`b=1`): exact when the call packs exactly one sequence
+            # (vLLM's own common case for a single in-flight prefill, and
+            # `kernel_bench`'s own benchmark convention of one sequence at
+            # a time), and an upper bound on `s_q`/`s_kv` for a call that
+            # packs more than one -- never an undercount, and never a
+            # wrong head count or head dimension, both read directly off
+            # `q`'s own shape. GQA (query/key head counts or dimensions
+            # that disagree) is outside `kernel_bench`'s own `attention` op
+            # (single-head-count-only, `kernel_bench/shapes.py`'s own
+            # `AttentionShape`), so that case returns `None` rather than
+            # picking one of the two disagreeing counts.
+            total_q, h, d = shapes[0]
+            total_k, h_kv, d_kv = shapes[1]
+            if h == h_kv and d == d_kv:
+                return {"op": "attention", "shapes": f"1x{h}x{total_q}x{total_k}x{d}", **base}
+        return None
     return None
 
 

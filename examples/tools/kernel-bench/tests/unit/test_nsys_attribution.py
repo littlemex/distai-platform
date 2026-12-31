@@ -547,7 +547,7 @@ def test_parse_aten_text_returns_none_on_a_malformed_sizes_literal():
 def test_parse_aten_text_strips_an_op_id_field_from_the_op_name():
     # Review's second round, finding 5's own failing input: a fixed-order
     # regex left ", op_id = 12" stuck onto the op name, so it matched
-    # nothing in _GEMM_ATEN_OPS.
+    # nothing in _ATEN_OP_KINDS.
     op, shapes = _parse_aten_text("aten::mm, op_id = 12, sizes = [[2, 3], [3, 4]]")
     assert op == "aten::mm"
     assert shapes == [[2, 3], [3, 4]]
@@ -568,6 +568,27 @@ def test_parse_aten_text_handles_op_id_and_input_op_ids_together():
         "aten::mm, op_id = 7, input_op_ids = [1, 2], sizes = [[2, 3], [3, 4]]")
     assert op == "aten::mm"
     assert shapes == [[2, 3], [3, 4]]
+
+
+def test_parse_aten_text_of_the_real_capture_text_quoted_in_results2():
+    # Verbatim from RESULTS2.md (round 2 e2e, issue #180, Defect B): the
+    # exact NVTX_EVENTS.text this module failed to parse at all against a
+    # real PyTorch 2.14.0+cu130 emit_nvtx(record_shapes=True) capture --
+    # input_op_ids' own value is a list of tuples, not of plain ints
+    # (unlike the synthetic fixture above), which bracket-depth matching
+    # handles the same way (parentheses never change `[`/`]` depth).
+    text = ("aten::addmm, op_id = 15450, sizes = [[1152], [2048, 896], [896, 1152], [], []], "
+            "input_op_ids = [(443,0), (15444,0), (15447,0), (0,-1), (0,-1)]")
+    op, shapes = _parse_aten_text(text)
+    assert op == "aten::addmm"
+    assert shapes == [[1152], [2048, 896], [896, 1152], [], []]
+    suggestion = _case_suggestion(op, shapes, "ampere_bf16_s16816gemm_bf16_128x64_ldg8_f2f_stages_32x6_tn")
+    # RESULTS2.md's own comparison: the real capture's M=63/N=151936/K=896
+    # bf16 LM-head GEMM is a different occurrence of aten::mm, not this
+    # addmm call -- this only confirms the real text parses and maps to a
+    # gemm case at all, not this specific shape's M/N/K.
+    assert suggestion["op"] == "gemm"
+    assert suggestion["dtype"] == "bf16"
 
 
 # ---- _case_suggestion(): mapping an ATen op onto a kernel_bench case -----
@@ -624,6 +645,49 @@ def test_case_suggestion_for_scaled_dot_product_attention_is_an_attention_shape(
         "flash_attn_fwd_kernel")
     assert suggestion["op"] == "attention"
     assert suggestion["shapes"] == "2x8x128x128x64"
+
+
+# ---- coordinator's attention-op follow-up: _vllm_fa2_C::varlen_fwd -------
+
+def test_case_suggestion_for_vllm_varlen_fwd_reads_the_packed_shape():
+    # RESULTS2.md (round 2 e2e, issue #180): a real vLLM 0.34.0 serving
+    # capture's single largest kernel was this op, not
+    # aten::scaled_dot_product_attention -- vLLM calls its own vendored
+    # flash-attention kernel directly. q/k are [total_tokens, num_heads,
+    # head_dim], packed (every sequence's tokens concatenated along dim
+    # 0), not aten::scaled_dot_product_attention's padded [B, H, S, D];
+    # this module reads them as the shape of one packed, b=1 sequence
+    # (see _case_suggestion's own comment on why it does not try to find
+    # cu_seqlens_q/cu_seqlens_k at all).
+    suggestion = _case_suggestion(
+        "_vllm_fa2_C::varlen_fwd", [[577, 16, 64], [577, 16, 64], [577, 16, 64]],
+        "flash::flash_fwd_splitkv_kernel<...>")
+    assert suggestion["op"] == "attention"
+    assert suggestion["shapes"] == "1x16x577x577x64"
+
+
+def test_case_suggestion_for_vllm_varlen_fwd_is_none_on_a_gqa_head_count_mismatch():
+    # kernel_bench's own AttentionShape has one head count, not a separate
+    # query/kv one (no GQA support); a real GQA call's q/k head counts
+    # disagree, which this function must not paper over by picking one of
+    # the two.
+    assert _case_suggestion(
+        "_vllm_fa2_C::varlen_fwd", [[577, 16, 64], [577, 4, 64], [577, 4, 64]],
+        "flash::flash_fwd_splitkv_kernel<...>") is None
+
+
+def test_top_kernels_row_maps_vllm_varlen_fwd_as_the_narrowest_enclosing_op():
+    conn = _base_fixture()
+    _aten_range(conn, 1600, 2000,
+                "_vllm_fa2_C::varlen_fwd, sizes = [[577, 16, 64], [577, 16, 64], [577, 16, 64]]")
+    _runtime_call(conn, correlation_id=1, start=1800, end=1810)
+    _kernel(conn, correlation_id=1, start=0, end=100, name_string_id=3)
+    data = attribute(conn)
+    row = next(r for r in data["per_interval"] if (r["step"], r["phase"]) == (7, "forward"))
+    top = row["top_kernels"][0]
+    assert top["aten_op"] == "_vllm_fa2_C::varlen_fwd"
+    assert top["case_suggestion"]["op"] == "attention"
+    assert top["case_suggestion"]["shapes"] == "1x16x577x577x64"
 
 
 def test_case_suggestion_is_none_for_an_op_outside_the_mapping():
