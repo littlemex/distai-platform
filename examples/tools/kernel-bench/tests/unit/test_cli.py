@@ -533,6 +533,97 @@ def test_compare_cli_format_md_csv_refuses_a_record_that_fails_record_check(tmp_
     assert "not-a-real-mode" not in err  # redacted by default (no --show-secrets).
 
 
+@pytest.mark.parametrize("fmt", ["text", "md", "csv"])
+def test_compare_cli_a_non_dict_accuracy_output_entry_does_not_crash(tmp_path, capsys, fmt):
+    # accuracy.outputs has no declared shape at the schema level
+    # (additionalProperties: true, free-form per op) -- record.check
+    # accepts a plain string under "c" the same as it accepts a real
+    # {"max_abs": ..., "mean_abs": ...} object there, so this reaches
+    # comparison_fn (compare.summarize's own accuracy_summary) rather
+    # than being refused up front the way the invalid-mode record above
+    # is. accuracy_summary's own isinstance(o, dict) guard must skip this
+    # entry rather than crash on o.get("mean_abs") against a plain str.
+    from conftest import make_record
+
+    rec = make_record("cublas", [1.0, 1.0, 1.0], accuracy={"reference": "float64", "outputs": {"c": "x"}})
+    path = tmp_path / "non-dict-output.jsonl"
+    path.write_text(record.dumps(rec) + "\n", encoding="utf-8")
+    cli.main(["compare", str(path), "--format", fmt])
+    out = capsys.readouterr().out
+    assert out  # completed and printed a report/table, rather than crashing
+
+
+@pytest.mark.parametrize("fmt", ["text", "md", "csv"])
+def test_compare_cli_a_non_finite_mean_abs_does_not_crash(tmp_path, capsys, fmt):
+    # A mean_abs of NaN or Infinity (never produced by this package's own
+    # accuracy.py, but a hand-edited or legacy-migrated record's own
+    # mean_abs can hold any float at all) must not crash the "compare"
+    # command end to end, through either the plain-text report or a
+    # published md/csv table -- accuracy_summary's own math.isfinite
+    # check already excludes it from the row's mean_abs_error, so the
+    # row that results has one less mean, never no row and no crash.
+    from conftest import make_record
+
+    broken = {"reference": "float64", "outputs": {"c": {"max_abs": 0.0, "mean_abs": float("nan"),
+                                                          "nonfinite": 0}}}
+    rec = make_record("cublas", [1.0, 1.0, 1.0], accuracy=broken)
+    path = tmp_path / "nonfinite-mean.jsonl"
+    path.write_text(json.dumps(rec) + "\n", encoding="utf-8")  # record.dumps itself rejects NaN
+    cli.main(["compare", str(path), "--format", fmt])
+    out = capsys.readouterr().out
+    assert out  # completed and printed a report/table, rather than crashing
+
+
+@pytest.mark.parametrize("fmt", ["md", "csv"])
+def test_compare_cli_format_md_csv_redacts_a_comparison_fn_valueerror_by_default(tmp_path, capsys, fmt):
+    # comparison_fn (compare.summarize, the default --comparison ratios)
+    # raises a ValueError that names the record's own accelerator type
+    # when no --baseline is given and that type has no default baseline
+    # (compare._baseline_for) -- --format md/csv publishes a table, so
+    # this refusal gets the same reveal-gated treatment as every other
+    # one in this mode: a fixed, field-free message unless --show-secrets
+    # is given. --format text is unaffected (checked separately below).
+    from conftest import make_record
+
+    rec = make_record("cublas", [1.0, 1.0, 1.0], accelerator_type="acme-internal-npu")
+    path = tmp_path / "no-baseline.jsonl"
+    path.write_text(record.dumps(rec) + "\n", encoding="utf-8")
+    with pytest.raises(SystemExit):
+        cli.main(["compare", str(path), "--format", fmt])
+    err = capsys.readouterr().err
+    assert "acme-internal-npu" not in err  # redacted by default (no --show-secrets).
+    assert "ratios comparison failed" in err
+    assert "--show-secrets" in err
+
+
+@pytest.mark.parametrize("fmt", ["md", "csv"])
+def test_compare_cli_format_md_csv_show_secrets_reveals_the_comparison_fn_valueerror(tmp_path, capsys, fmt):
+    from conftest import make_record
+
+    rec = make_record("cublas", [1.0, 1.0, 1.0], accelerator_type="acme-internal-npu")
+    path = tmp_path / "no-baseline.jsonl"
+    path.write_text(record.dumps(rec) + "\n", encoding="utf-8")
+    with pytest.raises(SystemExit):
+        cli.main(["compare", str(path), "--format", fmt, "--show-secrets"])
+    err = capsys.readouterr().err
+    assert "acme-internal-npu" in err  # --show-secrets reveals the real message.
+
+
+def test_compare_cli_format_text_never_redacts_a_comparison_fn_valueerror(tmp_path, capsys):
+    # --format text already shows every other raw value in this mode, so
+    # the reveal gate added for md/csv (above) must not change its
+    # existing, already-raw behaviour.
+    from conftest import make_record
+
+    rec = make_record("cublas", [1.0, 1.0, 1.0], accelerator_type="acme-internal-npu")
+    path = tmp_path / "no-baseline.jsonl"
+    path.write_text(record.dumps(rec) + "\n", encoding="utf-8")
+    with pytest.raises(SystemExit):
+        cli.main(["compare", str(path)])  # --format defaults to "text".
+    err = capsys.readouterr().err
+    assert "acme-internal-npu" in err
+
+
 # -- unified compare reporting/exit status --------------------------------
 
 def _write_jsonl(path, records):

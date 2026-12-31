@@ -283,15 +283,21 @@ _DOTTED_QUAD_SHAPE_RE = re.compile(r"(?:[0-9]{1,3}\.){3}[0-9]{1,3}", re.ASCII)
 
 
 def _has_unbounded_digit_or_ipv4_shape(value):
-    """The one rule every published string crosses -- other than
-    ``shape_key``/``library_sha256``-style hex digest fields, which this
-    module hashes unconditionally rather than ever publishing as text --
-    right before it is allowed raw, in place of a scattered set of
-    per-format digit bounds each of which had to be individually correct
-    (RFC #169 section 9: a release component, a CUDA/cuDNN/ROCm/git
-    build tag, an instance-type size suffix or a timestamp fraction that
-    was not bounded tightly enough let an account id or a private
-    address ride along inside an otherwise well-formed string).
+    """The one rule every one of this module's four named per-field
+    formats (``number``, ``version``, ``instance-type``, ``iso-time``)
+    applies to a value right before it is allowed raw, in place of a
+    scattered set of per-format digit bounds each of which had to be
+    individually correct (RFC #169 section 9: a release component, a
+    CUDA/cuDNN/ROCm/git build tag, an instance-type size suffix or a
+    timestamp fraction that was not bounded tightly enough let an
+    account id or a private address ride along inside an otherwise
+    well-formed string). It does not apply to ``shape_key``/``case_id``,
+    which this module replaces with a hash-shaped opaque token instead
+    of ever publishing their own original text at all, or to
+    ``library_sha256``, which is already a hex digest computed outside
+    this module and crosses raw once it matches its own fixed,
+    unrelated 64-hex-character ``x-public-allow`` pattern -- never
+    hashed again here, and never run through this check either.
     ``value`` is first normalised with Unicode NFKC, which rewrites a
     full-width digit (``"\uff11\uff12\uff13"``) to its ordinary ASCII
     form, so the ASCII-only digit classes below still find it; both
@@ -311,9 +317,10 @@ def _has_unbounded_digit_or_ipv4_shape(value):
     found immediately followed by a pre-release/build suffix with no
     separator of its own, such as ``"192.0.2.1rc1"``, which a check
     anchored to the whole string would miss). The per-field formats
-    below still decide whether a value is shaped like a version/
-    instance-type/timestamp at all; this is the one check that decides
-    whether crossing raw is actually safe."""
+    below still decide whether a value is shaped like a number/version/
+    instance-type/timestamp at all; this is the one check, applied by
+    every one of them, that decides whether crossing raw is actually
+    safe."""
     if not isinstance(value, str):
         return False
     normalized = unicodedata.normalize("NFKC", value)
@@ -325,10 +332,10 @@ _NUMBER_STRING_RE = re.compile(r"^\d+(?:\.\d+)?$", re.ASCII)
 # or README actually name, listed explicitly rather than matched by a
 # free-form shape: only the trailing size (nano/.../metal, below) may
 # vary at all. A shape-only bound ("a digit appears somewhere early")
-# still let an organisation-chosen name through the moment it happened
-# to put a digit early too ("p5-acme", "ops1-shadowteam") -- an explicit
-# list cannot be fooled by shape alone, only extended by adding a new
-# family this project genuinely uses.
+# would accept an organisation-chosen name whenever it happens to put a
+# digit early too ("p5-acme", "ops1-shadowteam") -- an explicit list is
+# never fooled by shape alone, and only grows by adding a new family
+# this project genuinely uses.
 _INSTANCE_FAMILIES = frozenset({
     "p5", "p6-b200", "p6-b300", "trn1", "trn2", "trn2n", "g5", "g6e", "c5", "m6i", "inf2",
 })
@@ -589,10 +596,10 @@ _KNOWN_PREFIXES = ("reference: ", "case: ")
 _EXCEPTION_SUFFIX_RE = re.compile(r"^([A-Za-z_][\w.]*(?:Error|Exception|Interrupt|Exit))(?::|$)")
 
 # Every exception type name ``exception_type_only`` ever keeps: matching
-# the "*Error"/"*Exception"/... *shape* alone accepted any made-up name
-# (a "TeamShadowOpsError" is shaped exactly like a real one), so the
-# shape match is only the first filter now -- the resulting name must
-# also be a member of this closed set. ``vars(builtins)`` is every
+# the "*Error"/"*Exception"/... *shape* alone would accept any made-up
+# name (a "TeamShadowOpsError" is shaped exactly like a real one), so
+# the shape match is only the first of two filters -- the resulting
+# name must also be a member of this closed set. ``vars(builtins)`` is every
 # exception Python itself ships (``RuntimeError``, ``ValueError``,
 # ``KeyboardInterrupt``, ...), which covers the overwhelming majority of
 # what ``runner.py``'s own blanket ``except Exception as e`` can ever
@@ -751,9 +758,11 @@ def _leak_matches(value):
                 if not re.search(r"[A-Za-z]", m.group(0)):
                     continue
                 # The only way a real hostname reaches final output at all
-                # is implementation.provenance.source_uri kept raw on one
-                # of ALLOWED_PUBLIC_PROVENANCE_HOSTS (_replace_source_uri);
-                # that host is intentionally public, not a leak.
+                # is implementation.provenance.source_uri rebuilt to its
+                # own canonical form on one of ALLOWED_PUBLIC_PROVENANCE_
+                # HOSTS (_replace_source_uri, _published_source_uri_is_
+                # approved); that host is intentionally public, not a
+                # leak.
                 if m.group(0).lower() in ALLOWED_PUBLIC_PROVENANCE_HOSTS:
                     continue
             yield label, m.group(0)
@@ -794,18 +803,26 @@ def scan_text_for_leaks(text, exempt=frozenset(), reveal=False):
 # four parts. The exemption below is granted only to the specific
 # package names (by key, not by parent) whose own real upstream
 # versioning genuinely uses four dot-separated numeric parts -- and, for
-# each of those packages, only to the handful of major versions that
-# package itself has actually shipped as four parts. Checking the
-# package name alone let a real package name with a *fabricated* major
-# version exempt itself ("nvidia-cudnn-cu13": "192.0.2.1" is not a
-# cuDNN release that has ever existed, but the name-only check let it
-# cross raw as though it were); checking name and major version together
-# closes that without re-refusing a genuine release.
+# each of those packages, only to the exact major.minor pairs that
+# package itself has actually shipped as four parts, not to the major
+# version alone. Checking the package name alone let a real package name
+# with a *fabricated* major version exempt itself ("nvidia-cudnn-cu13":
+# "192.0.2.1" is not a cuDNN release that has ever existed, but the
+# name-only check let it cross raw as though it were); checking the
+# major version alone still let a real package name with a genuine major
+# but a fabricated minor exempt itself ("nvidia-cublas": "13.52.10.20"
+# -- cuBLAS has so far only ever shipped major 13 as 13.0.x.x, never
+# 13.52 -- and "cudnn": "8.1.0.1" -- cuDNN has so far only ever shipped
+# major 8 as 8.9.x.x, never 8.1). A minor-version set of ``None`` below
+# means every minor that major version has shipped is accepted (cuDNN/
+# nvidia-cudnn-cu13 major 9, cuBLAS major 12), since each of those has
+# shipped more than one minor as four parts and no single minor stands
+# in for all of them the way 8.9 and 13.0 each do for their own major.
 _VERSION_DICT_PATHS = frozenset({"toolchain.versions"})
-_FOUR_PART_VERSION_MAJOR_VERSIONS = {
-    "cudnn": frozenset({"8", "9"}),
-    "nvidia-cudnn-cu13": frozenset({"8", "9"}),
-    "nvidia-cublas": frozenset({"12", "13"}),
+_FOUR_PART_VERSION_MAJOR_MINORS = {
+    "cudnn": {"8": frozenset({"9"}), "9": None},
+    "nvidia-cudnn-cu13": {"8": frozenset({"9"}), "9": None},
+    "nvidia-cublas": {"12": None, "13": frozenset({"0"})},
 }
 
 
@@ -813,17 +830,22 @@ def _four_part_version_exempt(key, release):
     """``release`` (a ``toolchain.versions`` entry's own release segment,
     before any ``+``) is a genuine four-part version of package ``key``:
     shaped like a dotted quad (``_ipv4_shaped_release``), for a package
-    name ``_FOUR_PART_VERSION_MAJOR_VERSIONS`` lists, *and* its own
-    leading part is one of the major versions that package has actually
-    shipped as four parts. A real package name paired with a major
-    version it has never shipped (a fabricated ``"nvidia-cublas":
-    "99.0.0.1"``) is exactly as plausible a private address as any other
-    four-part value, and is not exempted."""
-    majors = _FOUR_PART_VERSION_MAJOR_VERSIONS.get(key)
-    if not majors or not _ipv4_shaped_release(release):
+    name ``_FOUR_PART_VERSION_MAJOR_MINORS`` lists, *and* its own leading
+    major.minor pair is one that package has actually shipped as four
+    parts (or, for a major version that dict maps to ``None``, any minor
+    at all under that major). A real package name paired with a major or
+    major.minor it has never shipped (a fabricated ``"nvidia-cublas":
+    "99.0.0.1"`` or ``"nvidia-cublas": "13.52.10.20"``) is exactly as
+    plausible a private address as any other four-part value, and is not
+    exempted."""
+    pairs = _FOUR_PART_VERSION_MAJOR_MINORS.get(key)
+    if not pairs or not _ipv4_shaped_release(release):
         return False
-    major = release.split(".", 1)[0]
-    return major in majors
+    major, minor = release.split(".", 2)[:2]
+    if major not in pairs:
+        return False
+    allowed_minors = pairs[major]
+    return allowed_minors is None or minor in allowed_minors
 
 # flops and bytes are real measurement fields whose own magnitude is
 # unbounded by design (a large GEMM's own FLOP count, a large profile's
@@ -1084,10 +1106,13 @@ def _collect_sensitive_values(value, schema_node, found, min_len=6, path=""):
     than collected, and so is any field ``_replacer_for`` maps to
     ``_replace_error_text`` (every ``error``/``first_call_error`` leaf):
     each of those replacers' own value-dependent logic already decides,
-    per value, whether the original survives unchanged (an allow-listed
-    provenance host) or is replaced with something that can legitimately
-    equal the original (``exception_type_only`` of an error with no
-    prefix to strip, for example ``"KeyboardInterrupt"``) -- treating
+    per value, whether the original is rebuilt to a fixed, already-
+    approved form that discards everything else in it (an allow-listed
+    provenance host's own ``org/repo`` or package name, never the
+    original free-text path) or is replaced with something that can
+    legitimately equal the original (``exception_type_only`` of an error
+    with no prefix to strip, for example ``"KeyboardInterrupt"``) --
+    treating
     every "replace"-annotated field as unconditionally sensitive
     regardless of its own replacer would make the known-value check
     contradict this field's own intentional, idempotent-on-some-inputs
@@ -1523,16 +1548,32 @@ def _find_known_values(exported, auto_known, deny_known=(), schema=None, reveal=
                 # its release segment is version-shaped and either
                 # exempt (a genuine four-part release) or not
                 # IPv4-/digit-run-shaped, and its own local part (after
-                # a literal ``+``) is either absent or a known-public
-                # build tag -- never because this check re-approves
-                # something the real export path would not have.
+                # a literal ``+``) is either absent, a known-public
+                # build tag with no digit-run/IPv4 shape of its own, or
+                # this exact export's own opaque substitute for an
+                # unrecognised local part (``self_generated``) -- never
+                # because this check re-approves something the real
+                # export path would not have. The ``self_generated``
+                # branch is what lets an already-governed entry such as
+                # ``"2.16.0+toolchain-versions-local-<nonce>-0"`` stay
+                # governed even though its own release segment
+                # (``"2.16.0"``) happens to equal some other, unrelated
+                # field's real, auto-collected sensitive value: this
+                # exact value was never raw to begin with, so a
+                # substring match against it is not a leak to abort
+                # over, the same reason ``_scan``'s own two call sites
+                # below already OR in ``value in self_generated`` for a
+                # whole value this function's own value-transform
+                # branches above do not otherwise recognise.
                 pkg = path.rsplit(".", 1)[-1]
                 if isinstance(value, str):
                     release, sep, local = value.partition("+")
                     release_ok = _VERSION_RELEASE_RE.fullmatch(release) and (
                         _four_part_version_exempt(pkg, release)
                         or not _has_unbounded_digit_or_ipv4_shape(release))
-                    if release_ok and (not sep or _known_public_local_part_ok(local)):
+                    local_ok = not sep or local in self_generated or (
+                        _known_public_local_part_ok(local) and not _has_unbounded_digit_or_ipv4_shape(local))
+                    if release_ok and local_ok:
                         return True
         if not isinstance(schema_node, dict):
             return False
@@ -2097,6 +2138,34 @@ def _replace_as_hex_digest(value, state, path):
     return digest
 
 
+def _cudnn_int_version_as_dotted(value):
+    """``envinfo.toolchain_info``'s own ``"cudnn"`` entry comes straight
+    from ``torch.backends.cudnn.version()``, a plain Python ``int``
+    encoding ``MAJOR * 10000 + MINOR * 100 + PATCH`` (cuDNN's own
+    versioning convention; ``90102`` is cuDNN 9.1.2, ``91002`` is cuDNN
+    9.10.2) -- never a dotted string the way every other
+    ``toolchain.versions`` entry already is.
+    Decoded back to that same dotted form here so a real cuDNN version
+    can cross this field's own ordinary version checks instead of being
+    wholesale-opaqued merely for arriving as an ``int``, or for being
+    five or six digits long with no dots at all once stringified
+    (``_VERSION_RELEASE_RE``'s own ``\\d{1,4}``-per-component bound
+    rejects a bare ``"91002"`` outright, the same as any other
+    unbounded digit run). ``None`` for anything outside cuDNN's own
+    realistic major/minor/patch ranges (a negative number, or one too
+    large to be this encoding at all), so a value that is not really
+    this shape is never misread as though it were."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    if value < 10000 or value > 999999:
+        return None
+    major, remainder = divmod(value, 10000)
+    minor, patch = divmod(remainder, 100)
+    if major > 99 or minor > 99 or patch > 99:
+        return None
+    return f"{major}.{minor}.{patch}"
+
+
 def _replace_version_local_part(value, state, path, key):
     """A ``toolchain.versions`` entry (for example ``"2.6.0+team-shadow-
     ops"``) with only its local part (after a literal ``+``) substituted,
@@ -2125,8 +2194,8 @@ def _replace_version_local_part(value, state, path, key):
     exactly as plausible a private address as it is a real four-part
     package version, and only this function has the package name in
     scope to tell the two apart (``_four_part_version_exempt``). Once a
-    release is not exempt for this package and major version, it is
-    checked the same way every other published string is
+    release is not exempt for this package and major.minor version, it
+    is checked the same way every other published string is
     (``_has_unbounded_digit_or_ipv4_shape``): a dotted-quad shape or a
     run of ten or more digits anywhere opaques it wholesale, the same
     as a release with no version shape at all, rather than kept raw and
@@ -2134,7 +2203,30 @@ def _replace_version_local_part(value, state, path, key):
     this also catches a dotted-quad shape directly followed by a
     pre-release/build suffix with no separator of its own
     (``"192.0.2.1rc1"``), which checking the release segment's own
-    exact four-part shape alone would miss."""
+    exact four-part shape alone would miss.
+
+    The local part goes through the exact same digit-run/IPv4-shape
+    check once it is otherwise accepted (``_known_public_local_part_ok``
+    or absent), not only the release in front of it: ``_known_public_
+    local_part_ok``'s own git-hex-tag shape (``"git" + 7-12 hex
+    characters``) accepts a hex alphabet that is itself nine-tenths
+    decimal digits, so a value such as ``"2.7.0+git1234567890a"`` would
+    otherwise cross this field's own release-only check, with its own
+    account-id-length run of decimal digits riding along inside a
+    local part this function would have called "known public" and let
+    through unchecked.
+
+    ``key == "cudnn"`` gets one more step before any of the above: a
+    plain, non-string ``int`` there is ``envinfo.toolchain_info``'s own
+    raw ``torch.backends.cudnn.version()`` reading, decoded back to an
+    ordinary dotted version string (``_cudnn_int_version_as_dotted``)
+    so a real cuDNN version crosses this field's own normal checks
+    below instead of being wholesale-opaqued merely for arriving as an
+    int."""
+    if key == "cudnn" and not isinstance(value, str):
+        decoded = _cudnn_int_version_as_dotted(value)
+        if decoded is not None:
+            value = decoded
     if not isinstance(value, str):
         return state.opaque(path, value)
     release, sep, local = value.partition("+")
@@ -2142,7 +2234,9 @@ def _replace_version_local_part(value, state, path, key):
         return state.opaque(path, value)
     if not _four_part_version_exempt(key, release) and _has_unbounded_digit_or_ipv4_shape(release):
         return state.opaque(path, value)
-    if not sep or _known_public_local_part_ok(local):
+    if not sep:
+        return value
+    if _known_public_local_part_ok(local) and not _has_unbounded_digit_or_ipv4_shape(local):
         return value
     return f"{release}+{state.opaque(f'{path}.local', local)}"
 
@@ -2158,8 +2252,10 @@ def _replace_version_local_part(value, state, path, key):
 # chosen generically from the field's own declared type here, rather
 # than one hand-picked function per field). ``implementation.provenance.
 # source_uri`` still needs its own entry because its substitute depends
-# on the value itself (kept unchanged on an allow-listed host);
-# ``shape_key``/``case_id`` need the hex-digest wrapper above because
+# on the value itself (rebuilt to a canonical, minimal org/repo or
+# pypi.org/project/<name> form on an allow-listed host, replaced with a
+# per-export opaque token otherwise -- never the original free-text path
+# either way); ``shape_key``/``case_id`` need the hex-digest wrapper above because
 # their own pattern is narrower than "any string"; ``toolchain.versions``
 # entries are reached through ``additionalProperties`` (no fixed dotted
 # path of their own), so they are applied by field *name* inside ``_walk``

@@ -447,8 +447,12 @@ def main(argv=None):
                             f"{opts.derived_out_dir!r}; the public derived/ files and the private mapping "
                             "must never share a directory tree")
             if os.path.exists(opts.map_out):
-                # Refused outright, empty or not -- the same reasoning as
-                # --out immediately above: another export's own
+                # A fast, non-reserving check only: failing early here, on
+                # an obviously-bad path, saves reading and exporting a
+                # whole batch for nothing. It is not this field's only
+                # guard -- the exclusive reservation below, made right
+                # before --out is opened, is the one that actually closes
+                # the race this message describes (another export's own
                 # just-reserved mapping file is also empty until that
                 # export finishes and writes it, so deleting and
                 # recreating it here would let this process silently
@@ -456,27 +460,25 @@ def main(argv=None):
                 # is still holding it open, and then write its own
                 # mapping to the now-unlinked file while reporting
                 # success -- losing that other export's mapping with no
-                # error from either side.
+                # error from either side).
                 p.error(f"--map-out {opts.map_out!r} already exists; write one export's mapping to one "
                         "new file")
-            # Reserved exclusively, with no group/other access, before a
-            # single byte of the public --out or any derived/ file is
-            # written -- a bare existence check followed by a later plain
-            # "w" open leaves a window in which --out's own write (or
-            # anything else) could claim this exact path first; this
-            # reservation closes that window, and the mode keeps the
-            # mapping unreadable to anything but its own owner from the
-            # instant it exists. The mapping's own content is written
-            # only at the very end, once --out and every derived file are
-            # already safely on disk.
-            try:
-                map_out_fd = os.open(opts.map_out, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-            except FileExistsError:
-                p.error(f"--map-out {opts.map_out!r} already exists; write one export's mapping to one "
-                        "new file")
+            # The reservation itself (the exclusive os.open that actually
+            # creates this file) happens much later in this function, only
+            # once every input has been read, validated and serialized to
+            # its final JSON text -- never here, while the batch has not
+            # even been opened yet. Reserving this early left a window
+            # (closed below) in which an unrelated failure reading or
+            # validating the batch -- a bad input path, invalid JSON, a
+            # missing --derived-out-dir, an unreadable --deny-file -- had
+            # already created this file and had no cleanup step of its
+            # own to remove it again, so retrying the same command after
+            # fixing that unrelated problem then found an orphaned, still-
+            # empty --map-out in the way.
 
         def _release_reserved_map_out():
-            # Called on every failure path between the reservation above
+            # Called on every failure path between the reservation (made
+            # much later in this function, just before --out is opened)
             # and the one successful write at the very end of this
             # command: this process's own reserved, still-empty
             # --map-out file must never be left behind just because
@@ -629,7 +631,9 @@ def main(argv=None):
                                 for d in derived_in]
         except (export_mod.UnknownSchemaVersion, export_mod.PublicExportLeak, export_mod.InvalidDerivedFile,
                 record.InvalidRecord, ValueError) as e:
-            _release_reserved_map_out()
+            # --map-out is not reserved until well after this point (see
+            # below, just before --out is opened), so there is nothing of
+            # its own to release here yet.
             p.error(str(e))
         # Every derived file's own output path is computed and checked
         # for an in-batch collision (two derived inputs of *this*
@@ -644,7 +648,9 @@ def main(argv=None):
         seen_paths = {}
         for out_path in derived_out_paths:
             if out_path in seen_paths:
-                _release_reserved_map_out()
+                # --map-out is not reserved until just before --out is
+                # opened, well after this point, so there is nothing of
+                # this process's own to release here yet.
                 p.error(f"two derived inputs both resolve to {out_path!r} after export; "
                         "each record_id/extractor/extractor_version combination needs its own output path")
             seen_paths[out_path] = True
@@ -667,7 +673,10 @@ def main(argv=None):
             serialized_mapping = json.dumps(state.mapping(), allow_nan=False, separators=(", ", ": "),
                                              indent=2) if opts.map_out else None
         except ValueError as e:
-            _release_reserved_map_out()
+            # Same as the collision check just above: --map-out's own
+            # reservation does not happen until just before --out is
+            # opened, below, so nothing of this process's own is
+            # reserved yet at this point in the function.
             p.error(f"this batch cannot be serialized: {e}")
         # --out is opened exclusively (O_CREAT | O_EXCL), not a plain
         # "a" (append) open: the same race-safety guarantee --map-out's
@@ -679,6 +688,34 @@ def main(argv=None):
         # the early, non-atomic existence check above cannot by itself
         # prevent (that check and this open are two separate syscalls,
         # with a window between them).
+        # --map-out's own reservation is made here, right before --out is
+        # opened, now that every input has been read, validated,
+        # exported and serialized to its final JSON text (the comment at
+        # the top of this function, above, explains why this moved out
+        # of the early --map-out block). Exclusive create (O_CREAT |
+        # O_EXCL), mode 0600 -- the same race-safety guarantee --out's
+        # own open just below has, and the private mapping's own file is
+        # never group/world-readable even for the brief window before
+        # its content is written.
+        if opts.map_out:
+            try:
+                map_out_fd = os.open(opts.map_out, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            except FileExistsError:
+                # Another process (or this same path reserved and raced
+                # against between the early, non-reserving existence
+                # check above and this exclusive create) got there
+                # first; nothing of this process's own to release, since
+                # its own open never succeeded.
+                p.error(f"--map-out {opts.map_out!r} already exists; write one export's mapping to one "
+                        "new file")
+            except OSError as e:
+                # A typo'd directory, a missing parent, a permissions
+                # problem -- any failure other than the file already
+                # existing. Named here, with the underlying OSError's own
+                # text, rather than left to propagate as an uncaught
+                # traceback the way an --out into a missing directory
+                # used to.
+                p.error(f"--map-out {opts.map_out!r} could not be created: {e}")
         # Any FileExistsError here refuses outright, with no fallback
         # that reopens and re-checks the existing file's size: a file a
         # concurrent export has just created is also empty until its
@@ -701,6 +738,13 @@ def main(argv=None):
             # private file behind.
             _release_reserved_map_out()
             p.error(f"--out {opts.out!r} already exists; write one export to one new file")
+        except OSError as e:
+            # Same reasoning as --map-out's own OSError handler above: a
+            # typo'd directory or similar, named with its own text rather
+            # than left as an uncaught traceback, and --map-out's own
+            # reservation released either way.
+            _release_reserved_map_out()
+            p.error(f"--out {opts.out!r} could not be created: {e}")
         # os.path.realpath's own string comparison, above, cannot see a
         # collision that is only a matter of letter case on a
         # case-insensitive filesystem (the macOS/Windows default): two
@@ -712,52 +756,67 @@ def main(argv=None):
         # time, now that --out itself is created/opened, so it is
         # checked once more right before the write that would otherwise
         # silently land in --map-out's own reserved file.
-        with os.fdopen(out_fd, "a", encoding="utf-8") as f:
-            if opts.map_out and os.path.exists(opts.map_out) and os.path.samefile(opts.out, opts.map_out):
-                f.close()
-                os.remove(opts.out)
-                _release_reserved_map_out()
-                p.error(f"--out {opts.out!r} and --map-out {opts.map_out!r} resolve to the same file on "
-                        "this filesystem (likely a case-only difference on a case-insensitive "
-                        "filesystem); the public export and its own private mapping must never be the "
-                        "same file")
-            for line in serialized_records:
-                f.write(line + "\n")
-        for out_path, line in zip(derived_out_paths, serialized_derived):
-            os.makedirs(os.path.dirname(out_path), exist_ok=True)
-            try:
-                # Exclusive create, not "w": still the race-safety
-                # backstop for a collision the pre-checks above cannot
-                # see (a concurrent process, or a symlink) -- the
-                # in-batch and directory-emptiness checks above are what
-                # catch the ordinary case before any file is written.
-                with open(out_path, "x", encoding="utf-8") as f:
-                    f.write(line)
-            except FileExistsError:
-                _release_reserved_map_out()
-                p.error(f"{out_path} already exists; refusing to overwrite a derived file this export "
-                        "already wrote")
-        if opts.map_out:
-            # Its content is written last, after --out and every derived
-            # file are already safely on disk -- if something above had
-            # failed partway, there would be no mapping whose own
-            # substitutes do not fully match what actually got published
-            # -- but the file itself (and its 0600 mode) was already
-            # reserved, exclusively, before any of that public content
-            # was written, closing the window a bare "did it exist
-            # already" check followed by a later plain "w" open would
-            # leave.
-            # serialized_mapping, not a fresh json.dump(state.mapping(), ...)
-            # here: state.mapping() was already serialized, and checked for
-            # a non-finite value, in the one up-front serialization step
-            # above, before --out or any derived file was even opened --
-            # calling json.dump a second time here would re-derive the same
-            # text from the same state (harmless today, since nothing
-            # mutates state.mapping() in between), but it would also quietly
-            # stop being the thing that step's own non-finite check actually
-            # covers the moment the two ever diverged.
-            with os.fdopen(map_out_fd, "w", encoding="utf-8") as f:
-                f.write(serialized_mapping)
+        # The whole write phase below -- --out's own content, every
+        # derived file, and finally the mapping -- is one outer try: any
+        # OSError that is not already one of the more specific cases
+        # caught inline (a full disk, a permissions change racing this
+        # process, a derived file's own parent directory disappearing
+        # out from under os.makedirs) releases --map-out's own
+        # reservation and reports a clean error, the same as every
+        # earlier failure path in this function, rather than an
+        # uncaught traceback. FileExistsError (a subclass of OSError) is
+        # still caught first, and more specifically, at the one point
+        # below that treats it as its own distinct outcome.
+        try:
+            with os.fdopen(out_fd, "a", encoding="utf-8") as f:
+                if opts.map_out and os.path.exists(opts.map_out) and os.path.samefile(opts.out, opts.map_out):
+                    f.close()
+                    os.remove(opts.out)
+                    _release_reserved_map_out()
+                    p.error(f"--out {opts.out!r} and --map-out {opts.map_out!r} resolve to the same file on "
+                            "this filesystem (likely a case-only difference on a case-insensitive "
+                            "filesystem); the public export and its own private mapping must never be the "
+                            "same file")
+                for line in serialized_records:
+                    f.write(line + "\n")
+            for out_path, line in zip(derived_out_paths, serialized_derived):
+                os.makedirs(os.path.dirname(out_path), exist_ok=True)
+                try:
+                    # Exclusive create, not "w": still the race-safety
+                    # backstop for a collision the pre-checks above cannot
+                    # see (a concurrent process, or a symlink) -- the
+                    # in-batch and directory-emptiness checks above are what
+                    # catch the ordinary case before any file is written.
+                    with open(out_path, "x", encoding="utf-8") as f:
+                        f.write(line)
+                except FileExistsError:
+                    _release_reserved_map_out()
+                    p.error(f"{out_path} already exists; refusing to overwrite a derived file this export "
+                            "already wrote")
+            if opts.map_out:
+                # Its content is written last, after --out and every derived
+                # file are already safely on disk -- if something above had
+                # failed partway, there would be no mapping whose own
+                # substitutes do not fully match what actually got published
+                # -- but the file itself (and its 0600 mode) was already
+                # reserved, exclusively, before any of that public content
+                # was written, closing the window a bare "did it exist
+                # already" check followed by a later plain "w" open would
+                # leave.
+                # serialized_mapping, not a fresh json.dump(state.mapping(), ...)
+                # here: state.mapping() was already serialized, and checked for
+                # a non-finite value, in the one up-front serialization step
+                # above, before --out or any derived file was even opened --
+                # calling json.dump a second time here would re-derive the same
+                # text from the same state (harmless today, since nothing
+                # mutates state.mapping() in between), but it would also quietly
+                # stop being the thing that step's own non-finite check actually
+                # covers the moment the two ever diverged.
+                with os.fdopen(map_out_fd, "w", encoding="utf-8") as f:
+                    f.write(serialized_mapping)
+        except OSError as e:
+            _release_reserved_map_out()
+            p.error(f"writing the export failed: {e}")
         print(f"kernel-bench: exported {len(exported_records)} record(s) to {opts.out}"
               + (f" and {len(exported_derived)} derived file(s) to {opts.derived_out_dir}" if derived_in else "")
               + (f" (mapping: {opts.map_out})" if opts.map_out else ""),
@@ -853,6 +912,16 @@ def main(argv=None):
         try:
             result = comparison_fn(records, opts.baseline, **fn_kwargs)
         except ValueError as e:
+            # comparison_fn's own ValueError text can name a real
+            # accelerator type or implementation (for example "no
+            # default baseline for accelerator type acme-internal-npu");
+            # --format md/csv publishes a table, so this message gets
+            # the same reveal-gated treatment every other refusal in
+            # this mode already has -- a fixed, field-free message
+            # unless --show-secrets is given. --format text already
+            # shows every other raw value, so it is unaffected.
+            if opts.format in ("md", "csv") and not opts.show_secrets:
+                p.error(f"{opts.comparison} comparison failed (pass --show-secrets to see why)")
             p.error(str(e))
         result["warnings"] = legacy_note + unreadable + schema_warnings + result["warnings"]
         report_fn = {"ratios": compare.format_report, "per-group": compare.format_report_a,

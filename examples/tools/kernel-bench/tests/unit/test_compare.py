@@ -182,6 +182,25 @@ def test_nonfinite_output_is_marked_not_reported_as_exact():
     assert "nonfinite=100" in compare.format_table(s["rows"])
 
 
+def test_a_mean_abs_integer_too_large_for_a_float_degrades_to_no_mean_not_a_crash():
+    # accuracy.outputs[*].mean_abs is read from an unvalidated record (a
+    # hand-edited or legacy-migrated one, not something accuracy_summary
+    # itself ever produces); a Python int can be arbitrarily large, and
+    # math.isfinite converts its argument through a C double internally
+    # -- an int too big for that conversion raises OverflowError rather
+    # than returning False, which used to crash this function instead of
+    # giving the same "no mean could be computed" outcome a non-numeric
+    # mean_abs already gets. A ~400-digit integer is nowhere near a real
+    # accuracy error, but a malformed record's own mean_abs can hold any
+    # integer at all.
+    broken = {"reference": "float64",
+              "outputs": {"c": {"max_abs": 0.0, "mean_abs": 10 ** 400, "nonfinite": 0}}}
+    s = compare.summarize([rec("cublas", [1.0, 1.0, 1.0]), rec("triton", [1.0, 1.0, 1.0], accuracy=broken)])
+    row = one(s, impl="triton")
+    assert row["mean_abs_error"] is None
+    assert row["nonfinite"] == 1  # the "a mean could not be computed at all" rule still applies
+
+
 @pytest.mark.parametrize("bad_nonfinite", ["not-a-number", [1, 2], {"n": 1}, -3, 1.5, float("nan"), None])
 def test_a_non_numeric_nonfinite_value_degrades_to_zero_not_a_crash(bad_nonfinite):
     # accuracy.outputs[*].nonfinite is read from an unvalidated record (a

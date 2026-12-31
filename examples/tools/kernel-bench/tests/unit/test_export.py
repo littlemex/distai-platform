@@ -513,6 +513,41 @@ def test_toolchain_versions_a_non_string_value_is_opaqued_not_crossed_raw(valid_
     assert export.find_internal_leaks(out) == []
 
 
+def test_toolchain_versions_cudnn_int_version_is_decoded_to_a_dotted_string(valid_record):
+    # envinfo.toolchain_info's own "cudnn" entry is torch.backends.cudnn.
+    # version()'s raw int reading (runner.py's _TOOLCHAIN_VERSION_KEYS),
+    # never a dotted string the way every other toolchain.versions entry
+    # already is -- encoded as MAJOR * 10000 + MINOR * 100 + PATCH, so
+    # 91002 is cuDNN 9.10.2. Without _cudnn_int_version_as_dotted, this
+    # would fall straight into the generic "not isinstance(value, str)"
+    # branch and be wholesale-opaqued -- safe, but a real, public cuDNN
+    # version number has nothing to hide and should cross raw as an
+    # ordinary dotted version the same as any other package here.
+    rec = copy.deepcopy(valid_record)
+    rec["toolchain"] = dict(rec["toolchain"], versions={"cudnn": 91002})
+    record.check(rec)  # additionalProperties: true places no type restriction here
+    out = export.export_record(rec, export.ExportState())
+    assert out["toolchain"]["versions"]["cudnn"] == "9.10.2"
+    assert export.find_internal_leaks(out) == []
+
+
+@pytest.mark.parametrize("bad_value", [-1, 0, 9999, 1000000, 3.5])
+def test_toolchain_versions_cudnn_int_version_outside_the_realistic_range_is_opaqued(valid_record, bad_value):
+    # _cudnn_int_version_as_dotted returns None for anything outside
+    # cuDNN's own realistic major/minor/patch ranges (too small, too
+    # large, or not an int at all) -- the value must then fall through
+    # to the same wholesale-opaque outcome as any other value this
+    # module cannot read as a version, never crossed raw as though it
+    # had been decoded.
+    rec = copy.deepcopy(valid_record)
+    rec["toolchain"] = dict(rec["toolchain"], versions={"cudnn": bad_value})
+    record.check(rec)  # additionalProperties: true places no type restriction here
+    out = export.export_record(rec, export.ExportState())
+    assert out["toolchain"]["versions"]["cudnn"] != bad_value
+    assert isinstance(out["toolchain"]["versions"]["cudnn"], str)
+    assert export.find_internal_leaks(out) == []
+
+
 def test_config_tuned_on_distribution_an_object_is_opaqued_not_published_whole(valid_record):
     # config.tuned_on.distribution carries only an "x-public-allow"
     # enum, deliberately no "type" at all (publication limits never
@@ -720,6 +755,29 @@ def test_toolchain_versions_entry_with_an_unsafe_local_part_still_loses_only_the
     assert export.find_internal_leaks(out) == []
 
 
+def test_toolchain_versions_entry_with_a_mostly_decimal_git_tag_local_part_still_loses_the_local_part(valid_record):
+    # "git" followed by eleven digits of an account id plus one trailing
+    # hex letter is a valid 12-character hex string -- within
+    # _KNOWN_PUBLIC_LOCAL_PART_RE's own 7-12 character bound for a git
+    # hash -- and _known_public_local_part_ok's all-decimal rejection
+    # does not fire, because the trailing letter means the local part is
+    # not made up of decimal digits alone. Eleven of an account id's own
+    # digits in a row are still exactly as plausible a private number as
+    # the same digits with no trailing letter at all, so
+    # _replace_version_local_part must also run its own digit-run check
+    # (_has_unbounded_digit_or_ipv4_shape) against the local part, not
+    # rely on _known_public_local_part_ok alone.
+    rec = copy.deepcopy(valid_record)
+    local = "git" + _FAKE_ACCOUNT_ID[:11] + "a"
+    rec["toolchain"] = dict(rec["toolchain"], versions={"torch": "2.6.0+" + local})
+    record.check(rec)  # must not raise
+    out = export.export_record(rec, export.ExportState())  # must not raise either
+    published = out["toolchain"]["versions"]["torch"]
+    assert published.startswith("2.6.0+")
+    assert _FAKE_ACCOUNT_ID[:11] not in published
+    assert export.find_internal_leaks(out) == []
+
+
 def test_a_pythonhosted_wheel_url_is_rebuilt_to_the_canonical_pypi_project_url():
     # files.pythonhosted.org is on ALLOWED_PUBLIC_PROVENANCE_HOSTS and has
     # no org/repo concept to restrict by (unlike github.com), but it also
@@ -894,8 +952,8 @@ def test_the_leak_scanner_never_scans_a_floats_fractional_digits():
     assert export.find_internal_leaks(
         {"measurement": {"tflops": float(f"4321.{_FAKE_ACCOUNT_ID}")}}) == []
     # Embedding the same digits in the *integer* part is still caught --
-    # this guards against a fix that stopped scanning numbers altogether
-    # rather than only their fractional digits.
+    # this guards against a number scan that stops looking at numbers
+    # altogether rather than only skipping their fractional digits.
     assert export.find_internal_leaks(
         {"measurement": {"tflops": float(f"{_FAKE_ACCOUNT_ID}.5")}}) != []
     # A non-finite float has no integer part to convert at all and must
@@ -1014,7 +1072,7 @@ def test_accuracy_outputs_drops_a_non_finite_numeric_value(bad_value):
     # later json.dumps(..., allow_nan=False) that writes --out refuses a
     # non-finite float outright, and that refusal must never happen
     # mid-write with part of a batch already on disk -- the same reason
-    # cli.py's own export command now serializes every record up front,
+    # cli.py's own export command serializes every record up front,
     # before any output file is opened, rather than mid-loop.
     rec = _small_record("run-a", 0, "att-1")
     rec["accuracy"]["outputs"] = {"c": {"max_abs": 1e-2, "mean_abs": bad_value, "elements": 100}}
@@ -1154,6 +1212,27 @@ def test_layout_and_clock_policy_evidence_survive_export_as_their_own_declared_t
     assert isinstance(out["layout"], dict)
     assert isinstance(out["clock_policy"]["evidence"], list)
     assert record.validate_against_schema(out) == []
+    assert export.find_internal_leaks(out) == []
+
+
+def test_input_params_a_non_finite_value_is_dropped_not_published_raw(valid_record):
+    # input.params' own "x-public-value-format": "number" (_is_finite_
+    # number) drops a NaN/Infinity value outright, the same way any
+    # other disallowed shape under an open-dict value format is dropped
+    # -- rather than publish it raw and let the later json.dumps(...,
+    # allow_nan=False) that writes --out refuse it outright, mid-write,
+    # with part of the batch already on disk. json.loads happily parses
+    # the non-standard tokens NaN/Infinity/-Infinity a hand-edited or
+    # legacy-migrated record's own input.params can hold into exactly
+    # these Python floats, so this is reachable from ordinary input, not
+    # only from export's own code.
+    rec = copy.deepcopy(valid_record)
+    rec["input"] = {"distribution": "normal", "params": {"mean": 0.0, "std": float("nan")}, "seed": 0}
+    record.check(rec)  # additionalProperties: true places no type restriction here
+    out = export.export_record(rec, export.ExportState())
+    assert "std" not in out["input"]["params"]
+    assert out["input"]["params"]["mean"] == 0.0
+    json.dumps(out, allow_nan=False)  # must not raise: no NaN survived anywhere in the published record.
     assert export.find_internal_leaks(out) == []
 
 
@@ -1354,10 +1433,10 @@ def test_source_uri_on_an_allowlisted_host_with_an_unlisted_repo_is_replaced():
     # the Error/Exception suffix is therefore never a legitimate module
     # qualifier, only ever free text spliced directly onto it (a
     # hostname here, a package path elsewhere); only the segment after
-    # the last dot is kept, exactly the way "mymodule.RuntimeError" and
+    # the last dot is kept, so "mymodule.RuntimeError" and
     # "gpu07.corp.internal.OSError" -- indistinguishable by shape alone
-    # -- are now both reduced to their bare, allow-listed exception
-    # name. A dotted prefix in front of a name that is *not* on the
+    # -- both reduce to their bare, allow-listed exception name. A
+    # dotted prefix in front of a name that is *not* on the
     # allow list (made up, exactly like "mymodule.CustomError") still
     # does not cross raw just because the suffix shape matched.
     ("mymodule.RuntimeError: bad input", "RuntimeError"),
@@ -1526,21 +1605,25 @@ def test_derived_data_is_always_dropped():
 
 def test_derived_extractor_version_rejects_a_full_width_digit_account_id():
     # extractor_version's own "x-public-allow" format is "number" (a bare
-    # digit-string counter, the real fixtures use "1"): before re.ASCII
-    # was added to _NUMBER_STRING_RE, Python's own Unicode-aware \d
-    # fullmatched a full-width digit string exactly as readily as an
-    # ordinary ASCII one, which bypassed the ASCII-only "12-digit account
-    # id" leak-scanner pattern entirely (that pattern never saw the value
-    # as a leak-shaped string at all, since it only looks for [0-9]).
-    # re.ASCII closes this the opposite way: the full-width string must
-    # now fail the format's own well-formedness check and degrade to the
+    # digit-string counter, the real fixtures use "1"), and _NUMBER_
+    # STRING_RE is compiled with re.ASCII: Python's own Unicode-aware \d
+    # would otherwise fullmatch a full-width digit string exactly as
+    # readily as an ordinary ASCII one, bypassing the ASCII-only
+    # "12-digit account id" leak-scanner pattern entirely (that pattern
+    # never sees the value as a leak-shaped string at all, since it only
+    # looks for [0-9]). re.ASCII closes this: the full-width string must
+    # fail the format's own well-formedness check and degrade to the
     # generic opaque substitute, the same as any other value this format
     # rejects, rather than ever crossing raw as though it were a real
-    # digit-string counter.
+    # digit-string counter. json.dumps' own default escapes every
+    # non-ASCII character to a \uXXXX sequence, so the raw full-width
+    # canary text could never appear in that string regardless of
+    # whether it actually survived export -- ensure_ascii=False is
+    # required here for the containment check below to mean anything.
     out = export.export_derived(_derived("run-a/0/att-1/0", extractor_version=_CANARY_ACCOUNT_ID_FULLWIDTH),
                                   export.ExportState(), reveal=True)
     assert out["extractor_version"] != _CANARY_ACCOUNT_ID_FULLWIDTH
-    assert _CANARY_ACCOUNT_ID_FULLWIDTH not in json.dumps(out)
+    assert _CANARY_ACCOUNT_ID_FULLWIDTH not in json.dumps(out, ensure_ascii=False)
 
 
 def test_derived_record_id_matches_its_records_own_export():
@@ -1707,6 +1790,48 @@ def test_cli_refuses_a_map_out_file_that_already_has_content(tmp_path):
     with pytest.raises(SystemExit):
         cli.main(["export", "--public", str(infile), "--out", str(tmp_path / "public.jsonl"),
                   "--map-out", str(mapfile)])
+
+
+def test_cli_refuses_a_map_out_file_that_already_exists_even_if_empty(tmp_path):
+    # An empty file at --map-out's own path looks exactly like another
+    # concurrent export's own fresh reservation, which is still empty
+    # until that export finishes and writes it -- "empty" is never
+    # evidence this path is safe to reuse, only evidence that whatever
+    # created it has not written anything yet, the same reasoning
+    # test_cli_refuses_a_map_out_file_that_already_has_content applies
+    # to a file that already holds unrelated content.
+    cli = load("cli")
+    infile = tmp_path / "records.jsonl"
+    infile.write_text(record.dumps(_small_record("run-a", 0, "att-1")) + "\n", encoding="utf-8")
+    mapfile = tmp_path / "map.json"
+    mapfile.write_text("", encoding="utf-8")
+    with pytest.raises(SystemExit):
+        cli.main(["export", "--public", str(infile), "--out", str(tmp_path / "public.jsonl"),
+                  "--map-out", str(mapfile)])
+    assert not (tmp_path / "public.jsonl").exists()  # refused before --out itself is ever written
+
+
+def test_cli_map_out_reservation_is_released_when_out_is_a_typo_d_path(tmp_path):
+    # --map-out's own exclusive reservation is made only once every
+    # input has been read, validated, exported and serialized to its
+    # final JSON text -- right before --out is opened -- so a failure
+    # opening --out itself (a typo'd directory that does not exist, for
+    # example) happens after that reservation, not before it: os.path.
+    # exists(opts.out) is False for a path whose parent directory is
+    # missing too (no exception, just "no"), so this reaches --out's own
+    # os.open only after --map-out is already reserved. FileNotFoundError
+    # (raised by that open, not FileExistsError) must still release
+    # --map-out's own reservation through the OSError handler added for
+    # exactly this failure, rather than leave an orphaned, still-empty
+    # file in the way of a retry, or an uncaught traceback.
+    cli = load("cli")
+    infile = tmp_path / "records.jsonl"
+    infile.write_text(record.dumps(_small_record("run-a", 0, "att-1")) + "\n", encoding="utf-8")
+    out_path = tmp_path / "missing-dir" / "public.jsonl"
+    mapfile = tmp_path / "map.json"
+    with pytest.raises(SystemExit):
+        cli.main(["export", "--public", str(infile), "--out", str(out_path), "--map-out", str(mapfile)])
+    assert not mapfile.exists()  # --map-out's own reservation was released, not left behind.
 
 
 def _filesystem_is_case_insensitive(tmp_path):
@@ -2222,6 +2347,26 @@ _T1_CASES = [
      lambda rec, c: rec["harness"].__setitem__("version", c)),
     ("version (harness.version), build-metadata local part", _ALL_CANARIES,
      lambda rec, c: rec["harness"].__setitem__("version", f"2.7.0+{c}")),
+    # A dotted-quad shape (or an account-id-length digit run) directly
+    # followed by a pre-release suffix with no separator of its own
+    # ("192.0.2.1rc1", "123456789012rc1") is still found by
+    # _has_unbounded_digit_or_ipv4_shape's own unanchored search even
+    # though _VERSION_RELEASE_RE's own structural match stops before the
+    # "rc" -- every scalar "version"-format field goes through this same
+    # check (_is_safe_version_string), not only toolchain.versions.
+    ("version (harness.version), private-IPv4-shaped release directly followed by a pre-release suffix",
+     (_CANARY_IPV4,),
+     lambda rec, c: rec["harness"].__setitem__("version", f"{c}rc1")),
+    ("version (harness.version), account-id-length digit run directly followed by a pre-release suffix",
+     _HEX_SAFE_CANARIES,
+     lambda rec, c: rec["harness"].__setitem__("version", f"{c}rc1")),
+    ("version (harness.version), account-id-length digit run as a dotted release component, "
+     "followed by a pre-release suffix",
+     _HEX_SAFE_CANARIES,
+     lambda rec, c: rec["harness"].__setitem__("version", f"1.{c}a0")),
+    ("version (harness.version), build-metadata local part shaped like an all-decimal git hash",
+     _HEX_SAFE_CANARIES,
+     lambda rec, c: rec["harness"].__setitem__("version", f"2.7.0+git{c}")),
     ("driver (accelerator.driver), whole value", _ALL_CANARIES,
      lambda rec, c: rec["accelerator"].__setitem__("driver", c)),
     ("driver (accelerator.driver), build-metadata local part", _ALL_CANARIES,
@@ -2321,14 +2466,14 @@ _T1_CASES = [
     # digit run at all, so this is expected to be refused at the
     # well-formedness check itself, before _has_unbounded_digit_or_ipv4_
     # shape's own NFKC normalisation would even need to run -- still
-    # worth a dedicated case, since re.ASCII silently not being applied
-    # here any more is exactly the regression this would catch.
+    # worth a dedicated case, since _VERSION_RELEASE_RE not being
+    # compiled with re.ASCII would silently accept this as well-formed.
     ("toolchain.versions (torch), whole value, full-width digits", _FULLWIDTH_CANARIES,
      lambda rec, c: rec["toolchain"].__setitem__("versions", {"torch": c})),
     ("version (harness.version), whole value, full-width digits", _FULLWIDTH_CANARIES,
      lambda rec, c: rec["harness"].__setitem__("version", c)),
     # A real package name paired with a major version it has never
-    # shipped as four parts (cuDNN's own _FOUR_PART_VERSION_MAJOR_VERSIONS
+    # shipped as four parts (cuDNN's own _FOUR_PART_VERSION_MAJOR_MINORS
     # only lists "8"/"9") is exactly as plausible a private address as any
     # other four-part value -- the name-only check this class test would
     # otherwise never distinguish from the legitimate T2 case
@@ -2363,7 +2508,12 @@ def test_a_canary_never_crosses_raw_in_any_strict_format(valid_record, label, ca
         exported = export.export_record(rec, export.ExportState(), reveal=True)
     except (export.PublicExportLeak, export.UnknownSchemaVersion, record.InvalidRecord, ValueError):
         return  # a refusal is an acceptable outcome -- see the docstring above.
-    assert canary not in json.dumps(exported), label
+    # ensure_ascii=False: the default escapes every non-ASCII character to a
+    # \uXXXX sequence, which would make a full-width canary (_FULLWIDTH_
+    # CANARIES, above) structurally unable to appear in this string even if
+    # it had survived export raw -- the containment check below means
+    # nothing against that canary without this.
+    assert canary not in json.dumps(exported, ensure_ascii=False), label
 
 
 # -- the digit-run threshold's own boundary -------------------------------
@@ -2509,6 +2659,57 @@ def test_approved_source_uri_still_exports_when_impl_source_names_the_same_repo(
     assert "facebookexperimental/triton" in known  # the coincidence this test is built on.
     out = export.export_record(rec, export.ExportState(), batch_known=known, reveal=True)  # must not raise.
     assert out["implementation"]["provenance"]["source_uri"] == "https://github.com/facebookexperimental/triton"
+
+
+def test_the_literal_opaque_wrapper_key_is_not_a_false_leak_when_batch_known_also_contains_it():
+    # toolchain.versions' own key is checked against its "x-public-allow-
+    # keys" enum (torch/triton/...); an unlisted package name at least
+    # min_len characters long is collected into the known-sensitive-
+    # value set the same way an unlisted value would be (_collect_open_
+    # dict_entry) -- here, the package name is deliberately "opaque"
+    # (six characters, meeting the default min_len), the exact literal
+    # wrapper key _wrap_opaque_token writes for an object-typed "replace"
+    # field with no more specific substitute (layout, forced wholesale-
+    # opaque here by an unrecognised "note" entry, the same way
+    # test_layout_and_clock_policy_evidence_survive_export_as_their_own_
+    # declared_type's own "note" does). Without _governed_safe's own
+    # "opaque" exemption, this coincidence -- an unrelated package
+    # happening to be named the same as this module's own fixed wrapper
+    # key -- would make the known-value check abort a perfectly
+    # legitimate export merely because of that collision.
+    rec = _small_record("run-a", 0, "att-1")
+    rec["toolchain"] = dict(rec["toolchain"], versions={"opaque": "1.0.0"})
+    rec["layout"] = {"b": {"stored": "NK"}, "note": "owned by team-shadow-ops"}
+    record.check(rec)  # must not raise.
+    known = export.collect_sensitive_values(rec, record.SCHEMA)
+    assert "opaque" in known  # the coincidence this test is built on.
+    out = export.export_record(rec, export.ExportState(), batch_known=known, reveal=True)  # must not raise.
+    assert list(out["layout"].keys()) == ["opaque"]  # layout is still wholesale-opaqued as designed.
+
+
+def test_impl_tlx_hopper_crosses_raw_and_is_not_a_false_leak():
+    # "tlx-hopper" is a real, allow-listed implementation name
+    # (impls.REGISTRY; _impl_allow()) -- _governed_safe's own inline
+    # "impl" check (path == "impl" or path.endswith(".impl")) governs
+    # the whole field by exact enum membership (_allow_matches), never
+    # by any looser shape or substring test, so a name that happens to
+    # contain an ordinary English word for the GPU architecture it
+    # targets is exempted for being this exact, listed implementation
+    # name, not merely for looking like one. Used here as a regression
+    # case for the allow-listed impl names this schema's own "x-public-
+    # allow" enum carries (timing.order.positions/predecessors keep the
+    # same exemption for the identical reason), not a new behaviour this
+    # round changes.
+    rec = _small_record("run-a", 0, "att-1")
+    rec["impl"] = "tlx-hopper"
+    rec["timing"]["order"] = {"design": "rotate-one", "seed": None, "sets": None, "balanced": False,
+                               "positions": {"tlx-hopper": 0}, "predecessors": {"tlx-hopper": [None]}}
+    record.check(rec)  # must not raise.
+    out = export.export_record(rec, export.ExportState())
+    assert out["impl"] == "tlx-hopper"
+    assert out["timing"]["order"]["positions"] == {"tlx-hopper": 0}
+    assert out["timing"]["order"]["predecessors"] == {"tlx-hopper": [None]}
+    assert export.find_internal_leaks(out) == []
 
 
 # -- helper --------------------------------------------------------------

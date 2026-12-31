@@ -163,14 +163,28 @@ def accuracy_summary(rec):
     an entry that is not itself an object (a malformed or hand-edited record) is
     skipped here rather than crashing the moment ``.get`` is called on it, and a
     ``mean_abs`` that is present but not a finite number is skipped the same way
-    -- never trusted as a real error magnitude without checking first.
+    -- never trusted as a real error magnitude without checking first. An
+    integer too large for a C ``double`` to represent at all (``math.isfinite``
+    converts an ``int`` through one internally, and raises ``OverflowError``
+    rather than returning ``False`` once the value is too big for that
+    conversion) is skipped the same way, not left to crash this function: a
+    malformed or hand-edited record's own ``mean_abs`` can hold any integer at
+    all, not only one a real accuracy check would ever produce.
     ``nonfinite`` is always a genuine non-negative integer (``_nonfinite_count``),
     whatever shape the input record's own ``nonfinite`` entry actually has."""
     acc = rec.get("accuracy") or {}
     outs = acc.get("outputs") or {}
     objs = [o for o in outs.values() if isinstance(o, dict)]
-    means = [m for m in (o.get("mean_abs") for o in objs)
-             if isinstance(m, (int, float)) and not isinstance(m, bool) and math.isfinite(m)]
+    means = []
+    for m in (o.get("mean_abs") for o in objs):
+        if isinstance(m, bool) or not isinstance(m, (int, float)):
+            continue
+        try:
+            finite = math.isfinite(m)
+        except OverflowError:
+            continue
+        if finite:
+            means.append(m)
     nonfinite = sum(_nonfinite_count(o.get("nonfinite")) for o in objs)
     if outs and len(means) < len(outs):
         nonfinite = max(nonfinite, 1)
