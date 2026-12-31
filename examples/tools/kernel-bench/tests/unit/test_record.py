@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from conftest import EXPECTED_FIELDS, EXPECTED_NESTED, load
+from conftest import EXPECTED_FIELDS, EXPECTED_NESTED, load, make_record
 
 record = load("record")
 
@@ -29,6 +29,25 @@ def test_fields_cover_the_issue():
 def test_valid_record_passes(valid_record):
     assert record.validate(valid_record) == []
     record.check(valid_record)
+
+
+def test_valid_record_fixtures_own_discarded_calls_matches_what_the_real_engine_can_produce(valid_record):
+    # valid_record is a single-implementation (cublas) record: the real
+    # engine (timing.interleaved) skips the round-start discard entirely
+    # when a case started with only one implementation (round-3 item 11),
+    # so a fixture claiming to be "a valid record" must not claim a
+    # non-zero discarded_calls the engine could never actually produce
+    # for this shape of case.
+    assert valid_record["timing"]["discarded_calls"] == 0
+
+
+def test_make_record_never_claims_a_discard_a_single_implementation_run_cannot_produce():
+    # Same guarantee as above, for conftest.make_record: it always builds
+    # a single-implementation record (one impl name, never a list), so
+    # its own discarded_calls must always be 0, regardless of how many
+    # rounds it is given.
+    rec = make_record("cublas", [1.0, 1.1, 0.9])
+    assert rec["timing"]["discarded_calls"] == 0
 
 
 def test_dumps_is_one_jsonl_line_that_round_trips(valid_record):

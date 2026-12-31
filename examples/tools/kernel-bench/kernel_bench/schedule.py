@@ -6,9 +6,11 @@ rounds when ``n`` is odd; within a set, every implementation follows every
 other implementation an equal number of times across the rounds (the
 switch from the end of one round to the start of the next is not part of
 the balance -- every round still starts with one discarded measurement of
-its first implementation, so a slow drift of the GPU during a run affects
-every implementation alike and no implementation is always preceded by
-the same one other implementation, as a plain rotation would be, F8).
+its first implementation, whenever there is more than one implementation
+to begin with (``timing.interleaved``'s own docstring), so a slow drift of
+the GPU during a run affects every implementation alike and no
+implementation is always preceded by the same one other implementation,
+as a plain rotation would be, F8).
 ``--rounds`` is rounded up to a whole number of sets (``rounded_rounds``);
 the rounding itself is recorded in ``timing.rounds``.
 
