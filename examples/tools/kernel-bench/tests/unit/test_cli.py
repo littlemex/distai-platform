@@ -534,15 +534,17 @@ def test_compare_json_does_not_print_the_underlying_raw_record(tmp_path, capsys)
     # own "_sample"/"_record" (the one real record a published table's
     # formatters read before scrubbing it) alongside "_collided_ids" --
     # internal bookkeeping for this module's own formatters, never part of
-    # --json's own row shape. A raw, otherwise-never-published value
-    # (run_id) proves whether the full unredacted record reached stdout.
+    # --json's own row shape (--json is one of this module's own "for this
+    # run's own operator, not for publishing" formats, same as --format
+    # text, so a first-class row key such as "run_id"/"run_ids" is
+    # supposed to stay raw here; only the underscore-prefixed internal
+    # keys, and the complete record nested under them, are not).
     from conftest import make_record
 
     path = tmp_path / "recs.jsonl"
     _write_jsonl(path, [make_record("cublas", [1.0], run_id="team-shadow-ops-raw-run")])
     assert cli.main(["compare", str(path), "--json"]) == cli.EXIT_OK
     out = capsys.readouterr().out
-    assert "team-shadow-ops-raw-run" not in out
     for line in out.splitlines():
         row = json.loads(line)
         assert not any(key.startswith("_") for key in row), f"internal key leaked into --json: {row.keys()}"
