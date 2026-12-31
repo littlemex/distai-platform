@@ -151,38 +151,108 @@ def test_a_backend_with_no_accuracy_check_still_exits_clean(tmp_path, monkeypatc
         assert rec["accuracy"]["unsupported"] == "not supported by this backend"
 
 
-def test_a_suite_rows_own_origin_reaches_the_record_with_no_origin_flag(tmp_path, monkeypatch):
-    """A real
-    row carrying its own ``origin`` (the shape a suite file produces, RFC
-    #169 section 13 step 4) must end up as that case's record['origin'],
-    through ``shapes.resolve`` and ``runner.Context._origin_for``, with no
-    ``--origin`` flag on the command line at all."""
+def _write_extra_suite(tmp_path, monkeypatch, op, table, rows, source=None):
+    """A real suite file, read through ``suites.py``'s own file-reading and
+    validation path (``KERNEL_BENCH_EXTRA_SUITES``) -- not a
+    ``GemmShape``/``AttentionShape`` built by hand and spliced directly
+    into ``shapes.GEMM_TABLES``/``ATTENTION_TABLES``, which would still
+    pass every test below even if ``suites.gemm_tables``/
+    ``attention_tables`` dropped ``origin=row.get("origin")`` entirely, or
+    ``shapes.resolve`` dropped ``row.origin`` when it rebuilds an
+    attention row (round-3 item 9)."""
+    suites = load("suites")
     shapes = load("shapes")
-    origin_row = shapes.GemmShape("origin-row", 1024, 1024, 1024, "smoke",
-                                   origin={"run_id": "train-1", "step": 1200})
-    monkeypatch.setitem(shapes.GEMM_TABLES, "smoke", list(shapes.GEMM_TABLES["smoke"]) + [origin_row])
+    extra_dir = tmp_path / "extra_suites"
+    extra_dir.mkdir(exist_ok=True)
+    data = {"schema": "accelbench/suite/v1alpha1", "op": op, "table": table, "source": source, "rows": rows}
+    (extra_dir / f"{op}-{table}.json").write_text(json.dumps(data), encoding="utf-8")
+    monkeypatch.setenv(suites.ENV_EXTRA_SUITES, str(extra_dir))
+    monkeypatch.setattr(suites, "_LOADED", None)
+    monkeypatch.setattr(shapes, "_GEMM_TABLES_CACHE", None)
+    monkeypatch.setattr(shapes, "_ATTENTION_TABLES_CACHE", None)
 
-    status, recs = _run(tmp_path, "--shapes", "origin-row", "--impl", "fake-plain")
+
+def test_a_suite_files_own_origin_reaches_the_gemm_record_with_no_origin_flag(tmp_path, monkeypatch):
+    """A row from a real suite file, loaded through ``KERNEL_BENCH_EXTRA_SUITES``,
+    carrying its own ``origin`` (RFC #169 section 13 step 4) must end up
+    as that case's ``record['origin']``, through ``suites.gemm_tables``,
+    ``shapes.resolve`` and ``runner.Context._origin_for``, with no
+    ``--origin`` flag on the command line at all."""
+    _write_extra_suite(tmp_path, monkeypatch, "gemm", "origintest", [
+        {"id": "GOT1", "M": 1024, "N": 1024, "K": 1024, "origin": {"run_id": "train-1", "step": 1200}},
+    ])
+    status, recs = _run(tmp_path, "--shapes", "GOT1", "--impl", "fake-plain")
     assert status == cli.EXIT_OK
     assert recs
     for rec in recs:
         assert rec["origin"] == {"run_id": "train-1", "step": 1200}
 
 
-def test_the_origin_flag_overrides_a_suite_rows_own_origin(tmp_path, monkeypatch):
-    """Same row as above, but ``--origin`` is also given: ``--origin``
-    always wins over a suite
-    entry's own origin (``runner.Context._origin_for``)."""
-    shapes = load("shapes")
-    origin_row = shapes.GemmShape("origin-row-2", 1024, 1024, 1024, "smoke",
-                                   origin={"run_id": "train-1", "step": 1200})
-    monkeypatch.setitem(shapes.GEMM_TABLES, "smoke", list(shapes.GEMM_TABLES["smoke"]) + [origin_row])
+def test_a_suite_files_own_origin_reaches_the_attention_record_too(tmp_path, monkeypatch):
+    """The same guarantee, for attention: ``shapes.resolve`` rebuilds an
+    attention row through a different path than gemm's
+    (``attention_tables``/``AttentionShape``), with its own chance to drop
+    ``row.origin`` along the way."""
+    _write_extra_suite(tmp_path, monkeypatch, "attention", "origintest", [
+        {"id": "AOT1", "B": 2, "H": 16, "S_q": 1024, "S_kv": 1024, "D": 128,
+         "origin": {"run_id": "train-2", "step": 7}},
+    ])
+    status, recs = _run(tmp_path, "--op", "attention", "--shapes", "AOT1", "--impl", "fake-plain")
+    assert status == cli.EXIT_OK
+    assert recs
+    for rec in recs:
+        assert rec["origin"] == {"run_id": "train-2", "step": 7}
 
-    status, recs = _run(tmp_path, "--shapes", "origin-row-2", "--impl", "fake-plain", "--origin", "cli-wins")
+
+def test_the_origin_flag_overrides_a_suite_files_own_origin(tmp_path, monkeypatch):
+    """Same real suite row as above, but ``--origin`` is also given:
+    ``--origin`` always wins over a suite entry's own origin
+    (``runner.Context._origin_for``)."""
+    _write_extra_suite(tmp_path, monkeypatch, "gemm", "origintest", [
+        {"id": "GOT2", "M": 1024, "N": 1024, "K": 1024, "origin": {"run_id": "train-1", "step": 1200}},
+    ])
+    status, recs = _run(tmp_path, "--shapes", "GOT2", "--impl", "fake-plain", "--origin", "cli-wins")
     assert status == cli.EXIT_OK
     assert recs
     for rec in recs:
         assert rec["origin"] == {"run_id": "cli-wins"}
+
+
+def test_a_suite_files_own_origin_outranks_an_inherited_environment_origin(tmp_path, monkeypatch):
+    """The precedence the response claimed was covered but no test ever
+    set the environment for (round-3 item 9): with no ``--origin`` flag,
+    an inherited ``ACCELBENCH_ORIGIN_RUN_ID`` must not outrank the suite
+    row's own origin -- ``ids.resolve_origin``'s own docstring orders
+    "--origin, then a suite entry's own origin, then
+    ACCELBENCH_ORIGIN_RUN_ID", and ``runner.Context._origin_for`` is what
+    actually applies that order once a shape is in hand."""
+    ids = load("ids")
+    _write_extra_suite(tmp_path, monkeypatch, "gemm", "origintest", [
+        {"id": "GOT3", "M": 1024, "N": 1024, "K": 1024, "origin": {"run_id": "suite-wins"}},
+    ])
+    monkeypatch.setenv(ids.ENV_ORIGIN_RUN_ID, "env-loses")
+    status, recs = _run(tmp_path, "--shapes", "GOT3", "--impl", "fake-plain")
+    assert status == cli.EXIT_OK
+    assert recs
+    for rec in recs:
+        assert rec["origin"] == {"run_id": "suite-wins"}
+
+
+def test_an_inherited_environment_origin_is_used_when_the_shape_has_none(tmp_path, monkeypatch):
+    """The other half of the same precedence: a plain row with no origin
+    of its own falls through to the inherited ``ACCELBENCH_ORIGIN_RUN_ID``,
+    not to ``None`` -- the environment is a real fallback, not dead code
+    this check only ever disables."""
+    ids = load("ids")
+    _write_extra_suite(tmp_path, monkeypatch, "gemm", "origintest", [
+        {"id": "GOT4", "M": 1024, "N": 1024, "K": 1024},
+    ])
+    monkeypatch.setenv(ids.ENV_ORIGIN_RUN_ID, "env-used")
+    status, recs = _run(tmp_path, "--shapes", "GOT4", "--impl", "fake-plain")
+    assert status == cli.EXIT_OK
+    assert recs
+    for rec in recs:
+        assert rec["origin"] == {"run_id": "env-used"}
 
 
 def test_list_shows_every_implementation_of_the_fake_backend(capsys):
