@@ -158,16 +158,26 @@ def test_format_table_b2_md_does_not_abort_on_a_real_four_part_library_version()
 
 
 def test_format_table_b2_md_still_catches_a_real_ipv4_address_elsewhere_in_the_row():
-    # The exemption's own boundary: it is scoped to the versions
-    # column alone, by header name, not granted to the whole row. dtype
-    # is "x-public: keep" with no allow list of its own (any string
-    # crosses raw, record.check's own schema places no shape on it), so
-    # it is one real column the rendered-cell scanner alone still has to
-    # catch a leak in; an address-shaped string there must still abort.
-    one = _known_clock(rec("cublas", [1.0], run_id="run-one"))
-    one["dtype"] = ".".join(("10", "20", "30", "40"))  # never a contiguous literal; see test_export.py's own convention
+    # The exemption's own boundary: it is scoped to the versions column
+    # alone, by header name, not granted to the whole row. Every column
+    # format_table_b2 itself builds is now governed by export (dtype,
+    # for example, has its own closed allow list, so an address-shaped
+    # string there would be substituted long before the rendered-cell
+    # scanner ever saw it raw) -- exercising _render_rows/
+    # _scan_rendered_cells_for_leaks directly, with a hand-built row,
+    # is what actually proves the scanner's own column-scoped exemption,
+    # independent of whether any real record field could still carry an
+    # ungoverned address-shaped string through to this point.
+    header = ["accelerator", "versions (differing only)"]
+    body = [["acc-0", ".".join(("10", "20", "30", "40"))]]  # never a contiguous literal; see test_export.py's own convention
+    # Exempt when the column is named in version_columns (the real
+    # "versions (differing only)" case).
+    compare._render_rows(header, body, "md", version_columns={"versions (differing only)"})  # noqa: SLF001
+    # The exact same cell, in the exact same column, raises the moment
+    # that column is not in version_columns -- the exemption is scoped
+    # by column name, not granted to the whole row.
     with pytest.raises(compare.export_mod.PublicExportLeak):
-        compare.format_table_b2(compare.compare_b2([one])["rows"], "md")
+        compare._render_rows(header, body, "md", version_columns=frozenset())  # noqa: SLF001
 
 
 def test_format_table_b2_text_keeps_the_raw_run_ids_column():

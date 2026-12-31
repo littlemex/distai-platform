@@ -653,7 +653,10 @@ def test_layout_and_clock_policy_evidence_survive_export_as_their_own_declared_t
 def test_a_clean_record_exports_without_raising(valid_record):
     out = export.export_record(copy.deepcopy(valid_record), export.ExportState())
     assert export.find_internal_leaks(out) == []
-    assert out["accelerator"]["name"] == "NVIDIA B200"  # a legitimately public field survives
+    # accelerator.name has no closed vocabulary (no enum covers every real
+    # GPU model), so even an entirely ordinary value is substituted like
+    # any other "replace" field, not kept raw.
+    assert out["accelerator"]["name"] != "NVIDIA B200"
 
 
 @pytest.mark.parametrize("value", [
@@ -905,18 +908,18 @@ def test_a_record_with_an_undeclared_artifact_key_is_refused():
         export.export_record(rec, export.ExportState())
 
 
-def test_telemetry_data_undeclared_keys_are_dropped_even_though_additional_properties_is_true():
+def test_telemetry_data_is_always_dropped_whatever_it_declares():
     # telemetry.data carries a GPU uuid and a hostname alongside the one
-    # declared key (details_schema). Unlike artifacts[] (additionalProperties:
-    # false, refused outright by record_mod.check before scrubbing is ever
-    # reached), telemetry.data's additionalProperties is a bare `true` --
-    # valid for an *undeclared* key under standard JSON Schema, so
-    # record_mod.check lets this record through and _walk is the only
-    # thing standing between the extra keys and the published record.
-    # _walk drops any key not in a node's declared "properties" unless
-    # additionalProperties is itself a schema dict, regardless of a bare
-    # `true`; this proves that rule on this exact field and these exact
-    # extra keys.
+    # key its own schema separately declares (details_schema). Unlike
+    # artifacts[] (additionalProperties: false, refused outright by
+    # record_mod.check before scrubbing is ever reached),
+    # telemetry.data's additionalProperties is a bare `true` -- valid for
+    # an *undeclared* key under standard JSON Schema, so record_mod.check
+    # lets this record through. telemetry.data's own x-public is "drop"
+    # as a whole, though: there is no way to keep details_schema while
+    # dropping uuid/hostname without a per-key allow list this field does
+    # not have, so "drop" wins unconditionally and the whole field
+    # becomes null, declared key included.
     rec = _small_record("run-a", 0, "att-1")
     rec["telemetry"] = {
         "sampler": {"enabled": False, "interval_ms": None},
@@ -928,9 +931,7 @@ def test_telemetry_data_undeclared_keys_are_dropped_even_though_additional_prope
         },
     }
     out = export.export_record(rec, export.ExportState())
-    assert out["telemetry"]["data"]["details_schema"] == "nvml-telemetry/v1alpha1"
-    assert "uuid" not in out["telemetry"]["data"]
-    assert "hostname" not in out["telemetry"]["data"]
+    assert out["telemetry"]["data"] is None
     assert export.find_internal_leaks(out) == []
 
 
@@ -1256,6 +1257,8 @@ def test_cli_export_batch_collects_known_values_across_separate_input_files(tmp_
     rec_a["layout"] = {"b": {"note": "ShadowOpsError"}}
     rec_b = _small_record("run-b", 0, "att-2")
     rec_b["error"] = "ShadowOpsError: node drained"
+    for key in record.TIMING_RESULT:
+        rec_b[key] = None
     file_a, file_b = tmp_path / "a.jsonl", tmp_path / "b.jsonl"
     file_a.write_text(record.dumps(rec_a) + "\n", encoding="utf-8")
     file_b.write_text(record.dumps(rec_b) + "\n", encoding="utf-8")
@@ -1288,6 +1291,8 @@ def test_cli_deny_file_adds_operator_named_values_to_the_known_value_check(tmp_p
     cli = load("cli")
     rec = _small_record("run-a", 0, "att-1")
     rec["error"] = "ShadowOpsError: node drained"
+    for key in record.TIMING_RESULT:
+        rec[key] = None
     infile = tmp_path / "records.jsonl"
     infile.write_text(record.dumps(rec) + "\n", encoding="utf-8")
 
