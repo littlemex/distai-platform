@@ -108,6 +108,20 @@ def test_realistic_internal_values_do_not_survive_export(valid_record):
     assert export.find_internal_leaks(out) == []
 
 
+def test_the_known_value_check_catches_a_partial_match_not_only_an_exact_one(valid_record):
+    """item 4: a known-sensitive value (here, "layout" -- wholesale
+    "replace", so its own real content is collected whole) must not
+    survive merely because the field that leaks it embeds the value as a
+    *substring* of something longer, rather than carrying it verbatim.
+    "shape.source" is a free "keep" string with no allow list of its own
+    (nothing scrubs it), so the leak has nowhere else to be caught."""
+    rec = copy.deepcopy(valid_record)
+    rec["layout"] = {"b": {"note": "team-shadow-ops"}}
+    rec["shape"] = dict(rec["shape"], source="suite-team-shadow-ops-v2")
+    with pytest.raises(export.PublicExportLeak, match="team-shadow-ops"):
+        export.export_record(rec, export.ExportState())
+
+
 # -- validate before scrub, not after -------------------------------------
 
 def test_a_record_with_an_undeclared_field_is_refused_not_silently_scrubbed(valid_record):
