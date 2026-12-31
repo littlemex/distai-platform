@@ -12,15 +12,14 @@ each other.
 
 Grouping, which fields are a group's identity and which are only worth a
 warning when they differ, comes from one place: ``comparability.py``, read
-from the record schema's own ``x-compare`` annotations (RFC #169 section 4;
-review finding 17). This module itself never lists a field by name to
-decide whether two records belong together -- it asks ``comparability`` for
-the key and for the warnings, for whichever of the RFC's comparisons it is
-computing. It also never reads inside ``accelerator.details`` or
-``toolchain.details`` (RFC #169 section 3, "the core checks the tag, never
-the content"; review finding 18): device identity for ``summarize``'s own
-"unit spread" is ``unit_key`` -- the finding's own suggested fix
-("use common fields or interleave_group_id") -- never a lookup inside
+from the record schema's own ``x-compare`` annotations (RFC #169 section 4).
+This module itself never lists a field by name to decide whether two
+records belong together -- it asks ``comparability`` for the key and for
+the warnings, for whichever of the RFC's comparisons it is computing. It
+also never reads inside ``accelerator.details`` or ``toolchain.details``
+(RFC #169 section 3, "the core checks the tag, never the content"): device
+identity for ``summarize``'s own "unit spread" is ``unit_key`` -- common
+fields or ``interleave_group_id`` -- never a lookup inside
 ``accelerator.details``, so a backend's own device-id field name (``uuid``,
 ``serial``, or none at all) never matters here. This package's own Jobs give
 every replica its own GPU (README, "Known issues"), so one unit is one
@@ -37,15 +36,14 @@ one run and other runs): records are pooled into one *group* per the
 schema's own B1 key fields (case-defining fields, accelerator type and
 model, mode -- but, per the RFC's own table, *not* toolchain name or
 version, which are B1 ``warn`` fields: a run mixing toolchains is one group
-with a warning, not several, review finding 17 -- kept PROVISIONAL per
-REPORT.md and confirmed against RFC row 148/section 4). One group can still
+with a warning, not several (RFC row 148/section 4). One group can still
 produce more than one *row*, though: the RFC's own words for (B1) are
 "placing per-group ratios side by side", not "merging them into one
-median" (section 4), so a group's rows are split one per toolchain actually
-used by each implementation there (review finding 8, round 2) -- the
-group-level warning naming the mixed toolchains and the one-row-per-
-toolchain split are not in tension, they answer two different questions
-("does this run mix toolchains" vs. "what is each toolchain's own ratio").
+median" (section 4), so a group's rows are split one per toolchain
+actually used by each implementation there -- the group-level warning
+naming the mixed toolchains and the one-row-per-toolchain split are not
+in tension, they answer two different questions ("does this run mix
+toolchains" vs. "what is each toolchain's own ratio").
 Within one row, records are pooled into units by ``interleave_group_id``.
 ``compare_a`` is comparison (A): one interleave group's own per-round
 ratios, not yet pooled across groups. ``compare_b2`` compares absolute
@@ -54,11 +52,11 @@ refuses a record whose ``clock_policy.mode`` is ``unknown`` (RFC #169
 section 5) outright, rather than placing it with a warning as (A) and (B1)
 do, and needs no configured baseline at all -- every implementation's own
 absolute numbers are reported, including one on an accelerator type
-``--baseline`` was never given for (review finding 2). Comparisons (C)
-(``sustained``) and (D) (the sampler check) are RFC #169 steps 8c/8d and
-are not implemented here. Nsight Compute's own times never enter any of
-these three (RFC #169 section 8: it locks clocks to boost by default),
-regardless of ``--include-profile`` (review finding 17, round 2).
+``--baseline`` was never given for. Comparisons (C) (``sustained``) and
+(D) (the sampler check) are RFC #169 steps 8c/8d and are not implemented
+here. Nsight Compute's own times never enter any of these three (RFC
+#169 section 8: it locks clocks to boost by default), regardless of
+``--include-profile``.
 
 A published (``--format md``/``csv``) table never carries more than
 ``export --public`` would publish (the task's own words): ``run_id``,
@@ -91,7 +89,7 @@ from .stats import percentile
 
 # Default baseline per (accelerator type, op). Records of another
 # accelerator type need --baseline for (B1) and (A); (B2) reports every
-# implementation's own numbers either way (review finding 2).
+# implementation's own numbers either way.
 DEFAULT_BASELINE = {
     ("nvidia-gpu", "gemm"): "cublas",
     ("nvidia-gpu", "attention"): "sdpa-cudnn",
@@ -114,10 +112,10 @@ def unit_key(rec):
     """One process on one device in one attempt, following one schedule:
     accelbench/v1alpha1's ``interleave_group_id`` (RFC #169 section 4) --
     the only scope inside which comparison (A) divides records into each
-    other, and (review finding 18) the device identity ``summarize``'s own
-    "device spread" groups by, never a lookup inside
-    ``accelerator.details``. Falls back to the pre-RFC #169 tuple (run_id,
-    replica, toolchain, mode) for a record that somehow has no group id."""
+    other, and the device identity ``summarize``'s own "unit spread"
+    groups by, never a lookup inside ``accelerator.details``. Falls back
+    to the pre-RFC #169 tuple (run_id, replica, toolchain, mode) for a
+    record that somehow has no group id."""
     return rec.get("interleave_group_id") or (
         rec.get("run_id"), rec.get("replica"), toolchain_name(rec), rec.get("mode"))
 
@@ -161,8 +159,7 @@ def clock_below_max(rec):
     the SM clock held down (a slowdown reason was active, or the median was
     below ``CLOCK_FRACTION`` of the maximum), otherwise None. Reads the
     maximum SM clock from ``clock_policy.limits`` (a common field every
-    backend writes into, RFC #169 section 3), never ``accelerator.details``
-    (review finding 18)."""
+    backend writes into, RFC #169 section 3), never ``accelerator.details``."""
     c = (rec.get("timing") or {}).get("sm_clock") or {}
     median = c.get("sm_mhz_median")
     if median is None:
@@ -186,11 +183,11 @@ CLOCK_FRACTION = 0.9
 def _clock_warnings(records):
     """One warning per (run, unit) that had any record timed with the SM
     clock held down, naming the run_id and replica (not only the opaque
-    ``interleave_group_id``, round 3 finding 10) and the number of distinct
-    *cases* affected -- counted by ``rec["case_id"]`` (round 3 finding 4;
-    the previous ``case_key`` helper dropped the input distribution and
-    timer method from its own fields, so e.g. three distributions of one
-    shape, all throttled, undercounted as "1 case(s)")."""
+    ``interleave_group_id``) and the number of distinct *cases* affected
+    -- counted by ``rec["case_id"]``, the same hash ``record.compute_case_id``
+    produces, so e.g. three distributions of one shape, all throttled,
+    count as "3 case(s)", not "1 case(s)" from a key that drops the input
+    distribution and timer method."""
     by_unit = {}
     for rec in records:
         low = clock_below_max(rec)
@@ -215,8 +212,7 @@ def _clock_warnings(records):
 
 def _is_ncu(rec):
     """RFC #169 section 8: Nsight Compute locks clocks to boost by default,
-    so its times never enter compare, regardless of --include-profile
-    (review finding 17, round 2)."""
+    so its times never enter compare, regardless of --include-profile."""
     return (rec.get("profile") or {}).get("tool") == "ncu"
 
 
@@ -233,11 +229,10 @@ def summarize(records, baseline=None, include_profile=False):
     "B1")``): every field the schema marks a B1 ``key``, which does *not*
     include toolchain name or version -- a run that mixes toolchains is one
     *group* with a warning naming them, not split into one group per
-    toolchain (review finding 17; a deliberate change from this module's
-    own previous behaviour, see REPORT.md). One group still becomes one row
-    per toolchain actually used there (review finding 8, round 2): the
-    warning says the run mixes toolchains, the rows say what each
-    toolchain's own ratio was, and the two are not the same question."""
+    toolchain. One group still becomes one row per toolchain actually
+    used there: the warning says the run mixes toolchains, the rows say
+    what each toolchain's own ratio was, and the two are not the same
+    question."""
     groups = {}
     errors, skipped, accuracy_failures, warnings = [], [], [], []
     excluded = 0
@@ -245,10 +240,9 @@ def summarize(records, baseline=None, include_profile=False):
     collisions = {}
     for rec in records:
         if rec.get("mode") == "profile" and (not include_profile or _is_ncu(rec)):
-            # Review finding 17, round 2: --include-profile must not let an
-            # ncu record's clock-locked times in either -- RFC #169 section
-            # 8 says they never enter compare, with no --include-profile
-            # exception.
+            # --include-profile must not let an ncu record's clock-locked
+            # times in either -- RFC #169 section 8 says they never enter
+            # compare, with no --include-profile exception.
             excluded += 1
             continue
         if rec.get("error") is not None:
@@ -273,15 +267,14 @@ def summarize(records, baseline=None, include_profile=False):
                                 f"{rec.get('run_id')} replica {rec.get('replica')} unit {unit_key(rec)}; "
                                 "the first one is kept")
             else:
-                # Round 3 review finding 13: group_key does not key on
-                # shape.id (deliberately -- review finding 14, round 2:
-                # it must not affect shape_key/case_id), so two shapes
-                # with different ids but identical case-defining fields
-                # (dims, dtype, layout, input) land in the same group and
-                # unit as this implementation's own second record, which
-                # used to be dropped as a plain "duplicate". It is not a
-                # duplicate -- it is two distinct shape table rows that
-                # happen to collide -- so both ids are kept, on the row.
+                # group_key does not key on shape.id (deliberately: it
+                # must not affect shape_key/case_id), so two shapes with
+                # different ids but identical case-defining fields (dims,
+                # dtype, layout, input) can land in the same group and
+                # unit as this implementation's own second record. That
+                # is not a duplicate -- it is two distinct shape table
+                # rows that happen to collide -- so both ids are kept, on
+                # the row, rather than one being dropped.
                 collisions.setdefault((key, unit_key(rec), rec["impl"]), []).append(new_id)
                 warnings.append(f"{kept_id} and {new_id} on {rec['impl']} in run {rec.get('run_id')} "
                                 f"replica {rec.get('replica')} unit {unit_key(rec)} have identical "
@@ -306,12 +299,12 @@ def summarize(records, baseline=None, include_profile=False):
         base = _baseline_for(accelerator_type(sample), sample["op"], baseline)
         group_collisions = {(ukey, impl): ids for (k, ukey, impl), ids in collisions.items() if k == key}
         for name in sorted({n for unit in units.values() for n in unit}):
-            # Review finding 8, round 2: pooling every unit's ratio for
-            # "name" into one row blended toolchains that disagree (Triton
-            # 0.5x on an upstream build, 1.0x on a fork, averaged into a
-            # meaningless 0.75x) -- the RFC's own words for (B1) are
-            # "placing per-group ratios side by side", never "merging them
-            # into one median" (section 4). The group (this case, these
+            # Pooling every unit's ratio for "name" into one row would
+            # blend toolchains that disagree (Triton 0.5x on an upstream
+            # build, 1.0x on a fork, averaged into a meaningless 0.75x)
+            # -- the RFC's own words for (B1) are "placing per-group
+            # ratios side by side", never "merging them into one median"
+            # (section 4). The group (this case, these
             # units) stays the one the toolchain-mixing warning above is
             # about; only the *rows* this group produces are now split one
             # per toolchain actually used by "name" here.
@@ -329,18 +322,16 @@ def summarize(records, baseline=None, include_profile=False):
 
 def _row(sample, base, name, units, warnings, toolchain, collisions=None):
     """One table row: one case, one implementation, one toolchain (the
-    caller already filtered ``units`` to the records of ``toolchain`` --
-    review round 3 finding 2. ``sample`` is only a representative of the
-    *group* (B1 does not key on toolchain), so the row's own toolchain
-    column must be the caller's ``toolchain`` argument, not anything read
-    off ``sample``. ``collisions`` (round 3 finding 13), when given, maps
-    ``(unit_key, impl)`` to the extra shape ids a shape.id collision found
-    for that unit and implementation (``group_key`` does not key on
-    shape.id, so two shapes with different ids but identical case-defining
-    fields land in the same group and unit; the second one used to be
-    dropped as a plain "duplicate") -- every id involved is then named on
-    this one row's own ``shape`` field, instead of only the one that
-    happened to be kept."""
+    caller already filtered ``units`` to the records of ``toolchain``).
+    ``sample`` is only a representative of the *group* (B1 does not key
+    on toolchain), so the row's own toolchain column must be the
+    caller's ``toolchain`` argument, not anything read off ``sample``.
+    ``collisions``, when given, maps ``(unit_key, impl)`` to the extra
+    shape ids a shape.id collision found for that unit and implementation
+    (``group_key`` does not key on shape.id, so two shapes with different
+    ids but identical case-defining fields can land in the same group and
+    unit) -- every id involved is then named on this one row's own
+    ``shape`` field, instead of only the one that happened to be kept."""
     medians_by_device, pooled, unit_ratios, tflops = {}, [], [], []
     p10s, p90s, errs = [], [], []
     nonfinite, acc_failed, launch_bound, n_units = 0, False, False, 0
@@ -353,13 +344,11 @@ def _row(sample, base, name, units, warnings, toolchain, collisions=None):
         run_ids.add(str(rec.get("run_id")))
         collided_ids.extend((collisions or {}).get((ukey, name), []))
         # ``ukey`` is the same interleave-group-based unit identity
-        # comparison (A) groups by (review finding 18). Keyed by ``ukey``
-        # for exactly the same reason "units" itself is counted this way
-        # below -- review finding 8, round 2: a "devices" count that is
-        # mathematically always equal to "units" (both count distinct
-        # interleave_group_ids seen in this same loop) was not a count of
-        # physical devices at all, so it is "unit_spread" below, not a
-        # second, misleadingly-named copy of "units".
+        # comparison (A) groups by. Keyed by ``ukey`` for exactly the
+        # same reason "units" itself is counted this way below: a count
+        # of distinct interleave_group_ids seen in this same loop is not
+        # a count of physical devices, so this is "unit_spread" below,
+        # not "device_spread".
         medians_by_device.setdefault(ukey, []).append(rec["ms_median"])
         tflops.append(rec["tflops"])
         p10s.append(rec["ms_p10"])
@@ -596,10 +585,10 @@ def format_table(rows, fmt="text"):
 
 def _where(rec):
     """Names a record for an error, warning or skip message: the case, the
-    implementation, the toolchain, and the run_id and replica (round 3
-    finding 10 -- ``unit ig3f9a...`` alone does not say which Pod or GPU
-    produced the record; the interleave group id is kept too, for anyone
-    cross-referencing the raw records)."""
+    implementation, the toolchain, and the run_id and replica -- ``unit
+    ig3f9a...`` alone does not say which Pod or GPU produced the record;
+    the interleave group id is kept too, for anyone cross-referencing the
+    raw records."""
     return (f"{rec['shape']['id']} {rec['impl']} ({toolchain_name(rec)}, run {rec.get('run_id')} "
             f"replica {rec.get('replica')}, unit {unit_key(rec)})")
 
@@ -619,11 +608,11 @@ def format_report(summary, fmt="text"):
 
 
 def format_report_a(result, fmt="text"):
-    """Like ``format_report``, for (A)'s own table (round 3 review finding
-    6: compare_a's ``errors``, ``skipped``, ``accuracy_failures`` and
-    ``excluded_profile`` are now the same four extra keys ``summarize``
+    """Like ``format_report``, for (A)'s own table: ``compare_a``'s
+    ``errors``, ``skipped``, ``accuracy_failures`` and
+    ``excluded_profile`` are the same four extra keys ``summarize``
     returns, so one shared ``format_notes`` reports all three the same
-    way)."""
+    way."""
     notes = format_notes(result)
     return format_table_a(result["rows"], fmt) + ("\n" + notes if notes else "")
 
@@ -668,14 +657,13 @@ def _input_cell(inp):
 
 
 def format_table_a(rows, fmt="text"):
-    """``compare_a``'s rows as text (``kernel-bench compare --comparison per-group``,
-    review finding 2). Each row names its run, replica, accelerator model,
+    """``compare_a``'s rows as text (``kernel-bench compare --comparison
+    per-group``). Each row names its run, replica, accelerator model,
     toolchain and case (dtype, layout, phase, input distribution and
-    timing method; review finding 9, round 2: three rows of the same shape
-    and impl, one per ``--dist``, used to print as three identical-looking
-    lines) -- round 3 finding 5: two replicas on two different GPU models
-    used to print two identical-looking sets of rows, with no column that
-    told them apart. The ratio column is the median of this row's own
+    timing method, so three rows of the same shape and impl, one per
+    ``--dist``, are told apart, and two replicas on two different GPU
+    models print as two distinguishable sets of rows, not two identical-
+    looking ones). The ratio column is the median of this row's own
     per-round ratios, in parentheses the 10th/90th percentile (not every
     round printed raw -- ``--json`` still has every one of them, in
     ``ratios``), labelled the same way as ``format_table``'s (B1) column:
@@ -719,10 +707,9 @@ def format_table_a(rows, fmt="text"):
 def _differing_version_keys(case_rows):
     """The package names ``toolchain_versions`` disagrees on among
     ``case_rows`` (rows of the same case, different implementations or
-    toolchains) -- round 3 finding 12: the whole dict ("versions" used to
-    print every package, torch and triton and flash-attn-4 and cuDNN and
-    the rest, for every row, which is the one thing *not* worth repeating
-    when most of it is identical)."""
+    toolchains), so ``versions`` prints only what actually differs --
+    torch and triton and flash-attn-4 and cuDNN and the rest are not
+    worth repeating on every row when most of it is identical."""
     keys = set()
     for r in case_rows:
         keys |= set((r.get("toolchain_versions") or {}).keys())
@@ -732,18 +719,18 @@ def _differing_version_keys(case_rows):
 
 def format_table_b2(rows, fmt="text"):
     """``compare_b2``'s rows as text (``kernel-bench compare --comparison
-    absolute``, review finding 2). Each row also names its case (review finding
-    9, round 2), and (round 3 finding 3) its accuracy error and nonfinite
-    count, so a kernel returning NaNs very fast does not print its TFLOPS
-    looking like any correct result. ``versions`` only names the packages
-    that actually differ from the other rows of the same case (round 3
-    finding 12); identical packages are not repeated on every row.
+    absolute``). Each row also names its case, since otherwise two rows
+    with the same impl/accelerator/toolchain but different cases would be
+    indistinguishable, and its accuracy error and nonfinite count, so a
+    kernel returning NaNs very fast does not print its TFLOPS looking like
+    any correct result. ``versions`` only names the packages that actually
+    differ from the other rows of the same case; identical packages are not
+    repeated on every row.
 
-    md and csv are meant to be published (RFC #169 section 4, finding
-    F4): ``run_ids`` is opaqued the same way ``export`` would, the
-    unbounded ``layout`` cell likewise, and ``accuracy error`` is reduced
-    to just the exception type -- the full text stays in ``--format
-    text``/``--json``."""
+    md and csv are meant to be published (RFC #169 section 4): ``run_ids``
+    is opaqued the same way ``export`` would, the unbounded ``layout`` cell
+    likewise, and ``accuracy error`` is reduced to just the exception type
+    -- the full text stays in ``--format text``/``--json``."""
     by_case = {}
     for r in rows:
         by_case.setdefault(r["case_id"], []).append(r)
@@ -779,8 +766,10 @@ def compare_a(records, baseline=None):
     process, one device, one attempt, one schedule) and one case -- not
     yet pooled across groups, which is comparison (B1) (``summarize``
     above). Grouping is ``comparability.group_key(rec, "A")``, which
-    includes ``interleave_group_id`` itself (an (A) key, unlike (B1)'s
-    ``ratios_per_group``), so no separate unit lookup is needed. Returns
+    includes ``interleave_group_id`` itself (an (A) key, unlike (B1),
+    which excludes it from its own group_key so a case can still pool
+    several units -- see ``unit_key`` and ``summarize`` above), so no
+    separate unit lookup is needed. Returns
     ``{"rows": [...], "warnings": [...]}``: a row's own ``ratios`` are the
     paired per-round values themselves (``[1.0] * rounds`` for the
     baseline against itself), ``launch_bound`` and ``accuracy_error`` are
@@ -790,10 +779,9 @@ def compare_a(records, baseline=None):
     (``timing.order.balanced``), a failed accuracy check and a
     ``launch_bound`` record -- the top-level ``warnings`` instead name a
     kept duplicate, a group with no configured baseline, a group whose
-    baseline implementation itself has no usable record and (review
-    finding 5, round 2) every record left out because of an error or a
-    skip, which this function now tracks the same way ``summarize`` does
-    (``errors``, ``skipped``, and round 3 finding 6, ``accuracy_failures``
+    baseline implementation itself has no usable record and every record
+    left out because of an error or a skip, tracked the same way
+    ``summarize`` does (``errors``, ``skipped``, ``accuracy_failures``
     and ``excluded_profile`` -- the same four counts on every one of (A),
     (B1) and (B2), so the CLI's exit status and reporting can read any of
     the three results the same way instead of a and b2 looking only at
@@ -826,12 +814,12 @@ def compare_a(records, baseline=None):
                                 f"{rec.get('run_id')} replica {rec.get('replica')} unit {unit_key(rec)}; "
                                 "the first one is kept")
             else:
-                # Round 3 finding 13, the same shape.id-collision fix as
-                # summarize/(B1) above -- group_key(rec, "A") does not key
-                # on shape.id either, so two shapes with different ids but
-                # identical case-defining fields collide here the same
-                # way; both ids are named on the row instead of one of
-                # them silently vanishing.
+                # The same shape.id-collision handling as summarize/(B1)
+                # above -- group_key(rec, "A") does not key on shape.id
+                # either, so two shapes with different ids but identical
+                # case-defining fields collide here the same way; both
+                # ids are named on the row instead of one of them
+                # silently vanishing.
                 collisions.setdefault((key, rec["impl"]), []).append(new_id)
                 warnings.append(f"{kept_id} and {new_id} on {rec['impl']} in run {rec.get('run_id')} "
                                 f"replica {rec.get('replica')} unit {unit_key(rec)} have identical "
@@ -850,9 +838,9 @@ def compare_a(records, baseline=None):
                             "left out of comparison (A)")
             continue
         if base not in unit:
-            # Review finding 5, round 2: this used to drop the whole group
-            # with no diagnostic at all -- e.g. cuBLAS errored out and
-            # Triton alone survived, and the group simply vanished.
+            # Without this warning the whole group would be dropped with
+            # no diagnostic at all -- e.g. cuBLAS errored out and Triton
+            # alone survived, and the group would simply vanish.
             warnings.append(f"{sample['shape']['id']} in run {sample.get('run_id')} replica "
                             f"{sample.get('replica')} unit {unit_key(sample)}: no record of the baseline "
                             f"{base!r} survived to compare the other implementation(s) against; left out "
@@ -897,28 +885,27 @@ def compare_b2(records, baseline=None):
     placed with a warning as in (A) or (B1); every record this package
     writes has ``mode: unknown`` until step 8a, so this returns no rows
     and one warning per record left out until then. Needs no configured
-    baseline (review finding 2): every implementation's own absolute
-    numbers are reported, whatever accelerator type they came from;
-    ``baseline`` is carried on a row only as the name ``--baseline`` or
-    the default table would pick, for display. Grouping is
-    ``comparability.group_key(rec, "B2")``, so, unlike (B1), implementations
-    on *different* toolchain names or versions never merge (both are (B2)
-    keys). Two copies of one record (the same ``record_id``, e.g. a log and
-    its JSONL re-export) are counted once, not twice (review finding 6,
-    round 2) -- identified by content, not by ``record_id`` alone: a writer
-    that assigns ``record_id`` before every implementation of one run has
-    been accounted for could, in principle, reuse a sequence number, and
-    content identity never depends on that being right. Each record's own
-    ``per_record_warnings`` (``warn_if_false`` on ``timing.order.balanced``,
-    among others) is also raised here, which this function used to skip
-    entirely. A row also carries ``accuracy_error`` and ``nonfinite``
-    (round 3 finding 3): a kernel returning NaNs very fast used to print
-    its TFLOPS like any correct result, with nothing in the row or the
-    table saying its accuracy check failed -- masked today only because
-    every record refuses this comparison until step 8a. Returns
+    baseline: every implementation's own absolute numbers are reported,
+    whatever accelerator type they came from; ``baseline`` is carried on a
+    row only as the name ``--baseline`` or the default table would pick,
+    for display. Grouping is ``comparability.group_key(rec, "B2")``, so,
+    unlike (B1), implementations on *different* toolchain names or
+    versions never merge (both are (B2) keys). Two copies of one record
+    (the same ``record_id``, e.g. a log and its JSONL re-export) are
+    counted once, not twice -- identified by content, not by ``record_id``
+    alone: a writer that assigns ``record_id`` before every implementation
+    of one run has been accounted for could, in principle, reuse a
+    sequence number, and content identity never depends on that being
+    right. Each record's own ``per_record_warnings`` (``warn_if_false`` on
+    ``timing.order.balanced``, among others) is also raised here. A row
+    also carries ``accuracy_error`` and ``nonfinite``: a kernel returning
+    NaNs very fast would otherwise print its TFLOPS like any correct
+    result, with nothing in the row or the table saying its accuracy
+    check failed -- masked today only because every record refuses this
+    comparison until step 8a. Returns
     ``{"rows": [...], "warnings": [...], "errors": [...], "skipped": [...],
     "accuracy_failures": [...], "excluded_profile": N}`` -- the same four
-    extra keys (A) and (B1) return, round 3 finding 6."""
+    extra keys (A) and (B1) return."""
     groups, warnings, errors, skipped, accuracy_failures = {}, [], [], [], []
     excluded_profile = 0
     seen = set()

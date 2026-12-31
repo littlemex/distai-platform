@@ -43,11 +43,11 @@ def test_explicit_launches_are_kept_under_ncu():
     assert finish(PROFILE + ["--profiler", "ncu", "--launches", "5"]).launches == 5
 
 
-# -- replica, multi_rank, origin (RFC #169 section 14; review findings 10, 15, 3) --
+# -- replica, multi_rank, origin (RFC #169 section 14) --
 
 def test_replica_defaults_to_zero_not_null(monkeypatch):
-    # Review finding 15: a non-null default -- record_id embeds replica
-    # positionally, and None would otherwise appear in it as "None".
+    # A non-null default: record_id embeds replica positionally, and
+    # None would otherwise appear in it as "None".
     monkeypatch.delenv("JOB_COMPLETION_INDEX", raising=False)
     monkeypatch.delenv("ACCELBENCH_REPLICA", raising=False)
     opts = finish(["bench", "--op", "gemm", "--shapes", "GS1"])
@@ -62,9 +62,9 @@ def test_job_completion_index_sets_replica(monkeypatch):
 
 
 def test_accelbench_replica_sets_replica_when_job_completion_index_is_absent(monkeypatch):
-    # Review finding 15: ACCELBENCH_REPLICA (section 14) was accepted by
-    # ids.env_run_identity but never actually read by the CLI, only
-    # Kubernetes' own JOB_COMPLETION_INDEX was.
+    # ACCELBENCH_REPLICA (section 14) must actually be read by the CLI,
+    # not only accepted by ids.env_run_identity while the CLI reads
+    # only Kubernetes' own JOB_COMPLETION_INDEX.
     monkeypatch.delenv("JOB_COMPLETION_INDEX", raising=False)
     monkeypatch.setenv("ACCELBENCH_REPLICA", "3")
     opts = finish(["bench", "--op", "gemm", "--shapes", "GS1"])
@@ -79,9 +79,9 @@ def test_explicit_replica_flag_wins_over_both_environment_variables(monkeypatch)
 
 
 def test_negative_accelbench_replica_is_an_argument_error(monkeypatch):
-    # Review finding 13, round 2: os.environ.get(ENV_REPLICA, "").lstrip("-")
-    # .isdigit() stripped the leading minus away before checking digits, so
-    # ACCELBENCH_REPLICA=-1 passed the check and was accepted as -1.
+    # Plain ``.isdigit()`` is never true for a leading "-", so
+    # ACCELBENCH_REPLICA=-1 must be rejected with a clean argument
+    # error, not silently accepted as -1 or fall through to 0.
     monkeypatch.delenv("JOB_COMPLETION_INDEX", raising=False)
     monkeypatch.setenv("ACCELBENCH_REPLICA", "-1")
     with pytest.raises(SystemExit) as e:
@@ -106,9 +106,9 @@ def test_negative_replica_flag_is_an_argument_error(monkeypatch):
 
 
 def test_invalid_attempt_env_var_names_the_variable(monkeypatch, capsys):
-    # Round 3 review finding 10: the error used to show only the bad
-    # value ("'a/b' is not a valid accelbench id..."), not which input
-    # (--attempt or ACCELBENCH_ATTEMPT) produced it.
+    # The error must show which input (--attempt or ACCELBENCH_ATTEMPT)
+    # produced the bad value, not only the value itself ("'a/b' is not
+    # a valid accelbench id...").
     monkeypatch.setenv("ACCELBENCH_ATTEMPT", "a/b")
     with pytest.raises(SystemExit):
         finish(["bench", "--op", "gemm", "--shapes", "GS1"])
@@ -123,9 +123,10 @@ def test_invalid_attempt_flag_names_the_flag(monkeypatch, capsys):
 
 
 def test_multi_rank_without_a_shared_run_id_is_an_argument_error(monkeypatch):
-    # Review finding 10: "a multi-rank run without a shared ID is an
-    # error" (RFC #169 section 14) -- multi_rank was hard-coded False, so
-    # every rank silently generated its own run_id instead.
+    # "a multi-rank run without a shared ID is an error" (RFC #169
+    # section 14) -- multi_rank must actually be computed from
+    # WORLD_SIZE, not hard-coded False, or every rank would silently
+    # generate its own run_id instead.
     monkeypatch.setenv("WORLD_SIZE", "2")
     monkeypatch.delenv("ACCELBENCH_RUN_ID", raising=False)
     with pytest.raises(SystemExit) as e:
@@ -152,9 +153,9 @@ def test_single_rank_is_not_multi_rank(monkeypatch):
 
 
 def test_origin_with_more_than_one_case_is_an_argument_error(monkeypatch):
-    # Review finding 3: --origin on a multi-case run used to be ignored
-    # with a warning; it now raises, the same as any other
-    # self-contradictory identity (RunIdentityError).
+    # --origin on a multi-case run raises, the same as any other
+    # self-contradictory identity (RunIdentityError) -- not merely
+    # ignored with a warning.
     monkeypatch.delenv("ACCELBENCH_RUN_ID", raising=False)
     with pytest.raises(SystemExit) as e:
         finish(["bench", "--op", "gemm", "--shapes", "GS1,GS2", "--origin", "wl-1"])
@@ -162,9 +163,9 @@ def test_origin_with_more_than_one_case_is_an_argument_error(monkeypatch):
 
 
 def test_profile_forwards_origin_to_the_child(monkeypatch):
-    # Review finding 4: the profiled child used to get --run-id and
-    # --attempt but not --origin, so the child's own records never
-    # carried it.
+    # The profiled child must get --origin forwarded too, not only
+    # --run-id and --attempt, or the child's own records would never
+    # carry it.
     monkeypatch.delenv("ACCELBENCH_RUN_ID", raising=False)
     opts = finish(PROFILE + ["--origin", "wl-1"])
     args = profile.child_args(opts, "/tmp/child.jsonl")
@@ -172,12 +173,12 @@ def test_profile_forwards_origin_to_the_child(monkeypatch):
 
 
 def test_run_id_flag_wins_through_the_cli_even_when_the_environment_is_malformed(monkeypatch):
-    # Review finding 1, round 2: --run-id already won inside resolve_run_id
-    # (finding 11, round 1), but _finish_case_opts then called
-    # ids.resolve_origin separately, with no --origin of its own, and that
-    # second call read the same malformed ACCELBENCH_RUN_ID from the real
-    # environment and raised before ever reaching the origin_warning print
-    # below -- the CLI exited 2 even though a valid --run-id was given.
+    # --run-id winning inside resolve_run_id is not enough on its own:
+    # _finish_case_opts also calls ids.resolve_origin separately, with
+    # no --origin of its own, so that second call must not read the
+    # same malformed ACCELBENCH_RUN_ID from the real environment and
+    # raise before ever reaching the origin_warning print below -- that
+    # would exit 2 even though a valid --run-id was given.
     monkeypatch.setenv("ACCELBENCH_RUN_ID", "bad/id")
     monkeypatch.delenv("ACCELBENCH_RUN_KIND", raising=False)
     opts = finish(["bench", "--op", "gemm", "--shapes", "GS1", "--run-id", "good-run"])
@@ -372,7 +373,7 @@ def test_profile_names_every_ncu_report_it_looked_for(tmp_path, monkeypatch):
     assert ".ncu-rep or " in rec["error"] and ".ncu-repz" in rec["error"]
 
 
-# -- round 3 review finding 9: migrate's --out and error messages --------
+# -- migrate's --out and error messages -----------------------------------
 
 def test_migrate_cli_refuses_to_append_to_an_existing_out_file(tmp_path):
     from test_migrate import legacy_record
@@ -384,7 +385,7 @@ def test_migrate_cli_refuses_to_append_to_an_existing_out_file(tmp_path):
     first_run = out.read_text(encoding="utf-8")
     # A second migrate run against the same --out must not silently
     # append a second set of records with new, unrelated interleave
-    # group ids (round 3 finding 9).
+    # group ids.
     with pytest.raises(SystemExit):
         cli.main(["migrate", str(src), "--out", str(out)])
     assert out.read_text(encoding="utf-8") == first_run
@@ -411,7 +412,7 @@ def test_migrate_cli_error_names_the_file_line_and_run_id(tmp_path, capsys):
     assert str(src) in err and ":1" in err and "run_id 'run-1'" in err
 
 
-# -- round 3 review finding 7: legacy lines and "nothing read" are named -
+# -- legacy lines and "nothing read" are named, not a silent empty table -
 
 def test_compare_cli_names_legacy_lines_instead_of_a_silent_empty_table(tmp_path, capsys):
     from test_migrate import legacy_record
@@ -431,7 +432,7 @@ def test_compare_cli_exits_non_zero_when_no_records_of_any_kind_are_read(tmp_pat
         cli.main(["compare", str(src)])
 
 
-# -- round 3 review findings 6, 12: unified compare reporting/exit status
+# -- unified compare reporting/exit status --------------------------------
 
 def _write_jsonl(path, records):
     path.write_text("\n".join(record.dumps(r) for r in records) + "\n", encoding="utf-8")

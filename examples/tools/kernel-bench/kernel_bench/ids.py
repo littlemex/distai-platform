@@ -39,9 +39,9 @@ def validate_run_id(value):
     (at most 63 characters, alphanumeric at both ends, ``-_.`` inside, no
     ``/``); used for both ``run_id`` and ``attempt``. Returns ``value``.
 
-    Uses ``fullmatch``, not ``match`` (review finding 11): ``match`` only
-    anchors the *start* of the pattern, so ``"$"`` in ``_ID_RE`` matched
-    right before a trailing newline and let ``"run-1\\n"`` through."""
+    Uses ``fullmatch``, not ``match``: ``match`` only anchors the *start*
+    of the pattern, so ``"$"`` in ``_ID_RE`` would match right before a
+    trailing newline and let ``"run-1\\n"`` through."""
     if not isinstance(value, str) or not _ID_RE.fullmatch(value):
         raise RunIdentityError(
             f"{value!r} is not a valid accelbench id: at most 63 characters, alphanumeric at "
@@ -123,7 +123,7 @@ def resolve_run_id(cli_run_id=None, environ=None, multi_rank=False):
         # ``env_run_identity`` is even called, not just before its result is
         # used, so a malformed or mismatched-kind ACCELBENCH_RUN_ID/
         # ACCELBENCH_RUN_KIND in the environment can never make this call
-        # fail when a valid ``--run-id`` was given (review finding 11).
+        # fail when a valid ``--run-id`` was given.
         return validate_run_id(cli_run_id), None
     environ = os.environ if environ is None else environ
     env = env_run_identity(environ)
@@ -135,15 +135,14 @@ def resolve_run_id(cli_run_id=None, environ=None, multi_rank=False):
         if env["run_kind"] == "bench":
             # Validated here, at the point this value is actually about to
             # be returned and used -- not inside env_run_identity, which a
-            # --run-id caller never even reaches (review finding 1, round 2).
+            # --run-id caller never even reaches.
             return validate_run_id(env["run_id"]), None
         if multi_rank:
             raise RunIdentityError(
                 f"a multi-rank benchmark needs a shared run_id, but the inherited {ENV_RUN_ID} is of "
                 f"kind {env['run_kind']!r} (workload), which does not count as one: pass --run-id, or "
-                f"set both {ENV_RUN_ID} and {ENV_RUN_KIND}=bench (round 3 review finding 10 -- naming "
-                f"only {ENV_RUN_KIND}=bench here used to still fail, since {ENV_RUN_ID} alone was never "
-                "enough either)")
+                f"set both {ENV_RUN_ID} and {ENV_RUN_KIND}=bench -- naming only {ENV_RUN_KIND}=bench "
+                f"here is not enough, since {ENV_RUN_ID} alone is never enough either")
         return make_run_id(), validate_run_id(env["run_id"])
     if multi_rank:
         raise RunIdentityError(
@@ -160,9 +159,9 @@ def resolve_origin(cli_origin=None, suite_origin=None, environ=None, case_count=
     warning_or_None)``; the value, when not ``None``, is always a validated
     Pod-label-safe id.
 
-    Review finding 3: the RFC's "the last source is ignored with a warning,
-    not an error" names the *last* source in the precedence list above --
-    the inherited workload run_id -- not every source. ``--origin`` and
+    The RFC's "the last source is ignored with a warning, not an error"
+    names the *last* source in the precedence list above -- the inherited
+    workload run_id -- not every source. ``--origin`` and
     ``ACCELBENCH_ORIGIN_RUN_ID`` are accepted only for a single-case run and
     *raise* ``RunIdentityError`` for more than one, the same as any other
     self-contradictory identity in this module; a suite entry's own origin
@@ -171,10 +170,10 @@ def resolve_origin(cli_origin=None, suite_origin=None, environ=None, case_count=
     env = env_run_identity(environ)
     if cli_origin is not None:
         if case_count > 1:
-            # Round 3 review finding 10: "use the suite entry's own
-            # origin" pointed at a feature (suites) this package does not
-            # have yet -- the only ways to actually fix this today are to
-            # run a single case, or not pass --origin at all.
+            # A suite entry's own origin is a feature (suites) this
+            # package does not have yet -- the only ways to actually fix
+            # this today are to run a single case, or not pass --origin
+            # at all.
             raise RunIdentityError(
                 f"--origin names an origin run_id, but this run has {case_count} cases; --origin is "
                 "accepted only for a single-case run (RFC #169 section 4): run one shape and one "
@@ -196,7 +195,7 @@ def resolve_origin(cli_origin=None, suite_origin=None, environ=None, case_count=
                            "was ignored")
         # Validated here, not inside env_run_identity: a malformed
         # ACCELBENCH_RUN_ID must not fail this call when it was never
-        # going to be used as the origin anyway (review finding 1, round 2).
+        # going to be used as the origin anyway.
         return validate_run_id(env["run_id"]), None
     return None, None
 
@@ -209,9 +208,9 @@ def rank_qualified_attempt(attempt, environ=None):
     environment do not end up with the same ``attempt`` -- and therefore
     the same ``record_id``, since ``record_id`` does not otherwise carry
     rank at all and each rank's own ``n`` counter starts over at 0 in its
-    own process (round 3 review finding 13: ``RANK=0`` and ``RANK=1``
-    sharing ``--run-id r`` and ``ACCELBENCH_ATTEMPT=a1`` both wrote
-    ``r/0/a1/0``).
+    own process: without this, ``RANK=0`` and ``RANK=1`` sharing
+    ``--run-id r`` and ``ACCELBENCH_ATTEMPT=a1`` would both write
+    ``r/0/a1/0``.
 
     Every rank is qualified, including rank 0, rather than leaving rank 0
     as a special case with no suffix: one uniform rule is less surprising
@@ -233,25 +232,23 @@ def record_id(run_id, replica, attempt, n):
     """``record_id`` (section 4): ``<run_id>/<replica>/<attempt>/<n>``.
     ``attempt`` should already be ``rank_qualified_attempt``'d by the
     caller when more than one rank of one Pod could share a run_id,
-    replica and attempt (round 3 finding 13) -- this function itself does
-    not read the environment, so it stays a pure, three-field format."""
+    replica and attempt -- this function itself does not read the
+    environment, so it stays a pure, three-field format."""
     return f"{run_id}/{replica}/{attempt}/{n}"
 
 
 def derived_record_id(run_id, replica, attempt):
-    """PROVISIONAL (CONTRACT item 4): the ``record_id`` a ``derived/`` file
-    uses for a workload run that has no bench record of its own -- the
-    schema worker confirms this as ``<run_id>/<replica>/<attempt>/0``,
+    """The ``record_id`` a ``derived/`` file uses for a workload run that
+    has no bench record of its own: ``<run_id>/<replica>/<attempt>/0``,
     the same shape as a bench record's own first measurement, so a reader
     does not need a second rule to parse it."""
     return record_id(run_id, replica, attempt, 0)
 
 
 def derived_path(replica, attempt, n, extractor, extractor_version):
-    """The path of one ``derived/`` file (RFC #169 sections 7 and 8,
-    CONTRACT item 4; review finding 16): ``derived/<replica>-<attempt>/<n>/
-    <extractor>-<extractor_version>.json``. The extractor's own version is
-    in the file name, not just inside the envelope, so two versions of one
-    extractor never collide under write-once storage (section 7) -- unlike
-    the earlier, wrong ``<n>.<extractor>.json`` this function replaces."""
+    """The path of one ``derived/`` file (RFC #169 sections 7 and 8):
+    ``derived/<replica>-<attempt>/<n>/<extractor>-<extractor_version>.json``.
+    The extractor's own version is in the file name, not just inside the
+    envelope, so two versions of one extractor never collide under
+    write-once storage (section 7)."""
     return f"derived/{replica}-{attempt}/{n}/{extractor}-{extractor_version}.json"

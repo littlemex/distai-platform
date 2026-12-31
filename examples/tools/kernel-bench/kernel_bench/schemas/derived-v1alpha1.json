@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/littlemex/distai-platform/examples/tools/kernel-bench/schemas/derived-v1alpha1.json",
   "title": "accelbench/derived/v1alpha1",
-  "description": "The envelope of one file under derived/<replica>-<attempt>/<n>/<extractor>-<version>.json (RFC #169 section 7, section 8, CONTRACT item 4; review finding 16 -- the path names the extractor's own version, so two versions of one extractor never collide). A derived file is never the source of truth: it summarizes a report named in a record's artifacts[], and a reader ignores it when 'sha256' does not match that artifact. Write-once like the rest of the store (section 7); a corrected extractor writes a new file under a new extractor_version instead of replacing this one.",
+  "description": "The envelope of one file under derived/<replica>-<attempt>/<n>/<extractor>-<version>.json (RFC #169 section 7, section 8; the path names the extractor's own version, so two versions of one extractor never collide). A derived file is never the source of truth: it summarizes a report named in a record's artifacts[], and a reader ignores it when 'sha256' does not match that artifact. Write-once like the rest of the store (section 7); a corrected extractor writes a new file under a new extractor_version instead of replacing this one.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -23,7 +23,7 @@
     },
     "record_id": {
       "type": "string",
-      "description": "The record this file summarizes (section 4). For a workload run with no bench record of its own, this is <run_id>/<replica>/<attempt>/0 (PROVISIONAL, CONTRACT item 4; see ids.derived_record_id).",
+      "description": "The record this file summarizes (section 4). For a workload run with no bench record of its own, this is <run_id>/<replica>/<attempt>/0 (see ids.derived_record_id).",
       "x-compare": "key",
       "x-public": "replace"
     },
@@ -36,7 +36,7 @@
     },
     "extractor": {
       "type": "string",
-      "description": "Which extractor wrote this file (for example nsys-step-attribution, cpu-step-attribution; the workload worker owns these two names, CONTRACT item 5).",
+      "description": "Which extractor wrote this file (for example nsys-step-attribution, cpu-step-attribution; the workload worker owns these two names).",
       "x-compare": "key",
       "x-public": "keep",
       "enum": [
@@ -54,7 +54,7 @@
     "details_schema": {
       "type": "string",
       "pattern": "^[A-Za-z0-9][A-Za-z0-9_./-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$",
-      "description": "Name and version of the schema that 'data' follows (for example accelbench/details/nsys-step-attribution/v1alpha1); this envelope's own validator checks only this tag, never the content of 'data'. The same non-empty name/version pattern as accelbench-v1alpha1.json's own details_schema fields (review finding 19, round 2 -- an empty tag used to validate).",
+      "description": "Name and version of the schema that 'data' follows (for example accelbench/details/nsys-step-attribution/v1alpha1); this envelope's own validator checks only this tag, never the content of 'data'. The same non-empty name/version pattern as accelbench-v1alpha1.json's own details_schema fields: an empty tag is rejected.",
       "x-compare": "key",
       "x-public": "keep"
     },

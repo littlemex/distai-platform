@@ -52,7 +52,7 @@
   "properties": {
     "schema": {
       "const": "accelbench/v1alpha1",
-      "description": "The record schema identifier. Renamed from #168's 'record' key for consistency with the steps and derived envelopes, which both call their own identifying field 'schema' (PROVISIONAL, CONTRACT naming; see REPORT.md).",
+      "description": "The record schema identifier. Renamed from #168's 'record' key for consistency with the steps and derived envelopes, which both call their own identifying field 'schema'.",
       "x-compare": {
         "A": "key",
         "B1": "key",
@@ -125,7 +125,7 @@
       },
       "x-public": "replace",
       "minimum": 0,
-      "description": "An integer everywhere, never null (review finding 13, round 2: the Job's completion index, falling back to ACCELBENCH_REPLICA, defaulting to 0 when neither is set -- kernel_bench/cli.py never leaves it null)."
+      "description": "An integer everywhere, never null: the Job's completion index, falling back to ACCELBENCH_REPLICA, defaulting to 0 when neither is set -- kernel_bench/cli.py never leaves it null."
     },
     "attempt": {
       "type": "string",
@@ -150,10 +150,10 @@
     },
     "interleave_group_id": {
       "type": "string",
-      "description": "Opaque id for one process's schedule on one device in one attempt (RFC #169 section 4); never derived from a GPU UUID or Pod name by the one place that creates it (ids.new_interleave_group_id()), but not schema-bounded either (tests build their own descriptive, human-readable values here) -- export still never trusts it raw (export fails closed), and replaces it with a per-export-consistent opaque substitute the same as run_id.",
+      "description": "Opaque id for one process's schedule on one device in one attempt (RFC #169 section 4); never derived from a GPU UUID or Pod name by the one place that creates it (ids.new_interleave_group_id()), but not schema-bounded either (tests build their own descriptive, human-readable values here) -- export still never trusts it raw, and replaces it with a per-export-consistent opaque substitute the same as run_id. The RFC's own table describes (B1) as 'ratios per group' in prose, not one of the four values x-compare actually defines; kernel_bench/compare.py's own unit_key reads this field directly to scope (B1)'s ratio pairing to one such group, so the generic comparison engine's own B1 annotation here is info, not a fifth token.",
       "x-compare": {
         "A": "key",
-        "B1": "ratios_per_group",
+        "B1": "info",
         "B2": "info"
       },
       "x-public": "replace"
@@ -211,7 +211,7 @@
             "B2": "info"
           },
           "x-public": "keep",
-          "description": "The shape's own label, chosen by whoever wrote the suite row; provenance only, like table and source, not part of the case's identity (review finding 14, round 2 -- renaming a row's id must not change shape_key/case_id, the same reasoning as table/source). Bounded so export's 'keep' can stay readable in published tables (review: unbounded free text is never keep).",
+          "description": "The shape's own label, chosen by whoever wrote the suite row; provenance only, like table and source, not part of the case's identity -- renaming a row's id must not change shape_key/case_id, the same reasoning as table/source. Bounded by a safe-label pattern so export's 'keep' can stay readable in published tables, since an open string with no enum or pattern cannot stay keep.",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._+-]{0,127}$"
         },
         "table": {
@@ -319,7 +319,7 @@
     "layout": {
       "type": "object",
       "additionalProperties": true,
-      "description": "Op-specific storage of the case's tensors plus, per implementation, 'outputs' (its own tensor shapes/strides); content is op-dependent (a/b for gemm, q/k/v for attention) so children are not individually declared here, following the extension-point convention of RFC #169 section 3 (PROVISIONAL).",
+      "description": "Op-specific storage of the case's tensors plus, per implementation, 'outputs' (its own tensor shapes/strides); content is op-dependent (a/b for gemm, q/k/v for attention) so children are not individually declared here, following the extension-point convention of RFC #169 section 3.",
       "x-compare": {
         "A": "key",
         "B1": "key",
@@ -427,9 +427,9 @@
     },
     "impl": {
       "type": "string",
-      "description": "The implementation this record measured; the axis comparisons (A)/(B1)/(B2)/(C)/(D) vary. impls.REGISTRY grows over time, so this is bounded by a safe-label pattern rather than an enum (review: export's 'keep' must be schema-bounded).",
+      "description": "The implementation this record measured; the axis comparisons (A)/(B1)/(B2)/(C)/(D) vary. impls.REGISTRY grows over time, so this is bounded by a safe-label pattern rather than an enum. The RFC's own table calls this 'the compared item' for (A), in prose, not one of the four values x-compare actually defines: (A) varies over distinct implementation values (one row each), so it is excluded from kernel_bench/comparability.py's own group_key by name rather than carrying a fifth token, and its generic annotation here is info.",
       "x-compare": {
-        "A": "compared_item",
+        "A": "info",
         "B1": "key",
         "B2": "key"
       },
@@ -819,7 +819,7 @@
             ]
           },
           "x-public": "keep",
-          "description": "Must be true (RFC #169 section 4, \"key (true)\"); review finding 12, round 2 -- a record with false is excluded from every comparison with a warning, the same shape as refuse_if_unknown."
+          "description": "Must be true (RFC #169 section 4, \"key (true)\"); a record with false is excluded from every comparison with a warning, the same shape as refuse_if_unknown."
         },
         "rounds": {
           "type": "integer",
@@ -866,7 +866,7 @@
         "discarded_calls": {
           "type": "integer",
           "minimum": 0,
-          "description": "Measurements discarded at a round-to-round switch (RFC #169 section 6); this package's own writer always reports 0 here, since its own rotate-one/carry-over-balanced orders (step 2, step 6) never discard a round -- a future backend that does is free to report a real count (review finding 22, round 2 -- this used to say \"one per round for the rotate-one order\", which the runner never actually wrote).",
+          "description": "Measurements discarded at a round-to-round switch (RFC #169 section 6); this package's own writer always reports 0 here, since its own rotate-one/carry-over-balanced orders (step 2, step 6) never discard a round -- a future backend that does is free to report a real count.",
           "x-compare": {
             "A": "info",
             "B1": "warn",
@@ -1490,7 +1490,7 @@
                 "string",
                 "null"
               ],
-              "description": "The GPU UUID nvidia-smi reports; replaced with a run-local index on export, the same as accelerator.index (RFC #169 section 9; review finding 15, round 2 -- this child was undeclared, so the parent's own replace did not say what happens to it).",
+              "description": "The GPU UUID nvidia-smi reports; replaced with a run-local index on export, the same as accelerator.index (RFC #169 section 9: a child must be declared individually, or the parent's own replace does not say what happens to it).",
               "x-compare": {
                 "A": "info",
                 "B1": "info",
@@ -1503,7 +1503,7 @@
                 "array",
                 "null"
               ],
-              "description": "The ordinals or UUIDs CUDA_VISIBLE_DEVICES restricted this process to; dropped on export, not merely replaced, since the list itself (not just one UUID) is internal (review finding 15, round 2).",
+              "description": "The ordinals or UUIDs CUDA_VISIBLE_DEVICES restricted this process to; dropped on export, not merely replaced, since the list itself (not just one UUID) is internal.",
               "x-compare": {
                 "A": "info",
                 "B1": "info",
@@ -1561,7 +1561,7 @@
         "details": {
           "type": "object",
           "additionalProperties": true,
-          "description": "Per-family content the core does not compare (for CUDA: triton_distributions only -- python, torch_cuda, cudnn and triton_module_version moved to toolchain.versions, review finding 9, round 1, so the core's comparisons see them; review finding 22, round 2 -- this description still listed all five here).",
+          "description": "Per-family content the core does not compare (for CUDA: triton_distributions only -- python, torch_cuda, cudnn and triton_module_version are in toolchain.versions instead, so the core's comparisons see them).",
           "x-compare": {
             "A": "info",
             "B1": "info",
@@ -2482,7 +2482,7 @@
             "B2": "info"
           },
           "x-public": "drop",
-          "description": "RFC #169 section 9: origin as a whole is x-public: drop; no child of it is kept on export, including this one (review finding 15, round 2)."
+          "description": "RFC #169 section 9: origin as a whole is x-public: drop; no child of it is kept on export, including this one."
         }
       }
     },
@@ -2491,11 +2491,11 @@
         "string",
         "null"
       ],
-      "description": "A record with an error is never compared. On export, only the exception type name is kept (RFC #169 section 9).",
+      "description": "A record with an error is never compared. On export, only the exception type name is kept (RFC #169 section 9). Excluded from every comparison by kernel_bench/compare.py's own record-filtering loops, which check this field by name before a record ever reaches the generic comparison engine, so its x-compare value here is info, not a fifth token for 'never reaches comparison'.",
       "x-compare": {
-        "A": "never_compared",
-        "B1": "never_compared",
-        "B2": "never_compared"
+        "A": "info",
+        "B1": "info",
+        "B2": "info"
       },
       "x-public": "replace"
     },
@@ -2504,11 +2504,11 @@
         "string",
         "null"
       ],
-      "description": "Legacy field from #168: set when an implementation was not run because it cannot run here; not a #169 comparability field, but every field in this schema is annotated regardless. Replaced on export (RFC #169 section 9, review: free text is never keep); is_skipped() only needs this field's presence, not its text.",
+      "description": "Legacy field from #168: set when an implementation was not run because it cannot run here; not a #169 comparability field, but every field in this schema is annotated regardless. Replaced on export since this is free text and free text is never keep; is_skipped() only needs this field's presence, not its text. Excluded from every comparison by kernel_bench/compare.py's own record-filtering loops, the same as error; its x-compare value here is info for the same reason.",
       "x-compare": {
-        "A": "never_compared",
-        "B1": "never_compared",
-        "B2": "never_compared"
+        "A": "info",
+        "B1": "info",
+        "B2": "info"
       },
       "x-public": "replace"
     }

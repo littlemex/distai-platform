@@ -103,12 +103,12 @@ def parser():
         _add_case_args(sub.add_parser(mode, help=text), mode)
     c = sub.add_parser("compare", help="compare records of one or more runs")
     c.add_argument("files", nargs="+", help="JSONL files or saved container logs")
-    # Round 3 review finding 12: "b1"/"a"/"b2" (RFC #169 section 4's own
-    # names for these three comparisons) mean nothing without the RFC
-    # open next to the terminal. These are still exactly the RFC's (B1),
-    # (A) and (B2) underneath (``kernel_bench.compare.summarize``,
+    # "b1"/"a"/"b2" (RFC #169 section 4's own names for these three
+    # comparisons) mean nothing without the RFC open next to the
+    # terminal. These flag values are still exactly the RFC's (B1), (A)
+    # and (B2) underneath (``kernel_bench.compare.summarize``,
     # ``compare_a``, ``compare_b2``); only the CLI's own spelling of them
-    # changed.
+    # is different.
     c.add_argument("--comparison", choices=("ratios", "per-group", "absolute"), default="ratios",
                    help="ratios (default; RFC (B1): per-group ratios placed side by side, including other "
                         "replicas, GPUs and runs), per-group (RFC (A): one interleave group's own "
@@ -121,8 +121,7 @@ def parser():
                         "a warning -- that one group is left out of the table, every other group is "
                         "still compared. With absolute, --baseline is never required; it is only "
                         "informational display, since every implementation's own number is reported "
-                        "either way (round 3 review finding 11: the previous text implied --baseline was "
-                        "required the same way for both ratios and per-group, which it is not)")
+                        "either way: ratios and per-group do not require it the same way")
     c.add_argument("--include-profile", action="store_true",
                    help="also compare records of profile mode (timed under a profiler; left out by default)")
     c.add_argument("--json", action="store_true",
@@ -195,30 +194,26 @@ def _finish_case_opts(p, opts):
     if opts.replica is None and os.environ.get("JOB_COMPLETION_INDEX", "").isdigit():
         opts.replica = int(os.environ["JOB_COMPLETION_INDEX"])
     elif opts.replica is None and ids.ENV_REPLICA in os.environ:
-        # Review finding 15: ACCELBENCH_REPLICA (section 14) was accepted
-        # by ids.env_run_identity but never actually read here -- only
-        # Kubernetes' own JOB_COMPLETION_INDEX was, so a caller that sets
-        # only the accelbench variable (a non-Kubernetes launcher, or a
-        # test) was silently given replica: null. Review finding 13,
-        # round 2: ``.lstrip("-").isdigit()`` accepted "-1" (the leading
-        # minus was stripped away before the digit check), and a non-
-        # numeric value fell straight through to the default-0 path with
-        # no diagnostic at all -- plain ``.isdigit()`` (never true for a
-        # leading "-") plus an explicit error on anything else.
+        # ACCELBENCH_REPLICA (section 14) is read here directly, not
+        # through ids.env_run_identity, so a caller that sets only the
+        # accelbench variable (a non-Kubernetes launcher, or a test) is
+        # not silently given replica: null. Plain ``.isdigit()`` (never
+        # true for a leading "-") plus an explicit error on anything
+        # else, so "-1" and a non-numeric value both get a clean
+        # argument error instead of silently falling through to 0.
         raw = os.environ[ids.ENV_REPLICA]
         if not raw.isdigit():
             p.error(f"{ids.ENV_REPLICA}={raw!r} is not a non-negative integer")
         opts.replica = int(raw)
     if opts.replica is None:
-        # A non-null default (review finding 15): most invocations are a
-        # single replica, and record_id/derived_record_id both embed
-        # replica positionally, so null would otherwise appear inside
-        # them as the literal text "None".
+        # A non-null default: most invocations are a single replica, and
+        # record_id/derived_record_id both embed replica positionally, so
+        # null would otherwise appear inside them as the literal text
+        # "None".
         opts.replica = 0
     elif opts.replica < 0:
-        # Review finding 13, round 2: a directly-supplied --replica -5
-        # used to survive this function and surface as an uncaught
-        # InvalidRecord later, instead of a clean argument error here.
+        # A clean argument error here, not an uncaught InvalidRecord
+        # later from a directly-supplied negative --replica.
         p.error(f"--replica must be >= 0, got {opts.replica}")
     # RFC #169 section 14, "Which run_id a benchmark uses". kernel-bench
     # itself runs one process per invocation and has no distributed
@@ -227,7 +222,7 @@ def _finish_case_opts(p, opts):
     # launcher; multi_rank is true whenever that launcher's own WORLD_SIZE
     # says there is more than one rank, so a multi-rank invocation with no
     # shared run_id is caught here instead of silently giving every rank
-    # its own run_id (review finding 10).
+    # its own run_id.
     world_size = os.environ.get("WORLD_SIZE", "")
     multi_rank = world_size.isdigit() and int(world_size) > 1
     try:
@@ -238,11 +233,11 @@ def _finish_case_opts(p, opts):
         opts.run_id, _ = ids.resolve_run_id(opts.run_id, multi_rank=multi_rank)
     except ids.RunIdentityError as e:
         p.error(str(e))
-    # Round 3 review finding 10: the source of a bad attempt (--attempt,
-    # the ACCELBENCH_ATTEMPT environment variable, or neither -- the
-    # generated default, which is always valid) is named in the error,
-    # not only the value itself, so "ACCELBENCH_ATTEMPT=a/b is not a
-    # valid accelbench id" says which input to fix.
+    # The source of a bad attempt (--attempt, the ACCELBENCH_ATTEMPT
+    # environment variable, or neither -- the generated default, which is
+    # always valid) is named in the error, not only the value itself, so
+    # "ACCELBENCH_ATTEMPT=a/b is not a valid accelbench id" says which
+    # input to fix.
     attempt_source = ("--attempt" if opts.attempt
                       else ids.ENV_ATTEMPT if os.environ.get(ids.ENV_ATTEMPT) else None)
     opts.attempt = opts.attempt or os.environ.get(ids.ENV_ATTEMPT) or ids.default_attempt()
@@ -253,9 +248,9 @@ def _finish_case_opts(p, opts):
     opts.interleave_group_id = ids.new_interleave_group_id()
     case_count = len(opts.shapes) * len(opts.dists)
     try:
-        # Review finding 3: --origin and ACCELBENCH_ORIGIN_RUN_ID now
-        # raise for a multi-case run instead of being silently ignored
-        # with a warning (only an inherited workload run_id still warns).
+        # --origin and ACCELBENCH_ORIGIN_RUN_ID raise for a multi-case
+        # run instead of being silently ignored with a warning; only an
+        # inherited workload run_id still warns.
         opts.origin_run_id, origin_warning = ids.resolve_origin(cli_origin=opts.origin, case_count=case_count)
     except ids.RunIdentityError as e:
         p.error(str(e))
@@ -323,10 +318,9 @@ def exit_status(records):
 
 def _compare_exit_status(result):
     """1 when ``compare``'s result (``summarize``, ``compare_a`` or
-    ``compare_b2`` -- they share this shape since round 3 review finding
-    6) has any record with an error or a failed accuracy check; else 0.
-    ``a`` and ``b2`` used to always ``return 0`` regardless, the same bug
-    ``exit_status`` above was written to avoid for bench and tune."""
+    ``compare_b2`` -- they share this shape) has any record with an
+    error or a failed accuracy check; else 0. The same rule
+    ``exit_status`` above applies for bench and tune."""
     if result["errors"] or result["accuracy_failures"]:
         return EXIT_ERROR
     return EXIT_OK
@@ -453,20 +447,17 @@ def main(argv=None):
     if opts.mode == "compare":
         from . import compare
 
-        # Round 3 review finding 6: --include-profile only ever applied
-        # to b1 (ratios); a (per-group) and b2 (absolute) silently
-        # ignored it instead of saying it does not apply to them.
+        # --include-profile only applies to ratios; per-group and
+        # absolute say so rather than silently ignoring it.
         if opts.comparison != "ratios" and opts.include_profile:
             p.error("--include-profile only applies to --comparison ratios; --comparison "
                     f"{opts.comparison} always leaves profile records out")
         records, unreadable, schema_warnings, legacy = [], [], [], []
         for path in opts.files:
             records.extend(record.read_jsonl(path, unreadable, schema_warnings, legacy))
-        # Round 3 review finding 7: a file of only kernel-bench/v1 (#168)
-        # lines used to be skipped with no word at all -- an empty table
-        # and no reason. Name the count and the fix, and refuse to run a
-        # comparison with nothing to compare rather than print an empty
-        # table silently.
+        # A file of only kernel-bench/v1 (#168) lines names the count and
+        # the fix, and a comparison with nothing to compare is refused
+        # outright, rather than printing an empty table silently.
         legacy_total = sum(n for _, n in legacy)
         legacy_note = ([f"{legacy_total} kernel-bench/v1 (#168) record(s) in {len(legacy)} file(s) were "
                         "not read (this schema is accelbench/v1alpha1 only): run 'kernel-bench migrate "
@@ -475,13 +466,12 @@ def main(argv=None):
             reason = " (every record line found was kernel-bench/v1; migrate it first)" if legacy_total \
                 else " (no accelbench/v1alpha1 record line was found)"
             p.error(f"no record to compare in {', '.join(opts.files)}{reason}")
-        # (A) and (B2) (review finding 2, round 2 -- the task asked for
-        # both to be reachable through this CLI, not only through the
-        # Python API) now return the same four extra keys ``summarize``
-        # does (``errors``, ``skipped``, ``accuracy_failures``,
-        # ``excluded_profile``, round 3 finding 6), so one dispatch table
-        # reports and exits the same way for all three instead of a and
-        # b2 only ever returning 0 and looking only at ``rows``.
+        # (A) and (B2), reachable through this CLI as well as the Python
+        # API, return the same four extra keys ``summarize`` does
+        # (``errors``, ``skipped``, ``accuracy_failures``,
+        # ``excluded_profile``), so one dispatch table reports and exits
+        # the same way for all three instead of each looking only at
+        # ``rows``.
         comparison_fn = {"ratios": compare.summarize, "per-group": compare.compare_a,
                         "absolute": compare.compare_b2}[opts.comparison]
         fn_kwargs = {"include_profile": opts.include_profile} if opts.comparison == "ratios" else {}

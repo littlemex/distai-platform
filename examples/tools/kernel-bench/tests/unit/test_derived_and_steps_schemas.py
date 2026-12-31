@@ -79,10 +79,10 @@ def test_a_valid_step_line_passes():
 
 
 def test_a_step_line_with_a_string_replica_is_rejected():
-    # Review finding 15: replica is an integer everywhere (the same type
-    # the record schema's own replica field already used); this used to
-    # be declared "string" here, so a workload writer sharing ids.py's
-    # env_run_identity (which returns an int) produced an invalid line.
+    # replica is an integer everywhere (the same type the record
+    # schema's own replica field already uses); declaring it "string"
+    # here would make a workload writer sharing ids.py's
+    # env_run_identity (which returns an int) produce an invalid line.
     bad = _valid_step(replica="0")
     assert any("replica" in p for p in _problems(bad, STEPS["$defs"]["step"]))
 
@@ -98,9 +98,9 @@ def test_a_step_line_with_the_wrong_clock_is_rejected():
     assert any("clock" in p for p in _problems(bad, STEPS["$defs"]["step"]))
 
 
-# -- the top-level STEPS schema itself ($ref/oneOf, review finding 20, round
-# 2: "_walk({'x': 1}, STEPS, ...) returns no problems" because oneOf and
-# $ref were both silently skipped) --
+# -- the top-level STEPS schema itself ($ref/oneOf: without handling
+# both, "_walk({'x': 1}, STEPS, ...) returns no problems" since STEPS's
+# own top level is nothing but a oneOf of two $refs) --
 
 def test_a_valid_clock_pair_line_passes_the_top_level_oneof():
     assert _problems(_valid_clock_pair(), STEPS) == []
