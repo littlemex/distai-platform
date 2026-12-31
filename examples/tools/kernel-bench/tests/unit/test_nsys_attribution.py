@@ -18,7 +18,13 @@ import sqlite3
 
 import pytest
 
-from accelbench_attribution.nsys_attribution import NsysAttributionError, _pid_of, attribute
+from accelbench_attribution.nsys_attribution import (
+    NsysAttributionError,
+    _case_suggestion,
+    _parse_aten_text,
+    _pid_of,
+    attribute,
+)
 
 # Event type ids are deliberately not 59/75 (the schema reference's own
 # numbers for the release this was checked against): the code looks them
@@ -94,6 +100,16 @@ def _base_fixture():
 
 def _global_tid(pid, tid=1):
     return pid * 0x1000000 + tid
+
+
+def _aten_range(conn, start, end, text, global_tid=1):
+    """An ``emit_nvtx(record_shapes=True)`` / ``--pytorch=autograd-shapes-
+    nvtx`` range: the default NVTX domain (``domainId`` 0, "Default" --
+    never a domain an ``NvtxDomainCreate`` row names, and never
+    ``accelbench.step``/``accelbench.phase.*``)."""
+    conn.execute(
+        "INSERT INTO NVTX_EVENTS (start, end, eventType, domainId, text, globalTid) "
+        "VALUES (?, ?, ?, 0, ?, ?)", (start, end, PUSH_POP, text, global_tid))
 
 
 # ---- correlation across threads -----------------------------------------
@@ -369,3 +385,139 @@ def test_refuses_when_nvtx_has_no_accelbench_ranges():
     _nvtx_range(conn, 100, 0, 1000)
     with pytest.raises(NsysAttributionError, match="accelbench"):
         attribute(conn)
+
+
+# ---- follow-up to issue #180: the enclosing PyTorch op and its shapes ----
+# ---- (CUPTI gives grid/block, not a GEMM's M/N/K) -------------------------
+
+def test_parse_aten_text_reads_a_single_tensor_argument():
+    op, shapes = _parse_aten_text("aten::relu, sizes = [128, 256]")
+    assert op == "aten::relu"
+    assert shapes == [[128, 256]]  # not wrapped by getNvtxStr when there is only one tensor
+
+
+def test_parse_aten_text_reads_several_tensor_arguments():
+    op, shapes = _parse_aten_text("aten::mm, sizes = [[128, 256], [256, 512]]")
+    assert op == "aten::mm"
+    assert shapes == [[128, 256], [256, 512]]
+
+
+def test_parse_aten_text_reads_a_sequence_number_too():
+    op, shapes = _parse_aten_text("aten::addmm, seq = 42, sizes = [[512], [128, 256], [256, 512]]")
+    assert op == "aten::addmm"
+    assert shapes == [[512], [128, 256], [256, 512]]
+
+
+def test_parse_aten_text_returns_none_without_a_sizes_field():
+    # A `--pytorch=autograd-nvtx`/`functions-trace` range (no `-shapes`
+    # suffix) carries a name, sometimes a seq number, but never sizes.
+    assert _parse_aten_text("aten::relu") == (None, None)
+    assert _parse_aten_text("aten::relu, seq = 7") == (None, None)
+    assert _parse_aten_text(None) == (None, None)
+
+
+def test_parse_aten_text_returns_none_on_a_malformed_sizes_literal():
+    assert _parse_aten_text("aten::mm, sizes = [[128, 256], [256, 512]") == (None, None)  # unbalanced
+
+
+# ---- _case_suggestion(): mapping an ATen op onto a kernel_bench case -----
+
+def test_case_suggestion_for_aten_mm_is_a_gemm_shape():
+    suggestion = _case_suggestion("aten::mm", [[128, 256], [256, 512]], "some_bf16_gemm_kernel")
+    assert suggestion["op"] == "gemm"
+    assert suggestion["shapes"] == "128x512x256"
+    assert suggestion["dtype"] == "bf16"
+    assert suggestion["layout"] is None  # deliberately never filled in -- see the docstring
+
+
+def test_case_suggestion_for_aten_addmm_uses_the_two_matrix_arguments_not_the_bias():
+    # aten::addmm(bias, mat1, mat2): mat1 is MxK, mat2 is KxN; the bias
+    # (a 1D [N] or [M, N] tensor) is not one of the two matmul operands.
+    suggestion = _case_suggestion("aten::addmm", [[512], [64, 128], [128, 512]], "ampere_sgemm_kernel")
+    assert suggestion["op"] == "gemm"
+    assert suggestion["shapes"] == "64x512x128"
+
+
+def test_case_suggestion_for_aten_linear_reads_out_features_and_in_features():
+    # aten::linear(input, weight, bias?): weight is [out_features, in_features].
+    suggestion = _case_suggestion("aten::linear", [[32, 256], [512, 256]], "cutlass_fp16_gemm")
+    assert suggestion["op"] == "gemm"
+    assert suggestion["shapes"] == "32x512x256"
+    assert suggestion["dtype"] == "fp16"
+
+
+def test_case_suggestion_for_scaled_dot_product_attention_is_an_attention_shape():
+    suggestion = _case_suggestion(
+        "aten::scaled_dot_product_attention", [[2, 8, 128, 64], [2, 8, 128, 64], [2, 8, 128, 64]],
+        "flash_attn_fwd_kernel")
+    assert suggestion["op"] == "attention"
+    assert suggestion["shapes"] == "2x8x128x128x64"
+
+
+def test_case_suggestion_is_none_for_an_op_outside_the_mapping():
+    assert _case_suggestion("aten::relu", [[128, 256]], "relu_kernel") is None
+
+
+def test_case_suggestion_is_none_when_the_matmul_shapes_do_not_line_up():
+    # K must agree between the two operands; a mismatch means this
+    # reading of which shape is which is wrong, so no case is suggested
+    # rather than a wrong one.
+    assert _case_suggestion("aten::mm", [[128, 999], [256, 512]], "some_gemm_kernel") is None
+
+
+def test_case_suggestion_reports_an_unsupported_dtype_separately():
+    # kernel_bench's own --dtype only accepts bf16/fp16; a kernel plainly
+    # named fp32 is reported as `observed_dtype`, not forced into `dtype`.
+    # (The dtype hint is a literal substring search, not a parser for
+    # cuBLAS's single-letter s/d/h/z precision prefixes, so a real kernel
+    # named e.g. "ampere_sgemm_32x128_tn" is not recognized either way --
+    # see REPORT.md.)
+    suggestion = _case_suggestion("aten::mm", [[128, 256], [256, 512]], "ampere_fp32_sgemm_32x128_tn")
+    assert suggestion["dtype"] is None
+    assert suggestion["observed_dtype"] == "fp32"
+
+
+# ---- integration: the enclosing op recorded on a real top_kernels row ----
+
+def test_top_kernels_row_carries_the_enclosing_aten_op_and_a_case_suggestion():
+    conn = _base_fixture()  # step 7 [1000, 5000); phase "forward" [1500, 2500), step=7
+    _aten_range(conn, 1700, 1900, "aten::mm, sizes = [[128, 256], [256, 512]]")
+    _runtime_call(conn, correlation_id=1, start=1800, end=1810)  # inside both the phase and the aten range
+    _kernel(conn, correlation_id=1, start=0, end=100, name_string_id=3)  # "kernelA"
+    data = attribute(conn)
+    row = next(r for r in data["per_interval"] if (r["step"], r["phase"]) == (7, "forward"))
+    top = row["top_kernels"][0]
+    assert top["name"] == "kernelA"
+    assert top["aten_op"] == "aten::mm"
+    assert top["aten_shapes"] == [[128, 256], [256, 512]]
+    assert top["case_suggestion"] == {"op": "gemm", "shapes": "128x512x256", "dtype": None, "layout": None}
+
+
+def test_top_kernels_row_picks_the_narrowest_enclosing_aten_op():
+    # addmm (outer, [1600, 2000)) calling into mm (inner, [1700, 1900)):
+    # the kernel is launched from the inner op, which is the one that
+    # actually issued the CUDA call.
+    conn = _base_fixture()
+    _aten_range(conn, 1600, 2000, "aten::addmm, sizes = [[512], [64, 128], [128, 512]]")
+    _aten_range(conn, 1700, 1900, "aten::mm, sizes = [[64, 128], [128, 512]]")
+    _runtime_call(conn, correlation_id=1, start=1800, end=1810)
+    _kernel(conn, correlation_id=1, start=0, end=100, name_string_id=3)
+    data = attribute(conn)
+    row = next(r for r in data["per_interval"] if (r["step"], r["phase"]) == (7, "forward"))
+    assert row["top_kernels"][0]["aten_op"] == "aten::mm"
+
+
+def test_top_kernels_row_has_no_aten_op_when_the_capture_has_none():
+    # Most captures were not taken with `--pytorch=autograd-shapes-nvtx`;
+    # this must not be an error, only a null field (review: do not treat
+    # the absence of an optional PyTorch instrumentation the same as a
+    # missing accelbench.step range, which IS an error).
+    conn = _base_fixture()
+    _runtime_call(conn, correlation_id=1, start=1800, end=1810)
+    _kernel(conn, correlation_id=1, start=0, end=100, name_string_id=3)
+    data = attribute(conn)
+    row = next(r for r in data["per_interval"] if (r["step"], r["phase"]) == (7, "forward"))
+    top = row["top_kernels"][0]
+    assert top["aten_op"] is None
+    assert top["aten_shapes"] is None
+    assert top["case_suggestion"] is None

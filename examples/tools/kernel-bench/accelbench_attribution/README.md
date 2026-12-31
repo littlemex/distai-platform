@@ -37,6 +37,58 @@ be on: without it, the capture has no `accelbench.step`/
 `accelbench.phase.*` ranges, and this extractor refuses with a specific
 error instead of reporting every kernel as unattributed.
 
+### Capturing a kernel's own PyTorch op and input shapes
+
+CUPTI's own kernel table has grid/block dimensions, not a GEMM's `M`/`N`/`K`
+or an attention call's `B`/`H`/`S`/`D` (RESULTS.md "Step 4": the real e2e
+run could not turn its own top kernel into a `kernel_bench bench` case for
+exactly this reason). `nsys profile --pytorch=autograd-shapes-nvtx` adds
+that: per the Nsight Systems User Guide's
+["PyTorch Profiling"](https://archive.docs.nvidia.com/nsight-systems/2025.6/UserGuide/index.html#pytorch-profiling)
+section (the version-pinned archive of 2025.6.3, the exact release this
+directory's `Dockerfile` pins), it is
+`torch.autograd.profiler.emit_nvtx(record_shapes=True)` turned on from the
+`nsys profile` command line instead of a code change, which pushes one NVTX
+range per ATen op (`aten::mm`, `aten::addmm`, ...) with its input shapes in
+the range's own text. (The same option also lists
+`--pytorch=functions-trace-shapes`: a different, higher-level mechanism --
+annotating `forward`/`backward`/`step` operations, not individual ATen
+calls -- that this extractor does not read.)
+
+```bash
+nsys profile -t cuda,nvtx --pytorch=autograd-shapes-nvtx \
+    -o profile.nsys-rep -- python train.py
+```
+
+With that flag, `nsys-step-attribution`'s `top_kernels` rows gain
+`aten_op`/`aten_shapes` (the narrowest enclosing ATen range on the same
+thread that launched the kernel, through the same correlation ID this
+extractor already uses for step/phase attribution) and, when the op is one
+`kernel_bench` has (`gemm`: `aten::mm`/`addmm`/`matmul`/`linear`, 2D only;
+`attention`: `aten::scaled_dot_product_attention`), a `case_suggestion`
+(`{"op", "shapes", "dtype", "layout"}`) ready to paste into
+`python -m kernel_bench bench --op ... --shapes ... --dtype ...`.
+`case_suggestion["dtype"]` is a best-effort read of the *kernel's own name*
+(for example `..._bf16_s16816gemm...`), not the PyTorch tensor's real dtype
+(the `emit_nvtx` text above does not carry one) -- `None` when the kernel's
+name does not plainly say `bf16`/`fp16` (`kernel_bench`'s own `--dtype`
+choices), with whatever token it did find under `observed_dtype` instead of
+being forced into one of those two. `case_suggestion["layout"]` is always
+`None`: nothing read here establishes `kernel_bench`'s own `--layout`
+(which memory layout the B matrix has) with any confidence, and a wrong
+layout guess is worse than none; see `nsys_attribution.py`'s
+`_case_suggestion` docstring and REPORT.md.
+
+PROVISIONAL: this reading of `emit_nvtx`'s text format
+(`"<op>[, seq = N][, sizes = <shapes>]"`, from PyTorch's own
+`getNvtxStr`) has not been checked against a real
+`--pytorch=autograd-shapes-nvtx` capture (the e2e run that found the
+grid/block gap above profiled without this flag); `_parse_aten_text`'s
+unit tests exercise this module's own reading of the format, not a
+fixture. The next GPU run should save a small real sample of this output
+to `e2e/fixtures/` the same way the real `perf script`/`py-spy` samples
+were, so this can move from PROVISIONAL to confirmed.
+
 ## `cpu-step-attribution`
 
 Joins `perf script` output (recorded with `perf record -k

@@ -121,13 +121,20 @@ one step under gradient accumulation -- review finding 6), reported as
 ``executions`` and summed/divided accordingly, with the device-op count
 reported separately as ``device_ops``.
 
-Imports nothing beyond the standard library (``sqlite3``).
+Imports nothing beyond the standard library (``sqlite3``, ``ast`` --
+parsing PyTorch's own ``emit_nvtx`` shape-list text, see the "enclosing
+PyTorch op" note below -- and ``re``) plus ``accelbench_step.nvtx_names``
+(review finding 21c: the NVTX domain name constants are shared from
+there, not duplicated here).
 """
 
+import ast
+import re
 import sqlite3
 from collections import Counter
 
-from .nvtx_names import PHASE_DOMAIN_PREFIX, STEP_DOMAIN, phase_name_from_domain
+from accelbench_step.nvtx_names import PHASE_DOMAIN_PREFIX, STEP_DOMAIN, phase_name_from_domain
+
 from .stepfiles import IntervalIndex
 
 DETAILS_SCHEMA = "accelbench/details/nsys-step-attribution/v1alpha1"
@@ -151,6 +158,16 @@ def _pid_of(global_tid):
     if global_tid is None:
         return None
     return (global_tid // _PID_DIVISOR) % _PID_DIVISOR
+
+
+def _tid_of(global_tid):
+    """The thread id packed into a ``globalTid`` value (the low
+    ``_PID_DIVISOR`` bits -- the same "Serialized process and thread
+    identifiers" formula ``_pid_of`` reads the high bits from), or
+    ``None`` when ``global_tid`` itself is ``None``."""
+    if global_tid is None:
+        return None
+    return global_tid % _PID_DIVISOR
 
 
 def _string_table(conn):
@@ -277,29 +294,233 @@ def _device_ops(conn, strings):
 
 
 def _runtime_launch_times(conn):
-    """``{pid: {correlationId: (start, end)}}`` of every
+    """``{pid: {correlationId: (start, end, globalTid)}}`` of every
     ``CUPTI_ACTIVITY_KIND_RUNTIME`` row with a non-null ``correlationId``:
     the CPU-side interval of the launch API call, used for attribution
     instead of the device op's own (GPU) start/end. ``correlationId`` is
     unique only within one process (review finding 3), so this is keyed
-    by process first."""
+    by process first. ``globalTid`` (the launching thread) is kept
+    alongside the interval so a kernel's enclosing PyTorch op can be
+    looked up on the same thread it was launched from (see
+    ``_narrowest_enclosing_aten_op``, below)."""
     if not _table_exists(conn, "CUPTI_ACTIVITY_KIND_RUNTIME"):
         raise NsysAttributionError("no CUPTI_ACTIVITY_KIND_RUNTIME table in this export")
     out = {}
     for corr, start, end, global_tid in conn.execute(
             "SELECT correlationId, start, end, globalTid FROM CUPTI_ACTIVITY_KIND_RUNTIME "
             "WHERE correlationId IS NOT NULL"):
-        out.setdefault(_pid_of(global_tid), {})[corr] = (start, end)
+        out.setdefault(_pid_of(global_tid), {})[corr] = (start, end, global_tid)
     return out
 
 
+# ---- the enclosing PyTorch op and its input shapes (follow-up to issue --
+# ---- #180: CUPTI gives grid/block, not a GEMM's M/N/K or an attention
+# ---- call's B/H/S/D) --------------------------------------------------
+#
+# `nsys profile --pytorch=autograd-shapes-nvtx` is, per the Nsight
+# Systems User Guide's own "PyTorch Profiling" section
+# (https://archive.docs.nvidia.com/nsight-systems/2025.6/UserGuide/index.html#pytorch-profiling,
+# the version-pinned archive of the exact release this directory's
+# Dockerfile pins, 2025.6.3 -- see ../README.md "Re-pinning"), exactly
+# `torch.autograd.profiler.emit_nvtx(record_shapes=True)` turned on from
+# the `nsys profile` command line instead of a code change: it pushes one
+# NVTX range per ATen op into the *same*, default NVTX domain (`domainId`
+# 0 -- never `accelbench.step`/`accelbench.phase.*`, so there is no
+# collision with those ranges), with the op's input shapes burned into the
+# range's own text, not a separate NVTX payload field. (The same option
+# also lists `--pytorch=functions-trace-shapes`: a *different*, higher-
+# level mechanism -- annotating `forward`/`backward`/`step` operations,
+# not individual ATen calls -- whose own shape text format this module
+# does not assume and does not read; only the `autograd-shapes-nvtx`/
+# `emit_nvtx` format below is parsed.) The exact format
+# (`torch/csrc/autograd/profiler_kineto.cpp`'s `getNvtxStr`, unchanged
+# across the PyTorch releases checked for this) is:
+#
+#     "<op name>[, seq = <N>][, sizes = <shapes>]"
+#
+# where `<shapes>` is a single flat `[dim, dim, ...]` list when the op has
+# exactly one tensor argument, or a list of such lists (`[[...], [...]]`)
+# for more than one -- both are valid Python list literals, parsed with
+# `ast.literal_eval` rather than a hand-rolled number parser.
+#
+# PROVISIONAL (not checked against a real `--pytorch=autograd-shapes-nvtx`
+# capture by this change; the e2e run that found the gap this answers
+# profiled without it -- see REPORT.md): the shape above is this module's
+# best-effort reading of PyTorch's own, long-stable NVTX text format, not
+# a literal fixture. ../README.md "Capturing a kernel's own PyTorch op
+# and input shapes" asks for a confirmed sample the next time a GPU run
+# is available.
+_ATEN_TEXT_RE = re.compile(r"^(?P<op>.*?)(?:, seq = -?\d+)?(?:, sizes = (?P<sizes>\[.*\]))?$")
+
+# kernel_bench's own op vocabulary this maps an ATen op onto (one
+# definition: `kernel_bench/shapes.py`'s own `OPS`); the ATen op names
+# themselves are this module's own closed list, since kernel_bench has no
+# equivalent table to import (it is agnostic to which ATen op produced a
+# shape it is given).
+_GEMM_ATEN_OPS = ("aten::mm", "aten::addmm", "aten::matmul", "aten::linear")
+_ATTENTION_ATEN_OPS = ("aten::scaled_dot_product_attention",)
+
+# kernel_bench/cli.py's own argparse `choices=` for `--dtype`: mirrored
+# here, not imported, because importing the CLI module to read one
+# literal tuple would be a heavier dependency than the tuple itself; keep
+# this in sync with cli.py by hand. (``--layout``'s own choices, `nk`/
+# `kn`, are not mirrored: see ``_case_suggestion``'s docstring for why
+# this module never fills that field in.)
+_BENCH_DTYPES = ("bf16", "fp16")
+# A kernel's own (mangled or demangled) name usually names its dtype
+# directly (CUTLASS/cuBLAS template instantiations do, as seen in the
+# e2e run's own top kernel, ..._bf16_s16816gemm...): a best-effort,
+# order-sensitive substring search, not a guarantee -- a dtype found this
+# way that is not one of kernel_bench's own `_BENCH_DTYPES` is reported
+# as `observed_dtype` instead of forced into `dtype`.
+_DTYPE_HINTS = ("bf16", "fp16", "fp8_e4m3", "fp8_e5m2", "fp8", "tf32", "int8", "fp32", "fp64")
+
+
+def _parse_aten_text(text):
+    """``(op, shapes)`` from one ``emit_nvtx(record_shapes=True)`` range's
+    text (see the module-level note above), or ``(None, None)`` when
+    ``text`` carries no ``sizes = `` shapes at all (most ATen ops do not
+    take a tensor whose shape is interesting here, and ranges from
+    ``--pytorch=autograd-nvtx``/``functions-trace`` -- without the
+    ``-shapes`` suffix -- never have one)."""
+    if not text:
+        return None, None
+    m = _ATEN_TEXT_RE.match(text)
+    if not m or not m.group("sizes"):
+        return None, None
+    try:
+        parsed = ast.literal_eval(m.group("sizes"))
+    except (ValueError, SyntaxError):
+        return None, None
+    if not isinstance(parsed, list):
+        return None, None
+    # A single tensor argument is not wrapped in an extra list (see the
+    # module-level note's quote of `getNvtxStr`); normalize to "one list
+    # of shapes" either way.
+    shapes = parsed if (parsed and isinstance(parsed[0], list)) or not parsed else [parsed]
+    return m.group("op").strip(), shapes
+
+
+def _freeze_shapes(shapes):
+    """``shapes`` (a list of lists of ints) as a hashable, immutable value,
+    so ``(op, _freeze_shapes(shapes))`` can be a ``Counter`` key -- the
+    same reason ``by_name_time``/``by_name_calls`` key on ``(name, kind)``
+    tuples instead of a mutable pair."""
+    return tuple(tuple(s) for s in shapes)
+
+
+def _load_aten_shape_ranges(conn, strings):
+    """``{(pid, tid): [{"start_ns", "end_ns", "op", "shapes"}, ...]}`` of
+    every NVTX range in the capture's default domain (``domainId`` 0)
+    that carries ATen input shapes (see the module-level note above),
+    sorted by ``start_ns``. Returns an empty dict when the capture has
+    none (an ordinary capture without ``--pytorch=autograd-shapes-nvtx``/
+    ``functions-trace-shapes``) -- this is not an error, unlike a capture
+    with no ``accelbench.step`` ranges at all (``load_step_phase_intervals``
+    requires NVTX tracing; this does not require PyTorch op tracing on
+    top of it)."""
+    if not _table_exists(conn, "NVTX_EVENTS"):
+        return {}
+    try:
+        push_pop = _event_type_id(conn, "NvtxPushPopRange")
+    except NsysAttributionError:
+        return {}
+    out = {}
+    rows = conn.execute(
+        "SELECT start, end, textId, text, globalTid FROM NVTX_EVENTS "
+        "WHERE eventType = ? AND domainId = 0 AND end IS NOT NULL", (push_pop,))
+    for start, end, text_id, text, global_tid in rows:
+        resolved_text = strings.get(text_id) if text_id is not None else text
+        op, shapes = _parse_aten_text(resolved_text)
+        if op is None:
+            continue
+        key = (_pid_of(global_tid), _tid_of(global_tid))
+        out.setdefault(key, []).append({"start_ns": start, "end_ns": end, "op": op, "shapes": shapes})
+    for ranges in out.values():
+        ranges.sort(key=lambda r: r["start_ns"])
+    return out
+
+
+def _narrowest_enclosing_aten_op(ranges, ns):
+    """The narrowest ATen range (of ``_load_aten_shape_ranges``' own list
+    for one ``(pid, tid)``) containing ``ns``, or ``None``: the same
+    "narrowest wins" rule ``IntervalIndex.phase_at`` uses for nested
+    phases, since ATen ops nest too (``addmm`` calling into ``mm``), and
+    the innermost one is the one that actually issued the kernel launch
+    this is being asked about."""
+    containing = [r for r in ranges if r["start_ns"] <= ns < r["end_ns"]]
+    if not containing:
+        return None
+    return min(containing, key=lambda r: r["end_ns"] - r["start_ns"])
+
+
+def _dtype_hint(kernel_name):
+    """A best-effort dtype read off a kernel's own name (see the
+    ``_DTYPE_HINTS`` note above), or ``None`` when none of the known
+    tokens appear in it."""
+    lowered = kernel_name.lower()
+    for token in _DTYPE_HINTS:
+        if token in lowered:
+            return token
+    return None
+
+
+def _case_suggestion(op, shapes, kernel_name):
+    """A ``kernel_bench bench`` case to try next (RFC #169 section 14's
+    loop closing on itself), when ``op`` is one this module knows how to
+    turn into one of ``kernel_bench``'s own ops (``gemm``: ``aten::mm``/
+    ``addmm``/``matmul``/``linear``, 2D only -- a batched ``matmul``'s
+    shapes are reported as-is in ``aten_shapes`` but no case is suggested
+    for it, since ``kernel_bench``'s own gemm case is not batched;
+    ``attention``: ``aten::scaled_dot_product_attention``), or ``None``
+    when it is not (an op outside this mapping, or a shape this mapping
+    cannot read with confidence -- reporting nothing is preferred over a
+    wrong shape).
+
+    ``--layout`` is deliberately left out (``None``): ``kernel_bench``'s
+    own ``nk``/``kn`` names which memory layout the B matrix has, and
+    nothing read here (CUTLASS's unrelated ``tn``/``nt``/... operand
+    naming in a kernel's own name, if present, is a different convention
+    this module does not translate) establishes that with any confidence;
+    see REPORT.md."""
+    dtype_token = _dtype_hint(kernel_name)
+    dtype = dtype_token if dtype_token in _BENCH_DTYPES else None
+    base = {"dtype": dtype, "layout": None}
+    if dtype_token is not None and dtype is None:
+        base["observed_dtype"] = dtype_token  # named in the kernel but not one `--dtype` accepts
+    if op in _GEMM_ATEN_OPS and shapes:
+        dims = None
+        if op in ("aten::mm", "aten::matmul") and len(shapes) == 2 and len(shapes[0]) == 2 and len(shapes[1]) == 2:
+            (m, k1), (k2, n) = shapes[0], shapes[1]
+            if k1 == k2:
+                dims = (m, n, k1)
+        elif op == "aten::addmm" and len(shapes) == 3 and len(shapes[1]) == 2 and len(shapes[2]) == 2:
+            (m, k1), (k2, n) = shapes[1], shapes[2]
+            if k1 == k2:
+                dims = (m, n, k1)
+        elif op == "aten::linear" and len(shapes) >= 2 and len(shapes[0]) >= 1 and len(shapes[1]) == 2:
+            out_features, in_features = shapes[1]
+            if shapes[0][-1] == in_features:
+                dims = (shapes[0][0] if len(shapes[0]) == 2 else 1, out_features, in_features)
+        if dims is None:
+            return None
+        m, n, k = dims
+        return {"op": "gemm", "shapes": f"{m}x{n}x{k}", **base}
+    if op in _ATTENTION_ATEN_OPS and shapes and len(shapes[0]) == 4:
+        b, h, s_q, d = shapes[0]
+        s_kv = shapes[1][2] if len(shapes) > 1 and len(shapes[1]) == 4 else s_q
+        return {"op": "attention", "shapes": f"{b}x{h}x{s_q}x{s_kv}x{d}", **base}
+    return None
+
+
 def _new_bucket():
-    # ``by_name_time``/``by_name_calls`` are kept as two parallel
-    # Counters, not one: a single merged Counter of total time per name
-    # cannot recover how many device ops shared that name once the
-    # per-op records have been summed into it.
+    # ``by_name_time``/``by_name_calls``/``by_name_aten`` are kept as
+    # parallel structures, not merged into one: a single merged Counter
+    # of total time per name cannot recover how many device ops shared
+    # that name, or which ATen op (and input shapes) most often enclosed
+    # them, once the per-op records have been summed into it.
     return {"kernel_time_ns": 0, "copy_time_ns": 0, "device_ops": 0, "executions": 0, "wall_ns": 0,
-            "by_name_time": Counter(), "by_name_calls": Counter()}
+            "by_name_time": Counter(), "by_name_calls": Counter(), "by_name_aten": {}}
 
 
 def attribute(conn):
@@ -323,7 +544,12 @@ def attribute(conn):
     visibility only -- it is not the gap's divisor), ``non_kernel_gap_ms``
     (``wall_time_ms / executions - kernel_time_ms / executions``),
     ``top_kernels`` (up to ``TOP_KERNELS`` rows of ``{"name", "kind",
-    "count", "time_ms"}``, by total time, kernel time only).
+    "count", "time_ms", "aten_op", "aten_shapes", "case_suggestion"}``, by
+    total time, kernel time only; the last three are ``None`` unless the
+    capture has PyTorch op shapes -- ``--pytorch=autograd-shapes-nvtx`` --
+    and, for ``case_suggestion``, the enclosing op is also one this
+    module maps onto a ``kernel_bench`` op -- see the "enclosing PyTorch
+    op" note above ``_parse_aten_text``).
     ``unattributed`` has the same ``device_ops``/``kernel_time_ms``/
     ``copy_time_ms``/``top_kernels`` shape, for device ops whose launch
     could not be placed in any step interval of their own process (no
@@ -333,6 +559,7 @@ def attribute(conn):
     by_pid = load_step_phase_intervals(conn)
     strings = _string_table(conn)
     launches_by_pid = _runtime_launch_times(conn)
+    aten_by_thread = _load_aten_shape_ranges(conn, strings)
     only_pid = next(iter(by_pid)) if len(by_pid) == 1 else None
 
     buckets = {}  # (pid, step, phase) -> _new_bucket()
@@ -365,6 +592,12 @@ def attribute(conn):
         duration_ns = max(0, end - start)
         pid = op_pid if op_pid is not None else only_pid
         launch = launches_by_pid.get(pid, {}).get(corr) if pid is not None and corr is not None else None
+        aten_op, aten_shapes = (None, None)
+        if launch is not None and kind == "kernel":
+            thread_ranges = aten_by_thread.get((pid, _tid_of(launch[2])), ())
+            enclosing = _narrowest_enclosing_aten_op(thread_ranges, launch[0])
+            if enclosing is not None:
+                aten_op, aten_shapes = enclosing["op"], enclosing["shapes"]
         if launch is None:
             target_step_phase = []
         else:
@@ -384,6 +617,9 @@ def attribute(conn):
                 unattributed["kernel_time_ns"] += duration_ns
                 unattributed["by_name_time"][(name, kind)] += duration_ns
                 unattributed["by_name_calls"][(name, kind)] += 1
+                if aten_op is not None:
+                    unattributed["by_name_aten"].setdefault((name, kind), Counter())[
+                        (aten_op, _freeze_shapes(aten_shapes))] += 1
             else:
                 unattributed["copy_time_ns"] += duration_ns
             continue
@@ -394,13 +630,27 @@ def attribute(conn):
                 target["kernel_time_ns"] += duration_ns
                 target["by_name_time"][(name, kind)] += duration_ns
                 target["by_name_calls"][(name, kind)] += 1
+                if aten_op is not None:
+                    target["by_name_aten"].setdefault((name, kind), Counter())[
+                        (aten_op, _freeze_shapes(aten_shapes))] += 1
             else:
                 target["copy_time_ns"] += duration_ns
 
-    def top_kernels(by_name_time, by_name_calls):
+    def top_kernels(by_name_time, by_name_calls, by_name_aten):
         ranked = sorted(by_name_time.items(), key=lambda kv: kv[1], reverse=True)[:TOP_KERNELS]
-        return [{"name": name, "kind": kind, "count": by_name_calls[(name, kind)], "time_ms": ns / 1e6}
-                for (name, kind), ns in ranked]
+        rows = []
+        for (name, kind), ns in ranked:
+            row = {"name": name, "kind": kind, "count": by_name_calls[(name, kind)], "time_ms": ns / 1e6,
+                   "aten_op": None, "aten_shapes": None, "case_suggestion": None}
+            aten_counter = by_name_aten.get((name, kind))
+            if aten_counter:
+                (op, shapes), _ = aten_counter.most_common(1)[0]
+                shapes = [list(s) for s in shapes]  # the frozen tuple-of-tuples Counter key, as JSON-friendly lists
+                row["aten_op"] = op
+                row["aten_shapes"] = shapes
+                row["case_suggestion"] = _case_suggestion(op, shapes, name)
+            rows.append(row)
+        return rows
 
     per_interval = []
     for (pid, step_n, phase_n), agg in sorted(
@@ -414,7 +664,7 @@ def attribute(conn):
             "executions": executions, "kernel_time_ms": kernel_ms,
             "copy_time_ms": agg["copy_time_ns"] / 1e6, "device_ops": agg["device_ops"],
             "non_kernel_gap_ms": gap_ms,
-            "top_kernels": top_kernels(agg["by_name_time"], agg["by_name_calls"]),
+            "top_kernels": top_kernels(agg["by_name_time"], agg["by_name_calls"], agg["by_name_aten"]),
         })
 
     return {
@@ -423,7 +673,7 @@ def attribute(conn):
             "device_ops": unattributed["device_ops"],
             "kernel_time_ms": unattributed["kernel_time_ns"] / 1e6,
             "copy_time_ms": unattributed["copy_time_ns"] / 1e6,
-            "top_kernels": top_kernels(unattributed["by_name_time"], unattributed["by_name_calls"]),
+            "top_kernels": top_kernels(unattributed["by_name_time"], unattributed["by_name_calls"], unattributed["by_name_aten"]),
         },
     }
 
