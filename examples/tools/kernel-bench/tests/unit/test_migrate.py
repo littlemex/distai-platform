@@ -11,14 +11,20 @@ record = load("record")
 
 
 def legacy_record(impl="cublas", run_id="run-1", replica=0, uuid="GPU-a", toolchain="upstream",
-                  mode="bench", error=None, skipped=None):
+                  mode="bench", error=None, skipped=None, power_limit_w=None, clocks_max_sm_mhz=None,
+                  profile=None):
     """A #168 (kernel-bench/v1) record, built by hand (conftest.make_record
     now builds the new format)."""
     rounds = [1.0, 1.0, 1.0] if error is None and skipped is None else []
+    accelerator = {"type": "nvidia-gpu", "name": "fake", "driver": "0", "uuid": uuid}
+    if power_limit_w is not None:
+        accelerator["power_limit_w"] = power_limit_w
+    if clocks_max_sm_mhz is not None:
+        accelerator["clocks_max_sm_mhz"] = clocks_max_sm_mhz
     rec = {
         "record": "kernel-bench/v1", "run_id": run_id, "mode": mode, "replica": replica,
         "time_utc": "2026-12-20T00:00:00Z",
-        "accelerator": {"type": "nvidia-gpu", "name": "fake", "driver": "0", "uuid": uuid},
+        "accelerator": accelerator,
         "toolchain": {"name": toolchain, "python": "3.12", "packages": {"torch": "2.10.0"}},
         "impl": impl, "impl_source": None, "op": "gemm",
         "shape": {"id": "GS1", "table": "smoke", "dims": {"M": 1024, "N": 1024, "K": 1024}},
@@ -29,7 +35,7 @@ def legacy_record(impl="cublas", run_id="run-1", replica=0, uuid="GPU-a", toolch
                   "warmup_calls": 10, "ms_rounds": rounds},
         "ms_median": 1.0 if rounds else None, "ms_p10": 1.0 if rounds else None,
         "ms_p90": 1.0 if rounds else None, "flops": 2 * 1024 ** 3, "flops_convention": "2*M*N*K",
-        "tflops": 2.0 if rounds else None, "accuracy": None, "warmup": None, "profile": None,
+        "tflops": 2.0 if rounds else None, "accuracy": None, "warmup": None, "profile": profile,
         "error": error, "skipped": skipped,
     }
     return rec
@@ -86,3 +92,50 @@ def test_migrate_default_attempt_is_shared_across_the_batch():
     assert new1["attempt"] == new2["attempt"]
     record.check(new1)
     record.check(new2)
+
+
+# -- an unsafe legacy run_id (review finding 11) --
+
+def test_migrate_maps_an_unsafe_run_id_to_a_pod_label_safe_one():
+    old = legacy_record(run_id="team/run")
+    [new] = migrate.migrate_records([old], attempt="att-1")
+    record.check(new)
+    assert "/" not in new["run_id"]
+    assert new["record_id"] == f"{new['run_id']}/0/att-1/0"
+
+
+def test_migrate_groups_records_of_one_unsafe_run_id_by_the_mapped_one():
+    old1 = legacy_record(run_id="team/run", impl="cublas")
+    old2 = legacy_record(run_id="team/run", impl="triton")
+    new1, new2 = migrate.migrate_records([old1, old2], attempt="att-1")
+    assert new1["run_id"] == new2["run_id"]
+    assert new1["record_id"] == f"{new1['run_id']}/0/att-1/0"
+    assert new2["record_id"] == f"{new1['run_id']}/0/att-1/1"
+
+
+# -- clock_policy.limits and profile artifacts (review finding 12) --
+
+def test_migrate_carries_the_power_limit_into_clock_policy_limits():
+    old = legacy_record(power_limit_w=700.0)
+    [new] = migrate.migrate_records([old])
+    record.check(new)
+    assert {"name": "power_limit_w", "value": 700.0, "unit": "W"} in new["clock_policy"]["limits"]
+
+
+def test_migrate_carries_the_max_clock_into_clock_policy_limits():
+    old = legacy_record(clocks_max_sm_mhz=1980)
+    [new] = migrate.migrate_records([old])
+    record.check(new)
+    assert {"name": "clocks_max_sm_mhz", "value": 1980, "unit": "MHz"} in new["clock_policy"]["limits"]
+
+
+def test_migrate_maps_an_old_profile_report_into_artifacts():
+    old = legacy_record(profile={"profiler": "nsys", "version": "2026.1", "report": "run-1-cublas-GS1.nsys-rep",
+                                 "report_sha256": "0" * 64, "report_bytes": 12345})
+    [new] = migrate.migrate_records([old])
+    record.check(new)
+    assert new["profile"]["tool"] == "nsys" and new["profile"]["tool_version"] == "2026.1"
+    [artifact] = new["artifacts"]
+    assert artifact["path"] == "run-1-cublas-GS1.nsys-rep"
+    assert artifact["sha256"] == "0" * 64 and artifact["bytes"] == 12345
+    assert artifact["kind"] == "profile-report"

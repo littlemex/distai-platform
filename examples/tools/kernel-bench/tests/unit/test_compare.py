@@ -31,7 +31,14 @@ def test_ratio_is_taken_only_inside_one_run():
     assert row["speedup_unit_min"] == row["speedup_unit_max"] == 0.5
 
 
-def test_toolchains_are_separate_rows_with_their_own_baseline():
+def test_toolchains_pool_into_one_b1_row_with_a_warning():
+    # RFC #169 section 4's own table marks toolchain.name and
+    # toolchain.versions "warn" for (B1), not "key": a run that mixes
+    # toolchains is one row with a warning naming them, not one row per
+    # toolchain (review finding 17 -- this module used to hand-write
+    # toolchain into the group key itself, disagreeing with the schema's
+    # own annotation; see REPORT.md for why the literal RFC table is
+    # implemented here instead of the previous, hand-written behaviour).
     records = [
         rec("cublas", [1.0, 1.0, 1.0], toolchain="upstream"),
         rec("triton", [2.0, 2.0, 2.0], toolchain="upstream"),
@@ -39,8 +46,37 @@ def test_toolchains_are_separate_rows_with_their_own_baseline():
         rec("triton", [2.0, 2.0, 2.0], toolchain="tlx"),
     ]
     s = compare.summarize(records)
-    assert one(s, impl="triton", toolchain="upstream")["speedup_median"] == 0.5
-    assert one(s, impl="triton", toolchain="tlx")["speedup_median"] == 1.0
+    row = one(s, impl="triton")
+    assert row["units"] == 2
+    assert sorted(row["toolchain"].split("/")) == ["tlx", "upstream"]
+    assert any("toolchain.name differs" in w for w in s["warnings"])
+
+
+def test_differing_method_version_are_separate_b1_rows():
+    # RFC #169 section 4: timing.method_version is a (B1) key (review
+    # finding 1 -- a migrated run's method_version "0" and a current run's
+    # "1" used to pool into one row with no warning at all, because
+    # summarize's hand-written key never read method_version).
+    a = rec("cublas", [1.0, 1.0, 1.0])
+    b = rec("cublas", [2.0, 2.0, 2.0], run_id="run-2")
+    b["timing"]["method_version"] = "0"
+    s = compare.summarize([a, b])
+    rows = rows_by(s, impl="cublas")
+    assert len(rows) == 2
+    assert {r["units"] for r in rows} == {1}
+
+
+def test_differing_toolchain_versions_warn_for_b1():
+    a = rec("cublas", [1.0, 1.0, 1.0])
+    b = rec("cublas", [1.0, 1.0, 1.0], run_id="run-2")
+    b["toolchain"]["versions"] = {"torch": "2.99.0"}
+    s = compare.summarize([a, b])
+    assert any("toolchain.versions differs" in w for w in s["warnings"])
+
+
+def test_unknown_clock_policy_mode_warns_for_b1():
+    s = compare.summarize([rec("cublas", [1.0, 1.0, 1.0])])
+    assert any("clock_policy.mode is unknown" in w for w in s["warnings"])
 
 
 def test_two_replicas_on_one_device_are_both_kept():
@@ -146,6 +182,22 @@ def test_device_spread():
     assert row["device_spread"] == pytest.approx(0.5)
 
 
+def test_device_spread_never_reads_accelerator_details():
+    # Review finding 18: device identity for "device spread" is the same
+    # interleave_group_id comparison (A) already groups by, never a
+    # lookup inside accelerator.details -- a backend that names its
+    # device id "serial" instead of "uuid" (or carries none at all) must
+    # not collapse into one device.
+    a = rec("cublas", [1.0, 1.0, 1.0], interleave_group_id="ig-device-x")
+    b = rec("cublas", [1.5, 1.5, 1.5], interleave_group_id="ig-device-y")
+    for r in (a, b):
+        r["accelerator"]["details"] = {"serial": "whatever-this-backend-calls-it",
+                                       "details_schema": "some-other-accelerator/1"}
+    row = one(compare.summarize([a, b]), impl="cublas")
+    assert row["devices"] == 2
+    assert row["device_spread"] == pytest.approx(0.5)
+
+
 def test_two_gpu_models_get_rows_of_their_own():
     records = [
         rec("cublas", [1.0, 1.0, 1.0], accelerator_name="NVIDIA L40S", uuid="GPU-a"),
@@ -202,7 +254,7 @@ def _known_clock_policy():
 
 def test_compare_a_is_the_per_round_ratio_within_one_group():
     records = [rec("cublas", [1.0, 2.0, 3.0]), rec("triton", [2.0, 2.0, 6.0])]
-    rows = compare.compare_a(records)
+    rows = compare.compare_a(records)["rows"]
     base_row = next(r for r in rows if r["impl"] == "cublas")
     other_row = next(r for r in rows if r["impl"] == "triton")
     assert base_row["ratios"] == [1.0, 1.0, 1.0]
@@ -210,16 +262,59 @@ def test_compare_a_is_the_per_round_ratio_within_one_group():
     assert base_row["interleave_group_id"] == other_row["interleave_group_id"]
 
 
-def test_compare_a_warns_on_unknown_clock_policy_and_unbalanced_order():
-    row = compare.compare_a([rec("cublas", [1.0, 1.0, 1.0])])[0]
+def test_compare_a_warns_on_unknown_clock_policy():
+    row = compare.compare_a([rec("cublas", [1.0, 1.0, 1.0])])["rows"][0]
     assert any("clock_policy.mode is unknown" in w for w in row["warnings"])
+
+
+def test_compare_a_warns_on_an_actually_unbalanced_order():
+    # Review finding 20: the old version of this test asserted only the
+    # clock_policy warning, against a *balanced* fixture, so deleting the
+    # unbalanced-order check from compare_a still passed it. This one
+    # builds a record whose own timing.order.balanced is really False.
+    bad = rec("cublas", [1.0, 1.0, 1.0])
+    bad["timing"]["order"]["balanced"] = False
+    row = compare.compare_a([bad])["rows"][0]
+    assert any("timing.order.balanced is false" in w for w in row["warnings"])
 
 
 def test_compare_a_does_not_mix_different_interleave_groups():
     records = [rec("cublas", [1.0, 1.0, 1.0], run_id="run-1"), rec("cublas", [2.0, 2.0, 2.0], run_id="run-2")]
-    rows = compare.compare_a(records)
+    rows = compare.compare_a(records)["rows"]
     assert len(rows) == 2
     assert len({r["interleave_group_id"] for r in rows}) == 2
+
+
+def test_compare_a_keeps_the_first_duplicate_and_warns():
+    records = [rec("triton", [1.0, 1.0, 1.0]), rec("triton", [9.0, 9.0, 9.0])]
+    result = compare.compare_a(records)
+    assert result["rows"][0]["ratios"] == [1.0, 1.0, 1.0]
+    assert any("duplicate" in w for w in result["warnings"])
+
+
+def test_compare_a_warns_instead_of_silently_dropping_a_group_with_no_baseline():
+    # Review finding 2: a record of an accelerator type with no default
+    # baseline and none given used to vanish from compare_a with no
+    # diagnostic at all (except ValueError: continue).
+    result = compare.compare_a([rec("nki-a", [1.0, 1.0, 1.0], accelerator_type="neuron")])
+    assert result["rows"] == []
+    assert any("no default baseline" in w for w in result["warnings"])
+
+
+def test_compare_a_marks_launch_bound_and_accuracy_error_on_the_row():
+    failed = {"reference": "float64", "outputs": {}, "error": "reference: OutOfMemoryError"}
+    row = compare.compare_a([rec("cublas", [1.0, 1.0, 1.0], launch_bound=True, accuracy=failed)])["rows"][0]
+    assert row["launch_bound"] is True
+    assert "OutOfMemoryError" in row["accuracy_error"]
+    assert any("timing.launch_bound is true" in w for w in row["warnings"])
+    assert any("OutOfMemoryError" in w for w in row["warnings"])
+
+
+def test_compare_a_marks_unpaired_rounds():
+    records = [rec("cublas", [1.0, 1.0, 1.0]), rec("triton", [2.0, 2.0])]
+    row = next(r for r in compare.compare_a(records)["rows"] if r["impl"] == "triton")
+    assert row["ratios"] is None
+    assert any("different numbers of rounds" in w for w in row["warnings"])
 
 
 def test_compare_b2_refuses_unknown_clock_policy():
@@ -252,6 +347,21 @@ def test_compare_b2_separates_rows_whose_toolchain_versions_differ():
     result = compare.compare_b2([a, b])
     assert len(result["rows"]) == 2
     assert {row["ms_median"] for row in result["rows"]} == {1.0, 3.0}
+
+
+def test_compare_b2_needs_no_configured_baseline():
+    # Review finding 2: compare_b2 reports every implementation's own
+    # absolute numbers, including on an accelerator type --baseline was
+    # never given for -- it used to hit "except ValueError: continue" and
+    # vanish with no diagnostic.
+    recs = [rec("nki-a", [1.0, 1.0, 1.0], accelerator_type="neuron"),
+            rec("nki-b", [2.0, 2.0, 2.0], accelerator_type="neuron")]
+    for r in recs:
+        r["clock_policy"] = _known_clock_policy()
+    result = compare.compare_b2(recs)
+    assert result["warnings"] == []
+    assert {row["impl"] for row in result["rows"]} == {"nki-a", "nki-b"}
+    assert all(row["baseline"] is None for row in result["rows"])
 
 
 def test_skipped_records_are_listed_apart_from_errors():

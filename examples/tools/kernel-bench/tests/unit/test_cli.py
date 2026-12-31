@@ -40,6 +40,90 @@ def test_explicit_launches_are_kept_under_ncu():
     assert finish(PROFILE + ["--profiler", "ncu", "--launches", "5"]).launches == 5
 
 
+# -- replica, multi_rank, origin (RFC #169 section 14; review findings 10, 15, 3) --
+
+def test_replica_defaults_to_zero_not_null(monkeypatch):
+    # Review finding 15: a non-null default -- record_id embeds replica
+    # positionally, and None would otherwise appear in it as "None".
+    monkeypatch.delenv("JOB_COMPLETION_INDEX", raising=False)
+    monkeypatch.delenv("ACCELBENCH_REPLICA", raising=False)
+    opts = finish(["bench", "--op", "gemm", "--shapes", "GS1"])
+    assert opts.replica == 0
+
+
+def test_job_completion_index_sets_replica(monkeypatch):
+    monkeypatch.setenv("JOB_COMPLETION_INDEX", "2")
+    monkeypatch.delenv("ACCELBENCH_REPLICA", raising=False)
+    opts = finish(["bench", "--op", "gemm", "--shapes", "GS1"])
+    assert opts.replica == 2
+
+
+def test_accelbench_replica_sets_replica_when_job_completion_index_is_absent(monkeypatch):
+    # Review finding 15: ACCELBENCH_REPLICA (section 14) was accepted by
+    # ids.env_run_identity but never actually read by the CLI, only
+    # Kubernetes' own JOB_COMPLETION_INDEX was.
+    monkeypatch.delenv("JOB_COMPLETION_INDEX", raising=False)
+    monkeypatch.setenv("ACCELBENCH_REPLICA", "3")
+    opts = finish(["bench", "--op", "gemm", "--shapes", "GS1"])
+    assert opts.replica == 3
+
+
+def test_explicit_replica_flag_wins_over_both_environment_variables(monkeypatch):
+    monkeypatch.setenv("JOB_COMPLETION_INDEX", "2")
+    monkeypatch.setenv("ACCELBENCH_REPLICA", "3")
+    opts = finish(["bench", "--op", "gemm", "--shapes", "GS1", "--replica", "9"])
+    assert opts.replica == 9
+
+
+def test_multi_rank_without_a_shared_run_id_is_an_argument_error(monkeypatch):
+    # Review finding 10: "a multi-rank run without a shared ID is an
+    # error" (RFC #169 section 14) -- multi_rank was hard-coded False, so
+    # every rank silently generated its own run_id instead.
+    monkeypatch.setenv("WORLD_SIZE", "2")
+    monkeypatch.delenv("ACCELBENCH_RUN_ID", raising=False)
+    with pytest.raises(SystemExit) as e:
+        finish(["bench", "--op", "gemm", "--shapes", "GS1"])
+    assert e.value.code == 2
+
+
+def test_multi_rank_with_a_shared_run_id_is_accepted(monkeypatch):
+    monkeypatch.setenv("WORLD_SIZE", "2")
+    monkeypatch.setenv("ACCELBENCH_RUN_ID", "shared-run")
+    monkeypatch.setenv("ACCELBENCH_RUN_KIND", "bench")
+    opts = finish(["bench", "--op", "gemm", "--shapes", "GS1"])
+    assert opts.run_id == "shared-run"
+    monkeypatch.delenv("WORLD_SIZE", raising=False)
+    monkeypatch.delenv("ACCELBENCH_RUN_ID", raising=False)
+    monkeypatch.delenv("ACCELBENCH_RUN_KIND", raising=False)
+
+
+def test_single_rank_is_not_multi_rank(monkeypatch):
+    monkeypatch.delenv("WORLD_SIZE", raising=False)
+    monkeypatch.delenv("ACCELBENCH_RUN_ID", raising=False)
+    opts = finish(["bench", "--op", "gemm", "--shapes", "GS1"])
+    assert opts.run_id
+
+
+def test_origin_with_more_than_one_case_is_an_argument_error(monkeypatch):
+    # Review finding 3: --origin on a multi-case run used to be ignored
+    # with a warning; it now raises, the same as any other
+    # self-contradictory identity (RunIdentityError).
+    monkeypatch.delenv("ACCELBENCH_RUN_ID", raising=False)
+    with pytest.raises(SystemExit) as e:
+        finish(["bench", "--op", "gemm", "--shapes", "GS1,GS2", "--origin", "wl-1"])
+    assert e.value.code == 2
+
+
+def test_profile_forwards_origin_to_the_child(monkeypatch):
+    # Review finding 4: the profiled child used to get --run-id and
+    # --attempt but not --origin, so the child's own records never
+    # carried it.
+    monkeypatch.delenv("ACCELBENCH_RUN_ID", raising=False)
+    opts = finish(PROFILE + ["--origin", "wl-1"])
+    args = profile.child_args(opts, "/tmp/child.jsonl")
+    assert "--origin" in args and args[args.index("--origin") + 1] == "wl-1"
+
+
 def test_unknown_implementation_is_an_argument_error():
     with pytest.raises(SystemExit) as e:
         cli.main(["bench", "--op", "gemm", "--impl", "cublas,no-such-impl", "--shapes", "GS1"])

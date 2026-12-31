@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/littlemex/distai-platform/examples/tools/kernel-bench/schemas/derived-v1alpha1.json",
   "title": "accelbench/derived/v1alpha1",
-  "description": "The envelope of one file under derived/<replica>-<attempt>/<n>.<extractor>.json (RFC #169 section 8, CONTRACT item 4). A derived file is never the source of truth: it summarizes a report named in a record's artifacts[], and a reader ignores it when 'sha256' does not match that artifact. Write-once like the rest of the store (section 7); a corrected extractor writes a new file under a new extractor_version instead of replacing this one.",
+  "description": "The envelope of one file under derived/<replica>-<attempt>/<n>/<extractor>-<version>.json (RFC #169 section 7, section 8, CONTRACT item 4; review finding 16 -- the path names the extractor's own version, so two versions of one extractor never collide). A derived file is never the source of truth: it summarizes a report named in a record's artifacts[], and a reader ignores it when 'sha256' does not match that artifact. Write-once like the rest of the store (section 7); a corrected extractor writes a new file under a new extractor_version instead of replacing this one.",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema", "record_id", "sha256", "extractor", "extractor_version", "details_schema", "data"],

@@ -27,6 +27,20 @@ TIMING_METHOD_VERSION = "1"
 _ACCELERATOR_COMMON = ("type", "name", "driver", "index")
 _TOOLCHAIN_COMMON = ("name", "versions")
 
+# RFC #169 section 3: accelerator.details/toolchain.details are each
+# "tagged with details_schema", and "the core checks the tag, never the
+# content" -- this package's own backend is always CUDA today.
+CUDA_ACCELERATOR_DETAILS_SCHEMA = "cuda-accelerator/1"
+CUDA_TOOLCHAIN_DETAILS_SCHEMA = "cuda-toolchain/1"
+
+# Review finding 9: every package version the core's comparisons key or
+# warn on (RFC #169 section 4's table) belongs in toolchain.versions, not
+# toolchain.details -- "whatever the core compares, the backend writes into
+# common fields". python/torch_cuda/cudnn/triton_module_version used to be
+# left in details, where two runs that differed only in cudnn produced the
+# same (B2) key and were silently merged.
+_TOOLCHAIN_VERSION_KEYS = ("python", "torch_cuda", "cudnn", "triton_module_version")
+
 
 def _is_record_accelerator(info):
     return "details" in info and "index" in info
@@ -35,11 +49,19 @@ def _is_record_accelerator(info):
 def to_record_accelerator(info):
     """``envinfo.accelerator_info()``'s flat dict, reshaped into
     accelbench/v1alpha1's ``accelerator`` (common fields only, everything
-    else under ``details``); idempotent on a dict already in that shape."""
+    else under ``details``, which always carries ``details_schema``);
+    idempotent on a dict already in that shape (``details_schema`` is
+    added even then, when missing, so a caller that built ``details`` by
+    hand -- a test, or a future non-CUDA backend reusing the CUDA shape by
+    mistake -- cannot silently skip it)."""
     if _is_record_accelerator(info):
-        return info
+        details = dict(info.get("details") or {})
+        details.setdefault("details_schema", CUDA_ACCELERATOR_DETAILS_SCHEMA)
+        return {**info, "details": details}
     common = {k: info.get(k) for k in _ACCELERATOR_COMMON}
-    common["details"] = {k: v for k, v in info.items() if k not in _ACCELERATOR_COMMON}
+    details = {k: v for k, v in info.items() if k not in _ACCELERATOR_COMMON}
+    details.setdefault("details_schema", CUDA_ACCELERATOR_DETAILS_SCHEMA)
+    common["details"] = details
     return common
 
 
@@ -49,15 +71,24 @@ def _is_record_toolchain(info):
 
 def to_record_toolchain(info):
     """``envinfo.toolchain_info()``'s flat dict, reshaped into
-    accelbench/v1alpha1's ``toolchain`` (``name``, ``versions`` -- the
-    package-name-to-version map the core compares -- and ``details`` for
-    everything else); idempotent on a dict already in that shape."""
+    accelbench/v1alpha1's ``toolchain`` (``name``, ``versions`` -- every
+    package version the core's comparisons key or warn on, review finding
+    9 -- and ``details`` for everything else, which always carries
+    ``details_schema``); idempotent on a dict already in that shape, the
+    same as ``to_record_accelerator``."""
     if _is_record_toolchain(info):
-        return info
+        details = dict(info.get("details") or {})
+        details.setdefault("details_schema", CUDA_TOOLCHAIN_DETAILS_SCHEMA)
+        return {**info, "details": details}
+    versions = dict(info.get("packages") or {})
+    versions.update({k: info[k] for k in _TOOLCHAIN_VERSION_KEYS if k in info})
+    details = {k: v for k, v in info.items()
+              if k not in ("name", "packages") and k not in _TOOLCHAIN_VERSION_KEYS}
+    details.setdefault("details_schema", CUDA_TOOLCHAIN_DETAILS_SCHEMA)
     return {
         "name": info.get("name"),
-        "versions": dict(info.get("packages") or {}),
-        "details": {k: v for k, v in info.items() if k not in ("name", "packages")},
+        "versions": versions,
+        "details": details,
     }
 
 
@@ -111,7 +142,13 @@ class Context:
         self.interleave_group_id = getattr(opts, "interleave_group_id", None) or ids.new_interleave_group_id()
         self.clock_policy = self._clock_policy()
         self.telemetry = {"sampler": {"enabled": False, "interval_ms": None}, "source": None, "data": None}
-        self.harness = {"version": None, "commit": None, "plugins": []}
+        # "harness, timing.order and provenance are always recorded" (RFC
+        # #169 section 4); review finding 19 -- this package's own version
+        # is known at import time even before cluster glue (section 5/7)
+        # can add a commit or plugin list.
+        from . import __version__
+
+        self.harness = {"version": __version__, "commit": None, "plugins": []}
         self.context = {"instance_type": None, "namespace": None, "pod": None, "node": None, "env": {}}
         origin_run_id = getattr(opts, "origin_run_id", None)
         self.origin = {"run_id": origin_run_id} if origin_run_id else None
@@ -129,6 +166,12 @@ class Context:
             limits.append({"name": "power_limit_w", "value": details["power_limit_w"], "unit": "W"})
             evidence.append(f"observed power.limit = {details['power_limit_w']} W (nvidia-smi, start of run)")
         if details.get("clocks_max_sm_mhz") is not None:
+            # A limits entry, not only evidence text, so the core can read
+            # the GPU's maximum SM clock through a common field instead of
+            # reaching into accelerator.details (review finding 18;
+            # compare.clock_below_max reads this entry, not the details
+            # dict, which the core never opens).
+            limits.append({"name": "clocks_max_sm_mhz", "value": details["clocks_max_sm_mhz"], "unit": "MHz"})
             evidence.append(f"observed clocks.max.sm = {details['clocks_max_sm_mhz']} MHz (nvidia-smi, start of run)")
         return {"mode": "unknown", "set_by": None, "evidence": evidence, "requested": [], "limits": limits}
 
@@ -271,7 +314,7 @@ def _entry_compatible(entry, ctx):
     if not isinstance(entry, dict) or entry.get("config") is None:
         return False, "the entry has no usable config"
     stored = entry.get("triton_module_version")
-    current = (ctx.toolchain.get("details") or {}).get("triton_module_version")
+    current = (ctx.toolchain.get("versions") or {}).get("triton_module_version")
     if stored is not None and current is not None and stored != current:
         return False, f"entry was tuned with triton {stored}, this run has {current}"
     return True, None
@@ -455,6 +498,14 @@ def run_case(ctx, opts, writer, chosen, case, layout, dist, shape, device):
         sm_clock = sampler.stop() if sampler is not None else None
 
     order = schedule.order_record(list(calls), opts.rounds)
+    if any(timing_errors.values()):
+        # An implementation failing mid-run breaks the balance the
+        # schedule assumed for every *other* implementation too (RFC #169
+        # section 6; review finding 5) -- schedule.order_record itself
+        # only sees opts.rounds and the full implementation list, not
+        # which rounds a failure actually completed, so this case's own
+        # records override its "balanced" the same way for all of them.
+        order = dict(order, balanced=False)
     for name, p in prepared.items():
         impl = by_name[name]
         impl_layout = dict(layout, outputs=out_layouts[name])
@@ -490,7 +541,7 @@ def _save_tuned_config(ctx, opts, rec, shape, name, dist):
         "shape": rec["shape"],
         "dtype": rec["dtype"],
         "layout": layout_token,
-        "triton_module_version": (ctx.toolchain.get("details") or {}).get("triton_module_version"),
+        "triton_module_version": (ctx.toolchain.get("versions") or {}).get("triton_module_version"),
         "measured": {"run_id": rec["run_id"], "distribution": dist, "ms_median": rec["ms_median"],
                     "tflops": rec["tflops"]},
         "updated": record.utc_now(),

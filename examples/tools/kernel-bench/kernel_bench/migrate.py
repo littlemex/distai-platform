@@ -32,6 +32,8 @@ family-specific content into ``details``). Every choice below for a field
   versioning existed).
 """
 
+import re
+
 from . import ids, record
 from .runner import to_record_accelerator, to_record_toolchain
 
@@ -41,10 +43,75 @@ class MigrationError(ValueError):
     ``kernel-bench/v1`` record, or missing a field it has no fallback for."""
 
 
-def _group_key(old):
+_UNSAFE_RUN_ID_CHARS = re.compile(r"[^A-Za-z0-9._-]+")
+
+
+def _safe_run_id(run_id):
+    """``run_id`` made Pod-label-safe (section 9), mapped deterministically
+    when it is not one already (review finding 11): ``kernel-bench/v1``
+    never validated ``run_id``, so an old value such as ``"team/run"``
+    would otherwise produce the ambiguous ``record_id``
+    ``"team/run/0/<attempt>/0"`` -- indistinguishable from a run named
+    ``"team"`` with replica ``"run/0"`` -- instead of being rejected or
+    rewritten. Characters outside the Pod-label-safe set become ``-``;
+    an old run_id that was *already* safe is returned unchanged."""
+    try:
+        return ids.validate_run_id(run_id)
+    except ids.RunIdentityError:
+        pass
+    safe = _UNSAFE_RUN_ID_CHARS.sub("-", str(run_id)).strip("-._")[:63] or "legacy-run"
+    return ids.validate_run_id(safe)
+
+
+def _group_key(old, run_id):
     accelerator = old.get("accelerator") or {}
     toolchain = old.get("toolchain") or {}
-    return (old.get("run_id"), old.get("replica"), accelerator.get("uuid"), toolchain.get("name"), old.get("mode"))
+    return (run_id, old.get("replica"), accelerator.get("uuid"), toolchain.get("name"), old.get("mode"))
+
+
+def _migrated_limits(old_accelerator):
+    """``clock_policy.limits`` from an old flat ``accelerator`` dict
+    (review finding 12): #168 never had ``clock_policy`` at all, but it
+    did record ``power_limit_w`` and, on some backends, ``clocks_max_sm_mhz``
+    directly on ``accelerator`` -- the same two quantities
+    ``runner.Context._clock_policy`` turns into ``limits`` entries for a
+    record measured today, so a migrated record carries them the same way
+    instead of always reporting ``limits: []``."""
+    limits = []
+    if old_accelerator.get("power_limit_w") is not None:
+        limits.append({"name": "power_limit_w", "value": old_accelerator["power_limit_w"], "unit": "W"})
+    if old_accelerator.get("clocks_max_sm_mhz") is not None:
+        limits.append({"name": "clocks_max_sm_mhz", "value": old_accelerator["clocks_max_sm_mhz"], "unit": "MHz"})
+    return limits
+
+
+def _migrated_profile_and_artifacts(old_profile):
+    """``(profile, artifacts)`` from #168's flat ``profile`` block (review
+    finding 12): #168 carried ``profiler``, ``version``, ``report``,
+    ``report_sha256`` and ``report_bytes`` directly on ``profile``, never
+    mapping the report itself into ``artifacts[]`` (RFC #169 section 8) or
+    the tool name/version into the new ``profile.tool``/``tool_version``.
+    Returns ``(None, [])`` when there was no profile block to migrate."""
+    if not old_profile:
+        return None, []
+    profiler = old_profile.get("profiler")
+    new_profile = {
+        "tool": profiler, "tool_version": old_profile.get("version"),
+        "capture": old_profile.get("capture"), "clock_control": old_profile.get("clock_control"),
+        "command": old_profile.get("command"), "returncode": old_profile.get("returncode"),
+        "coexistence": old_profile.get("coexistence"),
+    }
+    if profiler in ("nsys", "ncu"):
+        new_profile["ncu_set"] = old_profile.get("ncu_set") if profiler == "ncu" else None
+        new_profile["ncu_launch_count"] = old_profile.get("ncu_launch_count") if profiler == "ncu" else None
+    artifacts = []
+    if old_profile.get("report"):
+        artifacts.append({
+            "path": old_profile["report"], "sha256": old_profile.get("report_sha256"),
+            "bytes": old_profile.get("report_bytes"), "kind": "profile-report",
+            "tool": profiler, "tool_version": old_profile.get("version"),
+        })
+    return new_profile, artifacts
 
 
 def migrate_one(old, run_id, attempt, interleave_group_id, n):
@@ -82,6 +149,7 @@ def migrate_one(old, run_id, attempt, interleave_group_id, n):
         "launch_bound": old_timing.get("launch_bound"),
         "sm_clock": old_timing.get("sm_clock"),
     }
+    new_profile, artifacts = _migrated_profile_and_artifacts(old.get("profile"))
     values = dict(
         record_id=ids.record_id(run_id, old.get("replica"), attempt, n),
         run_id=run_id, replica=old.get("replica"), attempt=attempt,
@@ -102,9 +170,9 @@ def migrate_one(old, run_id, attempt, interleave_group_id, n):
         clock_policy={
             "mode": "unknown", "set_by": None,
             "evidence": [f"migrated from {record.LEGACY_SCHEMA_ID} (#168), which predates clock_policy"],
-            "requested": [], "limits": [],
+            "requested": [], "limits": _migrated_limits(old["accelerator"]),
         },
-        telemetry=None, window=[], profile=old.get("profile"), artifacts=[],
+        telemetry=None, window=[], profile=new_profile, artifacts=artifacts,
         harness={"version": None, "commit": None, "plugins": []},
         context={"instance_type": None, "namespace": None, "pod": None, "node": None, "env": {}},
         origin=None, error=old.get("error"), skipped=old.get("skipped"),
@@ -116,13 +184,20 @@ def migrate_records(records, attempt=None):
     """Every ``accelbench/v1alpha1`` record of the given ``kernel-bench/v1``
     records, as one migration attempt (default: a fresh one, shared by
     every record returned). Raises ``MigrationError`` on the first record
-    that is not ``kernel-bench/v1`` or lacks a field with no fallback."""
+    that is not ``kernel-bench/v1`` or lacks a field with no fallback. An
+    old ``run_id`` that is not Pod-label-safe (section 9) -- #168 never
+    validated it -- is mapped to one that is (review finding 11,
+    ``_safe_run_id``); every record of one old ``run_id`` is grouped and
+    numbered by the *mapped* id, so two differently-unsafe old ids that
+    happen to map to the same safe one still do not collide silently
+    (mapped once per distinct old value, not reapplied independently)."""
     attempt = ids.validate_run_id(attempt) if attempt else ids.default_attempt()
-    group_ids, counters, out = {}, {}, []
+    group_ids, counters, safe_run_ids, out = {}, {}, {}, []
     for old in records:
-        key = _group_key(old)
+        old_run_id = old.get("run_id")
+        run_id = safe_run_ids.setdefault(old_run_id, _safe_run_id(old_run_id))
+        key = _group_key(old, run_id)
         group_id = group_ids.setdefault(key, ids.new_interleave_group_id())
-        run_id = old.get("run_id")
         n = counters.get(run_id, 0)
         counters[run_id] = n + 1
         out.append(migrate_one(old, run_id, attempt, group_id, n))

@@ -35,16 +35,6 @@ SCHEMA_VERSION = {"major": 1, "minor": 0}
 # through ``migrate`` (RFC #169 "Impact & Scope", breaking changes).
 LEGACY_SCHEMA_ID = "kernel-bench/v1"
 
-MODES = ("bench", "tune", "profile", "sustained")
-CONFIG_SOURCES = (
-    "library",    # chosen inside a vendor library (cuBLAS, cuDNN); not visible
-    "internal",   # chosen by the implementation's own dispatch code
-    "heuristic",  # a shape-based rule of the implementation, no measurement
-    "autotune",   # the implementation's autotuner measured candidates
-    "cache",      # a config loaded from a tuned-config store (--use-tuned-configs), no measurement this run
-)
-CLOCK_MODES = ("default", "locked", "unknown")
-
 _SCHEMA_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                             "schemas", "accelbench-v1alpha1.json")
 
@@ -59,6 +49,13 @@ SCHEMA = _load_schema()
 # raw schema dict) because several call sites only need ``set(FIELDS)`` or
 # iteration, and a tuple cannot be mistaken for "the schema" itself.
 FIELDS = tuple(SCHEMA["properties"])
+
+# Closed vocabularies have exactly one definition: the schema's own enums
+# (review finding 17 -- these used to be hand-duplicated here with no test
+# that they still matched the schema).
+MODES = tuple(SCHEMA["properties"]["mode"]["enum"])
+CONFIG_SOURCES = tuple(SCHEMA["properties"]["config"]["properties"]["source"]["enum"])
+CLOCK_MODES = tuple(SCHEMA["properties"]["clock_policy"]["properties"]["mode"]["enum"])
 
 TIMING_RESULT = ("ms_median", "ms_p10", "ms_p90", "tflops")
 
@@ -105,8 +102,14 @@ def _walk(value, schema, path, problems):
         problems.append(f"{path}: expected {schema['const']!r}, got {value!r}")
     if "enum" in schema and value is not None and value not in schema["enum"]:
         problems.append(f"{path}: {value!r} is not one of {schema['enum']}")
-    if isinstance(value, str) and "pattern" in schema and not re.match(schema["pattern"], value):
+    if isinstance(value, str) and "pattern" in schema and not re.fullmatch(schema["pattern"], value):
+        # fullmatch, not match (review finding 11): match only anchors the
+        # start, so "$" in a pattern matches right before a trailing
+        # newline and a value like "<64 hex chars>\n" would pass.
         problems.append(f"{path}: {value!r} does not match {schema['pattern']!r}")
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and "minimum" in schema \
+            and value < schema["minimum"]:
+        problems.append(f"{path}: {value!r} is below the minimum {schema['minimum']!r}")
     if isinstance(value, dict) and schema.get("type") in ("object", ["object", "null"], ["object"]):
         for key in schema.get("required", ()):
             if key not in value:
@@ -159,17 +162,36 @@ def _layout_for_case(layout):
     return {k: v for k, v in (layout or {}).items() if k != "outputs"}
 
 
+# ``shape``'s own members the schema marks ``x-compare: info`` (provenance
+# only, RFC #169 section 4): hashed out of shape_key/case_id the same way
+# _layout_for_case hashes "outputs" out of layout (review finding 7 --
+# these used to be hashed in, so renaming a shape table changed the
+# identity of every existing case under it).
+_SHAPE_PROVENANCE_KEYS = ("table", "source")
+
+
+def _shape_for_case(shape):
+    """``shape`` without its provenance-only members (``table``, ``source``;
+    RFC #169 section 4 says the suite's SHA-256 is "provenance only, so
+    adding a row does not make existing cases incomparable" -- the same
+    reasoning applies to the table name and source itself)."""
+    return {k: v for k, v in (shape or {}).items() if k not in _SHAPE_PROVENANCE_KEYS}
+
+
 def compute_shape_key(op, shape, dtype, layout):
     """SHA-256 of a canonical JSON of {op, shape, dtype, layout}, the same
-    without the input distribution and seed (RFC #169 section 4)."""
-    return _sha256_of({"op": op, "shape": shape, "dtype": dtype, "layout": _layout_for_case(layout)})
+    without the input distribution and seed (RFC #169 section 4). ``shape``
+    and ``layout`` are each reduced to their problem-defining members first
+    (review finding 7)."""
+    return _sha256_of({"op": op, "shape": _shape_for_case(shape), "dtype": dtype,
+                       "layout": _layout_for_case(layout)})
 
 
 def compute_case_id(op, shape, dtype, layout, dist_input):
     """SHA-256 of a canonical JSON of op, shape, dtype, layout, input
     distribution with its parameters, and seed (RFC #169 section 4)."""
-    return _sha256_of({"op": op, "shape": shape, "dtype": dtype, "layout": _layout_for_case(layout),
-                       "input": dist_input})
+    return _sha256_of({"op": op, "shape": _shape_for_case(shape), "dtype": dtype,
+                       "layout": _layout_for_case(layout), "input": dist_input})
 
 
 def utc_now():
@@ -211,6 +233,15 @@ def validate(rec):
         return problems
     if rec["schema"] != SCHEMA_ID:
         problems.append(f"schema is {rec['schema']!r}, expected {SCHEMA_ID!r}")
+    for name in ("run_id", "attempt"):
+        try:
+            ids.validate_run_id(rec[name])
+        except ids.RunIdentityError as e:
+            # Review finding 11: validate() checked only that run_id and
+            # attempt were non-empty strings, never that they were
+            # Pod-label-safe (section 9) the way ids.validate_run_id itself
+            # requires of every CLI- or environment-supplied value.
+            problems.append(f"{name}: {e}")
     for name, value in (("run_id", rec["run_id"]),
                         ("attempt", rec["attempt"]),
                         ("interleave_group_id", rec["interleave_group_id"]),
@@ -284,11 +315,34 @@ def is_legacy_record_line(line):
     return line.startswith('{"record": "' + LEGACY_SCHEMA_ID + '"')
 
 
-def parse_lines(lines, unreadable=None):
+def schema_warnings(rec):
+    """Warnings about ``rec``'s schema version and fields, for a reader
+    rather than a writer (RFC #169 section 2: readers "accept unknown
+    fields within the same major version and report them as warnings";
+    review finding 13 -- nothing checked this before). Returns a list of
+    strings naming ``rec``'s ``record_id`` (or ``run_id`` when that is
+    missing too); empty when there is nothing to report."""
+    warnings = []
+    where = rec.get("record_id") or rec.get("run_id") or "<unknown record>"
+    version = rec.get("schema_version") or {}
+    major, minor = version.get("major"), version.get("minor")
+    if major != SCHEMA_VERSION["major"]:
+        warnings.append(f"{where}: schema_version.major is {major!r}, this package reads major "
+                        f"{SCHEMA_VERSION['major']!r}; fields may be missing or mean something different")
+    unknown = sorted(set(rec) - set(FIELDS))
+    if unknown:
+        warnings.append(f"{where}: unknown field(s) {', '.join(unknown)} (schema_version {major}.{minor}); "
+                        "ignored")
+    return warnings
+
+
+def parse_lines(lines, unreadable=None, warnings=None):
     """Records among text lines (a JSONL file or a container log); other
     lines are skipped. A line that starts like a record but is not a JSON
     object (for example cut off when a log stream stopped) is skipped too,
-    and its 1-based line number is appended to ``unreadable`` when given."""
+    and its 1-based line number is appended to ``unreadable`` when given.
+    When ``warnings`` is given, ``schema_warnings`` of every record parsed
+    (an unexpected major version, or unknown fields) is appended to it."""
     out = []
     for n, line in enumerate(lines, 1):
         line = line.strip()
@@ -300,18 +354,21 @@ def parse_lines(lines, unreadable=None):
             rec = None
         if isinstance(rec, dict):
             out.append(rec)
+            if warnings is not None:
+                warnings.extend(schema_warnings(rec))
         elif unreadable is not None:
             unreadable.append(n)
     return out
 
 
-def read_jsonl(path, notes=None):
+def read_jsonl(path, notes=None, warnings=None):
     """The records of a file. When ``notes`` is given and record lines could
     not be read, one message naming the file, their count and their line
-    numbers is appended to it."""
+    numbers is appended to it. When ``warnings`` is given, each record's
+    ``schema_warnings`` are appended to it (review finding 13)."""
     unreadable = []
     with open(path, encoding="utf-8") as f:
-        records = parse_lines(f, unreadable)
+        records = parse_lines(f, unreadable, warnings)
     if unreadable and notes is not None:
         shown = ", ".join(str(n) for n in unreadable[:10]) + (", ..." if len(unreadable) > 10 else "")
         notes.append(f"{path}: {len(unreadable)} record line(s) could not be read and were skipped "

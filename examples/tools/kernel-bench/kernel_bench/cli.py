@@ -100,9 +100,14 @@ def parser():
         _add_case_args(sub.add_parser(mode, help=text), mode)
     c = sub.add_parser("compare", help="compare records inside each process and device")
     c.add_argument("files", nargs="+", help="JSONL files or saved container logs")
+    c.add_argument("--comparison", choices=("b1", "a", "b2"), default="b1",
+                   help="which of RFC #169 section 4's comparisons to run: b1 (default; per-group ratios "
+                        "placed side by side, including other replicas, GPUs and runs), a (one interleave "
+                        "group's own per-round ratios, not yet pooled), b2 (absolute times and TFLOPS "
+                        "across groups, the strictest)")
     c.add_argument("--baseline", default=None,
                    help="default per accelerator type (nvidia-gpu: cublas for gemm, sdpa-cudnn for attention); "
-                        "required for other accelerator types")
+                        "required for other accelerator types with --comparison b1 or a")
     c.add_argument("--include-profile", action="store_true",
                    help="also compare records of profile mode (timed under a profiler; left out by default)")
     c.add_argument("--json", action="store_true",
@@ -153,24 +158,48 @@ def _finish_case_opts(p, opts):
         p.error("--launches must be >= 1")
     if opts.replica is None and os.environ.get("JOB_COMPLETION_INDEX", "").isdigit():
         opts.replica = int(os.environ["JOB_COMPLETION_INDEX"])
+    elif opts.replica is None and os.environ.get(ids.ENV_REPLICA, "").lstrip("-").isdigit():
+        # Review finding 15: ACCELBENCH_REPLICA (section 14) was accepted
+        # by ids.env_run_identity but never actually read here -- only
+        # Kubernetes' own JOB_COMPLETION_INDEX was, so a caller that sets
+        # only the accelbench variable (a non-Kubernetes launcher, or a
+        # test) was silently given replica: null.
+        opts.replica = int(os.environ[ids.ENV_REPLICA])
+    if opts.replica is None:
+        # A non-null default (review finding 15): most invocations are a
+        # single replica, and record_id/derived_record_id both embed
+        # replica positionally, so null would otherwise appear inside
+        # them as the literal text "None".
+        opts.replica = 0
     # RFC #169 section 14, "Which run_id a benchmark uses". kernel-bench
-    # today runs one process per invocation (no multi-rank mode of its
-    # own), so multi_rank is always False here; ids.resolve_run_id's
-    # multi_rank path exists for a future distributed-benchmark caller and
-    # is exercised directly by ids' own unit tests (PROVISIONAL, REPORT.md).
+    # itself runs one process per invocation and has no distributed
+    # rendezvous of its own, but a caller can still start several
+    # kernel-bench processes under one torchrun/torch.distributed
+    # launcher; multi_rank is true whenever that launcher's own WORLD_SIZE
+    # says there is more than one rank, so a multi-rank invocation with no
+    # shared run_id is caught here instead of silently giving every rank
+    # its own run_id (review finding 10).
+    world_size = os.environ.get("WORLD_SIZE", "")
+    multi_rank = world_size.isdigit() and int(world_size) > 1
     try:
         # The second element (an inherited workload run_id this run's own
         # id was generated to replace) is also what resolve_origin finds on
         # its own lowest-priority path below; opts.run_id is all this call
         # needs to keep.
-        opts.run_id, _ = ids.resolve_run_id(opts.run_id, multi_rank=False)
+        opts.run_id, _ = ids.resolve_run_id(opts.run_id, multi_rank=multi_rank)
         opts.attempt = opts.attempt or os.environ.get(ids.ENV_ATTEMPT) or ids.default_attempt()
         ids.validate_run_id(opts.attempt)
     except ids.RunIdentityError as e:
         p.error(str(e))
     opts.interleave_group_id = ids.new_interleave_group_id()
     case_count = len(opts.shapes) * len(opts.dists)
-    opts.origin_run_id, origin_warning = ids.resolve_origin(cli_origin=opts.origin, case_count=case_count)
+    try:
+        # Review finding 3: --origin and ACCELBENCH_ORIGIN_RUN_ID now
+        # raise for a multi-case run instead of being silently ignored
+        # with a warning (only an inherited workload run_id still warns).
+        opts.origin_run_id, origin_warning = ids.resolve_origin(cli_origin=opts.origin, case_count=case_count)
+    except ids.RunIdentityError as e:
+        p.error(str(e))
     if origin_warning:
         print(f"kernel-bench: {origin_warning}", file=sys.stderr)
     opts.record_mode = opts.record_mode or opts.mode
@@ -260,14 +289,40 @@ def main(argv=None):
     if opts.mode == "compare":
         from . import compare
 
-        records, unreadable = [], []
+        records, unreadable, schema_warnings = [], [], []
         for path in opts.files:
-            records.extend(record.read_jsonl(path, unreadable))
+            records.extend(record.read_jsonl(path, unreadable, schema_warnings))
+        if opts.comparison != "b1":
+            # (A) and (B2) (review finding 2 -- the task asked for both to
+            # be reachable through this CLI, not only through the Python
+            # API); each returns {"rows": [...], "warnings": [...]}, not
+            # summarize()'s richer dict (no errors/skipped/accuracy_failures
+            # split -- excluded records are simply left out, same as
+            # summarize() but without a second report section for them).
+            comparison_fn = compare.compare_a if opts.comparison == "a" else compare.compare_b2
+            try:
+                result = comparison_fn(records, opts.baseline)
+            except ValueError as e:
+                p.error(str(e))
+            all_warnings = unreadable + schema_warnings + result["warnings"]
+            if opts.json:
+                import json
+
+                for row in result["rows"]:
+                    print(json.dumps(row))
+                if all_warnings:
+                    print(f"\n{len(all_warnings)} warning(s):\n" + "\n".join(all_warnings), file=sys.stderr)
+            else:
+                print(compare.format_table_a(result["rows"]) if opts.comparison == "a"
+                      else compare.format_table_b2(result["rows"]))
+                if all_warnings:
+                    print(f"\n{len(all_warnings)} warning(s):\n" + "\n".join(all_warnings))
+            return 0
         try:
             summary = compare.summarize(records, opts.baseline, include_profile=opts.include_profile)
         except ValueError as e:
             p.error(str(e))
-        summary["warnings"] = unreadable + summary["warnings"]
+        summary["warnings"] = unreadable + schema_warnings + summary["warnings"]
         if opts.json:
             import json
 

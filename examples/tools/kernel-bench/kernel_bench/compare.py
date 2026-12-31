@@ -1,61 +1,56 @@
 """The compare mode: read records and compare implementations.
 
 A ratio to the baseline is only taken inside one **unit**: the records of
-one process on one device, which is one ``(run_id, replica, device,
-toolchain.name, mode)``. Inside a unit, every implementation of a case was
-timed interleaved with the baseline, round by round, so the ratio is taken
-per round (the baseline's round ``r`` over the implementation's round ``r``)
-and ``speedup`` > 1 means faster than the baseline. Records of different
-units are never divided into each other.
+one process on one device, which is one ``interleave_group_id`` (RFC #169
+section 4) -- falling back to the pre-RFC #169 tuple ``(run_id, replica,
+device, toolchain.name, mode)`` for a record that somehow has none. Inside
+a unit, every implementation of a case was timed interleaved with the
+baseline, round by round, so the ratio is taken per round (the baseline's
+round ``r`` over the implementation's round ``r``) and ``speedup`` > 1 means
+faster than the baseline. Records of different units are never divided into
+each other.
 
-The table has one row per (case, toolchain, mode, implementation). A case is
-the op, shape, phase, mask, dtype, layout, input distribution, timer,
-accelerator type and accelerator model (``accelerator.name``), so that
-records of two GPU models never share a row; a run whose records come from
-more than one model gets a warning. Per row:
+Grouping, which fields are a group's identity and which are only worth a
+warning when they differ, comes from one place: ``comparability.py``, read
+from the record schema's own ``x-compare`` annotations (RFC #169 section 4;
+review finding 17). This module itself never lists a field by name to
+decide whether two records belong together -- it asks ``comparability`` for
+the key and for the warnings, for whichever of the RFC's comparisons it is
+computing. It also never reads inside ``accelerator.details`` or
+``toolchain.details`` (RFC #169 section 3, "the core checks the tag, never
+the content"; review finding 18): device identity for ``summarize``'s own
+"device spread" is the same ``interleave_group_id`` comparison (A) already
+groups by, and the "timed with the clock held down" diagnostic reads
+``clock_policy.limits`` (a common field the backend writes into, see
+``runner.Context._clock_policy``), not ``accelerator.details``.
 
-- ``x base``: the median of the per-round ratios, pooled over the units,
-  with their 10th and 90th percentile (how much the ratio moves from round
-  to round), and the smallest and largest per-unit median ratio (how much it
-  moves from device to device);
-- ``device spread``: how far the implementation's own median differs
-  between devices, ``(largest - smallest) / smallest``, which says how far
-  one device's absolute number can be trusted for another;
-- ``mean abs err``: the largest mean absolute error of the outputs against
-  the float64 reference, marked when an output had NaN or infinite
-  elements or the accuracy check failed;
-- a ``launch-bound`` mark when the host needed about as long to issue a call
-  as the device needed to run it (``timing.launch_bound``), so that the time
-  is the issue rate and not the kernel's.
-
-Records of ``profile`` mode were timed under a profiler and are left out
-unless asked for. Two records of the same implementation in one unit are a
-duplicate: the first is kept and a warning is printed.
-
-``summarize``/``format_table`` above is comparison (B1) of RFC #169 section
-4 (per-group ratios placed side by side, including other replicas and GPUs
-of one run and other runs): a "unit" there is one ``interleave_group_id``
-(falling back to the pre-RFC #169 tuple above when a record has none). The
-RFC's own comparisons (A) and (B2) are ``compare_a`` and ``compare_b2``
-below: (A) is one interleave group's own per-round ratios, not yet pooled
-across groups; (B2) compares absolute times and TFLOPS directly, and is
-the strictest -- it refuses a record whose ``clock_policy.mode`` is
-``unknown`` (RFC #169 section 5), which every record this package writes
-has until step 8a, so ``compare_b2`` today always returns an empty set of
-rows and one warning per record it left out; its code is exercised with
-records a test gives a non-``unknown`` ``clock_policy`` directly.
-Comparisons (C) (``sustained``) and (D) (the sampler check) are RFC #169
-steps 8c/8d and are not implemented here.
+``summarize``/``format_table`` is comparison (B1) of RFC #169 section 4
+(per-group ratios placed side by side, including other replicas and GPUs of
+one run and other runs): records are pooled into one row per the schema's
+own B1 key fields (case-defining fields, accelerator type and model, mode
+-- but, per the RFC's own table, *not* toolchain name or version, which are
+B1 ``warn`` fields: a run mixing toolchains is one row with a warning, not
+several rows, review finding 17), and within a row, into units by
+``interleave_group_id``. ``compare_a`` is comparison (A): one interleave
+group's own per-round ratios, not yet pooled across groups.
+``compare_b2`` compares absolute times and TFLOPS directly across groups,
+the strictest comparison; it refuses a record whose ``clock_policy.mode``
+is ``unknown`` (RFC #169 section 5) outright, rather than placing it with a
+warning as (A) and (B1) do, and needs no configured baseline at all --
+every implementation's own absolute numbers are reported, including one
+on an accelerator type ``--baseline`` was never given for (review finding
+2). Comparisons (C) (``sustained``) and (D) (the sampler check) are RFC
+#169 steps 8c/8d and are not implemented here.
 
 Imports nothing beyond the standard library.
 """
 
-import json
-
+from . import comparability
 from .stats import percentile
 
 # Default baseline per (accelerator type, op). Records of another
-# accelerator type need --baseline.
+# accelerator type need --baseline for (B1) and (A); (B2) reports every
+# implementation's own numbers either way (review finding 2).
 DEFAULT_BASELINE = {
     ("nvidia-gpu", "gemm"): "cublas",
     ("nvidia-gpu", "attention"): "sdpa-cudnn",
@@ -64,12 +59,6 @@ DEFAULT_BASELINE = {
 
 def accelerator_type(rec):
     return (rec.get("accelerator") or {}).get("type")
-
-
-def device_key(rec):
-    acc = rec.get("accelerator") or {}
-    details = acc.get("details") or {}
-    return details.get("uuid") or f"replica-{rec.get('replica')}"
 
 
 def accelerator_name(rec):
@@ -84,22 +73,22 @@ def unit_key(rec):
     """One process on one device in one attempt, following one schedule:
     accelbench/v1alpha1's ``interleave_group_id`` (RFC #169 section 4) --
     the only scope inside which comparison (A) divides records into each
-    other. Falls back to the pre-RFC #169 tuple (run_id, replica, device,
-    toolchain, mode) for a record that somehow has no group id."""
+    other, and the device identity ``summarize``'s own "device spread"
+    groups by (review finding 18: never ``accelerator.details``). Falls
+    back to the pre-RFC #169 tuple (run_id, replica, toolchain, mode) for a
+    record that somehow has no group id."""
     return rec.get("interleave_group_id") or (
-        rec.get("run_id"), rec.get("replica"), device_key(rec), toolchain_name(rec), rec.get("mode"))
+        rec.get("run_id"), rec.get("replica"), toolchain_name(rec), rec.get("mode"))
 
 
 def case_key(rec):
+    """A case's identity for display purposes (not grouping -- grouping is
+    ``comparability.group_key``): op, shape, dtype, layout and input, the
+    same fields ``record.compute_case_id`` hashes."""
     s = rec["shape"]
     layout = rec.get("layout") or {}
     stored = layout.get("storage") or (layout.get("b") or {}).get("stored") or layout.get("requested")
-    timer = (rec.get("timing") or {}).get("method")
-    return (
-        rec["op"], s["id"], json.dumps(s.get("dims"), sort_keys=True), s.get("phase"), s.get("causal"),
-        rec["dtype"], stored, json.dumps(rec["input"], sort_keys=True), timer, accelerator_type(rec),
-        accelerator_name(rec),
-    )
+    return rec["op"], s["id"], s.get("phase"), s.get("causal"), rec["dtype"], stored
 
 
 def accuracy_summary(rec):
@@ -135,45 +124,56 @@ def _baseline_for(acc_type, op, baseline):
     return base
 
 
-# A case counts as measured below the maximum clock when the median SM clock
-# of its rounds was below this fraction of the GPU's maximum SM clock.
-CLOCK_FRACTION = 0.9
-
-
 def clock_below_max(rec):
     """``(median MHz, max MHz, slowdown reasons)`` when ``rec`` was timed with
     the SM clock held down (a slowdown reason was active, or the median was
-    below CLOCK_FRACTION of the maximum), otherwise None."""
+    below ``CLOCK_FRACTION`` of the maximum), otherwise None. Reads the
+    maximum SM clock from ``clock_policy.limits`` (a common field every
+    backend writes into, RFC #169 section 3), never ``accelerator.details``
+    (review finding 18)."""
     c = (rec.get("timing") or {}).get("sm_clock") or {}
     median = c.get("sm_mhz_median")
     if median is None:
         return None
-    top = ((rec.get("accelerator") or {}).get("details") or {}).get("clocks_max_sm_mhz")
+    top = None
+    for entry in (rec.get("clock_policy") or {}).get("limits") or []:
+        if isinstance(entry, dict) and entry.get("name") == "clocks_max_sm_mhz":
+            top = entry.get("value")
+            break
     slowdown = c.get("slowdown") or []
     if slowdown or (top and median < CLOCK_FRACTION * top):
         return median, top, slowdown
     return None
 
 
+# A case counts as measured below the maximum clock when the median SM clock
+# of its rounds was below this fraction of the GPU's maximum SM clock.
+CLOCK_FRACTION = 0.9
+
+
 def _clock_warnings(records):
-    by_device = {}
+    by_unit = {}
     for rec in records:
         low = clock_below_max(rec)
         if low is None:
             continue
-        d = by_device.setdefault((str(rec.get("run_id")), str(device_key(rec))),
-                                 {"cases": set(), "lowest": None, "top": low[1], "reasons": set()})
+        d = by_unit.setdefault((str(rec.get("run_id")), str(unit_key(rec))),
+                               {"cases": set(), "lowest": None, "top": low[1], "reasons": set()})
         d["cases"].add(case_key(rec))
         d["lowest"] = low[0] if d["lowest"] is None else min(d["lowest"], low[0])
         d["reasons"].update(low[2])
     out = []
-    for (run_id, device), d in sorted(by_device.items()):
+    for (run_id, unit), d in sorted(by_unit.items()):
         top = f" of {d['top']:.0f} MHz" if d["top"] else ""
         reasons = f"; slowdown reasons: {', '.join(sorted(d['reasons']))}" if d["reasons"] else ""
-        out.append(f"run {run_id} device {device}: {len(d['cases'])} case(s) were timed with the SM clock "
+        out.append(f"run {run_id} unit {unit}: {len(d['cases'])} case(s) were timed with the SM clock "
                    f"held down (median as low as {d['lowest']:.0f} MHz{top}{reasons}); compare them only "
                    "with records measured at a similar clock (timing.sm_clock)")
     return out
+
+
+def _excluded(rec):
+    return rec.get("error") is not None or rec.get("skipped") is not None or rec.get("mode") == "profile"
 
 
 def summarize(records, baseline=None, include_profile=False):
@@ -183,7 +183,14 @@ def summarize(records, baseline=None, include_profile=False):
     ``accuracy_failures`` (records whose accuracy check failed), ``warnings``
     and ``excluded_profile`` (the number of profile records left out).
     Raises ValueError when an accelerator type has no default baseline and
-    none was given."""
+    none was given.
+
+    Grouping is (B1) (RFC #169 section 4, ``comparability.group_key(rec,
+    "B1")``): every field the schema marks a B1 ``key``, which does *not*
+    include toolchain name or version -- a run that mixes toolchains is one
+    row with a warning naming them, not split into one row per toolchain
+    (review finding 17; a deliberate change from this module's own previous
+    behaviour, see REPORT.md)."""
     groups = {}
     errors, skipped, accuracy_failures, warnings = [], [], [], []
     excluded = 0
@@ -201,13 +208,18 @@ def summarize(records, baseline=None, include_profile=False):
         if accuracy_summary(rec)[2]:
             accuracy_failures.append(rec)
         models.setdefault(rec.get("run_id"), set()).add(accelerator_name(rec))
-        key = case_key(rec) + (toolchain_name(rec), rec.get("mode"))
+        key = comparability.group_key(rec, "B1")
         unit = groups.setdefault(key, {}).setdefault(unit_key(rec), {})
         if rec["impl"] in unit:
             warnings.append(f"duplicate record of {rec['impl']} on {rec['shape']['id']} in run {rec.get('run_id')} "
-                            f"replica {rec.get('replica')} device {device_key(rec)}; the first one is kept")
+                            f"replica {rec.get('replica')} unit {unit_key(rec)}; the first one is kept")
             continue
         unit[rec["impl"]] = rec
+    for units in groups.values():
+        members = [r for u in units.values() for r in u.values()]
+        warnings.extend(comparability.differing_warnings(members, "B1"))
+        for rec in members:
+            warnings.extend(comparability.per_record_warnings(rec, "B1"))
     warnings.extend(_clock_warnings(r for unit in groups.values() for u in unit.values() for r in u.values()))
     for run_id, names in sorted(models.items(), key=str):
         if len(names) > 1:
@@ -216,28 +228,30 @@ def summarize(records, baseline=None, include_profile=False):
     rows = []
     for key in sorted(groups, key=str):
         units = groups[key]
-        op, acc_type = key[0], key[9]
-        base = _baseline_for(acc_type, op, baseline)
+        sample = next(iter(next(iter(units.values())).values()))
+        base = _baseline_for(accelerator_type(sample), sample["op"], baseline)
         for name in sorted({n for unit in units.values() for n in unit}):
-            rows.append(_row(key, base, name, units, warnings))
+            rows.append(_row(sample, base, name, units, warnings))
     return {"rows": rows, "errors": errors, "skipped": skipped, "accuracy_failures": accuracy_failures,
             "warnings": warnings, "excluded_profile": excluded}
 
 
-def _row(key, base, name, units, warnings):
-    medians_by_device, pooled, unit_ratios, tflops = {}, [], [], []
+def _row(sample, base, name, units, warnings):
+    medians_by_unit, pooled, unit_ratios, tflops = {}, [], [], []
     p10s, p90s, errs = [], [], []
     nonfinite, acc_failed, launch_bound, n_units = 0, False, False, 0
+    toolchains = set()
     for ukey, unit in units.items():
         rec = unit.get(name)
         if rec is None:
             continue
         n_units += 1
-        # ``ukey`` (``unit_key(rec)``) is an opaque interleave_group_id
-        # string for a new-format record, not the pre-RFC #169 tuple it used
-        # to be; the run, replica and device this unit belongs to are read
-        # from ``rec`` itself instead of unpacked from ``ukey``.
-        medians_by_device.setdefault(device_key(rec), []).append(rec["ms_median"])
+        toolchains.add(toolchain_name(rec))
+        # ``ukey`` is the same interleave-group-based unit identity
+        # comparison (A) groups by (review finding 18): "device spread"
+        # is really "unit spread", never a lookup inside
+        # accelerator.details.
+        medians_by_unit.setdefault(ukey, []).append(rec["ms_median"])
         tflops.append(rec["tflops"])
         p10s.append(rec["ms_p10"])
         p90s.append(rec["ms_p90"])
@@ -250,7 +264,7 @@ def _row(key, base, name, units, warnings):
         if base in unit and name != base:
             ratios = paired_ratios(unit[base], rec)
             if ratios is None:
-                warnings.append(f"{name} and {base} on {key[1]} in run {rec.get('run_id')} "
+                warnings.append(f"{name} and {base} on {sample['shape']['id']} in run {rec.get('run_id')} "
                                 f"replica {rec.get('replica')} completed different numbers of rounds; "
                                 "no ratio for that unit")
             elif ratios:
@@ -259,19 +273,24 @@ def _row(key, base, name, units, warnings):
         elif base in unit:
             pooled.append(1.0)
             unit_ratios.append(1.0)
-    device_medians = [percentile(v, 50) for v in medians_by_device.values()]
-    all_medians = [m for v in medians_by_device.values() for m in v]
+    unit_medians = [percentile(v, 50) for v in medians_by_unit.values()]
+    all_medians = [m for v in medians_by_unit.values() for m in v]
+    s = sample["shape"]
+    layout = sample.get("layout") or {}
+    stored = layout.get("storage") or (layout.get("b") or {}).get("stored") or layout.get("requested")
     return {
-        "op": key[0], "shape": key[1], "phase": key[3], "causal": key[4], "dtype": key[5],
-        "layout": key[6], "input": json.loads(key[7]), "timer": key[8], "accelerator_type": key[9],
-        "accelerator": key[10], "toolchain": key[11], "mode": key[12],
-        "impl": name, "baseline": base, "units": n_units, "devices": len(device_medians),
+        "op": sample["op"], "shape": s["id"], "phase": s.get("phase"), "causal": s.get("causal"),
+        "dtype": sample["dtype"], "layout": stored, "input": sample["input"],
+        "timer": (sample.get("timing") or {}).get("method"), "accelerator_type": accelerator_type(sample),
+        "accelerator": accelerator_name(sample), "toolchain": "/".join(sorted(str(t) for t in toolchains)),
+        "mode": sample.get("mode"),
+        "impl": name, "baseline": base, "units": n_units, "devices": len(unit_medians),
         "ms_median": percentile(all_medians, 50),
         "ms_p10": percentile(p10s, 50),
         "ms_p90": percentile(p90s, 50),
         "tflops_median": percentile(tflops, 50),
-        "device_spread": ((max(device_medians) - min(device_medians)) / min(device_medians)
-                          if len(device_medians) > 1 else 0.0),
+        "device_spread": ((max(unit_medians) - min(unit_medians)) / min(unit_medians)
+                          if len(unit_medians) > 1 else 0.0),
         "speedup_median": percentile(pooled, 50) if pooled else None,
         "speedup_round_p10": percentile(pooled, 10) if pooled else None,
         "speedup_round_p90": percentile(pooled, 90) if pooled else None,
@@ -324,7 +343,7 @@ def format_table(rows):
 
 
 def _where(rec):
-    return f"{rec['shape']['id']} {rec['impl']} ({toolchain_name(rec)}, {device_key(rec)})"
+    return f"{rec['shape']['id']} {rec['impl']} ({toolchain_name(rec)}, unit {unit_key(rec)})"
 
 
 def format_errors(errors):
@@ -358,8 +377,30 @@ def format_notes(summary):
     return "\n".join(parts)
 
 
-def _excluded(rec):
-    return rec.get("error") is not None or rec.get("skipped") is not None or rec.get("mode") == "profile"
+def _table(header, body_rows):
+    lines = [header] + body_rows
+    widths = [max(len(row[i]) for row in lines) for i in range(len(header))]
+    return "\n".join("  ".join(c.ljust(w) for c, w in zip(row, widths)).rstrip() for row in lines)
+
+
+def format_table_a(rows):
+    """``compare_a``'s rows as text (``kernel-bench compare --comparison a``,
+    review finding 2)."""
+    header = ["shape", "impl", "ratios (round by round)", "launch-bound", "accuracy error"]
+    body = [[r["shape"], r["impl"] + (" (base)" if r["impl"] == r["baseline"] else ""),
+            "-" if r["ratios"] is None else ", ".join(f"{x:.3f}" for x in r["ratios"]),
+            "yes" if r["launch_bound"] else "-", r["accuracy_error"] or "-"] for r in rows]
+    return _table(header, body)
+
+
+def format_table_b2(rows):
+    """``compare_b2``'s rows as text (``kernel-bench compare --comparison
+    b2``, review finding 2)."""
+    header = ["accelerator", "shape", "toolchain", "impl", "n", "ms (median)", "TFLOPS (median)"]
+    body = [[str(r["accelerator"]), r["shape"], str(r["toolchain"]),
+            r["impl"] + (" (base)" if r["impl"] == r["baseline"] else ""), str(r["n"]),
+            _fmt(r["ms_median"], ".4f"), _fmt(r["tflops_median"], ".0f")] for r in rows]
+    return _table(header, body)
 
 
 def compare_a(records, baseline=None):
@@ -367,89 +408,102 @@ def compare_a(records, baseline=None):
     each implementation and the baseline, inside one interleave group (one
     process, one device, one attempt, one schedule) and one case -- not
     yet pooled across groups, which is comparison (B1) (``summarize``
-    above). Returns a list of rows, one per (interleave group, case,
-    implementation): ``ratios`` are the paired per-round values themselves
-    (``[1.0] * rounds`` for the baseline against itself); ``warnings`` on a
+    above). Grouping is ``comparability.group_key(rec, "A")``, which
+    includes ``interleave_group_id`` itself (an (A) key, unlike (B1)'s
+    ``ratios_per_group``), so no separate unit lookup is needed. Returns
+    ``{"rows": [...], "warnings": [...]}``: a row's own ``ratios`` are the
+    paired per-round values themselves (``[1.0] * rounds`` for the
+    baseline against itself), ``launch_bound`` and ``accuracy_error`` are
+    this record's own result (RFC #169 section 4), and ``warnings`` on a
     row names an ``unknown`` ``clock_policy.mode`` (placed with a warning
-    for (A), RFC #169 section 5) and an unbalanced schedule
-    (``timing.order.balanced``)."""
-    groups = {}
+    for (A), RFC #169 section 5), an unbalanced schedule
+    (``timing.order.balanced``), a failed accuracy check and a
+    ``launch_bound`` record -- the top-level ``warnings`` instead name a
+    kept duplicate and a group with no configured baseline (review finding
+    2: both used to be dropped with no diagnostic at all)."""
+    groups, warnings = {}, []
     for rec in records:
         if _excluded(rec):
             continue
-        groups.setdefault((unit_key(rec), case_key(rec)), {})[rec["impl"]] = rec
+        key = comparability.group_key(rec, "A")
+        unit = groups.setdefault(key, {})
+        if rec["impl"] in unit:
+            warnings.append(f"duplicate record of {rec['impl']} on {rec['shape']['id']} in run "
+                            f"{rec.get('run_id')} replica {rec.get('replica')} unit {unit_key(rec)}; "
+                            "the first one is kept")
+            continue
+        unit[rec["impl"]] = rec
     rows = []
-    for (group, case), unit in sorted(groups.items(), key=lambda kv: str(kv[0])):
-        acc_type, op = case[9], case[0]
+    for key, unit in sorted(groups.items(), key=lambda kv: str(kv[0])):
+        sample = next(iter(unit.values()))
+        acc_type, op = accelerator_type(sample), sample["op"]
         try:
             base = _baseline_for(acc_type, op, baseline)
         except ValueError:
+            warnings.append(f"{op} on accelerator type {acc_type!r}: no default baseline and none given; "
+                            "left out of comparison (A)")
             continue
         if base not in unit:
             continue
         for name, rec in sorted(unit.items()):
-            warnings = []
-            if (rec.get("clock_policy") or {}).get("mode") == "unknown":
-                warnings.append(f"{_where(rec)}: clock_policy.mode is unknown; ratio placed with a warning")
-            if ((rec.get("timing") or {}).get("order") or {}).get("balanced") is False:
-                warnings.append(f"{_where(rec)}: timing.order.balanced is false")
+            row_warnings = comparability.per_record_warnings(rec, "A")
             rounds = len((rec.get("timing") or {}).get("ms_rounds") or [])
-            ratios = [1.0] * rounds if name == base else paired_ratios(unit[base], rec)
+            if name == base:
+                ratios = [1.0] * rounds
+            else:
+                ratios = paired_ratios(unit[base], rec)
+                if ratios is None:
+                    row_warnings.append(f"{name} and {base} on {sample['shape']['id']} in run "
+                                        f"{rec.get('run_id')} replica {rec.get('replica')} completed "
+                                        "different numbers of rounds; no ratio for that unit")
             rows.append({
-                "interleave_group_id": group, "op": op, "shape": case[1], "impl": name, "baseline": base,
-                "ratios": ratios, "warnings": warnings,
+                "interleave_group_id": rec.get("interleave_group_id"), "op": op, "shape": sample["shape"]["id"],
+                "impl": name, "baseline": base, "ratios": ratios,
+                "launch_bound": (rec.get("timing") or {}).get("launch_bound"),
+                "accuracy_error": comparability.accuracy_error(rec.get("accuracy")),
+                "warnings": row_warnings,
             })
-    return rows
-
-
-def _b2_key(rec):
-    """Every field comparison (B2) treats as ``key`` (RFC #169 section 4):
-    stricter than (B1) on ``toolchain.versions`` (equal, not just named
-    when it differs) and on ``clock_policy`` (equal; callers filter out
-    ``unknown`` before grouping, see ``compare_b2``)."""
-    tc = rec.get("toolchain") or {}
-    cp = rec.get("clock_policy") or {}
-    return (
-        case_key(rec),
-        rec.get("flops_convention"),
-        (rec.get("timing") or {}).get("method"), (rec.get("timing") or {}).get("method_version"),
-        tc.get("name"), json.dumps(tc.get("versions") or {}, sort_keys=True),
-        cp.get("mode"), json.dumps(cp.get("requested") or [], sort_keys=True),
-        json.dumps(cp.get("limits") or [], sort_keys=True),
-    )
+    return {"rows": rows, "warnings": warnings}
 
 
 def compare_b2(records, baseline=None):
     """Comparison (B2) (RFC #169 section 4): absolute times and TFLOPS
     across interleave groups, the strictest comparison. A record whose
     ``clock_policy.mode`` is ``unknown`` refuses this comparison outright
-    (RFC #169 section 5) rather than being placed with a warning as in (A)
-    or (B1); every record this package writes has ``mode: unknown`` until
-    step 8a, so this returns no rows and one warning per record left out
-    until then. Returns ``{"rows": [...], "warnings": [...]}``."""
+    (RFC #169 section 5, ``comparability.refusal``) rather than being
+    placed with a warning as in (A) or (B1); every record this package
+    writes has ``mode: unknown`` until step 8a, so this returns no rows
+    and one warning per record left out until then. Needs no configured
+    baseline (review finding 2): every implementation's own absolute
+    numbers are reported, whatever accelerator type they came from;
+    ``baseline`` is carried on a row only as the name ``--baseline`` or
+    the default table would pick, for display. Grouping is
+    ``comparability.group_key(rec, "B2")``, so, unlike (B1), implementations
+    on *different* toolchain names or versions never merge (both are (B2)
+    keys). Returns ``{"rows": [...], "warnings": [...]}``."""
     groups, warnings = {}, []
     for rec in records:
         if _excluded(rec):
             continue
-        if (rec.get("clock_policy") or {}).get("mode") == "unknown":
-            warnings.append(f"{_where(rec)}: clock_policy.mode is unknown; left out of comparison (B2)")
+        reason = comparability.refusal(rec, "B2")
+        if reason is not None:
+            warnings.append(f"{_where(rec)}: {reason}; left out of comparison (B2)")
             continue
-        groups.setdefault(_b2_key(rec), []).append(rec)
+        groups.setdefault(comparability.group_key(rec, "B2"), []).append(rec)
     rows = []
     for key, recs in sorted(groups.items(), key=lambda kv: str(kv[0])):
-        case, acc_type, op = key[0], key[0][9], key[0][0]
-        try:
-            base = _baseline_for(acc_type, op, baseline)
-        except ValueError:
-            continue
+        sample = recs[0]
+        warnings.extend(comparability.differing_warnings(recs, "B2"))
         by_impl = {}
         for rec in recs:
             by_impl.setdefault(rec["impl"], []).append(rec)
+        base = baseline or DEFAULT_BASELINE.get((accelerator_type(sample), sample["op"]))
         for name, items in sorted(by_impl.items()):
             medians = [r["ms_median"] for r in items if r.get("ms_median") is not None]
             tflops = [r["tflops"] for r in items if r.get("tflops") is not None]
             rows.append({
-                "op": op, "shape": case[1], "accelerator": case[10], "toolchain": key[4],
+                "op": sample["op"], "shape": sample["shape"]["id"], "accelerator": accelerator_name(sample),
+                "toolchain": toolchain_name(sample),
                 "impl": name, "baseline": base, "n": len(items),
                 "ms_median": percentile(medians, 50) if medians else None,
                 "tflops_median": percentile(tflops, 50) if tflops else None,
