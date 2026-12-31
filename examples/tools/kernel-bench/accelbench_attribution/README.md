@@ -76,6 +76,32 @@ be on: without it, the capture has no `accelbench.step`/
 `accelbench.phase.*` ranges, and this extractor refuses with a specific
 error instead of reporting every kernel as unattributed.
 
+### Scoping one `nsys` capture shared by several processes to one of them
+
+One `nsys profile` session can wrap several independent,
+`accelbench_step`-instrumented processes at once (for example two
+training ranks launched under one shared session). By default (no
+`--pid`), this extractor's result covers every process the capture has
+`accelbench.step`/`accelbench.phase.*` ranges for, each process's own
+rows kept separately (`pid` on every `per_interval` row); this is the
+right default for a caller that deliberately wants one derived file
+covering every process of a shared capture. Pass `--pid <pid>` to scope
+the derived file to one process alone -- its `per_interval` rows, and its
+`unattributed` bucket, then hold only that process's own data, never
+another process's kernels merged in. A `--pid` this capture has no
+accelbench ranges for at all (a typo, or a process that was never part of
+this capture) is refused with a specific error, not silently treated as
+"every process instead":
+
+```bash
+python -m accelbench_attribution attribute --extractor nsys \
+    --run-id "$ACCELBENCH_RUN_ID" --replica 0 --attempt "$ACCELBENCH_ATTEMPT" \
+    --out-dir /path/to/rank0/directory --sqlite shared.sqlite --report shared.nsys-rep --pid 28997
+python -m accelbench_attribution attribute --extractor nsys \
+    --run-id "$ACCELBENCH_RUN_ID" --replica 1 --attempt "$ACCELBENCH_ATTEMPT" \
+    --out-dir /path/to/rank1/directory --sqlite shared.sqlite --report shared.nsys-rep --pid 28998
+```
+
 ### Capturing a kernel's own PyTorch op and input shapes
 
 CUPTI's own kernel table has grid/block dimensions, not a GEMM's `M`/`N`/`K`
@@ -205,6 +231,19 @@ output (see `cpu_attribution.attribute_perf`'s own docstring) would be
 every sample instead of zero. (`-g` on `perf record` is unrelated to this
 and optional -- call chains or not, the leading sample line is parsed the
 same way either way.)
+
+`perf`'s own samples are discrete points with no duration of their own,
+so each `per_interval` row (and the `unattributed` bucket) reports both a
+raw `samples` count and a derived `sampled_ms`, the count scaled by
+`mean_sample_interval_ms` -- this whole capture's own observed average
+gap between its kept samples' timestamps, not `perf record`'s configured
+sampling rate, which `perf script` output never states. `sampled_ms` (and
+`mean_sample_interval_ms` itself) is `null` when fewer than two samples
+survive filtering, rather than a misleading `0.0`: a single point, or
+none, has no gap to measure a rate from. `py-spy`'s own rows report
+`sampled_ms` directly (summed real span durations, not an estimate); the
+field name is the same across both sources so a caller does not need to
+branch on `source` just to read "how much CPU time landed here".
 
 ```bash
 cd examples/tools/kernel-bench

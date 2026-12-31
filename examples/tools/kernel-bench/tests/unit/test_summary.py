@@ -108,13 +108,28 @@ def test_render_nsys_summary_prefers_a_real_case_suggestion_over_an_unavailable_
 
 def test_render_cpu_summary_perf():
     data = {"source": "perf", "per_interval": [
-        {"step": 1, "phase": None, "samples": 10,
+        {"step": 1, "phase": None, "samples": 10, "sampled_ms": 2.5,
          "top_frames": [{"frame": "mine", "count": 7, "share": 0.7}]}],
-        "unattributed": {"samples": 0, "top_frames": []}}
+        "unattributed": {"samples": 0, "sampled_ms": 0.0, "top_frames": []},
+        "mean_sample_interval_ms": 0.25}
     text = render_cpu_summary(data)
     assert "perf-step-attribution summary" in text
     assert "samples=10" in text
+    assert "2.500ms" in text
     assert "7 samples (70.0%) mine" in text
+
+
+def test_render_cpu_summary_perf_reports_unknown_sampled_ms_rather_than_zero():
+    # Fewer than two samples survive filtering (see attribute_perf's own
+    # docstring): there is no gap to measure a rate from, so sampled_ms
+    # must read as "could not be measured", not a misleading 0.0.
+    data = {"source": "perf", "per_interval": [
+        {"step": 1, "phase": None, "samples": 1, "sampled_ms": None,
+         "top_frames": [{"frame": "mine", "count": 1, "share": 1.0}]}],
+        "unattributed": {"samples": 0, "sampled_ms": None, "top_frames": []},
+        "mean_sample_interval_ms": None}
+    text = render_cpu_summary(data)
+    assert "~unknown" in text
 
 
 def test_render_cpu_summary_pyspy():

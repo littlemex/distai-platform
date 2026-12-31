@@ -764,10 +764,30 @@ def _new_bucket():
             "by_name_time": Counter(), "by_name_calls": Counter(), "by_name_aten": {}, "by_name_case": {}}
 
 
-def attribute(conn):
+def attribute(conn, pid=None):
     """Attribute every kernel/memcpy/memset of ``conn`` (a ``sqlite3``
     connection open on an ``nsys export --type sqlite`` database) to its
     step and phase interval, within the process that launched it.
+
+    ``pid``, when given, scopes the whole result to that one process: a
+    capture that shares one ``nsys profile`` session across several
+    independent ``accelbench_step``-instrumented processes (RFC #169's
+    own multi-process scenario) must still let each process get its own
+    derived file, holding only its own data. A ``pid`` this capture's
+    ``accelbench.step``/``accelbench.phase.*`` ranges never mention at
+    all raises ``NsysAttributionError`` -- a derived file must only ever
+    hold the process it names, so an absent or mistyped ``--pid`` is a
+    loud refusal, never a silent fall-through to every process's data
+    merged together (round 8's finding: before this parameter existed,
+    the CLI accepted ``--pid`` but never passed it to this function at
+    all, so every ``--pid``, including one that does not appear in the
+    capture, produced byte-for-byte the same all-processes result).
+    ``pid=None`` keeps this function's original, unscoped behaviour --
+    every process the capture has ranges for, each still kept in its own
+    ``pid``-tagged rows so two processes' same-numbered step never
+    collide (see below) -- which is the right default for a caller that
+    deliberately wants one derived file covering every rank of a shared
+    capture.
 
     Returns ``{"per_interval": [...], "unattributed": {...}}``
     (``details_schema`` ``accelbench/details/nsys-step-attribution/
@@ -805,6 +825,15 @@ def attribute(conn):
     every ``accelbench.step`` range of that process, or a process this
     capture has no step/phase ranges for at all)."""
     by_pid = load_step_phase_intervals(conn)
+    filter_pid = pid
+    if filter_pid is not None and filter_pid not in by_pid:
+        raise NsysAttributionError(
+            f"--pid {filter_pid} has no accelbench.step/accelbench.phase.* NVTX ranges in this "
+            f"capture (the process ids this capture does have ranges for: {sorted(by_pid)}); "
+            f"refusing rather than silently attributing every process's data into a derived file "
+            f"named for one process that is not here")
+    if filter_pid is not None:
+        by_pid = {filter_pid: by_pid[filter_pid]}
     strings = _string_table(conn)
     launches_by_pid = _runtime_launch_times(conn)
     aten_by_thread = _load_aten_shape_ranges(conn, strings)
@@ -894,6 +923,14 @@ def attribute(conn):
     resolved = []
     for op_pid, start, end, corr, name, kind in _device_ops(conn, strings):
         pid = op_pid if op_pid is not None else only_pid
+        # A device op whose own (decoded) process does not match
+        # ``filter_pid`` belongs to a different process entirely -- drop
+        # it here, before it can reach ``unattributed`` below, not only
+        # out of ``buckets``: a derived file scoped to one pid must not
+        # report another process's otherwise-unattributed kernels as if
+        # they were its own unattributed work either.
+        if filter_pid is not None and pid != filter_pid:
+            continue
         launch = launches_by_pid.get(pid, {}).get(corr) if pid is not None and corr is not None else None
         resolved.append({
             "pid": pid, "duration_ns": max(0, end - start), "name": name, "kind": kind, "launch": launch,

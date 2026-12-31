@@ -110,7 +110,8 @@ def render_cpu_summary(data):
     for row in data["per_interval"]:
         lines.append(f"\n{_label(row['step'], row['phase'])}:")
         if data["source"] == "perf":
-            lines.append(f"  samples={row['samples']}")
+            sampled_ms = f"{row['sampled_ms']:.3f}ms" if row["sampled_ms"] is not None else "unknown"
+            lines.append(f"  samples={row['samples']} (~{sampled_ms})")
             lines.append("  top CPU frames (leaf, by sample count):")
             for f in row["top_frames"][:TOP_ROWS]:
                 share = f"{f['share'] * 100:.1f}%" if f["share"] is not None else "?"

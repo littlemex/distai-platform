@@ -297,6 +297,58 @@ def test_attribute_perf_unfiltered_samples_is_zero_without_a_pid_filter():
     assert data["unfiltered_samples"] == 0
 
 
+# ---- round 8's finding: attribute_perf never set "sampled_ms" at all, ----
+# ---- so a caller checking that exact field name -- the one attribute_ ----
+# ---- pyspy's rows always carry -- uniformly across both cpu-step- --------
+# ---- attribution sources saw every perf row report it missing, even on ---
+# ---- a capture whose correctly-named "samples" field showed the real -----
+# ---- attribution had worked ("0 of N rows with sampled_ms", read as -----
+# ---- "nothing attributed" even though it was not) -------------------------
+
+def test_attribute_perf_reports_sampled_ms_from_this_captures_own_mean_sample_interval():
+    # mean_sample_interval_ms is this exact capture's own observed
+    # average gap between kept samples (here 1.0ms, three samples
+    # exactly 1,000,000ns apart) -- never `perf record`'s configured
+    # `-F`/`-c` rate, which `perf script` output never carries.
+    index = IntervalIndex([{"step": 1, "phase": None, "start_ns": 0, "end_ns": 3_000_000}])
+    samples = [(0, None, "a"), (1_000_000, None, "a"), (2_000_000, None, "a")]
+    data = attribute_perf(index, samples)
+    assert data["mean_sample_interval_ms"] == pytest.approx(1.0)
+    row = data["per_interval"][0]
+    assert row["samples"] == 3
+    assert row["sampled_ms"] == pytest.approx(3.0)
+    assert data["unattributed"]["sampled_ms"] == pytest.approx(0.0)
+
+
+def test_attribute_perf_reports_unknown_sampled_ms_not_zero_with_fewer_than_two_samples():
+    # A single kept sample (or none) has no gap to measure a rate from;
+    # reporting 0.0 there would misleadingly read as "no CPU time" rather
+    # than "this capture's rate could not be measured".
+    index = IntervalIndex([{"step": 1, "phase": None, "start_ns": 0, "end_ns": 1000}])
+    data = attribute_perf(index, [(10, None, "only_one")])
+    assert data["mean_sample_interval_ms"] is None
+    assert data["per_interval"][0]["sampled_ms"] is None
+
+
+def test_attribute_perf_sampled_ms_scales_the_captures_one_rate_by_each_buckets_own_count():
+    # Two buckets with different sample counts get proportional
+    # sampled_ms under the one capture-wide rate, not a rate recomputed
+    # per bucket (a short interval with few samples could not measure its
+    # own rate at all).
+    index = IntervalIndex([
+        {"step": 1, "phase": None, "start_ns": 0, "end_ns": 1_000_000},
+        {"step": 2, "phase": None, "start_ns": 1_000_000, "end_ns": 4_000_000},
+    ])
+    samples = [(0, None, "a"), (1_000_000, None, "a"), (2_000_000, None, "a"), (3_000_000, None, "a")]
+    data = attribute_perf(index, samples)
+    by_step = {row["step"]: row for row in data["per_interval"]}
+    assert by_step[1]["samples"] == 1
+    assert by_step[2]["samples"] == 3
+    rate = data["mean_sample_interval_ms"]
+    assert by_step[1]["sampled_ms"] == pytest.approx(1 * rate)
+    assert by_step[2]["sampled_ms"] == pytest.approx(3 * rate)
+
+
 # ---- attribute_pyspy() -------------------------------------------------
 
 def test_attribute_pyspy_reports_inclusive_and_leaf_separately():

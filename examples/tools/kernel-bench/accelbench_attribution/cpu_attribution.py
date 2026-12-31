@@ -358,13 +358,31 @@ def attribute_perf(index, samples, pid=None):
     that the result is already clean).
 
     Returns ``{"source": "perf", "per_interval": [...], "unattributed":
-    {...}, "other_process_samples": int, "unfiltered_samples": int}``.
-    Each ``per_interval`` row: ``step``, ``phase``, ``samples`` (total
-    attributed), ``top_frames`` (up to ``TOP_FRAMES`` rows of ``{"frame",
-    "count", "share"}``, ``share`` = ``count / samples`` for that row,
-    leaf-only -- a perf sample names only the one frame executing at that
-    instant). ``unattributed`` has the same ``samples``/``top_frames``
-    shape, for samples outside every step interval."""
+    {...}, "other_process_samples": int, "unfiltered_samples": int,
+    "mean_sample_interval_ms": float or None}``. Each ``per_interval``
+    row: ``step``, ``phase``, ``samples`` (total attributed, a raw point
+    count), ``sampled_ms`` (``samples * mean_sample_interval_ms`` --
+    round 8's own finding: a caller comparing CPU time across both
+    ``cpu-step-attribution`` sources uniformly, the way ``py-spy``'s
+    ``attribute_pyspy`` already reports time under this exact field name,
+    found every perf row reporting ``0`` -- or no key at all -- under
+    ``sampled_ms``, which this module never set, even on a capture where
+    ``samples`` itself (the field this module did set) showed the real
+    attribution had worked; ``mean_sample_interval_ms`` is this whole
+    capture's own observed average gap between consecutive kept samples'
+    timestamps, not `perf record`'s configured `-F`/`-c` rate, which
+    `perf script` output never carries, so this is the only rate this
+    module can derive without guessing one), ``top_frames`` (up to
+    ``TOP_FRAMES`` rows of ``{"frame", "count", "share"}``, ``share`` =
+    ``count / samples`` for that row, leaf-only -- a perf sample names
+    only the one frame executing at that instant). ``unattributed`` has
+    the same ``samples``/``sampled_ms``/``top_frames`` shape, for samples
+    outside every step interval. ``mean_sample_interval_ms`` (and every
+    row's ``sampled_ms``) is ``None`` when fewer than two samples survive
+    filtering -- a single point, or none, has no gap to measure a rate
+    from, and reporting ``0.0`` there would read as "this interval had no
+    CPU time" rather than "this capture's own rate could not be
+    measured"."""
     buckets = {}
     unattributed = Counter()
     other_process = 0
@@ -393,6 +411,12 @@ def attribute_perf(index, samples, pid=None):
     # attribute`/`phase_at` used.
     kept.sort(key=lambda s: s[0])
     ns_list = [ns for ns, _ in kept]
+    # This capture's own average gap between consecutive kept samples, in
+    # milliseconds -- the empirical sampling rate `perf script` output
+    # itself never states (see the docstring above), measured from this
+    # exact capture rather than assumed from `perf record`'s default or
+    # any particular `-F`/`-c` value, which may differ host to host.
+    mean_interval_ms = ((ns_list[-1] - ns_list[0]) / (len(ns_list) - 1) / 1e6) if len(ns_list) > 1 else None
     for (ns, frame), (step_n, phase_names) in zip(kept, index.attribute_many(ns_list)):
         phase_n = phase_names[-1] if phase_names else None
         (unattributed if step_n is None else bucket_for(step_n, phase_n))[frame] += 1
@@ -400,17 +424,20 @@ def attribute_perf(index, samples, pid=None):
     def rows(counter):
         total = sum(counter.values())
         ranked = counter.most_common(TOP_FRAMES)
-        return total, [{"frame": frame, "count": count, "share": count / total if total else None}
-                        for frame, count in ranked]
+        sampled_ms = total * mean_interval_ms if mean_interval_ms is not None else None
+        return total, sampled_ms, [{"frame": frame, "count": count, "share": count / total if total else None}
+                                    for frame, count in ranked]
 
     per_interval = []
     for (step_n, phase_n), counter in sorted(buckets.items(), key=lambda kv: (kv[0][0], kv[0][1] or "")):
-        total, top = rows(counter)
-        per_interval.append({"step": step_n, "phase": phase_n, "samples": total, "top_frames": top})
-    total, top = rows(unattributed)
+        total, sampled_ms, top = rows(counter)
+        per_interval.append({"step": step_n, "phase": phase_n, "samples": total, "sampled_ms": sampled_ms,
+                              "top_frames": top})
+    total, sampled_ms, top = rows(unattributed)
     return {"source": "perf", "per_interval": per_interval,
-            "unattributed": {"samples": total, "top_frames": top},
-            "other_process_samples": other_process, "unfiltered_samples": unfiltered}
+            "unattributed": {"samples": total, "sampled_ms": sampled_ms, "top_frames": top},
+            "other_process_samples": other_process, "unfiltered_samples": unfiltered,
+            "mean_sample_interval_ms": mean_interval_ms}
 
 
 def _merge_ranges(ranges):

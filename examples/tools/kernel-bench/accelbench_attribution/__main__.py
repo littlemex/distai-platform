@@ -82,9 +82,13 @@ def _parser():
     a.add_argument("--perf", help="cpu: perf script output (perf record -k CLOCK_MONOTONIC)")
     a.add_argument("--pid", type=int, default=None,
                     help="cpu/perf: filter samples to this process id (default: the step file's "
-                         "own pid, from its first interval line)")
+                         "own pid, from its first interval line). nsys: scope the derived file to "
+                         "this one process out of a capture that may hold several (default: every "
+                         "process the capture has accelbench ranges for, each still kept in its own "
+                         "pid-tagged rows); a pid this capture has no accelbench ranges for is "
+                         "refused, not silently ignored")
     a.add_argument("--include-other-processes", action="store_true",
-                    help="cpu/perf: do not filter perf samples by process id")
+                    help="cpu/perf only: do not filter perf samples by process id")
     a.add_argument("--pyspy", help="cpu: py-spy record --format chrometrace JSON")
     a.add_argument("--pyspy-sidecar", help="cpu: the capture-start sidecar for --pyspy (required with it)")
     a.add_argument("--report", help="the artifact this extractor read, for the derived file's sha256 "
@@ -118,7 +122,7 @@ def _run_nsys(opts, p):
                 "instead of the report named in the record's artifacts[])")
     conn = sqlite3.connect(f"file:{opts.sqlite}?mode=ro", uri=True)
     try:
-        data = nsys_attribution.attribute(conn)
+        data = nsys_attribution.attribute(conn, pid=opts.pid)
     finally:
         conn.close()
     report_sha256 = derived.sha256_of_file(opts.report)

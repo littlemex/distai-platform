@@ -506,6 +506,76 @@ def test_two_processes_reusing_the_same_correlation_id_and_domain_id_do_not_coll
     assert data["unattributed"]["device_ops"] == 0
 
 
+# ---- round 8's finding: --pid was parsed but never passed to attribute() -
+# ---- at all, so every --pid (including one absent from the capture) ------
+# ---- silently returned the same all-processes result ---------------------
+
+def _two_process_capture():
+    """Two independent processes (pid 1, pid 2), each with its own step 1
+    and its own kernel, sharing one ``nsys`` capture -- the same shared,
+    multi-process scenario a real ``nsys profile`` session wrapping two
+    independent ``accelbench_step``-instrumented launches produces (round
+    8's item 5). Globally unique, packed exactly like the collision test
+    above's fixture, but with distinct correlation ids and step numbers so
+    a test can tell "the other process's row is simply missing" apart from
+    "the other process's row collided with this one and was overwritten"."""
+    conn = _connect()
+    _strings(conn, {1: "accelbench.step", 2: "procA_kernel", 3: "procB_kernel"})
+    tid_a, tid_b = _global_tid(pid=1), _global_tid(pid=2)
+    _domain_create(conn, 100, 1, global_tid=tid_a)
+    _domain_create(conn, 100, 1, global_tid=tid_b)
+    _nvtx_range(conn, 100, 1000, 5000, int64_value=1, global_tid=tid_a)
+    _nvtx_range(conn, 100, 2000, 9000, int64_value=1, global_tid=tid_b)
+    _runtime_call(conn, correlation_id=11, start=1200, end=1210, global_tid=tid_a)
+    _runtime_call(conn, correlation_id=22, start=2200, end=2210, global_tid=tid_b)
+    _kernel(conn, correlation_id=11, start=0, end=1_000_000, name_string_id=2,
+            global_pid=_global_tid(pid=1, tid=0))  # 1ms, process 1
+    _kernel(conn, correlation_id=22, start=0, end=4_000_000, name_string_id=3,
+            global_pid=_global_tid(pid=2, tid=0))  # 4ms, process 2
+    return conn
+
+
+def test_pid_scopes_the_result_to_that_one_process_only():
+    data = attribute(_two_process_capture(), pid=1)
+    pids = {row["pid"] for row in data["per_interval"]}
+    assert pids == {1}
+    row = next(r for r in data["per_interval"] if r["phase"] is None)
+    assert row["kernel_time_ms"] == pytest.approx(1.0)
+    assert row["top_kernels"][0]["name"] == "procA_kernel"
+    # Process 2's own kernel must not even land in `unattributed`: a
+    # derived file scoped to pid 1 must hold nothing of process 2's at
+    # all, not "process 2's work, mislabelled as pid 1's own unattributed
+    # work" (round 8's own framing: "a derived file must only ever hold
+    # the process it names").
+    assert data["unattributed"]["device_ops"] == 0
+
+
+def test_pid_scoping_is_symmetric_for_the_other_process():
+    data = attribute(_two_process_capture(), pid=2)
+    pids = {row["pid"] for row in data["per_interval"]}
+    assert pids == {2}
+    row = next(r for r in data["per_interval"] if r["phase"] is None)
+    assert row["kernel_time_ms"] == pytest.approx(4.0)
+    assert row["top_kernels"][0]["name"] == "procB_kernel"
+    assert data["unattributed"]["device_ops"] == 0
+
+
+def test_pid_absent_from_the_capture_is_refused_not_merged():
+    # Before round 8's fix, --pid was parsed by the CLI but never reached
+    # this function at all: every pid, including one that appears nowhere
+    # in the capture, produced byte-for-byte the same all-processes
+    # result. A pid this capture's own accelbench ranges never mention
+    # must be a loud refusal instead.
+    with pytest.raises(NsysAttributionError, match="99999999"):
+        attribute(_two_process_capture(), pid=99999999)
+
+
+def test_pid_none_keeps_the_original_unscoped_all_processes_behaviour():
+    data = attribute(_two_process_capture(), pid=None)
+    pids = {row["pid"] for row in data["per_interval"]}
+    assert pids == {1, 2}
+
+
 def test_a_phase_domain_id_is_looked_up_only_in_its_own_process():
     # Process 1 names domain 200 "accelbench.phase.forward"; process 2
     # reuses domain id 200 for something else entirely (a library NVTX
