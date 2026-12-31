@@ -672,13 +672,13 @@ def test_telemetry_data_undeclared_keys_are_dropped_even_though_additional_prope
         "sampler": {"enabled": False, "interval_ms": None},
         "source": None,
         "data": {
-            "details_schema": "accelbench/details/nvml-telemetry/v1alpha1",
+            "details_schema": "nvml-telemetry/v1alpha1",
             "uuid": "GPU-" + "1234" * 8,
             "hostname": _FAKE_EC2_NODE,
         },
     }
     out = export.export_record(rec, export.ExportState())
-    assert out["telemetry"]["data"]["details_schema"] == "accelbench/details/nvml-telemetry/v1alpha1"
+    assert out["telemetry"]["data"]["details_schema"] == "nvml-telemetry/v1alpha1"
     assert "uuid" not in out["telemetry"]["data"]
     assert "hostname" not in out["telemetry"]["data"]
     assert export.find_internal_leaks(out) == []
@@ -717,7 +717,7 @@ def test_export_derived_satisfies_its_own_schemas_required_fields():
 def _derived(record_id, extractor="nsys-step-attribution", extractor_version="1"):
     return {"schema": export.DERIVED_SCHEMA_ID, "record_id": record_id, "sha256": "e" * 64,
             "extractor": extractor, "extractor_version": extractor_version,
-            "details_schema": "accelbench/details/nsys-step-attribution/v1alpha1",
+            "details_schema": "nsys-step-attribution/v1alpha1",
             "data": {"path": "/home/svc-kernelbench/trace.json", "samples": [1, 2, 3]}}
 
 
