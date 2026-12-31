@@ -631,22 +631,39 @@ def _md_safe_cell(cell):
     return cell.translate(_MD_CELL_ESCAPE)
 
 
-def _scan_rendered_cells_for_leaks(header, body):
+def _scan_rendered_cells_for_leaks(header, body, version_columns=frozenset()):
     """A last-resort net over every cell of a published table, after
     every record that built it already went through ``export_record``
     (``cli.py``'s own compare path). Catches a leak this module's own
     aggregation introduces that no single record field carries on its own
     -- a warning string built from several fields' text, for example --
-    not just a leak carried straight through from one record."""
+    not just a leak carried straight through from one record.
+
+    ``version_columns`` (item 9) names header cells (for example
+    ``format_table_b2``'s own "versions (differing only)") whose own
+    body column is known, by construction, to hold nothing but real
+    package version strings -- a four-part version like
+    "nvidia-cudnn-cu13=9.5.1.17" parses exactly like an IPv4 address the
+    same way ``export.py``'s own ``_VERSION_EXEMPT_LEAF_NAMES`` grants a
+    field-name IPv4 exemption, but this scanner has no field name to
+    check, only a rendered cell -- so the caller grants the exemption by
+    column instead, the narrowest grain this function can check. Every
+    other leak category still applies to that same column; only "IPv4
+    address" is exempt."""
     found = []
-    for row in [header, *body]:
-        for cell in row:
-            for leak in export_mod.scan_text_for_leaks(cell):
+    for cell in header:
+        for leak in export_mod.scan_text_for_leaks(cell):
+            found.append(f"{cell!r}: {leak}")
+    version_idx = {i for i, h in enumerate(header) if h in version_columns}
+    for row in body:
+        for i, cell in enumerate(row):
+            exempt = frozenset({"IPv4 address"}) if i in version_idx else frozenset()
+            for leak in export_mod.scan_text_for_leaks(cell, exempt=exempt):
                 found.append(f"{cell!r}: {leak}")
     return found
 
 
-def _render_rows(header, body, fmt):
+def _render_rows(header, body, fmt, version_columns=frozenset()):
     """``body`` (a list of lists of already-formatted cell strings) as a
     GitHub-flavoured markdown table (``fmt="md"``) or as RFC 4180 CSV
     (``fmt="csv"``, via the standard library's own writer -- quoting is
@@ -656,9 +673,10 @@ def _render_rows(header, body, fmt):
     caller, so a future column needs no escaping code of its own. Scanned
     for a leak (``_scan_rendered_cells_for_leaks``) before escaping, since
     the published formats below only change how a cell renders, never
-    what it says."""
+    what it says. ``version_columns`` (item 9) is passed straight through
+    to that scan -- see its own docstring."""
     if fmt in ("md", "csv"):
-        leaks = _scan_rendered_cells_for_leaks(header, body)
+        leaks = _scan_rendered_cells_for_leaks(header, body, version_columns=version_columns)
         if leaks:
             raise export_mod.PublicExportLeak("; ".join(leaks))
     if fmt == "md":
@@ -915,7 +933,7 @@ def format_table_b2(rows, fmt="text"):
                      r["impl"] + (" (base)" if r["impl"] == r["baseline"] else ""), str(r["n"]),
                      run_ids_cell, _fmt(r["ms_median"], ".4f"), _fmt(r["tflops_median"], ".0f"),
                      acc_error_cell, str(r.get("nonfinite") or "-")])
-    return _render_rows(header, body, fmt)
+    return _render_rows(header, body, fmt, version_columns={"versions (differing only)"})
 
 
 def compare_a(records, baseline=None):

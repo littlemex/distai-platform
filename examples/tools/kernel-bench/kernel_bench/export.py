@@ -352,16 +352,21 @@ def _leak_matches(value):
             yield label, m.group(0)
 
 
-def scan_text_for_leaks(text):
+def scan_text_for_leaks(text, exempt=frozenset()):
     """Every ``_LEAK_PATTERNS`` category found in one free-text string, as
     ``"label: match"`` strings; empty when nothing matched. Unlike
-    ``find_internal_leaks``, this takes no schema and grants no IPv4
-    exemption -- for a caller with no schema path of its own to match
-    against a field name (``kernel_bench.compare``'s own finished, already-
-    rendered md/csv table cells, its own "then scan the
-    finished cells": a last-resort net over the whole rendered text, after
-    every record that built it already went through ``export_record``)."""
-    return [f"{label}: {match}" for label, match in _leak_matches(text)]
+    ``find_internal_leaks``, this takes no schema and grants no per-field
+    IPv4 exemption by itself -- for a caller with no schema path of its
+    own to match against a field name (``kernel_bench.compare``'s own
+    finished, already-rendered md/csv table cells, its own last-resort
+    net over the whole rendered text, after every record that built it
+    already went through ``export_record``). ``exempt`` lets such a
+    caller grant the same per-cell exemption ``find_internal_leaks``
+    grants by field name (item 9: a cell the caller already knows is a
+    validated package version, not a field path this function could
+    check itself) -- never a blanket exemption for the whole call, only
+    for the one cell the caller can vouch for."""
+    return [f"{label}: {match}" for label, match in _leak_matches(text) if label not in exempt]
 
 
 # The only field names this scanner ever exempts from the IPv4-address
