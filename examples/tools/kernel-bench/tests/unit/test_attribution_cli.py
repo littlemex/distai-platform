@@ -1,13 +1,12 @@
 """CPU-only integration tests for `python -m accelbench_attribution
-attribute` (RFC #169 section 14; the CLI shape is PROVISIONAL, see
-REPORT.md).
+attribute` (RFC #169 section 14; the CLI shape is PROVISIONAL).
 
-Review findings covered here: 8 (both derived files from one `cpu` run
-share one record_id), 12/16 (`--perf` and `--pyspy` together write two
-derived files, one per source, each hashed against its own report), 13
-(a `--pid` filter, defaulting from the step file's own first interval),
-19 (`--run-id`/`--replica`/`--attempt` are validated, not just the step
-file's own writer-side fields)."""
+Covered here: both derived files from one `cpu` run
+share one record_id; `--perf` and `--pyspy` together write two
+derived files, one per source, each hashed against its own report; a
+`--pid` filter, defaulting from the step file's own first interval;
+`--run-id`/`--replica`/`--attempt` are validated, not just the step
+file's own writer-side fields."""
 
 import json
 import os
@@ -118,7 +117,7 @@ def test_cli_no_summary_suppresses_the_stderr_summary(tmp_path, capsys):
 
 
 def test_cli_nsys_refuses_without_report(tmp_path):
-    # Review finding 16: without --report, the derived file's sha256
+    # Without --report, the derived file's sha256
     # would silently name the SQLite export instead of the real report.
     sqlite_path = tmp_path / "profile.sqlite"
     _nsys_sqlite(str(sqlite_path))
@@ -133,9 +132,9 @@ def test_cli_nsys_requires_sqlite(tmp_path):
 
 
 def test_cli_nsys_requires_attempt_explicitly(tmp_path):
-    # Review's second round, finding 12: nsys has no step file to read a
+    # nsys has no step file to read a
     # real --attempt from, and accelbench_step's own default is a random
-    # per-process id (finding 9) this CLI cannot guess on nsys's behalf;
+    # per-process id this CLI cannot guess on nsys's behalf;
     # omitting --attempt here must be a loud, specific error, not a
     # silent "0" that very likely does not match the run's own directory.
     sqlite_path = tmp_path / "profile.sqlite"
@@ -181,8 +180,8 @@ def test_cli_requires_steps_for_cpu(tmp_path):
 
 
 def test_cli_cpu_takes_attempt_from_the_step_file_when_not_given(tmp_path):
-    # Review's second round, finding 12: --attempt has no default of its
-    # own now; left unset, the CLI reads it from the step file's own
+    # --attempt has no default of its
+    # own; left unset, the CLI reads it from the step file's own
     # first interval line instead of silently writing a literal "0" that
     # may not be this run's real attempt at all.
     steps_path = tmp_path / "steps-rank0.jsonl"
@@ -214,10 +213,10 @@ def test_cli_cpu_rejects_an_attempt_that_disagrees_with_the_step_file(tmp_path):
 
 
 def test_cli_cpu_takes_replica_from_the_step_file_when_not_given(tmp_path):
-    # Review's third round, finding 10: --replica's old CLI default, the
-    # literal "0" `argparse` filled in on its own, was indistinguishable
+    # A CLI default of the
+    # literal "0", filled in by `argparse` on its own, would be indistinguishable
     # from a caller who explicitly asked for replica 0 -- a rank running
-    # as replica 1 that simply omitted --replica got silently paired
+    # as replica 1 that simply omitted --replica would be silently paired
     # with replica 0's own directory instead of its own. Left unset, the
     # CLI must read it from the step file's own first interval line, the
     # same way it already does for --attempt.
@@ -264,7 +263,7 @@ def test_cli_nsys_defaults_replica_to_0_without_a_step_file(tmp_path):
 
 
 def test_cli_cpu_refuses_ambiguous_report_with_both_sources(tmp_path):
-    # Review's second round, finding 15: --report with both --perf and
+    # --report with both --perf and
     # --pyspy would stamp both derived files with the same one hash.
     steps_path = tmp_path / "steps-rank0.jsonl"
     _steps_file(steps_path, pid=1)
@@ -284,7 +283,7 @@ def test_cli_cpu_refuses_ambiguous_report_with_both_sources(tmp_path):
 
 
 def test_cli_cpu_filters_perf_samples_by_the_step_files_own_pid(tmp_path):
-    # Review finding 13: with no --pid given, the CLI defaults the perf
+    # With no --pid given, the CLI defaults the perf
     # pid filter to the step file's own first interval's "pid" field.
     steps_path = tmp_path / "steps-rank0.jsonl"
     _steps_file(steps_path, pid=1)
@@ -302,9 +301,9 @@ def test_cli_cpu_filters_perf_samples_by_the_step_files_own_pid(tmp_path):
 
 
 def test_cli_cpu_both_perf_and_pyspy_write_two_files_sharing_one_record_id(tmp_path):
-    # Review finding 8: readers join derived files on record_id; both
+    # Readers join derived files on record_id; both
     # extractor runs for one `cpu` invocation must share the same one.
-    # Review finding 12/16: perf and py-spy are never merged into one
+    # Perf and py-spy are never merged into one
     # file.
     steps_path = tmp_path / "steps-rank0.jsonl"
     _steps_file(steps_path, pid=1)
@@ -323,8 +322,8 @@ def test_cli_cpu_both_perf_and_pyspy_write_two_files_sharing_one_record_id(tmp_p
                     "--pyspy-sidecar", str(sidecar_path)])
     assert status == 0
     derived_dir = out_dir / "derived" / "0-0"
-    # Each source got its own `n` subdirectory (review finding 16: `n` is
-    # now a directory, not a filename prefix).
+    # Each source got its own `n` subdirectory (`n` is
+    # a directory, not a filename prefix).
     written = sorted(str(p.relative_to(derived_dir)) for p in derived_dir.glob("*/*"))
     assert written == [os.path.join("0", "cpu-step-attribution-2.json"),
                         os.path.join("1", "cpu-step-attribution-2.json")]
@@ -353,7 +352,7 @@ def test_cli_n_cannot_be_given_with_both_perf_and_pyspy(tmp_path):
               "--pyspy-sidecar", str(sidecar_path), "--n", "0"])
 
 
-# ---- id validation (review finding 19) ------------------------------------
+# ---- id validation ----------------------------------------------------
 
 def test_cli_rejects_a_bad_run_id(tmp_path):
     with pytest.raises(SystemExit):
@@ -370,7 +369,7 @@ def test_cli_rejects_a_bad_replica_or_attempt(tmp_path):
               "--out-dir", str(tmp_path / "run"), "--steps", str(tmp_path / "missing.jsonl")])
 
 
-# ---- review's third round, finding 12: common mistakes are a message, --
+# ---- common mistakes are a message, not a raw traceback -----------------
 
 def test_cli_cpu_reports_a_missing_perf_file_instead_of_a_raw_traceback(tmp_path, capsys):
     steps_path = tmp_path / "steps-rank0.jsonl"
