@@ -1,0 +1,124 @@
+# issue #162: closes the GPU-visibility leak at its own real cause (the
+# nvidia-container-toolkit config on the node, not the device plugin's own
+# advertisement -- Kubernetes' nvidia.com/gpu accounting was never wrong
+# here, confirmed in the issue's own reproduction). See this chart's own
+# README.md for the full mechanism and the NVIDIA documentation this cites.
+#
+# One container, no privileged/hostPID/hostNetwork: this Pod only ever
+# needs to write one file under the hostPath volume below, nothing else
+# the node exposes.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: accel-nvidia-toolkit-config
+  labels:
+    app.kubernetes.io/name: accel-nvidia-toolkit-config
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: accel-nvidia-toolkit-config
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: accel-nvidia-toolkit-config
+    spec:
+      # Checked with `empty`, not Helm's own `required`: `required` only
+      # ever catches `nil` or an empty *string* (helm's pkg/engine/engine.go
+      # required func, confirmed by reading it), so it would silently let
+      # `nodeSelector: {}` straight through -- sprig's `empty` does a
+      # real reflect-based zero-length check across maps too, the same
+      # idiom gitops/charts/capacity-pool's own ec2nodeclass.yaml already
+      # uses for reservation.tags. An empty nodeSelector matches every
+      # node, and this Pod must only ever land on a node this platform
+      # already decided carries the NVIDIA device plugin (the same
+      # distai.dev/nvidia-gpu-method label
+      # accel-nvidia-device-plugin/addon.yaml and
+      # accel-efa-device-plugin-nvidia/addon.yaml already select by).
+      {{- if empty .Values.nodeSelector }}
+      {{- fail "accel-nvidia-toolkit-config: .Values.nodeSelector must name at least the distai.dev/nvidia-gpu-method label this chart's own README.md documents -- an empty nodeSelector matches every node, including ones with no nvidia-container-runtime at all" }}
+      {{- end }}
+      nodeSelector:
+{{ toYaml .Values.nodeSelector | indent 8 }}
+      {{- with .Values.tolerations }}
+      tolerations:
+{{ toYaml . | indent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+{{ toYaml . | indent 8 }}
+      {{- end }}
+      securityContext:
+        runAsUser: 0
+      containers:
+        - name: toolkit-config
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          securityContext:
+            privileged: false
+            allowPrivilegeEscalation: false
+            runAsNonRoot: false
+            runAsUser: 0
+            capabilities:
+              drop: ["ALL"]
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -eu
+              CFG=/mnt/nvidia-container-runtime/config.toml
+              [ -f "${CFG}" ] || : > "${CFG}"
+              # Idempotent upsert of exactly two boolean keys, both
+              # top-level scalars in nvidia-container-toolkit's own TOML
+              # schema (api/config/v1/config.go, tag v1.20.3: Config.
+              # AcceptEnvvarUnprivileged "accept-nvidia-visible-devices-
+              # envvar-when-unprivileged", Config.AcceptDeviceListAsVolumeMounts
+              # "accept-nvidia-visible-devices-as-volume-mounts") --
+              # never a nested table, so a plain `key = value` line match
+              # is correct here without a real TOML parser. Three cases,
+              # same as nvidia-ctk's own --set/--in-place would handle: an
+              # active line is replaced in place; the commented default
+              # the toolkit's own commentDefaults() writes
+              # (api/config/v1/toml.go, same tag) is uncommented and
+              # replaced; otherwise the line is appended. Re-running this
+              # on every Pod restart is safe: a config.toml already
+              # carrying the target value renders this a no-op.
+              set_bool() {
+                key="$1"; val="$2"
+                if grep -q "^[[:space:]]*${key}[[:space:]]*=" "${CFG}"; then
+                  sed -i "s/^[[:space:]]*${key}[[:space:]]*=.*/${key} = ${val}/" "${CFG}"
+                elif grep -q "^[[:space:]]*#[[:space:]]*${key}[[:space:]]*=" "${CFG}"; then
+                  sed -i "s/^[[:space:]]*#[[:space:]]*${key}[[:space:]]*=.*/${key} = ${val}/" "${CFG}"
+                else
+                  printf '%s = %s\n' "${key}" "${val}" >> "${CFG}"
+                fi
+              }
+              set_bool accept-nvidia-visible-devices-envvar-when-unprivileged false
+              set_bool accept-nvidia-visible-devices-as-volume-mounts true
+              echo "[accel-nvidia-toolkit-config] ${CFG} now reads:"
+              grep -n "accept-nvidia-visible-devices" "${CFG}" || true
+              # containerd/the NVIDIA Container Runtime re-read this file
+              # on every container creation (confirmed by reading
+              # internal/config/config.go's own GetConfig(), tag v1.20.3:
+              # no in-memory cache, no daemon to restart) -- nothing past
+              # this point changes the file again, so the container just
+              # stays up for vigil-controller's own readiness wait
+              # (gitops/README.md "Node readiness (startupTaints)").
+              exec sleep infinity
+          volumeMounts:
+            - name: nvidia-container-runtime
+              mountPath: /mnt/nvidia-container-runtime
+          readinessProbe:
+            exec:
+              command: ["test", "-f", "/mnt/nvidia-container-runtime/config.toml"]
+            initialDelaySeconds: 1
+            periodSeconds: 10
+      volumes:
+        - name: nvidia-container-runtime
+          hostPath:
+            # DirectoryOrCreate, not Directory: a node whose AMI never
+            # installed nvidia-container-toolkit at all (no NVIDIA GPU)
+            # would otherwise crash-loop this Pod -- but this Pod's own
+            # nodeSelector already keeps it off such a node (the method
+            # label is only set on a device-plugin-method NVIDIA GPU
+            # pool), so this is a defensive fallback, not the expected
+            # path on any real node this Pod ever lands on.
+            path: /etc/nvidia-container-runtime
+            type: DirectoryOrCreate

@@ -168,6 +168,10 @@ required_files=(
   "addons/accel-device-classes/addon.yaml"
   "addons/accel-efa-device-plugin-nvidia/addon.yaml"
   "addons/accel-efa-device-plugin-neuron/addon.yaml"
+  # Issue #162: closes the GPU-visibility leak on a device-plugin-method
+  # NVIDIA GPU node.
+  "addons/accel-nvidia-toolkit-config/addon.yaml"
+  "charts/accel-nvidia-toolkit-config/Chart.yaml"
   "charts/capacity-pool/Chart.yaml"
   "charts/accel-device-classes/Chart.yaml"
   "charts/smoke/Chart.yaml"
@@ -591,6 +595,30 @@ if [[ -f "${OPTIONAL_POOL_ADDON}" ]]; then
     else
       echo "PASS charts/optional-pool with enabled: false renders nothing"
     fi
+  fi
+fi
+
+# charts/accel-nvidia-toolkit-config (issue #162) is delivered the same
+# way charts/optional-pool is: a core add-on with a local dir and its own
+# real values in addons/accel-nvidia-toolkit-config/addon.yaml, not a
+# registry chart and not cell-specific.
+TOOLKIT_CONFIG_ADDON="${GITOPS_ROOT}/addons/accel-nvidia-toolkit-config/addon.yaml"
+if [[ -f "${TOOLKIT_CONFIG_ADDON}" ]]; then
+  run_check "helm lint charts/accel-nvidia-toolkit-config" "${HELM}" lint "${GITOPS_ROOT}/charts/accel-nvidia-toolkit-config"
+  TOOLKIT_CONFIG_VALUES="${WORK_DIR}/accel-nvidia-toolkit-config-values.yaml"
+  extract_values "${TOOLKIT_CONFIG_ADDON}" "${TOOLKIT_CONFIG_VALUES}"
+  run_check "helm template charts/accel-nvidia-toolkit-config (values from addons/accel-nvidia-toolkit-config/addon.yaml)" \
+    bash -c "'${HELM}' template accel-nvidia-toolkit-config-e2e '${GITOPS_ROOT}/charts/accel-nvidia-toolkit-config' -f '${TOOLKIT_CONFIG_VALUES}' > '${RENDERED_DIR}/accel-nvidia-toolkit-config.yaml'"
+  # values.yaml's own `required` on nodeSelector (no safe empty default --
+  # an empty nodeSelector matches every node) must actually fail the
+  # render, not merely document the intent in a comment nobody enforces.
+  EMPTY_SELECTOR_VALUES="${WORK_DIR}/accel-nvidia-toolkit-config-empty-selector.yaml"
+  echo 'nodeSelector: {}' >"${EMPTY_SELECTOR_VALUES}"
+  if "${HELM}" template toolkit-config-empty-selector-e2e "${GITOPS_ROOT}/charts/accel-nvidia-toolkit-config" -f "${EMPTY_SELECTOR_VALUES}" >/dev/null 2>"${WORK_DIR}/accel-nvidia-toolkit-config-empty-selector.err"; then
+    echo "FAIL charts/accel-nvidia-toolkit-config rendered successfully with nodeSelector: {} -- this must fail (an empty nodeSelector matches every node)"
+    failures=$((failures + 1))
+  else
+    echo "PASS charts/accel-nvidia-toolkit-config refuses to render with nodeSelector: {} ($(cat "${WORK_DIR}/accel-nvidia-toolkit-config-empty-selector.err" | tr '\n' ' '))"
   fi
 fi
 

@@ -244,7 +244,7 @@ separate `ApplicationSet` objects.
 | --- | --- | --- |
 | `platform` | `crds` (`karpenter-crd`, `jobset-crd`) | yes |
 | `platform` | `controllers` (`karpenter`, `kueue`, `optional-pool`, `vigil-controller`) | yes |
-| `platform` | `accelerators` (`accel-nvidia-device-plugin`, `accel-nvidia-dra`, `accel-neuron-device-plugin`, `accel-neuron-dra`, `accel-device-classes`, `accel-efa-device-plugin-nvidia`, `accel-efa-device-plugin-neuron`) | yes |
+| `platform` | `accelerators` (`accel-nvidia-device-plugin`, `accel-nvidia-dra`, `accel-neuron-device-plugin`, `accel-neuron-dra`, `accel-device-classes`, `accel-efa-device-plugin-nvidia`, `accel-efa-device-plugin-neuron`, `accel-nvidia-toolkit-config`) | yes |
 | `platform` | `extras` | no - [#23](https://github.com/littlemex/distai-platform/issues/23) ([#18](https://github.com/littlemex/distai-platform/issues/18) does not use this wave at all: sharedfs is platform-optional, not core - see the `addons-optional`/`cells` rows below) |
 | `cells` | `capacity` (`capacity-pool/*`, `smoke/*`) | yes |
 | `cells` | `sharedfs` (`sharedfs/*` -> `gitops/charts/sharedfs-shares`: the static PersistentVolume, its reserving PVC and the `checkpoints`/`datasets` `FilesystemShare` objects) | yes ([#18](https://github.com/littlemex/distai-platform/issues/18)) |
@@ -465,6 +465,7 @@ Facts checked; no content digest is recorded for these yet):
 | `accel-neuron-device-plugin`, `accel-neuron-dra` | `oci://public.ecr.aws/neuron/neuron-helm-chart` (one chart, two releases with opposite toggles) | `1.11.2` |
 | `accel-device-classes` | local chart `gitops/charts/accel-device-classes` | - |
 | `accel-efa-device-plugin-nvidia`, `accel-efa-device-plugin-neuron` | `aws-efa-k8s-device-plugin` from `https://aws.github.io/eks-charts` (classic Helm repository; one chart, two releases - its own `affinity` is not values-driven, so a single release cannot OR the two vendor method labels, see the add-on's own comment) | `v0.5.35` |
+| `accel-nvidia-toolkit-config` | local chart `gitops/charts/accel-nvidia-toolkit-config` ([#162](https://github.com/littlemex/distai-platform/issues/162)) | - |
 
 ## Accelerators
 
@@ -486,6 +487,14 @@ advertiser is always delivered and costs nothing on a cell that does not
 use it. `cells/dp-a19-gpu-r3/capacity-pool/gpu.yaml` and
 `cells/dp-a19-trn-r3/capacity-pool/trn.yaml` are the device-plugin-method
 pools the light-tier e2e launches nodes from.
+
+`accel-nvidia-toolkit-config` ([#162](https://github.com/littlemex/distai-platform/issues/162))
+piggybacks on the same `distai.dev/nvidia-gpu-method: device-plugin`
+label as `accel-nvidia-device-plugin` itself, for the same reason EFA
+does below: it is not a second advertiser for the same device, so it
+does not add a row of its own to the table above either. See its own
+chart README for why a Pod requesting zero `nvidia.com/gpu` must not be
+able to see every GPU on the node regardless.
 
 EFA has no vendor of its own (#19 Decision 4: "EFA | Same as the GPU on
 the node"), so it does not add a sixth row to the table above:

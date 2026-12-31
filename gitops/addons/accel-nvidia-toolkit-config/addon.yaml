@@ -1,0 +1,51 @@
+# issue #162: see gitops/charts/accel-nvidia-toolkit-config/README.md for
+# the full mechanism, the paired device-plugin change this must land
+# with (gitops/addons/accel-nvidia-device-plugin/addon.yaml's own
+# config.map.*.flags.plugin.deviceListStrategy), and the NVIDIA
+# documentation this cites, pinned to the chart versions this platform
+# already runs.
+#
+# A local chart (dir), same shape as accel-device-classes/addon.yaml:
+# nothing here is an upstream chart, so there is no registry chart to
+# extend or fork.
+#
+# nodeSelector/tolerations/affinity: the exact same selection
+# accel-nvidia-device-plugin/addon.yaml and
+# accel-efa-device-plugin-nvidia/addon.yaml already use for "every node
+# this platform put the NVIDIA device plugin on" -- this fix applies to
+# that same population and no other (gitops/README.md's own
+# "Accelerators" section: EFA "has no vendor of its own" and piggybacks
+# on this same label rather than adding a new row to that table; this
+# add-on does the same). distai.dev/startup-not-ready is the
+# vigil-controller toleration (gitops/README.md "Node readiness
+# (startupTaints)"); the bare `operator: Exists` is required for this
+# Pod to run on a node before *any* taint clears, the same as every
+# other accelerator add-on with no vendor-specific taint to add
+# (compare accel-nvidia-device-plugin/addon.yaml's own
+# nvidia.com/gpu:NoSchedule, which this add-on does not need since it
+# requests no nvidia.com/gpu).
+addon: accel-nvidia-toolkit-config
+# RFC #41 Decision 1: gitops/addons/ is delivered unconditionally to
+# every cell, no opt-out, and check_addon_tiers.py requires every
+# addon.yaml here to say so explicitly.
+tier: core
+dir: gitops/charts/accel-nvidia-toolkit-config
+wave: accelerators
+namespace: kube-system
+values:
+  nodeSelector:
+    distai.dev/nvidia-gpu-method: device-plugin
+  tolerations:
+    - key: distai.dev/startup-not-ready
+      operator: Exists
+      effect: NoSchedule
+    - operator: Exists
+      effect: NoSchedule
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: distai.dev/nvidia-gpu-method
+                operator: In
+                values: ["device-plugin"]
