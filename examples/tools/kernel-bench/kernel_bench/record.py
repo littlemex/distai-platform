@@ -3,7 +3,7 @@
 
 Every mode writes the same record, one per (implementation, case), where a
 case is one shape with one dtype, layout and input distribution. Each line
-starts with ``{"schema": "accelbench/v1alpha1"`` so that records can be
+starts with ``{"record": "accelbench/v1alpha1"`` so that records can be
 picked out of a container log that also holds other output.
 
 The schema itself ships inside this package, at ``kernel_bench/schemas/
@@ -247,17 +247,17 @@ make_run_id = ids.make_run_id
 
 
 def new_record(**values):
-    """A record with every field present, ``schema`` and ``schema_version``
+    """A record with every field present, ``record`` and ``schema_version``
     stamped by this function itself (not something every caller should have
     to pass), unknown keys refused."""
     unknown = set(values) - set(FIELDS)
     if unknown:
         raise KeyError(f"unknown record fields: {sorted(unknown)}")
     rec = {name: None for name in FIELDS}
-    rec["schema"] = SCHEMA_ID
+    rec["record"] = SCHEMA_ID
     rec["schema_version"] = dict(SCHEMA_VERSION)
     rec.update(values)
-    rec["schema"] = SCHEMA_ID
+    rec["record"] = SCHEMA_ID
     if rec["schema_version"] is None:
         rec["schema_version"] = dict(SCHEMA_VERSION)
     return rec
@@ -272,8 +272,8 @@ def validate(rec):
     problems = validate_against_schema(rec)
     if problems:
         return problems
-    if rec["schema"] != SCHEMA_ID:
-        problems.append(f"schema is {rec['schema']!r}, expected {SCHEMA_ID!r}")
+    if rec["record"] != SCHEMA_ID:
+        problems.append(f"record is {rec['record']!r}, expected {SCHEMA_ID!r}")
     for name in ("run_id", "attempt"):
         try:
             ids.validate_run_id(rec[name])
@@ -342,14 +342,14 @@ def check(rec):
 
 
 def dumps(rec):
-    """One line of JSON, ``schema`` first, no NaN or Infinity; raises
+    """One line of JSON, ``record`` first, no NaN or Infinity; raises
     ``InvalidRecord`` for a record that ``validate`` rejects."""
     check(rec)
     return json.dumps(rec, allow_nan=False, separators=(", ", ": "))
 
 
 def is_record_line(line):
-    return line.startswith('{"schema": "' + SCHEMA_ID + '"')
+    return line.startswith('{"record": "' + SCHEMA_ID + '"')
 
 
 def is_legacy_record_line(line):
