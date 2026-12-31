@@ -402,6 +402,41 @@ def find_internal_leaks(obj, exempt_paths=None):
     return found
 
 
+def _restore_required_drops(value, schema_node):
+    """Puts back, as ``null`` or ``{}``, a key ``_walk`` left out of
+    ``value`` entirely because its own ``x-public`` is ``"drop"`` while
+    its parent's schema still lists it as required (``origin``,
+    ``impl_source`` and ``context.namespace``/``pod``/``node``/``env`` in
+    the record schema; ``data`` in the derived envelope): an export that
+    does not itself satisfy the schema it claims to be is not a safe
+    publication contract, whatever the RFC says about substitutes
+    existing "so comparisons ... still work". The substitute is always
+    ``null`` (when the field's own type allows it) or an empty object
+    (when it does not, but the field's own schema node has no required
+    child of its own and so accepts one) -- exactly as much information
+    as the key's own absence already carried, never more; every
+    required-and-dropped field in both schemas today takes one or the
+    other, checked directly against each schema file rather than assumed."""
+    if not isinstance(value, dict):
+        return value
+    props = schema_node.get("properties") or {}
+    required = schema_node.get("required") or ()
+    for key, child in props.items():
+        if key in value:
+            value[key] = _restore_required_drops(value[key], child)
+            continue
+        if key not in required or child.get("x-public") != "drop":
+            continue
+        if "null" in (child.get("type") if isinstance(child.get("type"), list) else [child.get("type")]):
+            value[key] = None
+        elif "object" in _non_null_types(child) and not child.get("required"):
+            value[key] = {}
+        # Else: neither placeholder satisfies this field's own schema node;
+        # left out, the same as before, rather than writing a value the
+        # schema does not actually allow.
+    return value
+
+
 def _check_no_leaks(obj):
     leaks = find_internal_leaks(obj)
     if leaks:
@@ -768,6 +803,7 @@ def export_record(rec, state):
         "artifacts": _export_artifacts(rec.get("artifacts")),
     }
     exported = _walk(rec, record_mod.SCHEMA, "", state, overrides)
+    exported = _restore_required_drops(exported, record_mod.SCHEMA)
     return _check_no_leaks(exported)
 
 
@@ -826,6 +862,7 @@ def export_derived(obj, state):
     new_replica = state.run_local_index(new_run_id, "replica", replica)
     overrides = {"record_id": ids.record_id(new_run_id, new_replica, new_attempt, n)}
     exported = _walk(obj, DERIVED_SCHEMA, "", state, overrides)
+    exported = _restore_required_drops(exported, DERIVED_SCHEMA)
     return _check_no_leaks(exported)
 
 

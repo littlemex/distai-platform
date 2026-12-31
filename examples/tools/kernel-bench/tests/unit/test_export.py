@@ -278,6 +278,22 @@ def test_the_leak_scanner_validates_ipv4_octets():
     assert export.find_internal_leaks({"field": _FAKE_PRIVATE_IP}) != []
 
 
+def test_a_four_part_package_version_under_an_additional_properties_scope_is_not_a_leak():
+    # Finding 20's own failing input, exactly as named: a package version
+    # under toolchain.versions (an additionalProperties: {pattern: ...}
+    # scope, not a directly declared property like accelerator.driver).
+    # _proven_safe_paths adds this scope as "toolchain.versions.<*>", but
+    # the real key ("nvidia-cudnn-cu12") was never actually collapsed to
+    # "<*>" before being compared against that set -- every real package
+    # name left this scope unexempted, so a perfectly valid four-octet
+    # version number here still aborted the whole export.
+    assert export.find_internal_leaks({"toolchain": {"versions": {"nvidia-cudnn-cu12": "9.5.1.17"}}}) == []
+    rec = _small_record("run-a", 0, "att-1")
+    rec["toolchain"]["versions"]["nvidia-cudnn-cu12"] = "9.5.1.17"
+    out = export.export_record(rec, export.ExportState())
+    assert out["toolchain"]["versions"]["nvidia-cudnn-cu12"] == "9.5.1.17"
+
+
 # -- a clean record exports with no leak warnings (no false positives) ----
 
 def test_a_clean_record_exports_without_raising(valid_record):
@@ -453,6 +469,15 @@ def test_error_fields_are_reduced_to_the_exception_type_in_a_real_record():
     assert out["error"] == "ValueError"
 
 
+def test_a_per_output_accuracy_error_is_reduced_the_same_as_the_top_level_one():
+    rec = _small_record("run-a", 0, "att-1")
+    rec["accuracy"]["outputs"]["c"]["error"] = f"RuntimeError: worker {_FAKE_EC2_NODE} in team-shadow-ops died"
+    out = export.export_record(rec, export.ExportState())
+    assert out["accuracy"]["outputs"]["c"]["error"] == "RuntimeError"
+    assert out["accuracy"]["outputs"]["c"]["max_abs"] == 1e-2
+    assert export.find_internal_leaks(out) == []
+
+
 # -- artifacts[].path is replaced with a generated name ---------------------
 
 def test_artifact_path_is_replaced_with_a_generated_name_keeping_the_extension():
@@ -536,6 +561,34 @@ def test_telemetry_data_undeclared_keys_are_dropped_even_though_additional_prope
     assert "uuid" not in out["telemetry"]["data"]
     assert "hostname" not in out["telemetry"]["data"]
     assert export.find_internal_leaks(out) == []
+
+
+def test_export_record_satisfies_its_own_schemas_required_fields():
+    # origin, impl_source and context.namespace/pod/node/env are required
+    # by the record schema but x-public: drop, so _walk used to leave the
+    # keys out entirely -- an exported record then failed the very
+    # schema it claims to be (record_mod.validate_against_schema, the
+    # structural checker record_mod.check itself calls on the way in,
+    # catching exactly this on the way out).
+    rec = _small_record("run-a", 0, "att-1")
+    out = export.export_record(rec, export.ExportState())
+    assert record.validate_against_schema(out) == []
+    assert out["origin"] is None
+    assert out["impl_source"] is None
+    assert out["context"]["namespace"] is None
+    assert out["context"]["pod"] is None
+    assert out["context"]["node"] is None
+    assert out["context"]["env"] == {}
+
+
+def test_export_derived_satisfies_its_own_schemas_required_fields():
+    # The derived envelope's own "data" is required but x-public: drop
+    # and dropped wholesale; the same finding as the record schema above,
+    # proven here by feeding the exported envelope back through
+    # export.py's own structural checker for it.
+    out = export.export_derived(_derived("run-a/0/att-1/0"), export.ExportState())
+    export._check_derived(out)  # noqa: SLF001 - must not raise
+    assert out["data"] == {}
 
 
 # -- derived/ files: data dropped wholesale, record_id replaced to match --
