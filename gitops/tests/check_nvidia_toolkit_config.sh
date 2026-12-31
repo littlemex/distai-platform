@@ -396,6 +396,17 @@ else
   echo "FAIL mask-escalation: fail_closed did not invoke shutdown or poweroff"
   failures=$((failures + 1))
 fi
+# A masked unit makes `systemctl is-enabled` itself report non-zero --
+# its own normal, documented behavior, not a new failure. If that status
+# is not swallowed, the ERR trap re-enters fail_closed() a second time
+# from inside its own still-running call: caught here, not only by
+# visual inspection of the log, by requiring exactly one mask attempt.
+if [[ "$(stub_call_count 'systemctl mask kubelet')" -eq 1 ]]; then
+  echo "PASS mask-escalation: fail_closed ran exactly once -- its own is-enabled diagnostic did not re-enter fail_closed() through the ERR trap"
+else
+  echo "FAIL mask-escalation: systemctl mask kubelet was attempted $(stub_call_count 'systemctl mask kubelet') time(s), not exactly once -- fail_closed() re-entered itself (likely via its own is-enabled diagnostic tripping the ERR trap)"
+  failures=$((failures + 1))
+fi
 
 # --- Scenario 6: second run (idempotency) --------------------------------
 CFG6="${WORK_DIR}/second-run.toml"

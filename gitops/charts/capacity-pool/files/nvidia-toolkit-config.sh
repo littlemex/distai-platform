@@ -144,7 +144,14 @@ fail_closed() {
         if rm -f "${KUBELET_UNIT_PATH}" \
             && ln -s /dev/null "${KUBELET_UNIT_PATH}" \
             && systemctl daemon-reload >/dev/null 2>&1; then
-            echo "[nvidia-toolkit-config] kubelet.service replaced with a direct /dev/null symlink; systemctl now reports: $(systemctl is-enabled kubelet 2>&1)" >&2
+            # `systemctl is-enabled` itself exits non-zero for a masked
+            # unit (that is its own normal, documented behavior, not a
+            # failure of this escalation) -- `|| true` on the assignment
+            # keeps that expected non-zero status from tripping the ERR
+            # trap above and re-entering fail_closed() a second time from
+            # inside its own still-running call.
+            mask_state="$(systemctl is-enabled kubelet 2>&1)" || true
+            echo "[nvidia-toolkit-config] kubelet.service replaced with a direct /dev/null symlink; systemctl now reports: ${mask_state}" >&2
         else
             echo "[nvidia-toolkit-config] WARNING: the direct /dev/null symlink escalation itself failed -- kubelet is not guaranteed masked if shutdown also fails or the instance restarts" >&2
         fi
