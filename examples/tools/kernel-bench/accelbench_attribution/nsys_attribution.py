@@ -10,7 +10,7 @@ launch API's correlation ID (NVTX ranges projected onto the GPU), not by
 time overlap").
 
 The step and phase intervals themselves come from this *same* capture's
-``NVTX_EVENTS`` table, not from the step file of CONTRACT.md #3: the
+``NVTX_EVENTS`` table, not from the step file: the
 ``accelbench_step`` helper opens its ranges inside the very process being
 profiled, so they share the launch API's own clock (host nanoseconds since
 the capture started) with no conversion needed. (The step file's
@@ -40,7 +40,7 @@ own pin is updated, and update this citation together with it):
   GPU: ``start``, ``end`` (device ns, used only to measure ``kernel_time``,
   never for attribution), ``correlationId`` (nullable; REFERENCES
   ``CUPTI_ACTIVITY_KIND_RUNTIME(correlationId)``, unique only *within one
-  process*, not across an export with several -- review finding 3),
+  process*, not across an export with several),
   ``globalPid`` (the serialized id of the process that queued this
   kernel -- see "Serialized process and thread identifiers" below),
   ``demangledName``/``shortName`` (REFERENCES ``StringIds``). A kernel
@@ -49,15 +49,15 @@ own pin is updated, and update this citation together with it):
   launch call (``cudaGraphLaunch``/``cuGraphLaunch``, itself a normal
   ``CUPTI_ACTIVITY_KIND_RUNTIME`` row with its own ``correlationId``)
   rather than to the capture-time launch; that one claim is not checked
-  against a real capture by this issue (no GPU run; see REPORT.md's GPU
-  plan) and is flagged in ``../README.md`` "Known issues".
+  against a real capture (no GPU run) and is flagged in ``../README.md``
+  "Known issues".
 - ``CUPTI_ACTIVITY_KIND_MEMCPY``, ``CUPTI_ACTIVITY_KIND_MEMSET`` -- used
   when present (tables are created lazily; a capture with no memcpy/memset
   activity has neither), same shape as the kernel table for the columns
   used here (``start``, ``end``, ``correlationId``, ``globalPid`` when the
   export has it), reported as their own device-op kind instead of a
   kernel name, and kept **out of** ``kernel_time_ms``/``non_kernel_gap_per_execution_ms``
-  (review finding 5: a copy is not a kernel; their time is reported
+  (a copy is not a kernel; their time is reported
   separately, under ``copy_time_ms``).
 - ``CUPTI_ACTIVITY_KIND_RUNTIME`` -- one row per CUDA runtime API call on
   the CPU (``cudaLaunchKernel``, ``cudaGraphLaunch``, ...): ``start``,
@@ -67,18 +67,17 @@ own pin is updated, and update this citation together with it):
   section 14 requires matching across threads, for example PyTorch's
   autograd threads, by time, not by thread identity, so the *thread* part
   of this column is read but never filtered on; the *process* part is,
-  since a correlation id is unique only within one process -- review
-  finding 3).
+  since a correlation id is unique only within one process).
 - ``NVTX_EVENTS`` -- one row per NVTX range or mark: ``start``, ``end``
   (host ns, same clock as the table above), ``eventType`` (looked up by
   name in ``ENUM_NSYS_EVENT_TYPE``, not hardcoded, for
   ``NvtxPushPopRange`` and ``NvtxDomainCreate``), ``domainId`` (process-
   scoped: an NVTX domain handle is local to the process that created it,
   so the same ``domainId`` number can name a different domain in a
-  different process of the same capture -- review finding 3),
+  different process of the same capture),
   ``textId``/``text``, ``int64Value`` (the accelbench helper's step
-  number payload on both an ``accelbench.step`` range and, since review
-  finding 10, an ``accelbench.phase.*`` range -- see
+  number payload on both an ``accelbench.step`` range and an
+  ``accelbench.phase.*`` range -- see
   ``../accelbench_step/nvtx_compat.py`` and ``nvtx_names.py``),
   ``globalTid``.
 - ``StringIds`` -- ``id`` -> ``value``, resolving every ``*Id`` foreign key
@@ -99,7 +98,7 @@ value --
 and, despite the page's prose reading as if ``globalPid`` (present on
 ``CUPTI_ACTIVITY_KIND_KERNEL`` and, when the export has it, the
 memcpy/memset tables) already carried the decoded PID on its own, a real
-capture disproves that (review's second round, finding 1): its kernel
+capture disproves that: its kernel
 rows' ``globalPid`` is ``281507625172992``, the *same* ``(pid *
 0x1000000) * 0x1000000`` packed form as ``globalTid``, not a bare PID --
 decoding it with the formula above gives ``1946``, the real process, while
@@ -111,26 +110,26 @@ decoded pid again.
 
 ``non_kernel_gap_per_execution_ms`` (RFC #169 section 8): "the event time of an
 interval per call minus the time of the kernels launched in that
-interval per call" -- "that interval" is read inclusively here (review
-finding 4): the whole-step row (``phase: None``) counts every kernel
+interval per call" -- "that interval" is read inclusively here: the
+whole-step row (``phase: None``) counts every kernel
 launched anywhere inside the step's own time range, including inside a
 nested phase, exactly as "launched in that interval" says for the
 *step's* interval; a phase row counts only kernels launched inside that
 narrower phase range. "Per call" is read as "per occurrence of this
-(step, phase) interval in the capture" (review finding 5: "a call is not
+(step, phase) interval in the capture" ("a call is not
 a kernel launch" -- one call, for example one ``cudaGraphLaunch``, can
 itself launch "several kernels" with gaps between them, which the gap is
 meant to catch, so the divisor cannot be the kernel count; and a
 (step, phase) pair can itself recur, for example a phase entered twice in
-one step under gradient accumulation -- review finding 6), reported as
+one step under gradient accumulation), reported as
 ``executions`` and summed/divided accordingly, with the device-op count
 reported separately as ``device_ops``.
 
 Imports nothing beyond the standard library (``sqlite3``, ``ast`` --
 parsing PyTorch's own ``emit_nvtx`` shape-list text, see the "enclosing
 PyTorch op" note below -- and ``re``) plus ``accelbench_step.nvtx_names``
-(review finding 21c: the NVTX domain name constants are shared from
-there, not duplicated here).
+(the NVTX domain name constants are shared from there, not duplicated
+here).
 """
 
 import ast
@@ -204,23 +203,22 @@ def _step_number(int64_value):
     """The step number carried by an ``accelbench.step`` or
     ``accelbench.phase.*`` range: its NVTX int64 payload, or ``None``
     when the range carries none at all (an older capture written before
-    ``accelbench_step``'s own message-text fallback was deleted -- review's
-    third round, finding 15: that fallback, and the matching text-parsing
-    half of this function, are gone now that ``nvtx>=0.2.10`` is pinned
-    and always accepts ``payload=``; see ``accelbench_step/nvtx_compat.
-    py``)."""
+    ``accelbench_step``'s own message-text fallback was deleted: that
+    fallback, and the matching text-parsing half of this function, are
+    gone now that ``nvtx>=0.2.10`` is pinned and always accepts
+    ``payload=``; see ``accelbench_step/nvtx_compat.py``)."""
     return int(int64_value) if int64_value is not None else None
 
 
 def load_step_phase_intervals(conn):
     """``{pid: IntervalIndex}``, one per process found among this
     capture's ``accelbench.step``/``accelbench.phase.<phase>`` NVTX
-    ranges (review finding 3: an NVTX domain id, like a CUDA runtime
+    ranges (an NVTX domain id, like a CUDA runtime
     correlation id, is unique only within the process that created it, so
     pooling every process's ranges into one index risks matching a range
     from the wrong process). Each phase interval's own ``step`` field is
-    set from its NVTX payload when the range carries one (review finding
-    10/14); ``None`` when it does not (an older capture, or a binding with
+    set from its NVTX payload when the range carries one;
+    ``None`` when it does not (an older capture, or a binding with
     no ``payload=`` support whose fallback text could not be parsed).
     Raises ``NsysAttributionError`` when the capture has no NVTX tracing
     at all, or no accelbench ranges in it."""
@@ -281,7 +279,7 @@ def _device_ops(conn, strings):
     """Every kernel, memcpy and memset row, as ``(pid, start, end,
     correlation_id, name, kind)``; ``kind`` is ``"kernel"``, ``"memcpy"``
     or ``"memset"``; ``pid`` is the row's own ``globalPid`` **decoded
-    through** ``_pid_of`` (review's second round, finding 1: despite its
+    through** ``_pid_of`` (despite its
     name, ``globalPid`` is packed exactly like ``globalTid``, not a bare
     PID -- see the module docstring's "Serialized process and thread
     identifiers" section) when the table has that column, else ``None``
@@ -289,14 +287,13 @@ def _device_ops(conn, strings):
     capture's launches, when there is exactly one -- see ``attribute``).
     Memcpy/memset rows have no name of their own and are reported by kind
     instead."""
-    # Review's third round, finding 12: unlike the memcpy/memset tables
-    # just below, this one was queried unconditionally -- a capture with
-    # no GPU kernels at all (for example a trace that only moved data,
-    # or one taken while the workload happened to issue none) has no
-    # CUPTI_ACTIVITY_KIND_KERNEL table, and the query raised a raw
-    # sqlite3.OperationalError ("no such table") instead of this module
-    # simply reporting zero kernels, the way it already does for an
-    # absent memcpy/memset table.
+    # Guarded exactly like the memcpy/memset tables just below: a capture
+    # with no GPU kernels at all (for example a trace that only moved
+    # data, or one taken while the workload happened to issue none) has
+    # no CUPTI_ACTIVITY_KIND_KERNEL table at all, and querying it
+    # unconditionally would raise a raw sqlite3.OperationalError ("no
+    # such table") instead of this module simply reporting zero kernels,
+    # the way it already does for an absent memcpy/memset table.
     if _table_exists(conn, "CUPTI_ACTIVITY_KIND_KERNEL"):
         has_global_pid = _table_has_column(conn, "CUPTI_ACTIVITY_KIND_KERNEL", "globalPid")
         pid_col = "globalPid" if has_global_pid else "NULL"
@@ -318,7 +315,7 @@ def _runtime_launch_times(conn):
     ``CUPTI_ACTIVITY_KIND_RUNTIME`` row with a non-null ``correlationId``:
     the CPU-side interval of the launch API call, used for attribution
     instead of the device op's own (GPU) start/end. ``correlationId`` is
-    unique only within one process (review finding 3), so this is keyed
+    unique only within one process, so this is keyed
     by process first. ``globalTid`` (the launching thread) is kept
     alongside the interval so a kernel's enclosing PyTorch op can be
     looked up on the same thread it was launched from (see
@@ -356,8 +353,8 @@ def _runtime_launch_times(conn):
 # (`torch/csrc/autograd/profiler_kineto.cpp`'s `getNvtxStr`, unchanged
 # across the PyTorch releases checked for this) is the op name followed,
 # in no fixed order and each optional, by ``, seq = <N>``, ``, op_id =
-# <N>``, ``, input_op_ids = <list>`` and ``, sizes = <shapes>`` -- review's
-# second round, finding 5: a fixed-order regex either leaves ``, op_id =
+# <N>``, ``, input_op_ids = <list>`` and ``, sizes = <shapes>`` -- a
+# fixed-order regex either leaves ``, op_id =
 # <N>`` stuck onto the op name (so it no longer matches anything in
 # ``_GEMM_ATEN_OPS``/``_ATTENTION_ATEN_OPS``) or lets a trailing ``, "
 # "input_op_ids = [...]`` after ``sizes`` get swallowed into the greedy
@@ -373,29 +370,26 @@ def _runtime_launch_times(conn):
 # argument (for example `addmm`'s `beta`/`alpha` scalars) is reported as an
 # empty `[]` in its own position in that list, same as PyTorch's own
 # `getNvtxStr`; this module's own per-op shape readers below skip over
-# those rather than requiring an exact shape-list length (review's second
-# round, finding 5's `addmm` example: `[[512], [64, 128], [128, 512], [],
-# []]`, five entries for a three-tensor-argument call).
+# those rather than requiring an exact shape-list length (for example
+# `addmm`'s own shape list, `[[512], [64, 128], [128, 512], [], []]`,
+# has five entries for a three-tensor-argument call, the extra two
+# being its `beta`/`alpha` scalars).
 #
-# Confirmed against a real capture (round 2's e2e run, issue #180,
-# e2e/RESULTS2.md; review's third round, finding 14: an earlier version
-# of this comment said "PROVISIONAL (not checked against a real
-# --pytorch=autograd-shapes-nvtx capture)" after that confirmation had
-# already landed -- see ../README.md "Capturing a kernel's own PyTorch
-# op and input shapes" for the real text and what `_parse_aten_text`
-# changed once it was seen). What remains PROVISIONAL is only
+# Confirmed against a real `--pytorch=autograd-shapes-nvtx` capture of a
+# live vLLM serving session -- see ../README.md "Capturing a kernel's
+# own PyTorch op and input shapes" for the real text and how
+# `_parse_aten_text` handles it. What remains PROVISIONAL is only
 # `_vllm_fa2_C::varlen_fwd`'s own text (../README.md's same section):
-# this module has RESULTS2.md's prose description of that op's argument
-# order, not a literal captured sample of its `emit_nvtx` text yet.
+# this module relies on its documented argument order, not a literal
+# captured sample of its `emit_nvtx` text yet.
 _ATEN_SCALAR_FIELD_RE = re.compile(r", (?:seq|op_id) = -?\d+")
 
 # kernel_bench's own op vocabulary this maps an ATen (or, for attention, a
 # vLLM custom dispatcher) op onto (one definition: `kernel_bench/shapes.py`'s
 # own `OPS`): a single map from op name to kernel_bench op kind, not two
-# separate lists (round 2's e2e follow-up on Defect C/finding 5's attention
-# gap -- an op maps onto exactly one kernel_bench op kind, so there is only
-# one fact to record per op, not an "is it in list A" and a separate "is it
-# in list B"). The op names themselves are this module's own closed list,
+# separate lists -- an op maps onto exactly one kernel_bench op kind, so
+# there is only one fact to record per op, not an "is it in list A" and
+# a separate "is it in list B". The op names themselves are this module's own closed list,
 # since kernel_bench has no equivalent table to import (it is agnostic to
 # which op produced a shape it is given).
 _ATEN_OP_KINDS = {
@@ -404,14 +398,13 @@ _ATEN_OP_KINDS = {
     "aten::matmul": "gemm",
     "aten::linear": "gemm",
     "aten::scaled_dot_product_attention": "attention",
-    # A real vLLM 0.34.0 serving capture's single largest kernel
-    # (round 2's e2e run, RESULTS2.md "Defect C"/the coordinator's
-    # attention-op follow-up): vLLM calls its own vendored flash-attention
-    # kernel directly through `torch.ops._vllm_fa2_C.varlen_fwd`, never
-    # through `aten::scaled_dot_product_attention`, so it was invisible to
-    # this map before this entry -- `case_suggestion` stayed `None` for the
-    # single largest kernel in that capture even once Defect B's own
-    # parsing fix landed. The op's own argument order (`q, k, v, ...`, the
+    # A real vLLM 0.34.0 serving capture's single largest kernel calls
+    # vLLM's own vendored flash-attention kernel directly through
+    # `torch.ops._vllm_fa2_C.varlen_fwd`, never through
+    # `aten::scaled_dot_product_attention`; without this entry, this map
+    # would leave `case_suggestion` as `None` for the single largest
+    # kernel in that kind of capture even though its shapes are known.
+    # The op's own argument order (`q, k, v, ...`, the
     # packed/varlen shape convention `_case_suggestion` reads below) is
     # Dao-AILab/flash-attention's own, long-stable `mha_varlen_fwd`
     # (`csrc/flash_attn/flash_api.cpp`), which vLLM vendors and registers
@@ -435,8 +428,8 @@ _BENCH_DTYPES = ("bf16", "fp16")
 # as `observed_dtype` instead of forced into `dtype`.
 _DTYPE_HINTS = ("bf16", "fp16", "fp8_e4m3", "fp8_e5m2", "fp8", "tf32", "int8", "fp32", "fp64", "__nv_bfloat16")
 # CUDA/CUTLASS kernels name the bf16 scalar type `__nv_bfloat16`, not
-# `bf16` (seen in the e2e run's own second-largest kernel; review's
-# second round, minor finding (c)): this is the one hint token that is
+# `bf16` (seen in a real vLLM serving capture's own second-largest
+# kernel): this is the one hint token that is
 # not already kernel_bench's own `--dtype` spelling, so it is translated
 # before being compared against `_BENCH_DTYPES`, below.
 _DTYPE_ALIASES = {"__nv_bfloat16": "bf16"}
@@ -444,8 +437,8 @@ _DTYPE_ALIASES = {"__nv_bfloat16": "bf16"}
 
 def _extract_bracketed_field(text, key):
     """``(value_text, rest)`` for a ``", <key> = [...]"`` field anywhere in
-    ``text``, found by bracket-depth matching rather than a regex (review's
-    second round, finding 5): a naive greedy ``\\[.*\\]`` either stops at
+    ``text``, found by bracket-depth matching rather than a regex: a
+    naive greedy ``\\[.*\\]`` either stops at
     the first ``]`` it sees (wrong for a shape list, which nests brackets)
     or, used non-greedily across the *whole* text, swallows a sibling
     field's own brackets that happen to come right after this one's
@@ -550,7 +543,7 @@ def _sweep_aten_ranges(ranges, ns_sorted):
     innermost one is the one that actually issued the kernel launch
     being asked about; "mappable" is restricted to ranges whose own
     ``op`` is one ``_case_suggestion`` can map onto a ``kernel_bench``
-    op, because review's second round, finding 5, found that
+    op, because
     ``aten::scaled_dot_product_attention`` dispatches to an inner,
     unmapped op such as ``aten::_scaled_dot_product_flash_attention``,
     whose own range is the narrowest *overall* but is never in
@@ -563,7 +556,7 @@ def _sweep_aten_ranges(ranges, ns_sorted):
     precise, more informative answer to "what op actually issued this
     kernel" even when it is not one this module maps.
 
-    Review's third round, finding 8: scanning every range per kernel,
+    Scanning every range per kernel,
     twice, once per kernel, is an O(ranges) scan per kernel, so a real
     capture with ``~10**5`` kernels and ``~10**6`` ATen ranges
     (``--pytorch=autograd-shapes-nvtx`` on a model with many small ops)
@@ -642,8 +635,7 @@ def _case_suggestion(op, shapes, kernel_name):
     own ``nk``/``kn`` names which memory layout the B matrix has, and
     nothing read here (CUTLASS's unrelated ``tn``/``nt``/... operand
     naming in a kernel's own name, if present, is a different convention
-    this module does not translate) establishes that with any confidence;
-    see REPORT.md."""
+    this module does not translate) establishes that with any confidence."""
     dtype_token = _dtype_hint(kernel_name)
     dtype = dtype_token if dtype_token in _BENCH_DTYPES else None
     base = {"dtype": dtype, "layout": None}
@@ -658,10 +650,10 @@ def _case_suggestion(op, shapes, kernel_name):
         elif op == "aten::addmm" and len(shapes) >= 3 and len(shapes[1]) == 2 and len(shapes[2]) == 2:
             # `addmm(bias, mat1, mat2, beta=1, alpha=1)`: `mat1`/`mat2` are
             # always shapes[1]/shapes[2] regardless of how many trailing
-            # `[]` entries the non-tensor `beta`/`alpha` scalars added
-            # (review's second round, finding 5 -- see the module-level
-            # note above `_ATEN_SCALAR_FIELD_RE`); `len(shapes) == 3`
-            # rejected every real `addmm` call, which has five entries.
+            # `[]` entries the non-tensor `beta`/`alpha` scalars add
+            # (see the module-level note above `_ATEN_SCALAR_FIELD_RE`);
+            # a check of `len(shapes) == 3` would reject every real
+            # `addmm` call, which has five entries.
             (m, k1), (k2, n) = shapes[1], shapes[2]
             if k1 == k2:
                 dims = (m, n, k1)
@@ -671,10 +663,10 @@ def _case_suggestion(op, shapes, kernel_name):
                 # `nn.Linear` applies to every leading dimension of its
                 # input via an implicit flatten (`[8, 128, 256]` with a
                 # `[512, 256]` weight is a `1024x512x256` GEMM, not a
-                # `1x512x256` one -- review's second round, finding 9): M
+                # `1x512x256` one): M
                 # is the product of every dimension but the last, which
                 # for an already-2D input (`[batch, in_features]`) is just
-                # `batch`, same as before.
+                # `batch`.
                 m = 1
                 for d in shapes[0][:-1]:
                     m *= d
@@ -691,16 +683,13 @@ def _case_suggestion(op, shapes, kernel_name):
             s_kv = shapes[1][2] if len(shapes) > 1 and len(shapes[1]) == 4 else s_q
             return {"op": "attention", "shapes": f"{b}x{h}x{s_q}x{s_kv}x{d}", **base}, None
         if len(shapes[0]) == 3 and len(shapes) > 1 and len(shapes[1]) == 4:
-            # `_vllm_fa2_C::varlen_fwd`'s own real call shape (round 3's
-            # e2e run, 168 distinct real signatures saved to
+            # `_vllm_fa2_C::varlen_fwd`'s own real call shape (confirmed
+            # against 168 distinct real signatures saved to
             # tests/unit/fixtures/): query is packed, `[total_tokens,
             # num_heads, head_dim]`, every sequence's tokens concatenated
             # along dim 0 (no batch dimension in its own shape), but k/v
             # are *not* a matching packed `[total_tokens, num_heads,
-            # head_dim]` the way an earlier version of this branch
-            # assumed (confirmed wrong by that same e2e run -- the
-            # condition below never held on a real vLLM paged-attention
-            # capture) -- they are vLLM's own paged KV-cache buffer,
+            # head_dim]` -- they are vLLM's own paged KV-cache buffer,
             # `[num_blocks, block_size, 2, head_dim]`, a fixed-size
             # allocation shared by every call regardless of how many
             # tokens or sequences this particular call processes. Its
@@ -750,10 +739,10 @@ def _new_bucket():
     # device ops shared that name, or which ATen op (and input shapes)
     # most often enclosed them, once the per-op records have been summed
     # into it. ``by_name_aten`` keys its own inner ``Counter`` by *time*
-    # (not count -- review's second round, finding 10: a kernel run 100x
+    # (not count: a kernel run 100x
     # at 1us in a small shape and 10x at 1ms in a large one is a case
     # study in a large shape mattering far more than a frequent small one,
-    # and ranking by count alone always picked the small one), so its
+    # so ranking by count alone would always pick the small one), so its
     # ``most_common`` already answers "which (op, shapes) pair cost the
     # most total device time", both for the ``aten_op``/``aten_shapes``
     # display fields (the narrowest enclosing op, whatever it is) and,
@@ -778,38 +767,35 @@ def attribute(conn, pid=None):
     all raises ``NsysAttributionError`` -- a derived file must only ever
     hold the process it names, so an absent or mistyped ``--pid`` is a
     loud refusal, never a silent fall-through to every process's data
-    merged together (round 8's finding: before this parameter existed,
-    the CLI accepted ``--pid`` but never passed it to this function at
-    all, so every ``--pid``, including one that does not appear in the
-    capture, produced byte-for-byte the same all-processes result).
+    merged together: without this check, a ``--pid`` typo or a ``--pid``
+    this capture never ranged would silently produce the same
+    all-processes result as leaving ``--pid`` off entirely, with no way
+    to tell the two apart from the derived file alone.
 
     ``pid=None`` (the CLI's own default, when ``--pid`` is simply not
     given) raises ``NsysAttributionError`` too, but only when the capture
     actually has more than one process with its own ranges: every
     derived file this CLI writes is named for exactly one ``--replica``,
     and merging two processes' rows into the one derived file that name
-    picks out is the same "a derived file must only ever hold the
-    process it names" violation a wrong ``--pid`` already refuses (round
-    10's finding: a two-process capture given no ``--pid`` at all used to
-    write both processes' rows into whichever one ``--replica``'s
-    directory happened to be named on the command line). A
+    picks out would be the same "a derived file must only ever hold the
+    process it names" violation a wrong ``--pid`` already refuses. A
     single-process capture still needs no ``--pid`` at all -- there is
     only one process to pick, so there is nothing to disambiguate, and
     the CLI's documented, common case ("a plain `nsys profile -- python
-    train.py` capturing one rank") keeps working exactly as before.
+    train.py` capturing one rank") keeps working either way.
 
     Returns ``{"per_interval": [...], "unattributed": {...}}``
     (``details_schema`` ``accelbench/details/nsys-step-attribution/
     v1alpha1``). Each ``per_interval`` row: ``pid`` (the process this
     interval belongs to, so two processes' same-numbered step never
-    collide in one list -- review finding 3), ``step``, ``phase`` (``None``
+    collide in one list), ``step``, ``phase`` (``None``
     for the whole-step row), ``wall_time_ms`` (summed over every NVTX
-    range occurrence of this ``(step, phase)``, review finding 6),
+    range occurrence of this ``(step, phase)``),
     ``executions`` (how many such occurrences there were), ``kernel_time_ms``
     (kernel device time only, launched anywhere inside this interval,
-    inclusive of any nested phase for a whole-step row -- review finding
-    4), ``copy_time_ms`` (memcpy/memset device time, kept out of
-    ``kernel_time_ms``/``non_kernel_gap_per_execution_ms`` -- review finding 5),
+    inclusive of any nested phase for a whole-step row),
+    ``copy_time_ms`` (memcpy/memset device time, kept out of
+    ``kernel_time_ms``/``non_kernel_gap_per_execution_ms``),
     ``device_ops`` (total kernel+memcpy+memset count, reported for
     visibility only -- it is not the gap's divisor), ``non_kernel_gap_per_execution_ms``
     (``wall_time_ms / executions - kernel_time_ms / executions``),
@@ -864,7 +850,7 @@ def attribute(conn, pid=None):
     # Seed one row per interval this capture actually has, even one that
     # attributed no device op at all: a phase that ran no GPU work is
     # itself a result, not a row to silently drop. Repeated occurrences
-    # of the same (pid, step, phase) -- review finding 6 -- are summed
+    # of the same (pid, step, phase) are summed
     # here, in wall time and in executions, before any device op is
     # considered.
     for pid, index in by_pid.items():
@@ -876,7 +862,7 @@ def attribute(conn, pid=None):
             # A phase's enclosing step is looked up by the phase's own
             # ``step`` tag number directly when the NVTX payload carries
             # one, never by re-deriving it from `start_ns`/`end_ns`
-            # overlap (review's second round, finding 14): a phase can
+            # overlap: a phase can
             # start before its step does, outlive it, or (in a capture
             # whose binding never filled the tag at all) carry no step
             # number, and a time-based `next(...)` search picks whichever
@@ -891,8 +877,7 @@ def attribute(conn, pid=None):
                 else:
                     # The step number can repeat across epochs (``for i,
                     # batch in enumerate(loader): with step(i)`` restarts
-                    # at 0 every epoch) -- review's third round, finding
-                    # 1. Picking the *first* step with this number clips
+                    # at 0 every epoch). Picking the *first* step with this number clips
                     # every later epoch's phases against epoch 0's stale
                     # interval. Pick the candidate this phase overlaps the
                     # most instead; when it overlaps none of them (the
@@ -913,7 +898,7 @@ def attribute(conn, pid=None):
             if enclosing is None:
                 continue
             # The row itself exists whenever an enclosing step was found
-            # by tag or by time (the other half of finding 14: "a phase
+            # by tag or by time: "a phase
             # opened after its step ends gets no row at all" -- a tagged
             # phase with zero time overlap with its own step must still
             # get a row, with a defined, zero wall time, not silently
@@ -931,7 +916,7 @@ def attribute(conn, pid=None):
             b["executions"] += 1
 
     # Resolve every op's pid and launch once, up front: ``attribute_many``
-    # (review's second round, finding 16) needs each pid's device ops
+    # needs each pid's device ops
     # sorted by their *launch*'s own start time before it can sweep them
     # against that pid's step/phase boundaries in one pass, so the ops
     # have to be buffered and grouped by pid first instead of attributed
@@ -966,7 +951,7 @@ def attribute(conn, pid=None):
         for op, (step_n, phase_names) in zip(ops, index.attribute_many(launch_times)):
             op["step_n"], op["phase_names"] = step_n, phase_names
 
-    # One sweep per (pid, tid) (review's third round, finding 8) instead
+    # One sweep per (pid, tid) instead
     # of one O(ranges) scan per kernel, twice: see ``_sweep_aten_ranges``.
     aten_groups = {}
     for r in resolved:
@@ -988,9 +973,8 @@ def attribute(conn, pid=None):
             if enclosing is not None:
                 aten_op, aten_shapes = enclosing["op"], enclosing["shapes"]
             # The narrowest *mappable* ancestor can differ from the
-            # narrowest range above (review's second round, finding 5:
-            # `scaled_dot_product_attention`'s own inner op is never
-            # mappable) -- see ``_sweep_aten_ranges``.
+            # narrowest range above (`scaled_dot_product_attention`'s
+            # own inner op is never mappable) -- see ``_sweep_aten_ranges``.
             mappable = r.get("aten_mappable")
             if mappable is not None:
                 case_op, case_shapes = mappable["op"], mappable["shapes"]
@@ -998,7 +982,7 @@ def attribute(conn, pid=None):
             target_step_phase = []
         else:
             # Inclusive at every nesting level, not only the narrowest
-            # phase (review's second round, finding 4): a kernel launched
+            # phase: a kernel launched
             # inside a 3-level-deep phase counts toward its own phase,
             # every phase enclosing it, and the whole-step row.
             target_step_phase = [(pid, r["step_n"], None)]
@@ -1043,9 +1027,9 @@ def attribute(conn, pid=None):
                    "case_suggestion_unavailable": None}
             aten_counter = by_name_aten.get((name, kind))
             if aten_counter:
-                # `most_common` on a Counter keyed by accumulated *time*
-                # (review's second round, finding 10) -- not occurrence
-                # count -- so the (op, shapes) pair reported is the one
+                # `most_common` on a Counter keyed by accumulated *time*,
+                # not occurrence
+                # count, so the (op, shapes) pair reported is the one
                 # that cost the most total device time under this name,
                 # not merely the most frequent one.
                 (op, shapes), _ = aten_counter.most_common(1)[0]
