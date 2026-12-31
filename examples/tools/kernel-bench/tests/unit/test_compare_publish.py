@@ -8,8 +8,8 @@ reduced the same way ``export`` reduces them. Every cell -- in every
 format -- is also safe against CSV formula injection and markdown
 cell/row injection. ``--format text`` and ``--json`` are not "published"
 the same way and keep every row field raw; the underscore-prefixed
-internal bookkeeping keys (``_sample``, ``_collided_ids``) are a
-different matter and never reach either format's own output."""
+internal bookkeeping keys (``_sample``, ``_units``, ``_collided_ids``)
+are a different matter and never reach either format's own output."""
 
 import csv
 import io
@@ -264,6 +264,37 @@ def test_published_shape_cell_keeps_a_builtin_id_raw_and_prints_its_dims():
     b2_result = compare.compare_b2(b2_records)
     b2_table = compare.format_table_b2(b2_result["rows"], "md")
     assert "GS1(M=1024,N=1024,K=1024)" in b2_table
+
+
+def test_format_table_b1_validates_every_pooled_record_not_only_the_displayed_one():
+    # item 6: a (B1) row pools more than one record (here, two units of
+    # the same case/impl/toolchain); only the first one's cells are ever
+    # displayed, but every one of them must still "pass 'kernel-bench
+    # export --public'" the way cli.py's own error message already
+    # claims. A corrupt case_id (breaks the schema's own 64-hex pattern)
+    # on the *second* unit's record -- never read into any displayed
+    # cell -- must still abort publishing, the same as if it were the
+    # first.
+    good = rec("cublas", [1.0, 1.0, 1.0], run_id="run-one")
+    bad = rec("cublas", [1.0, 1.0, 1.0], run_id="run-two")
+    bad["case_id"] = "not-a-valid-sha256-digest"
+    row = compare._row(good, None, "cublas",
+                        {"u1": {"cublas": good}, "u2": {"cublas": bad}}, [], toolchain="upstream")
+    assert row["_units"] == [good, bad]
+    with pytest.raises(compare.record_mod.InvalidRecord):
+        compare._export_sample(row, compare.export_mod.ExportState())  # noqa: SLF001
+
+
+def test_format_table_b1_still_publishes_when_every_pooled_record_is_clean():
+    # The fix above must not make an otherwise-valid, multi-unit row
+    # unpublishable: two clean units of the same case/impl/toolchain
+    # still produce a table.
+    good_a = rec("cublas", [1.0, 1.0, 1.0], run_id="run-one")
+    good_b = rec("cublas", [1.0, 1.0, 1.0], run_id="run-two")
+    row = compare._row(good_a, None, "cublas",
+                        {"u1": {"cublas": good_a}, "u2": {"cublas": good_b}}, [], toolchain="upstream")
+    table = compare.format_table([row], "md")  # must not raise
+    assert "GS1(M=1024,N=1024,K=1024)" in table
 
 
 def test_published_shape_cell_opaques_a_shape_id_outside_the_builtin_list():
