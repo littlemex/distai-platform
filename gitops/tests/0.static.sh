@@ -553,7 +553,12 @@ if [[ "${#cell_capacity_pool_files[@]}" -ge 1 ]]; then
       else
         cp_want_suffix="-nvfixed"
       fi
-      cp_nodeclassref_name="$( [[ -f "${cp_rendered}" ]] && grep -A2 'nodeClassRef:' "${cp_rendered}" | grep 'name:' | head -1 | sed -E 's/^\s*name:\s*//' || true)"
+      cp_nodeclassref_name="$( [[ -f "${cp_rendered}" ]] && awk '
+        /nodeClassRef:/ { f=1; next }
+        f && /^[[:space:]]*#/ { next }
+        f && /^[[:space:]]*name:/ { sub(/^[[:space:]]*name:[[:space:]]*/, ""); print; exit }
+        f && /^[[:space:]]*requirements:/ { exit }
+      ' "${cp_rendered}" || true)"
       if [[ -n "${cp_want_suffix}" ]]; then
         if [[ "${cp_nodeclassref_name}" == *"-nvfixed"* ]]; then
           :
@@ -720,7 +725,7 @@ if [[ -f "${TOOLKIT_SCRIPT}" ]]; then
   # grep -q: that pipeline is a SIGPIPE/pipefail false-negative hazard
   # (see the script's own comment) and must have been replaced by a
   # direct /sys/bus/pci/devices read.
-  if grep -q 'lspci' "${TOOLKIT_SCRIPT}"; then
+  if grep -vE '^[[:space:]]*#' "${TOOLKIT_SCRIPT}" | grep -q 'lspci'; then
     echo "FAIL charts/capacity-pool/files/nvidia-toolkit-config.sh still shells out to lspci -- nvidia_capable() must read /sys/bus/pci/devices/*/vendor directly instead"
     failures=$((failures + 1))
   else

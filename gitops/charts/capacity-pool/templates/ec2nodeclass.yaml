@@ -34,7 +34,7 @@
 # nvidia.com/device-plugin.config label from THIS pool's own NodePool,
 # reopening the exact pairing gap this design closes. Both names are
 # this release's own, not a shared or public naming convention.
-{{- define "capacity-pool.ec2nodeclassSpec" -}}
+{{ define "capacity-pool.ec2nodeclassSpec" -}}
 {{- $ctx := .ctx -}}
 {{- $name := .name -}}
 {{- $withUserData := .withUserData -}}
