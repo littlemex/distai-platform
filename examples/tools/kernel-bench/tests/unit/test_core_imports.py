@@ -227,8 +227,8 @@ def test_a_planted_lazy_accelerator_import_is_caught(tmp_path):
     )
     with open(planted, encoding="utf-8") as f:
         tree = ast.parse(f.read(), filename=str(planted))
-    found = {name for node in ast.walk(tree) for name in _literal_import_targets(node)
-             if isinstance(node, ast.Call)}
+    found = {name for node in ast.walk(tree) if isinstance(node, ast.Call)
+             for name in _literal_import_targets(node)}
     assert found == {"torch"}
 
 

@@ -117,7 +117,12 @@ def test_accuracy_check_compares_every_implementation_against_a_real_independent
 
 
 def test_compare_reads_back_what_bench_wrote_on_the_fake_backend(tmp_path, capsys):
-    _run(tmp_path, "--shapes", "GS1,GS2")
+    # Only fake-plain/fake-tunable here, not fake-flaky: this test is about
+    # compare reading bench's own output back, not about a mid-run failure
+    # (covered by test_the_flaky_implementation_... above), and fake-flaky's
+    # deliberate error would otherwise make compare's own exit status
+    # non-zero for an unrelated reason.
+    _run(tmp_path, "--shapes", "GS1,GS2", "--impl", "fake-plain,fake-tunable")
     out = tmp_path / "records.jsonl"
     capsys.readouterr()
     status = cli.main(["compare", str(out), "--baseline", "fake-plain"])
