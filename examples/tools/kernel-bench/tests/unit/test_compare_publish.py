@@ -137,7 +137,11 @@ def test_format_table_b1_md_has_a_source_run_ids_column():
     summary = compare.summarize(records)
     table = compare.format_table(summary["rows"], "md")
     header = table.splitlines()[0]
-    assert "source_run_ids" in header
+    # Review round 2 finding 13: "_" is a GFM emphasis marker, escaped the
+    # same way every other cell's own "_" is -- including the header's,
+    # so the literal text in a rendered md table is "source\_run\_ids",
+    # not "source_run_ids".
+    assert "source\\_run\\_ids" in header
     assert "run-beta" not in table
 
 
