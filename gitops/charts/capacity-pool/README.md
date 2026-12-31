@@ -645,8 +645,7 @@ second on one real `inf2.xlarge` node:
   at all (`ls -la /dev | grep -i neuron` -> nothing). A second Pod on the
   same node that correctly requested `aws.amazon.com/neuron: 1` did get
   `/dev/neuron0` (`crw-rw-rw-. 1 root root 243, 0 ... neuron0`), confirming
-  the first result was correct gating, not a broken plugin. See the PR's
-  own Test Results for the exact commands and output.
+  the first result was correct gating, not a broken plugin.
 
 ### Quotas
 
