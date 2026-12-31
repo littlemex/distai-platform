@@ -157,7 +157,7 @@ def test_record_id_disagreement_message_names_the_real_ids_only_when_revealed(va
     # export.export_record's own InvalidRecord message must not print
     # any of them unless the caller explicitly asked for them with
     # reveal=True, the same gate PublicExportLeak's own message already
-    # observes (finding 13).
+    # observes.
     rec = copy.deepcopy(valid_record)
     rec["record_id"] = ids.record_id(rec["run_id"] + "-other", rec["replica"], rec["attempt"], 0)
     with pytest.raises(record.InvalidRecord) as excinfo:
@@ -185,7 +185,7 @@ def test_a_non_dict_schema_version_raises_unknown_schema_version_not_attributeer
     # A malformed, non-dict-but-truthy schema_version (a hand-edited
     # record's own "1" in place of {"major": 1, ...}) must still reach
     # the clean UnknownSchemaVersion, not crash with AttributeError on
-    # a plain string's missing .get method (finding 16).
+    # a plain string's missing .get method.
     rec = copy.deepcopy(valid_record)
     rec["schema_version"] = "1"
     with pytest.raises(export.UnknownSchemaVersion):
@@ -287,12 +287,12 @@ def test_every_keep_string_field_has_an_enum_an_allow_list_or_a_format():
         is_string_typed = node_type == "string" or (
             isinstance(node_type, list) and "string" in node_type and not props)
         # An untyped node (no "type" key at all, for example
-        # config.tuned_on.distribution before finding 17's own fix) with
-        # no declared object/array shape either is a scalar leaf the
-        # same way a string-typed one is: record.check narrows it to
-        # whatever its own runtime value happens to be, but nothing in
-        # the schema itself says it cannot be a string, so it needs the
-        # same governance a declared string leaf does.
+        # config.tuned_on.distribution) with no declared object/array
+        # shape either is a scalar leaf the same way a string-typed one
+        # is: record.check narrows it to whatever its own runtime value
+        # happens to be, but nothing in the schema itself says it
+        # cannot be a string, so it needs the same governance a
+        # declared string leaf does.
         is_untyped_leaf = node_type is None and not has_declared_shape and addl is not True
         is_string_leaf = is_string_typed or is_untyped_leaf
         if is_string_leaf and node.get("x-public") == "keep" and not is_impl_path(path):
@@ -303,10 +303,10 @@ def test_every_keep_string_field_has_an_enum_an_allow_list_or_a_format():
         # "keep" must have both its own keys and its own values
         # governed, each either by a schema annotation or by one of
         # export.py's own code-level transforms: this is exactly the
-        # gap that let timing.order.positions' own values (finding 2)
-        # and timing.order.predecessors' own list values (finding 11)
-        # cross unchecked, because the structural test here never
-        # looked past a declared "properties" at all.
+        # gap that let timing.order.positions' own values and
+        # timing.order.predecessors' own list values cross unchecked,
+        # because the structural test here never looked past a
+        # declared "properties" at all.
         if addl is True and node.get("x-public") == "keep" and not props:
             key_governed = "x-public-allow-keys" in node or path in export._KEY_TRANSFORMS  # noqa: SLF001
             value_governed = "x-public-value-format" in node or path in export._VALUE_TRANSFORMS  # noqa: SLF001
@@ -593,7 +593,7 @@ def test_an_ipv4_shaped_version_is_a_leak_for_a_package_with_no_four_part_conven
     # named "versions": torch's own real versioning is never four plain
     # numeric parts, so a private IPv4 address smuggled in under "torch"
     # must still be caught, even though the exact same text would be
-    # exempt under "nvidia-cudnn-cu13" (finding 14).
+    # exempt under "nvidia-cudnn-cu13".
     assert export.find_internal_leaks({"toolchain": {"versions": {"torch": _FAKE_PRIVATE_IP}}}) != []
 
 
@@ -819,9 +819,9 @@ def test_a_clean_record_exports_without_raising(valid_record):
     assert export.find_internal_leaks(out) == []
     # accelerator.name has no closed vocabulary covering every real GPU
     # model that could ever run this benchmark, but "NVIDIA B200" is one
-    # of the handful this project's own code/tests actually name
-    # (finding 12's own allow list) -- an allow-listed value crosses raw,
-    # the same as any other "keep" scalar with its own x-public-allow.
+    # of the handful this project's own code/tests actually name and
+    # allow-list -- an allow-listed value crosses raw, the same as any
+    # other "keep" scalar with its own x-public-allow.
     assert out["accelerator"]["name"] == "NVIDIA B200"
 
 
@@ -952,7 +952,7 @@ def test_source_uri_on_an_allowlisted_host_drops_the_query_string_and_fragment()
     # scheme, host and path. "facebookexperimental/triton" is a real
     # repository this package's own third_party/sources.tsv pins --
     # a fictional "org/repo" path would now be refused by the org/repo
-    # allow list itself (finding 6), not only by the query string.
+    # allow list itself, not only by the query string.
     rec = _small_record("run-a", 0, "att-1")
     rec["implementation"] = {"provenance": {
         "source_uri": "https://raw.githubusercontent.com/facebookexperimental/triton/main/file.py"
@@ -969,7 +969,7 @@ def test_source_uri_on_an_allowlisted_host_with_an_unlisted_repo_is_replaced():
     # github.com/raw.githubusercontent.com have no org/repo concept of
     # their own at the host level alone -- a private repository on
     # either host must still be replaced, not kept raw just because the
-    # host itself is on the allow list (finding 6).
+    # host itself is on the allow list.
     rec = _small_record("run-a", 0, "att-1")
     rec["implementation"] = {"provenance": {
         "source_uri": "https://github.com/acme-internal/team-shadow-ops-kernels",
@@ -1253,8 +1253,8 @@ def test_cli_map_out_writes_a_mapping_that_traces_every_substitute_back_to_its_r
     assert mapping["attempt"]["att-1"] == exported["attempt"]
 
     # replica, accelerator.index, the GPU UUID and the artifact path are
-    # each scoped by this record's own already-published record_id
-    # (finding 9): two different records whose own raw value happens to
+    # each scoped by this record's own already-published record_id:
+    # two different records whose own raw value happens to
     # coincide (two replicas each reporting local device index 0) must
     # not collide into one table entry, so the map's own key for these
     # four fields is a JSON-encoded [record_id, original_value] pair,
@@ -1287,7 +1287,7 @@ def test_cli_map_out_keeps_both_replicas_entries_instead_of_overwriting_one(tmp_
     # scoping by record_id, the second replica's own
     # record_published("accelerator.index", 0, 1) call silently
     # overwrote the first replica's own (field, 0) -> 0 entry in the
-    # same table, losing one of the two mapping entries (finding 9).
+    # same table, losing one of the two mapping entries.
     cli = load("cli")
     rec0 = _small_record("run-a", 0, "att-1", uuid="GPU-a")
     rec1 = _small_record("run-a", 1, "att-1", uuid="GPU-b")
@@ -1354,9 +1354,9 @@ def test_cli_refuses_an_out_and_map_out_pair_that_collide_only_by_letter_case(tm
     # filesystem (the macOS default): --map-out is reserved first under
     # one case-spelling, then --out's own non-exclusive append-open
     # would otherwise silently reopen the exact same file under a
-    # different case-spelling (finding 10). Skipped outright on a
-    # case-sensitive filesystem, where the two paths below are
-    # genuinely two different files and this scenario cannot occur.
+    # different case-spelling. Skipped outright on a case-sensitive
+    # filesystem, where the two paths below are genuinely two
+    # different files and this scenario cannot occur.
     if not _filesystem_is_case_insensitive(tmp_path):
         pytest.skip("this filesystem is case-sensitive; out.jsonl and OUT.jsonl are different files")
     cli = load("cli")
@@ -1525,9 +1525,9 @@ def test_collect_sensitive_values_subtracts_this_schemas_own_vocabulary():
     # wholesale "replace") can hold a key literally named "config" --
     # this schema's own property name, not a real operator secret.
     # collect_sensitive_values must subtract this schema's own
-    # vocabulary at the source (finding 7's own root cause), so a
-    # caller that unions this result across a whole batch never ends up
-    # with an ordinary schema word in its own known-value set.
+    # vocabulary at the source, so a caller that unions this result
+    # across a whole batch never ends up with an ordinary schema word
+    # in its own known-value set.
     rec = _small_record("run-a", 0, "att-1")
     rec["config"] = {"source": "tune", "values": None,
                       "candidates": [{"config": {"BLOCK_M": 64}, "ms": 1.2}]}
@@ -1540,7 +1540,7 @@ def test_cli_export_batch_does_not_false_positive_on_an_ordinary_schema_word(tmp
     # inside a wholesale "replace" field; record B has its own ordinary,
     # perfectly legitimate top-level "config" field. Exporting both in
     # one batch must not abort record B merely because the word
-    # "config" was also collected from record A (finding 7).
+    # "config" was also collected from record A.
     cli = load("cli")
     rec_a = _small_record("run-a", 0, "att-1")
     rec_a["config"] = {"source": "tune", "values": None,
@@ -1605,9 +1605,9 @@ def test_cli_deny_file_checks_every_field_even_an_allow_listed_one(tmp_path, cap
     # record has, not only the ones with no allow-list of their own:
     # the exemption a field's own "x-public-allow" grants applies only
     # to the auto-collected half of the known-value set, never to the
-    # operator's own deny list (finding 5). "NVIDIA B200" is
+    # operator's own deny list. "NVIDIA B200" is
     # accelerator.name's own real, legitimately allow-listed value
-    # (``_small_record``'s default; finding 12's GPU-model allow list)
+    # (``_small_record``'s default, part of the GPU-model allow list)
     # -- it crosses raw entirely on its own, and must still be caught
     # the moment an operator names that exact text as internal, proving
     # the deny check is not quietly skipped just because this field

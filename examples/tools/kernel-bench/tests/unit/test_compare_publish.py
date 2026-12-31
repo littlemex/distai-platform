@@ -245,8 +245,8 @@ def test_format_table_a_md_keeps_the_base_label_for_an_unlisted_baseline_impl():
     # opaqued to a per-export token): comparing the *published* token
     # against the row's own raw baseline name can never match, which
     # would silently drop "(base)" the moment the real implementation is
-    # unlisted (finding 18) -- compared here against the row's own raw
-    # impl/baseline instead, while still displaying the published token.
+    # unlisted -- compared here against the row's own raw impl/baseline
+    # instead, while still displaying the published token.
     records = [rec("svc-kernelbench-internal", [1.0, 1.0, 1.0], run_id="run-theta")]
     result = compare.compare_a(records, baseline="svc-kernelbench-internal")
     row = result["rows"][0]

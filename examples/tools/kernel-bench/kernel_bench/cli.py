@@ -745,7 +745,7 @@ def main(argv=None):
             # own allow-list exemption; deny_known is the operator's own
             # named list, checked on every field regardless of that
             # field's own allow-list, and never subtracted. Merging the
-            # two, as this used to, let an ordinary batch-collected
+            # two buckets into one set lets an ordinary batch-collected
             # schema word from one record wrongly abort a different
             # record's own same-named, perfectly legitimate field.
             batch_known = set()

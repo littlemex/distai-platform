@@ -591,7 +591,7 @@ _VERSION_EXEMPT_LEAF_NAMES = frozenset(
 # they sit under a field named "versions" let an arbitrary value under
 # an *unrelated* package key (torch, triton, numpy, ...) exempt itself
 # from the IPv4 check merely by being nested there -- a private address
-# such as "10.20.30.40" under "torch" parses as a valid-looking version
+# such as "192.0.2.1" under "torch" parses as a valid-looking version
 # (three dots, four numeric parts, every octet <= 255) just as easily as
 # it parses as an IPv4 address, and torch's own real versions are never
 # four parts. The exemption below is granted only to the specific

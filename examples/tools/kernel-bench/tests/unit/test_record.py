@@ -477,10 +477,9 @@ def test_recording_rules_are_pinned_to_a_known_digest():
 
 
 def test_derived_schema_recording_rules_are_pinned_to_a_known_digest():
-    # The review's own "Recording rules" finding: the record-schema
-    # digest test above covers only accelbench-v1alpha1.json: the exact
-    # same drift could happen, unnoticed, to derived-v1alpha1.json,
-    # which this one new test now also pins.
+    # The record-schema digest test above covers only
+    # accelbench-v1alpha1.json: the exact same drift could happen,
+    # unnoticed, to derived-v1alpha1.json, which this test also pins.
     stripped = _strip_publication_annotations(copy.deepcopy(export.DERIVED_SCHEMA))
     digest = hashlib.sha256(record._canonical(stripped).encode("utf-8")).hexdigest()  # noqa: SLF001
     assert digest == _DERIVED_RECORDING_RULES_DIGEST, (
