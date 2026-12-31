@@ -509,6 +509,35 @@ def test_a_record_with_an_undeclared_artifact_key_is_refused():
         export.export_record(rec, export.ExportState())
 
 
+def test_telemetry_data_undeclared_keys_are_dropped_even_though_additional_properties_is_true():
+    # telemetry.data carries a GPU uuid and a hostname alongside the one
+    # declared key (details_schema). Unlike artifacts[] (additionalProperties:
+    # false, refused outright by record_mod.check before scrubbing is ever
+    # reached), telemetry.data's additionalProperties is a bare `true` --
+    # valid for an *undeclared* key under standard JSON Schema, so
+    # record_mod.check lets this record through and _walk is the only
+    # thing standing between the extra keys and the published record.
+    # _walk drops any key not in a node's declared "properties" unless
+    # additionalProperties is itself a schema dict, regardless of a bare
+    # `true`; this proves that rule on this exact field and these exact
+    # extra keys.
+    rec = _small_record("run-a", 0, "att-1")
+    rec["telemetry"] = {
+        "sampler": {"enabled": False, "interval_ms": None},
+        "source": None,
+        "data": {
+            "details_schema": "accelbench/details/nvml-telemetry/v1alpha1",
+            "uuid": "GPU-" + "1234" * 8,
+            "hostname": _FAKE_EC2_NODE,
+        },
+    }
+    out = export.export_record(rec, export.ExportState())
+    assert out["telemetry"]["data"]["details_schema"] == "accelbench/details/nvml-telemetry/v1alpha1"
+    assert "uuid" not in out["telemetry"]["data"]
+    assert "hostname" not in out["telemetry"]["data"]
+    assert export.find_internal_leaks(out) == []
+
+
 # -- derived/ files: data dropped wholesale, record_id replaced to match --
 
 def _derived(record_id, extractor="nsys-step-attribution", extractor_version="1"):
