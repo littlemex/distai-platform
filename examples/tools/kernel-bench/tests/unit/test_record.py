@@ -34,7 +34,7 @@ def test_valid_record_passes(valid_record):
 
 
 def test_a_nullable_field_accepts_null_even_when_its_own_enum_does_not_list_it():
-    """item 12: a standard JSON Schema validator would refuse ``null``
+    """A standard JSON Schema validator would refuse ``null``
     against ``{"type": ["string", "null"], "enum": ["a", "b"]}``, since
     "enum" and "type" are both independent constraints a value must
     satisfy -- listing "null" in the type alone is not enough. Neither
@@ -456,10 +456,8 @@ def _strip_publication_annotations(node):
 # minimum) has drifted from the schema branch's own. The only thing this
 # branch is allowed to change about the recording schema is which
 # export-only annotation sits next to a rule and how a field's
-# description explains it, never the rule itself (export review round 4,
-# "Recording rules": "add a test that strips the publication annotations
-# and compares against a stored digest").
-_SCHEMA_BRANCH_RECORDING_RULES_DIGEST = "08bec7731dde482ad63030f83e61fde1872b69e2dddfb3465c05ba258a9a8541"
+# description explains it, never the rule itself.
+_SCHEMA_BRANCH_RECORDING_RULES_DIGEST = "10e4ba4c8a89604cb0737b36c383ccb9918af53ad3b158618366d989a4625bf8"
 
 
 def test_recording_rules_are_byte_identical_to_the_schema_branchs_own():

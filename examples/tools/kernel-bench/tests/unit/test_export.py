@@ -108,18 +108,18 @@ def test_realistic_internal_values_do_not_survive_export(valid_record):
     assert export.find_internal_leaks(out) == []
 
 
-def test_the_known_value_check_catches_a_partial_match_not_only_an_exact_one(valid_record):
-    """item 4: a known-sensitive value (here, "layout" -- wholesale
-    "replace", so its own real content is collected whole) must not
-    survive merely because the field that leaks it embeds the value as a
-    *substring* of something longer, rather than carrying it verbatim.
-    "shape.source" is a free "keep" string with no allow list of its own
-    (nothing scrubs it), so the leak has nowhere else to be caught."""
-    rec = copy.deepcopy(valid_record)
-    rec["layout"] = {"b": {"note": "team-shadow-ops"}}
-    rec["shape"] = dict(rec["shape"], source="suite-team-shadow-ops-v2")
-    with pytest.raises(export.PublicExportLeak, match="team-shadow-ops"):
-        export.export_record(rec, export.ExportState())
+def test_the_known_value_check_catches_a_partial_match_not_only_an_exact_one():
+    """A known sensitive value must not survive merely because the field
+    that carries it embeds the value as a *substring* of something
+    longer, rather than carrying it verbatim: ``_find_known_values`` is
+    exercised directly with a hand-built exported document, rather than
+    through a real record field, because every "keep" string field this
+    schema declares is governed by its own allow list or format, so no
+    field is left whose raw content could smuggle the substring
+    through."""
+    exported = {"some_field": "suite-team-shadow-ops-v2"}
+    leaks = export._find_known_values(exported, {"team-shadow-ops"}, reveal=True)  # noqa: SLF001
+    assert leaks and "team-shadow-ops" in leaks[0]
 
 
 # -- validate before scrub, not after -------------------------------------
@@ -153,14 +153,14 @@ def test_a_record_whose_record_id_disagrees_with_its_own_identity_fields_is_refu
 
 
 # -- publication limits never restrict what can be recorded --------------
-# (item 7): record.check must accept every value RFC #169 names, and a
-# "keep" scalar crosses raw unless its own schema node carries an
+# record.check must accept every value RFC #169 names, and a "keep"
+# scalar crosses raw unless its own schema node carries an
 # "x-public-allow" the value fails to match.
 
 def test_record_check_accepts_every_value_publication_limits_must_not_block(valid_record):
-    """The four inputs the review's item 7 names as wrongly refused:
-    record.check (never export) is the only gate on what can be
-    recorded, and none of these reasonably refuses any of them."""
+    """Four inputs a publication limit must never cause record.check to
+    wrongly refuse: record.check (never export) is the only gate on what
+    can be recorded, and none of these reasonably refuses any of them."""
     cases = [
         ("toolchain", {"versions": {"jax": "0.5.0"}}),
         ("accelerator", {"type": "fake-cpu"}),
@@ -185,7 +185,7 @@ def test_neither_schema_file_declares_propertynames():
 def test_every_schema_node_has_an_explicit_x_public():
     """Every node either schema declares a shape for carries its own
     explicit ``x-public`` -- never a silent default to "keep" for one
-    that omits it (item 11). The root document itself (``path == ""``) is
+    that omits it. The root document itself (``path == ""``) is
     the one exception: it is a structural container, never a field with
     its own publication decision, and ``export._walk`` never consults an
     ``x-public`` there either (it always recurses into the root's
@@ -211,18 +211,58 @@ def test_every_schema_node_has_an_explicit_x_public():
 
 
 def test_walk_raises_on_a_schema_node_with_no_x_public_at_all():
-    """Item 11's own example: a new field with no annotation must raise
-    at the point ``_walk`` reaches it, not default to "keep"."""
+    """A new field with no annotation must raise at the point ``_walk``
+    reaches it, not default to "keep"."""
     with pytest.raises(ValueError, match="no x-public annotation"):
         export._walk(  # noqa: SLF001 - the function under test
             "hostile value", {"type": "string", "pattern": ".*"}, "a_new_field", export.ExportState(), {})
 
 
+def test_every_keep_string_field_has_an_enum_an_allow_list_or_a_format():
+    """Allow-list only, enforced at the schema level: every string-typed
+    leaf field either schema declares as ``x-public: "keep"`` must carry
+    one of (a) a real JSON Schema ``enum``/``const``, (b) its own
+    ``x-public-allow`` (``enum``/``pattern``/``format``, whichever one
+    ``_allow_matches`` would read), or be one of the few paths export.py
+    itself governs by a code-level substitute instead of a schema
+    annotation (the ``impl`` basename -- the top-level field and every
+    array item named ``impl`` -- which ``_walk`` routes through
+    ``export._impl_substitute``/``export._impl_allow()`` before it ever
+    reaches the generic ``x-public-allow`` check). A field with none of
+    these is free text with nothing backing it, and must be declared
+    ``"replace"`` instead."""
+    impl_governed_in_code = frozenset({"impl"})
+
+    def is_impl_path(path):
+        return path in impl_governed_in_code or path.endswith(".impl")
+
+    def walk(node, path):
+        if not isinstance(node, dict):
+            return
+        is_string_leaf = node.get("type") == "string" or (
+            isinstance(node.get("type"), list) and "string" in node["type"] and len(node.get("properties") or {}) == 0
+        )
+        if is_string_leaf and node.get("x-public") == "keep" and not is_impl_path(path):
+            governed = "enum" in node or "const" in node or "x-public-allow" in node
+            assert governed, f"{path}: a keep string field with no enum, allow list or format"
+        for key, sub in (node.get("properties") or {}).items():
+            walk(sub, f"{path}.{key}" if path else key)
+        items = node.get("items")
+        if isinstance(items, dict):
+            walk(items, f"{path}[]" if path else "[]")
+
+    walk(record.SCHEMA, "")
+    walk(export.DERIVED_SCHEMA, "")
+
+
 def test_a_keep_scalar_with_no_allow_list_crosses_raw_even_as_free_text():
-    """A "keep" scalar with no "x-public-allow" crosses unchanged,
-    whatever its value looks like -- the pattern scanner and the
-    known-value check, not a front-door schema shape, are this module's
-    defence for free text now."""
+    """Pins ``_walk``'s own per-field behaviour in isolation, against a
+    hand-built schema node no real schema declares: a "keep" scalar with
+    no "x-public-allow" still crosses unchanged, whatever its value
+    looks like. Nothing in either real schema is shaped this way --
+    ``test_every_keep_string_field_has_an_enum_an_allow_list_or_a_format``
+    walks both schema files and is the guarantee that this scenario
+    never happens in practice, not this unit-level call."""
     state = export.ExportState()
     out = export._walk(  # noqa: SLF001 - the function under test
         "anything at all, not an enum, not a pattern", {"type": "string", "x-public": "keep"},
@@ -257,23 +297,34 @@ def test_impl_outside_the_registry_allow_list_is_opaqued():
 
 
 def test_toolchain_versions_local_part_is_replaced(valid_record):
-    """item 2: the local part of a version (after "+") is replaced
-    unconditionally for any package export's own x-public-allow-keys
-    still publishes. record.check accepts "jax" too (item 7 -- recording
-    never refuses an unrecognised package name), but export drops it, the
-    same as any other key off that list: publication limits never
-    restrict recording, but they are still allowed to restrict
-    *publishing* to names this package's own code is known to write."""
+    """The local part of a version (after "+") is substituted with a
+    consistent per-export token, never kept raw and never merely
+    deleted: two toolchains that genuinely differ only in an
+    organisation-chosen local part must still differ after export (a
+    published comparison must never merge what was different). A known
+    public local part (a CUDA build tag) stays raw, since it is not an
+    organisation's own detail. record.check accepts "jax" too (recording
+    never refuses an unrecognised package name), but export never keeps
+    or drops its key outright: an unlisted package gets its own
+    consistent per-export substitute name instead, the same "never merge
+    what was different" guarantee applied to a key, not only a value --
+    publication limits never restrict recording, but they are still
+    allowed to restrict *publishing* to names this package's own code is
+    known to write."""
     rec = copy.deepcopy(valid_record)
-    rec["toolchain"] = dict(rec["toolchain"], versions={"torch": "2.6.0+team-shadow-ops", "jax": "0.5.0"})
+    rec["toolchain"] = dict(rec["toolchain"],
+                             versions={"torch": "2.6.0+team-shadow-ops", "triton": "3.2.0+cu128", "jax": "0.5.0"})
     record.check(rec)  # jax is accepted at recording time
     out = export.export_record(rec, export.ExportState())
-    assert out["toolchain"]["versions"]["torch"] == "2.6.0"
+    assert out["toolchain"]["versions"]["torch"].startswith("2.6.0+")
+    assert "team-shadow-ops" not in out["toolchain"]["versions"]["torch"]
+    assert out["toolchain"]["versions"]["triton"] == "3.2.0+cu128"
     assert "jax" not in out["toolchain"]["versions"]
+    assert len(out["toolchain"]["versions"]) == 3  # jax's own entry survives, just under a substitute key
 
 
 def test_shape_id_allow_list_matches_every_built_in_shape_exactly():
-    """item 8: ``shape.id``'s own ``x-public-allow`` enum is this
+    """``shape.id``'s own ``x-public-allow`` enum is this
     package's one place to name every built-in shape row -- checked here
     against ``shapes.all_rows`` itself, so a row added to any table
     (paper/extra/smoke, either op) without a matching schema update fails
@@ -293,7 +344,7 @@ def test_shape_id_allow_list_matches_every_built_in_shape_exactly():
 
 
 def test_a_builtin_shape_id_crosses_raw_but_a_custom_one_is_opaqued(valid_record):
-    """item 8's own mechanism, independent of compare.py: GB1 (this
+    """Export's own mechanism, independent of compare.py: GB1 (this
     fixture's own shape) is one of shapes.all_rows's real built-in ids,
     so it crosses export raw the same way toolchain.name's "upstream"
     does; a custom id built from an explicit dimension token (shapes.py's
@@ -311,9 +362,9 @@ def test_a_builtin_shape_id_crosses_raw_but_a_custom_one_is_opaqued(valid_record
 
 
 def test_config_values_and_candidates_export_a_non_null_opaque_substitute(valid_record):
-    """item 8: neither field declares a type (free-form per
-    implementation, matching record.check accepting anything there, item
-    7), so the generic opaque fallback hands back a bare string -- proven
+    """Neither field declares a type (free-form per
+    implementation, matching record.check accepting anything there), so
+    the generic opaque fallback hands back a bare string -- proven
     here against a *non-null* real value for both, not only the null
     config.values every other fixture in this file happens to use."""
     rec = copy.deepcopy(valid_record)
@@ -329,7 +380,7 @@ def test_config_values_and_candidates_export_a_non_null_opaque_substitute(valid_
 
 
 def test_shape_key_and_case_id_hashes_actually_change_across_different_inputs(valid_record):
-    """item 9: ``_replace_as_hex_digest`` hashes the opaque *token*, not
+    """``_replace_as_hex_digest`` hashes the opaque *token*, not
     ``value`` itself -- proven here by checking the exported digest
     itself changes between two records whose ``shape_key``/``case_id``
     disagree, not only that a hash-shaped string came out. A stub that
@@ -354,28 +405,33 @@ def test_shape_key_and_case_id_hashes_actually_change_across_different_inputs(va
         assert re.fullmatch(r"[0-9a-f]{64}", digest)
 
 
-@pytest.mark.parametrize("instance_type,leaked", [
-    ("p5.48xlarge", False),
-    ("p6-b200.48xlarge", False),  # a hyphenated NodePool-family name must not be mistaken
+@pytest.mark.parametrize("instance_type,is_instance_type", [
+    ("p5.48xlarge", True),
+    ("p6-b200.48xlarge", True),  # a hyphenated NodePool-family name must not be mistaken
     # for a hostname just because it has the same "word.word" shape.
-    ("p6-b300.metal-24xl", False),
-    # a two-label value never matches the "internal hostname" category at
-    # all (it is this module's own generated name or a real EC2 instance
-    # type far more often than a real hostname); a three-label one still is.
-    ("gpu07.corp.internal", True),
+    ("p6-b300.metal-24xl", True),
+    # an ordinary three-label hostname is not shaped like a cloud
+    # instance type at all (no size suffix such as "48xlarge"/"metal"),
+    # so it degrades to the generic opaque substitute the same as any
+    # other value outside this field's own allow list.
+    ("gpu07.corp.internal", False),
 ])
-def test_instance_type_hostnames_are_caught_but_ec2_sizes_are_not(valid_record, instance_type, leaked):
-    """record.check must accept any instance_type text (item 7); the
-    scanner, not a recording-side pattern, is what still catches a real
-    hostname written into this field."""
+def test_instance_type_format_crosses_raw_only_when_shaped_like_one(valid_record, instance_type,
+                                                                      is_instance_type):
+    """record.check must accept any instance_type text; export's own
+    "instance-type" format is what decides whether this value crosses
+    raw (a real EC2/NodePool size shape) or degrades to the generic
+    opaque substitute (anything else, including an ordinary hostname) --
+    neutralised by the allow list itself, before the pattern scanner
+    would ever need to catch it after the fact."""
     rec = copy.deepcopy(valid_record)
     rec["context"] = dict(rec["context"], instance_type=instance_type)
-    record.check(rec)  # must not raise regardless of leaked
-    if leaked:
-        with pytest.raises(export.PublicExportLeak):
-            export.export_record(rec, export.ExportState())
+    record.check(rec)  # must not raise regardless
+    out = export.export_record(rec, export.ExportState())  # must not raise either way
+    if is_instance_type:
+        assert out["context"]["instance_type"] == instance_type
     else:
-        export.export_record(rec, export.ExportState())  # must not raise
+        assert out["context"]["instance_type"] != instance_type
 
 
 def test_drop_wins_over_an_override_prepared_for_the_same_path():
@@ -401,7 +457,7 @@ def test_drop_wins_over_an_override_prepared_for_the_same_path():
 
 def test_export_record_still_runs_find_internal_leaks_as_a_last_resort(valid_record, monkeypatch):
     """``find_internal_leaks`` is the second line of defence, not the
-    first (review): ``_walk``'s own bounded-keep rule is what actually
+    first: ``_walk``'s own bounded-keep rule is what actually
     stops a leak in normal operation (see the two tests above), but
     ``export_record`` still runs its result back through the scanner
     before returning -- so a bug elsewhere in this module (simulated
@@ -424,7 +480,7 @@ def test_version_fields_are_ipv4_exempt_but_driver_is_not():
     """A genuinely version-shaped field (``compiler_version``) is not
     misidentified as an IPv4 address just because a real value happens
     to have four dot-separated numeric parts. ``accelerator.driver`` is
-    deliberately *not* exempt (item 2): a real driver version's first
+    deliberately *not* exempt: a real driver version's first
     segment is always above 255, so the exemption only ever hid a real
     IPv4 address written into that field, never a false positive."""
     assert export.find_internal_leaks(
@@ -474,16 +530,17 @@ def test_the_leak_scanner_catches_file_and_cache_uris_and_dict_keys():
 
 
 @pytest.mark.parametrize("path,bad_key", [
-    # record.check must accept any key here now (item 7): a dict whose
+    # record.check must accept any key here: a dict whose
     # values are bounded by additionalProperties but whose keys are not
     # closed at recording time -- export's own "x-public-allow-keys"
-    # drops an unexpected key instead, so the key never publishes raw.
+    # keeps an unexpected key off the output instead (dropped, or, for
+    # toolchain.versions, substituted), so the key never publishes raw.
     (("toolchain", "versions"), "team-shadow-ops-kernels"),
     (("toolchain", "versions"), "results/team-shadow-ops/x.json"),
     (("shape", "dims"), "team-shadow-ops"),
     (("input", "params"), "team-shadow-ops"),
 ])
-def test_an_unlisted_dictionary_key_is_recorded_but_dropped_at_export(path, bad_key):
+def test_an_unlisted_dictionary_key_is_recorded_but_never_published_raw(path, bad_key):
     rec = _small_record("run-a", 0, "att-1")
     node = rec
     for key in path[:-1]:
@@ -503,25 +560,52 @@ def test_an_unlisted_dictionary_key_is_recorded_but_dropped_at_export(path, bad_
     assert bad_key not in out_node
 
 
-def test_accuracy_outputs_is_opaqued_wholesale_so_no_key_or_value_survives():
-    """accuracy.outputs is x-public: "replace" as a whole (reverted to
-    its original, undeclared shape): a hostile key or value anywhere
-    inside it is never individually examined, because none of it crosses
-    raw -- the entire field becomes one opaque token."""
+def test_accuracy_outputs_keeps_numeric_results_but_substitutes_an_unlisted_output_name():
+    """accuracy.outputs is x-public: "replace" as a whole, but export's
+    own ``_export_accuracy_outputs`` keeps every known-numeric child of
+    each entry (max_abs, mean_abs, nonfinite, elements, ref_abs_max,
+    ref_rounding) crossing raw: accuracy must keep its numeric results,
+    not become one opaque token with nothing left to judge correctness
+    by. An output name outside accuracy.py's own closed set ("c", "o",
+    "dq", "dk", "dv") gets its own per-export-consistent substitute
+    instead of being kept raw or dropped -- the same "never merge what
+    was different" guarantee every other substitute in this module
+    already has."""
     rec = _small_record("run-a", 0, "att-1")
     rec["accuracy"]["outputs"] = {"s3://team-shadow-ops-tuned/b200": {"max_abs": 1e-2, "mean_abs": 1.5e-4}}
     record.check(rec)  # must not raise.
     out = export.export_record(rec, export.ExportState())
     assert "s3://team-shadow-ops-tuned/b200" not in json.dumps(out["accuracy"]["outputs"])
     assert export.find_internal_leaks(out) == []
+    (entry,) = out["accuracy"]["outputs"].values()
+    assert entry["max_abs"] == 1e-2
+    assert entry["mean_abs"] == 1.5e-4
+
+
+def test_accuracy_outputs_known_name_crosses_raw_and_a_non_numeric_value_is_dropped():
+    """A real output name (accuracy.py's own "c"/"o"/"dq"/"dk"/"dv")
+    crosses raw unchanged -- it is not an operator's internal data, it
+    is this package's own fixed vocabulary -- and a non-numeric value
+    under a known-numeric key is dropped outright rather than ever
+    crossing raw, whatever it is."""
+    rec = _small_record("run-a", 0, "att-1")
+    rec["accuracy"]["outputs"] = {"c": {"max_abs": "team-shadow-ops", "mean_abs": 1.5e-4, "elements": 100}}
+    record.check(rec)  # must not raise.
+    out = export.export_record(rec, export.ExportState())
+    assert "c" in out["accuracy"]["outputs"]
+    assert "max_abs" not in out["accuracy"]["outputs"]["c"]
+    assert out["accuracy"]["outputs"]["c"]["mean_abs"] == 1.5e-4
+    assert out["accuracy"]["outputs"]["c"]["elements"] == 100
+    assert export.find_internal_leaks(out) == []
 
 
 def test_timing_order_positions_and_predecessors_keys_are_also_bounded_at_export():
-    # positions/predecessors share a safe-label pattern (not an enum,
-    # since implementation names are open-ended), keyed by impl name
-    # (schedule.py); record.check accepts any key now, but export's own
-    # "x-public-allow-keys" still drops a key that is not itself a safe
-    # label -- a path smuggled in as a fake implementation name.
+    # positions/predecessors are keyed by impl name (schedule.py); record
+    # check accepts any key now, but export routes a positions/
+    # predecessors key through the exact same per-export substitute the
+    # top-level impl field itself gets (export._impl_substitute), never
+    # a separate allow list of its own -- a path smuggled in as a fake
+    # implementation name is never kept raw.
     rec = _small_record("run-a", 0, "att-1")
     rec["timing"]["order"]["positions"] = {"/home/alice/x": 0}
     record.check(rec)  # must not raise.
@@ -529,14 +613,31 @@ def test_timing_order_positions_and_predecessors_keys_are_also_bounded_at_export
     assert "/home/alice/x" not in out["timing"]["order"]["positions"]
 
 
+def test_positions_key_and_the_top_level_impl_field_agree_on_one_substitute():
+    """The same real, unlisted implementation name must get the exact
+    same substitute wherever a record names it -- the top-level ``impl``
+    field and a ``timing.order.positions`` key included -- never two
+    different substitutes for what is really the same name, which would
+    let a reader wrongly conclude a comparison's own 'item' axis ((A)/
+    (B1)/(B2)) names two different implementations instead of one."""
+    rec = _small_record("run-a", 0, "att-1")
+    rec["impl"] = "svc-kernelbench-internal"
+    rec["timing"]["order"]["positions"] = {"svc-kernelbench-internal": 0}
+    record.check(rec)  # must not raise: record.check does not close this vocabulary.
+    out = export.export_record(rec, export.ExportState())
+    (position_key,) = out["timing"]["order"]["positions"].keys()
+    assert position_key == out["impl"]
+    assert position_key != "svc-kernelbench-internal"
+
+
 def test_layout_and_clock_policy_evidence_survive_export_as_their_own_declared_type():
     # layout (object) and clock_policy.evidence (array) are "replace"
     # fields whose own schema type is not "string"; ExportState.opaque
-    # always returns one opaque string, which used to leave the exported
-    # value itself a bare string where the schema demands an object or
-    # an array -- the same "exported record violates its own schema"
-    # problem as the required-but-dropped fields above, just for a kept
-    # key instead of a missing one.
+    # always returns one opaque string, which would otherwise leave the
+    # exported value itself a bare string where the schema demands an
+    # object or an array -- the same "exported record violates its own
+    # schema" problem as the required-but-dropped fields above, just for
+    # a kept key instead of a missing one.
     rec = _small_record("run-a", 0, "att-1")
     rec["layout"] = {"b": {"stored": "NK"}, "note": "owned by team-shadow-ops"}
     rec["clock_policy"]["evidence"] = ["node " + _FAKE_EC2_NODE + " reported power_limit_w 300"]
@@ -835,11 +936,12 @@ def test_telemetry_data_undeclared_keys_are_dropped_even_though_additional_prope
 
 def test_export_record_satisfies_its_own_schemas_required_fields():
     # origin, impl_source and context.namespace/pod/node/env are required
-    # by the record schema but x-public: drop, so _walk used to leave the
-    # keys out entirely -- an exported record then failed the very
-    # schema it claims to be (record_mod.validate_against_schema, the
-    # structural checker record_mod.check itself calls on the way in,
-    # catching exactly this on the way out).
+    # by the record schema but x-public: drop; dropping those keys
+    # outright would make the exported record fail the very schema it
+    # claims to be (record_mod.validate_against_schema, the structural
+    # checker record_mod.check itself calls on the way in, catching
+    # exactly this on the way out), so they are restored afterward as
+    # null or {} (_restore_required_drops).
     rec = _small_record("run-a", 0, "att-1")
     out = export.export_record(rec, export.ExportState())
     assert record.validate_against_schema(out) == []
@@ -929,7 +1031,7 @@ def test_cli_exports_records_to_a_scrubbed_jsonl_file(tmp_path, capsys):
 
 
 def test_cli_writes_no_mapping_file_unless_map_out_is_given(tmp_path):
-    # item 5: --map-out is opt-in; an ordinary export writes only --out
+    # --map-out is opt-in; an ordinary export writes only --out
     # (and --derived-out-dir, when given), never a side-channel mapping
     # back to the real values, unless the operator explicitly asks for
     # one.
@@ -943,16 +1045,42 @@ def test_cli_writes_no_mapping_file_unless_map_out_is_given(tmp_path):
 
 def test_cli_map_out_writes_a_mapping_that_traces_every_substitute_back_to_its_real_value(tmp_path):
     cli = load("cli")
+    rec = _small_record("run-a", 0, "att-1", uuid="GPU-a")
+    rec["artifacts"] = [{"path": "/results/a.nsys-rep", "sha256": "c" * 64, "bytes": 10,
+                          "kind": "profile-report", "tool": "nsys", "tool_version": "2026.4"}]
     infile = tmp_path / "records.jsonl"
-    infile.write_text(record.dumps(_small_record("run-a", 0, "att-1")) + "\n", encoding="utf-8")
+    infile.write_text(record.dumps(rec) + "\n", encoding="utf-8")
     outfile = tmp_path / "public.jsonl"
     mapfile = tmp_path / "map.json"
     assert cli.main(["export", "--public", str(infile), "--out", str(outfile),
                       "--map-out", str(mapfile)]) == 0
     mapping = json.loads(mapfile.read_text(encoding="utf-8"))
     exported = json.loads(outfile.read_text(encoding="utf-8"))
-    assert mapping["run_id"][next(iter(mapping["run_id"]))] == exported["run_id"]
-    assert next(iter(mapping["run_id"])) == "run-a"  # the real value is the mapping's own key
+
+    # run_id/attempt: nonce-bearing opaque tokens.
+    assert mapping["run_id"]["run-a"] == exported["run_id"]
+    assert mapping["attempt"]["att-1"] == exported["attempt"]
+
+    # replica, accelerator.index and the GPU UUID: run-local indices, not
+    # opaque tokens -- each traced under its own field's real original
+    # value, the exact value a reader of --out sees at that same field.
+    # JSON object keys are always strings, so an originally-int original
+    # value (replica 0, accelerator.index 0) round-trips through
+    # --map-out's own file as the string "0".
+    assert mapping["replica"]["0"] == exported["replica"]
+    assert mapping["accelerator.index"]["0"] == exported["accelerator"]["index"]
+    assert mapping["accelerator.details.uuid"]["GPU-a"] == exported["accelerator"]["details"]["uuid"]
+
+    # shape_key/case_id: the map holds the published hex digest itself,
+    # never the pre-hash opaque token that digest is built from.
+    assert mapping["shape_key"][rec["shape_key"]] == exported["shape_key"]
+    assert len(mapping["shape_key"][rec["shape_key"]]) == 64
+    assert mapping["case_id"][rec["case_id"]] == exported["case_id"]
+
+    # artifacts[].path: a generated name, built without ExportState.opaque
+    # at all, still traced the same way.
+    assert mapping["artifacts[].path"]["/results/a.nsys-rep"] == exported["artifacts"][0]["path"]
+    assert exported["artifacts"][0]["path"] == "artifact-0.nsys-rep"
 
 
 def test_cli_refuses_a_map_out_file_that_already_has_content(tmp_path):
@@ -966,8 +1094,41 @@ def test_cli_refuses_a_map_out_file_that_already_has_content(tmp_path):
                   "--map-out", str(mapfile)])
 
 
+def test_cli_refuses_a_map_out_that_resolves_to_the_same_path_as_out(tmp_path):
+    cli = load("cli")
+    infile = tmp_path / "records.jsonl"
+    infile.write_text(record.dumps(_small_record("run-a", 0, "att-1")) + "\n", encoding="utf-8")
+    shared = tmp_path / "shared.json"
+    with pytest.raises(SystemExit):
+        cli.main(["export", "--public", str(infile), "--out", str(shared), "--map-out", str(shared)])
+    assert not shared.exists()  # refused before --out itself is ever written
+
+
+def test_cli_refuses_a_map_out_inside_derived_out_dir(tmp_path):
+    cli = load("cli")
+    record_path = tmp_path / "records.jsonl"
+    record_path.write_text(record.dumps(_small_record("run-a", 0, "att-1")) + "\n", encoding="utf-8")
+    derived_path = tmp_path / "derived.json"
+    derived_path.write_text(json.dumps(_derived(ids.record_id("run-a", 0, "att-1", 0))), encoding="utf-8")
+    derived_dir = tmp_path / "derived-out"
+    with pytest.raises(SystemExit):
+        cli.main(["export", "--public", str(record_path), str(derived_path),
+                  "--out", str(tmp_path / "public.jsonl"), "--derived-out-dir", str(derived_dir),
+                  "--map-out", str(derived_dir / "map.json")])
+
+
+def test_cli_map_out_file_is_created_with_owner_only_permissions(tmp_path):
+    cli = load("cli")
+    infile = tmp_path / "records.jsonl"
+    infile.write_text(record.dumps(_small_record("run-a", 0, "att-1")) + "\n", encoding="utf-8")
+    mapfile = tmp_path / "map.json"
+    assert cli.main(["export", "--public", str(infile), "--out", str(tmp_path / "public.jsonl"),
+                      "--map-out", str(mapfile)]) == 0
+    assert (mapfile.stat().st_mode & 0o777) == 0o600
+
+
 def test_two_separate_exports_never_share_a_substitute_for_the_same_run_id(tmp_path):
-    # item 5's own README claim, proven directly: the same raw run_id,
+    # The README's own claim, proven directly: the same raw run_id,
     # exported twice as two separate CLI invocations (two separate
     # ExportState instances, each with its own random nonce), never
     # produces the same substitute either time -- a published table from
@@ -1081,26 +1242,32 @@ def test_cli_refuses_a_second_export_into_a_derived_out_dir_an_earlier_export_al
 
 
 def test_cli_export_batch_collects_known_values_across_separate_input_files(tmp_path, capsys):
-    # item 4: collection used to be per record, so a value that leaked
-    # from one record's own "drop"/"replace" field was never checked
-    # against a *different* record of the same export batch.
+    # Collection is batch-wide, not per record: a value that leaked from
+    # one record's own "drop"/"replace" field must also be checked
+    # against a *different* record of the same export batch. "error" is
+    # "replace"-annotated but exempt from self-collection (every error
+    # replacer's own value-dependent logic already decides what crosses
+    # raw), so a crafted error text that happens to reduce to exactly
+    # the name on the batch-wide known list is the genuine case this
+    # covers: no allow-list, enum, or format governs it, record B's own
+    # fields never flag it, yet it still surfaces raw in B's export.
     cli = load("cli")
     rec_a = _small_record("run-a", 0, "att-1")
-    rec_a["layout"] = {"b": {"note": "team-shadow-ops"}}
+    rec_a["layout"] = {"b": {"note": "ShadowOpsError"}}
     rec_b = _small_record("run-b", 0, "att-2")
-    rec_b["shape"] = dict(rec_b["shape"], source="suite-team-shadow-ops-v2")
+    rec_b["error"] = "ShadowOpsError: node drained"
     file_a, file_b = tmp_path / "a.jsonl", tmp_path / "b.jsonl"
     file_a.write_text(record.dumps(rec_a) + "\n", encoding="utf-8")
     file_b.write_text(record.dumps(rec_b) + "\n", encoding="utf-8")
 
     # record B alone: nothing in this one record's own fields marks
-    # "team-shadow-ops" as sensitive -- it only becomes known because of
+    # "ShadowOpsError" as sensitive -- it only becomes known because of
     # record A, which is not part of this export call.
     assert cli.main(["export", "--public", str(file_b), "--out", str(tmp_path / "b-alone.jsonl")]) == 0
 
     # record A and B together: A's own "layout" (wholesale "replace")
-    # puts "team-shadow-ops" into the batch-wide known set, which must
-    # then also catch it surfacing raw in B's own unrelated "keep" field.
+    # puts "ShadowOpsError" into the batch-wide known set, which must
+    # then also catch it surfacing raw in B's own reduced error text.
     # Checking the message, not only SystemExit, matters here: an
     # unrecognized-argument error raises SystemExit too, and would make
     # this test pass for the wrong reason if the batch-wide check were
@@ -1108,26 +1275,29 @@ def test_cli_export_batch_collects_known_values_across_separate_input_files(tmp_
     with pytest.raises(SystemExit):
         cli.main(["export", "--public", str(file_a), str(file_b), "--out", str(tmp_path / "together.jsonl")])
     _out, err = capsys.readouterr()
-    assert "team-shadow-ops" in err
+    assert "ShadowOpsError" in err
 
 
 def test_cli_deny_file_adds_operator_named_values_to_the_known_value_check(tmp_path, capsys):
-    # item 4: a name the operator knows is internal but no field of this
-    # schema ever holds -- added on top of what the check already
-    # collects from this record's own "drop"/"replace" fields.
+    # A name the operator knows is internal but no field of this schema
+    # ever holds -- added on top of what the check already collects from
+    # this record's own "drop"/"replace" fields. "error" is "replace"
+    # but exempt from self-collection, so a crafted error text that
+    # reduces to exactly the deny-listed name is a value no allow-list,
+    # enum, or format on this record governs, yet still needs catching.
     cli = load("cli")
     rec = _small_record("run-a", 0, "att-1")
-    rec["shape"] = dict(rec["shape"], source="suite-team-shadow-ops-v2")
+    rec["error"] = "ShadowOpsError: node drained"
     infile = tmp_path / "records.jsonl"
     infile.write_text(record.dumps(rec) + "\n", encoding="utf-8")
 
-    # No deny list: this record's own fields never mark "team-shadow-ops"
-    # as sensitive on their own (it is free text in a "keep" field with
-    # no allow list), so the export succeeds.
+    # No deny list: this record's own fields never mark "ShadowOpsError"
+    # as sensitive on their own (the error replacer is exempt from
+    # self-collection), so the export succeeds.
     assert cli.main(["export", "--public", str(infile), "--out", str(tmp_path / "clean.jsonl")]) == 0
 
     deny_file = tmp_path / "deny.txt"
-    deny_file.write_text("team-shadow-ops\n", encoding="utf-8")
+    deny_file.write_text("ShadowOpsError\n", encoding="utf-8")
     # Checking the message, not only SystemExit, matters here: before
     # --deny-file exists as a recognized argument, argparse itself raises
     # SystemExit for the unrecognized flag, which would make this test
@@ -1136,7 +1306,7 @@ def test_cli_deny_file_adds_operator_named_values_to_the_known_value_check(tmp_p
         cli.main(["export", "--public", str(infile), "--out", str(tmp_path / "denied.jsonl"),
                   "--deny-file", str(deny_file)])
     _out, err = capsys.readouterr()
-    assert "team-shadow-ops" in err
+    assert "ShadowOpsError" in err
 
 
 def test_cli_requires_derived_out_dir_when_a_derived_file_is_given(tmp_path):

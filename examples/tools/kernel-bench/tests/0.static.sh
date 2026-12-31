@@ -551,6 +551,15 @@ review_patterns = [
     r"\bCOMMON\.md\b",
     r"\bREPORT\.md\b",
     r"/Users/[a-z0-9_-]+/",
+    # A reviewer's own line-item numbering, never a stable name for a
+    # rule: "item 4", "finding 3". Digits only, so an RFC's own lettered
+    # findings ("RFC finding F4") are untouched.
+    r"\bitem\s+[0-9]+\b",
+    r"\bfinding\s+[0-9]+\b",
+    r"review['\u2019]s\b",
+    r"\(review\)",
+    r"\bprevious\s+version\b",
+    r"\bused to\b",
 ]
 for path in files:
     text = open(path, encoding="utf-8", errors="replace").read()

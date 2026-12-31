@@ -82,7 +82,7 @@ def test_csv_quotes_every_field_so_a_semicolon_locale_reader_cannot_split_a_cell
     # ",". QUOTE_ALL makes every field one double-quoted token, which a
     # reader that correctly implements RFC 4180's doubled-quote escaping
     # never splits on an in-cell ";" either way -- but _csv_safe_cell's
-    # own ";"-neutralising (item 13, the next test) still runs, so the
+    # own ";"-neutralising (the next test) still runs, so the
     # text right after the ";" is never a bare formula character even if
     # the reader gets that escaping rule wrong.
     table = compare._render_rows(["col"], [["a;plain text"]], "csv")  # noqa: SLF001
@@ -90,7 +90,7 @@ def test_csv_quotes_every_field_so_a_semicolon_locale_reader_cannot_split_a_cell
 
 
 def test_csv_safe_cell_neutralises_a_formula_after_an_in_cell_semicolon_too():
-    # item 13: QUOTE_ALL alone assumes the reader's own quote-escaping is
+    # QUOTE_ALL alone assumes the reader's own quote-escaping is
     # correct; a semicolon-locale reader that instead splits a quoted
     # cell at a literal ";" inside it still must not find a bare formula
     # character starting what it then treats as the next field -- not
@@ -116,7 +116,7 @@ def test_format_table_a_md_opaques_the_run_and_replica_columns_in_place():
     assert "run-alpha" not in table
     # Exactly a header, a separator and one body row -- no trailing
     # footer line of any kind, and so no two-line gap of the kind that
-    # used to make GFM parse a footer as part of the table either.
+    # would make GFM parse a footer as part of the table either.
     assert len(table.splitlines()) == 3
 
 
@@ -139,7 +139,7 @@ def test_format_table_b2_csv_opaques_every_pooled_run_id():
 
 
 def test_format_table_b2_md_does_not_abort_on_a_real_four_part_library_version():
-    # item 9: a real cuDNN version ("9.5.1.17") has exactly four
+    # A real cuDNN version ("9.5.1.17") has exactly four
     # dot-separated numeric parts, each 0-255, so it parses exactly like
     # an IPv4 address to a scanner with no column context -- export
     # itself already exempts a version field from this same false
@@ -158,7 +158,7 @@ def test_format_table_b2_md_does_not_abort_on_a_real_four_part_library_version()
 
 
 def test_format_table_b2_md_still_catches_a_real_ipv4_address_elsewhere_in_the_row():
-    # item 9's own boundary: the exemption is scoped to the versions
+    # The exemption's own boundary: it is scoped to the versions
     # column alone, by header name, not granted to the whole row. dtype
     # is "x-public: keep" with no allow list of its own (any string
     # crosses raw, record.check's own schema places no shape on it), so
@@ -241,10 +241,10 @@ def test_format_table_a_md_reduces_warnings_to_a_count():
 
 # -- the generated CSV is actually valid RFC 4180, not a footer-as-comment
 
-# -- finding 3: a published table never carries more than export would --
+# -- a published table never carries more than export would --
 
 def test_published_shape_cell_keeps_a_builtin_id_raw_and_prints_its_dims():
-    # item 8: GS1 (this fixture's own shape) is one of shapes.py's real
+    # GS1 (this fixture's own shape) is one of shapes.py's real
     # built-in rows, on shape.id's own "x-public-allow" list -- RFC
     # finding F4 needs a published table to still say what was measured,
     # so a known id crosses raw with its dims printed next to it, in
@@ -267,7 +267,7 @@ def test_published_shape_cell_keeps_a_builtin_id_raw_and_prints_its_dims():
 
 
 def test_format_table_b1_validates_every_pooled_record_not_only_the_displayed_one():
-    # item 6: a (B1) row pools more than one record (here, two units of
+    # A (B1) row pools more than one record (here, two units of
     # the same case/impl/toolchain); only the first one's cells are ever
     # displayed, but every one of them must still "pass 'kernel-bench
     # export --public'" the way cli.py's own error message already
@@ -298,11 +298,11 @@ def test_format_table_b1_still_publishes_when_every_pooled_record_is_clean():
 
 
 def test_published_shape_cell_opaques_a_shape_id_outside_the_builtin_list():
-    # item 8's own boundary: a custom shape built from an explicit
-    # dimension token (shapes.py's "custom-" convention) is not on
-    # shape.id's allow list and must still never cross raw, the same
-    # guarantee finding 3 gave every field before this one had dims to
-    # print; dims themselves are shown regardless, since shape.dims is
+    # This same mechanism's own boundary: a custom shape built from an
+    # explicit dimension token (shapes.py's "custom-" convention) is not
+    # on shape.id's allow list and must still never cross raw, the same
+    # guarantee every other field with dims to print already has; dims
+    # themselves are shown regardless, since shape.dims is
     # "keep" on its own and carries no user-chosen text.
     custom = rec("cublas", [1.0, 1.0, 1.0], run_id="run-iota")
     custom["shape"] = dict(custom["shape"], id="custom-7x7x7", dims={"M": 7, "N": 7, "K": 7})
