@@ -418,6 +418,30 @@ def test_migrate_cli_exits_non_zero_when_nothing_was_migrated(tmp_path):
     src.write_text("not a record line at all\n", encoding="utf-8")
     out = tmp_path / "new.jsonl"
     assert cli.main(["migrate", str(src), "--out", str(out)]) == cli.EXIT_NOTHING_RAN
+    # Nothing to write means --out is never created at all, not even
+    # empty -- retrying with the same --out after fixing the input must
+    # not first require deleting a zero-byte file.
+    assert not out.exists()
+
+
+def test_migrate_cli_prints_drop_notes_even_when_the_batch_aborts(tmp_path, capsys):
+    # A note for a dropped input line must reach stderr whether the run
+    # goes on to succeed or aborts partway through on a later line --
+    # printing the notes only after a successful write hides them on
+    # every abort path (MigrationError, InvalidRecord or FileExistsError).
+    from test_migrate import legacy_record
+
+    bad = legacy_record()
+    del bad["layout"]
+    src = tmp_path / "old.jsonl"
+    src.write_text("this is not valid json at all {{{\n" + json.dumps(bad) + "\n", encoding="utf-8")
+    out = tmp_path / "new.jsonl"
+    with pytest.raises(SystemExit):
+        cli.main(["migrate", str(src), "--out", str(out)])
+    err = capsys.readouterr().err
+    assert f"{src}:1: not a kernel-bench record" in err
+    assert "layout" in err
+    assert not out.exists()
 
 
 def test_migrate_cli_reports_every_dropped_line_not_only_the_ones_that_were_prefixed(tmp_path, capsys):
