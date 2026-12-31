@@ -1,6 +1,6 @@
 # Scenario: both target keys already present as ACTIVE (uncommented) keys,
 # at the wrong (pre-fix) values -- exercises set_bool()'s first branch
-# (grep -qE "^key *=" matches, sed in place).
+# (grep -qE "^key *=" matches, rewritten in place with awk).
 accept-nvidia-visible-devices-as-volume-mounts = false
 accept-nvidia-visible-devices-envvar-when-unprivileged = true
 disable-require = false

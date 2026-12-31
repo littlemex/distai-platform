@@ -5,27 +5,60 @@
 # required, hop limit 1) rather than left to Karpenter's own default, per
 # the foundation README's own note that every EC2NodeClass should do this
 # rather than rely on the default staying what it is today.
+#
+# issue #162 (third review, "the pairing is not atomic, because it spans
+# two API objects"): a device-plugin-method pool (accelerator.methodLabel
+# = device-plugin) gets TWO EC2NodeClass objects below, not one with a
+# conditional userData field -- {{ .Values.pool.name }} (no userData,
+# identical to every pool's EC2NodeClass before issue #162 existed) and
+# {{ .Values.pool.name }}-nvfixed (userData = files/nvidia-toolkit-config.sh,
+# stripped of comments). Both are rendered UNCONDITIONALLY for every
+# device-plugin pool, regardless of which one its NodePool currently
+# references: a pool's single accelerator.nvidiaVisibility field
+# (templates/_helpers.tpl's own "capacity-pool.nvidia162") only changes
+# which name templates/nodepool.yaml's own nodeClassRef.name points to,
+# together with the nvidia.com/device-plugin.config label, in that one
+# NodePool object's one API write -- it never adds or removes an
+# EC2NodeClass object from this chart's own rendered manifest, so Helm
+# never prunes either one out from under a node that still references it.
+# This is what keeps the old (legacy) class present until every node that
+# still references it is gone, with no separate manual step -- see this
+# chart's own README "NVIDIA GPU visibility leak" section for the revert
+# procedure this depends on.
+#
+# An EC2NodeClass this chart renders must never be referenced by any
+# NodePool outside this chart's own release (not enforced by Karpenter,
+# and not enforced here): a different NodePool pointing its own
+# nodeClassRef at {{ .Values.pool.name }}-nvfixed would silently get this
+# pool's userData fix on nodes that never got the matching
+# nvidia.com/device-plugin.config label from THIS pool's own NodePool,
+# reopening the exact pairing gap this design closes. Both names are
+# this release's own, not a shared or public naming convention.
+{{- define "capacity-pool.ec2nodeclassSpec" -}}
+{{- $ctx := .ctx -}}
+{{- $name := .name -}}
+{{- $withUserData := .withUserData -}}
 apiVersion: karpenter.k8s.aws/v1
 kind: EC2NodeClass
 metadata:
-  name: {{ required "pool.name is required" .Values.pool.name | quote }}
+  name: {{ $name | quote }}
 spec:
-  role: {{ required "nodeRole is required (distai.dev.annotations/karpenter-node-role)" .Values.nodeRole | quote }}
-  amiFamily: {{ .Values.amiFamily }}
+  role: {{ required "nodeRole is required (distai.dev.annotations/karpenter-node-role)" $ctx.Values.nodeRole | quote }}
+  amiFamily: {{ $ctx.Values.amiFamily }}
   amiSelectorTerms:
-{{ toYaml .Values.amiSelectorTerms | indent 4 }}
+{{ toYaml $ctx.Values.amiSelectorTerms | indent 4 }}
   subnetSelectorTerms:
     - tags:
-        karpenter.sh/discovery: {{ required "clusterName is required" .Values.clusterName | quote }}
+        karpenter.sh/discovery: {{ required "clusterName is required" $ctx.Values.clusterName | quote }}
   securityGroupSelectorTerms:
     - tags:
-        karpenter.sh/discovery: {{ .Values.clusterName | quote }}
-{{- if eq .Values.pool.capacityType "reserved" }}
+        karpenter.sh/discovery: {{ $ctx.Values.clusterName | quote }}
+{{- if eq $ctx.Values.pool.capacityType "reserved" }}
 {{- /*
 Reserved pools select their reservation by tag (#17), never by ID, and
 match it "targeted" by default.
 */}}
-{{- $r := default (dict) .Values.reservation }}
+{{- $r := default (dict) $ctx.Values.reservation }}
 {{- if empty $r.tags }}
 {{- fail "reservation.tags must select at least one tag when pool.capacityType is reserved" }}
 {{- end }}
@@ -56,7 +89,7 @@ trimming, or setting both, is refused rather than silently preferring
 one field over the other or passing a value Karpenter's own CEL
 validation would reject anyway.
 */}}
-{{- $pg := default (dict) .Values.placementGroup }}
+{{- $pg := default (dict) $ctx.Values.placementGroup }}
 {{- $pgNameRaw := default "" $pg.name }}
 {{- $pgIdRaw := default "" $pg.id }}
 {{- if and $pgNameRaw (eq (trim $pgNameRaw) "") }}
@@ -78,7 +111,7 @@ validation would reject anyway.
     id: {{ $pgId | quote }}
 {{- end }}
 {{- end }}
-{{- if .Values.pool.rootVolumeSizeGi }}
+{{- if $ctx.Values.pool.rootVolumeSizeGi }}
   # Overrides the AMI's own default root volume size; see
   # pool.rootVolumeSizeGi's own comment in values.yaml for why a pool
   # would need this. deviceName matches every AL2023 AMI's own root
@@ -86,7 +119,7 @@ validation would reject anyway.
   blockDeviceMappings:
     - deviceName: /dev/xvda
       ebs:
-        volumeSize: {{ .Values.pool.rootVolumeSizeGi | quote }}
+        volumeSize: {{ $ctx.Values.pool.rootVolumeSizeGi | quote }}
         volumeType: gp3
         deleteOnTermination: true
 {{- end }}
@@ -112,7 +145,7 @@ validation would reject anyway.
     deviceIndex 1 "efa-only"). For every other shape, generate the list with
     tools/render-network-interfaces.py (see tools/README.md, #50).
   */}}
-  {{- with .Values.pool.networkInterfaces }}
+  {{- with $ctx.Values.pool.networkInterfaces }}
   networkInterfaces:
 {{ toYaml . | indent 4 }}
   {{- end }}
@@ -126,45 +159,41 @@ validation would reject anyway.
     ActiveEnterTimestamp, so no container can exist and no Pod can be
     scheduled on this node before this script has already finished.
 
-    Rendered only when accelerator.nvidiaToolkitConfig is true
-    (values.yaml; a pool opts in explicitly, the same as
-    methodLabel/sharingLabel/mpsLabel above) and amiFamily is one this
-    plain-bash script is confirmed valid userData for (AL2023, AL2,
-    Custom - amiFamily is chart-wide, not per-pool, so this second check
-    runs once per chart, not once per pool). Neither check is the
-    script's own file-existence guard repeated here: a pool that never
-    opts in gets no userData from this chart at all, so it can never
-    drift because of a later edit to this script, which running jobs on
-    CPU/Neuron/DRA pools would otherwise be exposed to for no benefit to
-    them - the script's own guard inside
-    files/nvidia-toolkit-config.sh still exists too, as the last line of
-    defense for an opted-in pool whose own node turns out not to have
-    the toolkit installed.
+    Rendered only for the "-nvfixed" EC2NodeClass of a device-plugin-method
+    pool (capacity-pool.nvidia162), never for the always-present,
+    unsuffixed one -- see this file's own top comment for why both
+    objects exist unconditionally once a pool opts into the device-plugin
+    method, independent of which one its NodePool currently references.
 
     Bottlerocket and Windows take a userData format entirely unlike
     plain bash (a TOML config and a PowerShell/cmd script respectively);
     silently rendering this script for either could stop affected nodes
-    from launching or joining at all. This chart
-    has only ever shipped AL2023; failing loudly for every other family
-    is deliberately stricter than only failing for the two named here,
-    so a future amiFamily not yet known at the time of this comment is
-    rejected the same way until someone has actually checked it.
+    from launching or joining at all. This chart has only ever shipped
+    AL2023 for a device-plugin pool with this script confirmed valid
+    userData for it; failing loudly for every other family -- including
+    AL2 and Custom, neither of which this chart has actually verified
+    (Custom passes userData straight through with no EKS bootstrap added
+    at all, so a node would likely never register; AL2 was previously
+    only asserted, never evidenced) -- is deliberately stricter than
+    naming only the two most obviously wrong families, so a future
+    amiFamily not yet known at the time of this comment is rejected the
+    same way until someone has actually checked it.
 
     The embedded copy below has every full-line comment stripped (the
     shebang line is kept) before rendering: an edit to this script's own
-    comments, with no functional change, must not change what an
-    opted-in pool's rendered EC2NodeClass.spec.userData is, which would
-    otherwise read as drift to Karpenter and replace every node in that
-    pool for nothing. files/nvidia-toolkit-config.sh
-    itself, not this stripped copy, is the source most readers should
-    read; see that file for the full reasoning.
+    comments, with no functional change, must not change what the
+    "-nvfixed" EC2NodeClass's rendered userData is, which would otherwise
+    read as drift to Karpenter and replace every node referencing it for
+    nothing. files/nvidia-toolkit-config.sh itself, not this stripped
+    copy, is the source most readers should read; see that file for the
+    full reasoning.
   */}}
-  {{- $amiFamiliesThisScriptSupports := list "AL2023" "AL2" "Custom" }}
-  {{- if (default (dict) .Values.accelerator).nvidiaToolkitConfig }}
-  {{- if not (has .Values.amiFamily $amiFamiliesThisScriptSupports) }}
-  {{- fail (printf "capacity-pool: amiFamily %q is not one of %v, which issue #162's files/nvidia-toolkit-config.sh (plain-bash userData) is confirmed valid for; this chart has not verified it is safe to render this script for any other amiFamily -- check it, add it to the list in templates/ec2nodeclass.yaml, or do not set accelerator.nvidiaToolkitConfig for this pool" .Values.amiFamily $amiFamiliesThisScriptSupports) }}
+  {{- if $withUserData }}
+  {{- $amiFamiliesThisScriptSupports := list "AL2023" }}
+  {{- if not (has $ctx.Values.amiFamily $amiFamiliesThisScriptSupports) }}
+  {{- fail (printf "capacity-pool: amiFamily %q is not one of %v, which issue #162's files/nvidia-toolkit-config.sh (plain-bash userData) is confirmed valid for; this chart has not verified it is safe to render this script for any other amiFamily -- check it, add it to the list in templates/ec2nodeclass.yaml, or set accelerator.nvidiaVisibility: legacy and drop accelerator.methodLabel's device-plugin value for this pool" $ctx.Values.amiFamily $amiFamiliesThisScriptSupports) }}
   {{- end }}
-  {{- $rawScript := .Files.Get "files/nvidia-toolkit-config.sh" }}
+  {{- $rawScript := $ctx.Files.Get "files/nvidia-toolkit-config.sh" }}
   {{- $keptLines := list }}
   {{- range $i, $line := splitList "\n" $rawScript }}
   {{- if or (eq $i 0) (not (regexMatch "^[[:space:]]*#" $line)) }}
@@ -174,3 +203,10 @@ validation would reject anyway.
   userData: |
 {{ join "\n" $keptLines | indent 4 }}
   {{- end }}
+{{- end -}}
+{{- $nv := include "capacity-pool.nvidia162" . | fromJson }}
+{{- include "capacity-pool.ec2nodeclassSpec" (dict "ctx" . "name" .Values.pool.name "withUserData" false) }}
+{{- if $nv.isDevicePlugin }}
+---
+{{ include "capacity-pool.ec2nodeclassSpec" (dict "ctx" . "name" $nv.fixedClassName "withUserData" true) }}
+{{- end }}

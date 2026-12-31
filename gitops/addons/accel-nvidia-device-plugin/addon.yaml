@@ -55,25 +55,27 @@
 # top-level deviceListStrategy value would apply to every named config
 # at once, which is exactly what this fix must not do.
 #
-# charts/capacity-pool's own NodePool template (issue #162; see that
-# chart's own templates/nodepool.yaml and README "NVIDIA GPU visibility
-# leak" section) sets every device-plugin-method node's
-# nvidia.com/device-plugin.config label to one of the four "-fixed"
-# names above, together with that same EC2NodeClass's spec.userData
-# fix to this node's own /etc/nvidia-container-runtime/config.toml
-# (accept-nvidia-visible-devices-as-volume-mounts: true,
-# accept-nvidia-visible-devices-envvar-when-unprivileged: false) --
-# both are static fields of that one chart's own NodePool/EC2NodeClass
-# pair, so every node it creates from the moment this merges carries
-# both together, atomically, with no rollout order to follow. A node
-# that already existed before this change keeps whatever
+# charts/capacity-pool's own NodePool/EC2NodeClass templates (issue #162;
+# see templates/_helpers.tpl's "capacity-pool.nvidia162" and this chart's
+# own README "NVIDIA GPU visibility leak" section) derive BOTH halves of
+# the fix from one pool-level field, accelerator.nvidiaVisibility: the
+# NodePool's own nvidia.com/device-plugin.config label (one of the four
+# "-fixed" names above) and which of two differently-named EC2NodeClass
+# objects (plain, or "-nvfixed") that same NodePool's nodeClassRef points
+# to -- both are written in that one NodePool object's one API write, so
+# a pool's single field edit changes them together, atomically; there is
+# no second object or second apply for Karpenter to read out of step. A
+# node that already existed before a pool adopted this fix keeps whatever
 # nvidia.com/device-plugin.config label it already had (none, or an
 # un-suffixed value), so it keeps selecting an un-suffixed, envvar
 # config here, matching its own not-yet-fixed config.toml -- unaffected
-# until Karpenter replaces it. config.default stays "whole" (unchanged,
-# envvar) for the same reason: it is what any node with no
-# nvidia.com/device-plugin.config label at all -- every node from
-# before this change -- still resolves to.
+# by the config.toml mechanism itself until Karpenter replaces it (it
+# MAY still be replaced sooner via drift, if the pool's own rendered
+# NodePool spec changes for an unrelated reason -- these are two
+# different mechanisms, see the chart README). config.default stays
+# "whole" (unchanged, envvar) for the same reason: it is what any node
+# with no nvidia.com/device-plugin.config label at all -- every node
+# from before any pool adopted this fix -- still resolves to.
 #
 # securityContext is set explicitly below, not left to this chart's own
 # default derivation (nvidia-device-plugin.requiresCapSysAdmin in its
@@ -128,13 +130,13 @@ values:
   # is config.default, so a node with no nvidia.com/device-plugin.config
   # label at all keeps today's unchanged behavior -- exactly one
   # nvidia.com/gpu per physical device. A pool that sets
-  # accelerator.sharingLabel = {key: "nvidia.com/device-plugin.config",
-  # value: "mps-N"} (capacity-pool chart, additive to
-  # accelerator.methodLabel) gets that many nvidia.com/gpu resources
-  # advertised per physical GPU instead, each backed by the device
-  # plugin's own MPS control daemon -- capacity-pool's own NodePool
-  # template renders the label as "mps-N-fixed", not "mps-N" verbatim,
-  # for a device-plugin-method pool (issue #162).
+  # accelerator.sharingLabel.value = "mps-N" (capacity-pool chart,
+  # additive to accelerator.methodLabel) gets that many nvidia.com/gpu
+  # resources advertised per physical GPU instead, each backed by the
+  # device plugin's own MPS control daemon -- capacity-pool's own NodePool
+  # template derives and renders the label as "mps-N-fixed", not
+  # "mps-N" verbatim, for a device-plugin-method pool whose
+  # accelerator.nvidiaVisibility resolves to "fixed" (issue #162).
   #
   # What this config actually buys, stated precisely rather than
   # overclaimed (upstream README, same section): the MPS control daemon

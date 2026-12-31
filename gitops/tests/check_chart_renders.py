@@ -18,9 +18,15 @@ criterion is met at the level these checks assert, stated explicitly
 since the chart's own rendered comments are not byte-identical to #25's
 original (`gitops/tests/README.md`'s own assumptions section says so):
 
-  * every capacity-pool fixture renders exactly one NodePool, one
-    EC2NodeClass and one ResourceFlavor, joined by name and by the
-    ResourceFlavor's `karpenter.sh/nodepool` node label;
+  * every capacity-pool fixture renders exactly one NodePool and one
+    ResourceFlavor, joined by name and by the ResourceFlavor's
+    `karpenter.sh/nodepool` node label; a device-plugin-method pool
+    (issue #162) renders exactly TWO EC2NodeClass objects (one always
+    named pool.name with no userData, one always named
+    pool.name + "-nvfixed" with userData) -- every other pool renders
+    exactly one, named pool.name, as before issue #162 existed. The
+    NodePool's own nodeClassRef names whichever of the two a
+    device-plugin pool's resolved accelerator.nvidiaVisibility selects;
   * `pool.capacityType` sets exactly one `karpenter.sh/capacity-type`
     requirement: on-demand -> [on-demand], reserved -> [reserved] only,
     flex -> [spot, on-demand];
@@ -158,28 +164,79 @@ def check_capacity_pool(name: str, values: dict, docs: list[dict]) -> None:
     pool_name = pool.get("name")
     capacity_type = pool.get("capacityType", "on-demand")
 
+    accelerator_early = values.get("accelerator") or {}
+    method_early = accelerator_early.get("methodLabel") or {}
+    is_device_plugin = str(method_early.get("value")) == "device-plugin"
+
     nodepools = only(docs, "NodePool")
     nodeclasses = only(docs, "EC2NodeClass")
     flavors = only(docs, "ResourceFlavor")
+    want_nc_count = 2 if is_device_plugin else 1
     check(f"{label} renders exactly one NodePool", len(nodepools) == 1, f"got {len(nodepools)}")
-    check(f"{label} renders exactly one EC2NodeClass", len(nodeclasses) == 1, f"got {len(nodeclasses)}")
+    check(f"{label} renders exactly {want_nc_count} EC2NodeClass object(s) (is_device_plugin={is_device_plugin})",
+          len(nodeclasses) == want_nc_count, f"got {len(nodeclasses)}")
     check(f"{label} renders exactly one ResourceFlavor", len(flavors) == 1, f"got {len(flavors)}")
     others = sorted({d.get("kind") for d in docs} - {"NodePool", "EC2NodeClass", "ResourceFlavor"})
     check(f"{label} renders no other kind (zero new Kubernetes kinds, issue #27 option c)", not others, f"got {others}")
     if not (nodepools and nodeclasses and flavors):
         return
-    np, nc, rf = nodepools[0], nodeclasses[0], flavors[0]
+    np, rf = nodepools[0], flavors[0]
 
-    # --- the join (#17's convention, unchanged by #27)
+    # --- issue #162: a device-plugin pool renders two EC2NodeClass
+    # objects -- pool_name (never has userData) and pool_name + "-nvfixed"
+    # (always has userData) -- unconditionally, regardless of which one
+    # is currently referenced. Everyone else renders exactly one, named
+    # pool_name, exactly as before issue #162 existed.
+    fixed_name = f"{pool_name}-nvfixed"
+    nc_by_name = {(d.get("metadata") or {}).get("name"): d for d in nodeclasses}
+    if is_device_plugin:
+        check(f"{label} renders an EC2NodeClass named {pool_name!r} (legacy, no userData)",
+              pool_name in nc_by_name, f"got names {sorted(nc_by_name)!r}")
+        check(f"{label} renders an EC2NodeClass named {fixed_name!r} (userData present)",
+              fixed_name in nc_by_name, f"got names {sorted(nc_by_name)!r}")
+        if pool_name in nc_by_name:
+            got_ud = (nc_by_name[pool_name].get("spec") or {}).get("userData")
+            check(f"{label} EC2NodeClass {pool_name!r} has no userData",
+                  not got_ud, f"got userData={got_ud!r}")
+        if fixed_name in nc_by_name:
+            got_ud = (nc_by_name[fixed_name].get("spec") or {}).get("userData") or ""
+            check(f"{label} EC2NodeClass {fixed_name!r} userData sets both issue #162 config.toml keys",
+                  "accept-nvidia-visible-devices-envvar-when-unprivileged false" in got_ud
+                  and "accept-nvidia-visible-devices-as-volume-mounts true" in got_ud,
+                  f"got userData={got_ud!r}")
+    else:
+        check(f"{label} renders exactly one EC2NodeClass named pool.name ({pool_name})",
+              list(nc_by_name) == [pool_name], f"got names {sorted(nc_by_name)!r}")
+        if pool_name in nc_by_name:
+            got_ud = (nc_by_name[pool_name].get("spec") or {}).get("userData")
+            check(f"{label} EC2NodeClass {pool_name!r} has no userData (not a device-plugin-method pool)",
+                  not got_ud, f"got userData={got_ud!r}")
+
+    # --- the join (#17's convention) -- the NodePool/ResourceFlavor are
+    # always named pool.name; the EC2NodeClass the NodePool's nodeClassRef
+    # actually points to is pool.name for every non-device-plugin pool,
+    # and whichever of the two issue #162 names a device-plugin pool's
+    # own resolved accelerator.nvidiaVisibility selects.
     np_name = (np.get("metadata") or {}).get("name")
-    nc_name = (nc.get("metadata") or {}).get("name")
     rf_name = (rf.get("metadata") or {}).get("name")
-    check(f"{label} NodePool/EC2NodeClass/ResourceFlavor are all named pool.name ({pool_name})",
-          np_name == nc_name == rf_name == pool_name, f"got {np_name!r}/{nc_name!r}/{rf_name!r}")
+    check(f"{label} NodePool/ResourceFlavor are both named pool.name ({pool_name})",
+          np_name == rf_name == pool_name, f"got {np_name!r}/{rf_name!r}")
     np_spec = (np.get("spec") or {}).get("template", {}).get("spec", {}) or {}
-    check(f"{label} NodePool's nodeClassRef names the EC2NodeClass",
-          (np_spec.get("nodeClassRef") or {}).get("name") == nc_name,
+    raw_visibility = str(accelerator_early.get("nvidiaVisibility") or "")
+    resolved_visibility = None
+    if is_device_plugin:
+        resolved_visibility = "legacy" if raw_visibility == "legacy" else "fixed"
+    want_active_nc_name = fixed_name if resolved_visibility == "fixed" else pool_name
+    check(f"{label} NodePool's nodeClassRef names {want_active_nc_name!r} "
+          f"(is_device_plugin={is_device_plugin}, resolved nvidiaVisibility={resolved_visibility!r})",
+          (np_spec.get("nodeClassRef") or {}).get("name") == want_active_nc_name,
           f"got {np_spec.get('nodeClassRef')!r}")
+    # Every other EC2NodeClass field (reservation/placementGroup/subnet/
+    # SG/metadataOptions) is identical on both objects for a
+    # device-plugin pool (templates/ec2nodeclass.yaml's own shared
+    # "capacity-pool.ec2nodeclassSpec" helper renders them the same way
+    # for both) -- checked against whichever one is currently active.
+    nc = nc_by_name.get(want_active_nc_name) or next(iter(nc_by_name.values()))
     rf_spec = rf.get("spec") or {}
     check(f"{label} ResourceFlavor's nodeLabels['{NODEPOOL_LABEL}'] joins to the NodePool",
           (rf_spec.get("nodeLabels") or {}).get(NODEPOOL_LABEL) == np_name,
@@ -283,6 +340,21 @@ def check_capacity_pool(name: str, values: dict, docs: list[dict]) -> None:
     want_labels = {}
     if method:
         want_labels[method["key"]] = str(method["value"])
+    # issue #162: a device-plugin pool's nvidia.com/device-plugin.config
+    # label is always the chart's own derived value (never the raw
+    # accelerator.sharingLabel verbatim) -- base from
+    # accelerator.sharingLabel.value (default "whole"), "-fixed" appended
+    # when resolved_visibility == "fixed".
+    if is_device_plugin:
+        sharing = accelerator.get("sharingLabel") or {}
+        base = str(sharing.get("value") or "whole")
+        want_device_plugin_label = f"{base}-fixed" if resolved_visibility == "fixed" else base
+        want_labels["nvidia.com/device-plugin.config"] = want_device_plugin_label
+    elif (accelerator.get("sharingLabel") or {}).get("key"):
+        # Not a device-plugin pool: accelerator.sharingLabel renders
+        # verbatim, exactly as it did before issue #162 existed.
+        sharing = accelerator["sharingLabel"]
+        want_labels[sharing["key"]] = str(sharing["value"])
     # distai.dev/efa-attached (review round 5): capacity-pool's own signal
     # that this pool's EC2NodeClass actually attaches an EFA device, read from
     # pool.networkInterfaces containing an interfaceType: efa-only entry -- not from
@@ -384,6 +456,11 @@ EXPECTED_FIXTURES = {
         "expire-after", "placement-group-name", "placement-group-id",
         "placement-group-name-and-id", "placement-group-whitespace-name",
         "invalid-expire-after", "reserved-with-placement-group",
+        # issue #162 third review: one field, one object switch.
+        "nvidia162-default-fixed", "nvidia162-legacy-optout",
+        "nvidia162-explicit-fixed-mps", "nvidia162-visibility-without-device-plugin",
+        "nvidia162-invalid-visibility-value", "nvidia162-wrong-sharing-label-key",
+        "nvidia162-custom-ami-rejected",
     },
     "smoke": {"default", "mem-quota"},
 }
@@ -396,6 +473,8 @@ EXPECTED_MUST_FAIL = {
     "invalid-startup-taint-effect", "duplicate-startup-taint",
     "placement-group-name-and-id", "placement-group-whitespace-name",
     "invalid-expire-after",
+    "nvidia162-visibility-without-device-plugin", "nvidia162-invalid-visibility-value",
+    "nvidia162-wrong-sharing-label-key", "nvidia162-custom-ami-rejected",
 }
 
 

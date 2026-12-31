@@ -266,26 +266,32 @@ accelerator:
   mpsLabel:
     key: ""
     value: ""
-  # nvidiaToolkitConfig (issue #162): false by default -- a pool opts in
-  # explicitly, the same as methodLabel/sharingLabel/mpsLabel above, to
-  # render files/nvidia-toolkit-config.sh into this pool's own
-  # EC2NodeClass.spec.userData (an NVIDIA-specific script; unlike the
-  # three labels above, there is no vendor-neutral form of this one).
-  # Not tied to methodLabel's own value, which this chart does not
-  # branch on (a static-check fixture's own values use an arbitrary
-  # methodLabel.value, "static-check-method", and must keep rendering
-  # correctly). A pool that never sets this gets no userData from this
-  # chart at all, and so cannot drift or be replaced because of a later
-  # edit to that script -- today only the two real NVIDIA device-plugin
-  # cells (gitops/cells/dp-a19-gpu-r3, gitops/cells/dp-34-jobset-r1) set
-  # it; a DRA-method pool does not, deliberately: whether this edit is
-  # needed on a DRA node at all is not established by this PR (the DRA
-  # GPU driver's own CDI allocation path does not read the two keys this
-  # script sets, so there is no known mechanism for it to help there,
-  # and no real-hardware test has looked for a different one) -- left
-  # for a follow-up that can actually test a DRA-method node, not
-  # applied here on a guess.
-  nvidiaToolkitConfig: false
+  # nvidiaVisibility (issue #162): "" (unset, the default), "fixed" or
+  # "legacy" -- ONE field, not two independently-settable ones. See
+  # templates/_helpers.tpl's own "capacity-pool.nvidia162" comment for
+  # the full derivation and every combination this chart fails the
+  # render for rather than guessing, rather than this comment repeating
+  # it. In short: this only has meaning for a pool whose
+  # accelerator.methodLabel.value is "device-plugin" (#19 Decision 2);
+  # every other pool (CPU, Neuron, DRA-method, or this chart's own
+  # static-check-method test fixture) must leave this unset and is
+  # completely unaffected by it. For a device-plugin-method pool, unset
+  # resolves to "fixed" -- secure by default, closing issue #162 without
+  # a pool having to ask for it -- set this to "legacy" explicitly to
+  # opt a specific pool out (this chart's own README documents why a
+  # pool would, and what stays open if it does). The chart derives the
+  # device-plugin.config label's "-fixed" suffix and which of two
+  # differently-named EC2NodeClass objects this pool's NodePool
+  # references from this one field; a pool never spells "-fixed" itself,
+  # so there is no longer a sharingLabel/nvidiaVisibility combination
+  # this chart can render inconsistently -- it fails the render instead.
+  # DRA is not given any opt-in here, deliberately: DRA nodes install the
+  # same nvidia-container-toolkit, and its prestart hook does not care
+  # which allocation mechanism assigned the device, so a DRA node is
+  # likely still exposed to the same leak -- untested on a real DRA
+  # node, tracked as a separate follow-up Issue, not applied here on a
+  # guess.
+  nvidiaVisibility: ""
 
 # Optional team-exclusive taint (#22 Decision 3), rendered exactly like
 # accelerator.taint: a NodePool taint mirrored as a ResourceFlavor

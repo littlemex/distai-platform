@@ -511,42 +511,76 @@ if [[ "${#cell_capacity_pool_files[@]}" -ge 1 ]]; then
     run_check "helm template charts/capacity-pool (values from ${cp_label}/$(basename "${cp_file}"))" \
       bash -c "'${HELM}' template capacity-pool-e2e '${GITOPS_ROOT}/charts/capacity-pool' -f '${CP_VALUES}' > '${RENDERED_DIR}/capacity-pool-${cp_label}.yaml'"
   done
-  # issue #162 (see charts/capacity-pool's own README): a cell's own
-  # values.accelerator.nvidiaToolkitConfig decides whether its rendered
-  # EC2NodeClass carries files/nvidia-toolkit-config.sh's own config.toml
-  # edits in spec.userData at all (templates/ec2nodeclass.yaml's own
-  # guard) -- an opted-in cell's render must have both set_bool lines; a
-  # cell that never opts in must have no userData field at all. Checking
-  # both directions this way still turns red if the .Files.Get wiring in
-  # templates/ec2nodeclass.yaml breaks for an opted-in cell, or if an
-  # opted-in cell's own nvidiaToolkitConfig value is silently dropped
-  # along the way, not only if every cell stops opting in at once.
+  # issue #162 third review (see charts/capacity-pool's own README): a
+  # cell's own accelerator.methodLabel.value == "device-plugin" is now
+  # the ONLY trigger (secure by default, templates/_helpers.tpl's own
+  # "capacity-pool.nvidia162") -- there is no separate opt-in field a
+  # real cell can lose while still being a device-plugin pool, so this
+  # check cannot pass vacuously just because both real cells stopped
+  # setting some flag: it demands the "-fixed"/"-nvfixed" resolution for
+  # EVERY device-plugin cell unless that cell explicitly spells
+  # nvidiaVisibility: legacy, checked per cell, not only "at least one
+  # cell still opts in". A device-plugin cell's render must always
+  # contain both set_bool lines (the "-nvfixed" EC2NodeClass is
+  # unconditional) and exactly two EC2NodeClass documents; its
+  # NodePool's nodeClassRef must end in "-nvfixed" unless that cell
+  # explicitly opted out. A non-device-plugin cell is unaffected, exactly
+  # as before issue #162 existed: one EC2NodeClass, no userData.
   cp_userdata_mismatch=0
   for cp_file in "${cell_capacity_pool_files[@]}"; do
     cp_label="$(basename "$(dirname "$(dirname "${cp_file}")")")-$(basename "${cp_file}" .yaml)"
     cp_rendered="${RENDERED_DIR}/capacity-pool-${cp_label}.yaml"
-    if grep -qE '^\s*nvidiaToolkitConfig:\s*true\s*$' "${cp_file}"; then
-      cp_opted_in=1
+    if grep -qE '^\s*value:\s*device-plugin\s*$' "${cp_file}"; then
+      cp_is_device_plugin=1
     else
-      cp_opted_in=0
+      cp_is_device_plugin=0
     fi
-    if [[ "${cp_opted_in}" -eq 1 ]]; then
+    if [[ "${cp_is_device_plugin}" -eq 1 ]]; then
+      cp_nc_count="$( [[ -f "${cp_rendered}" ]] && grep -c '^kind: EC2NodeClass' "${cp_rendered}" || echo 0)"
+      if [[ "${cp_nc_count}" -ne 2 ]]; then
+        echo "FAIL ${cp_label} is a device-plugin pool but its render has ${cp_nc_count} EC2NodeClass document(s), want 2 (issue #162)"
+        cp_userdata_mismatch=$((cp_userdata_mismatch + 1))
+      fi
       if [[ -f "${cp_rendered}" ]] && grep -q 'set_bool accept-nvidia-visible-devices-envvar-when-unprivileged false' "${cp_rendered}" \
           && grep -q 'set_bool accept-nvidia-visible-devices-as-volume-mounts true' "${cp_rendered}"; then
         :
       else
-        echo "FAIL ${cp_label} sets accelerator.nvidiaToolkitConfig: true but its rendered EC2NodeClass.spec.userData is missing issue #162's config.toml edits"
+        echo "FAIL ${cp_label} is a device-plugin pool but its render is missing issue #162's config.toml edits"
         cp_userdata_mismatch=$((cp_userdata_mismatch + 1))
       fi
+      if grep -qE '^\s*nvidiaVisibility:\s*legacy\s*$' "${cp_file}"; then
+        cp_want_suffix=""
+      else
+        cp_want_suffix="-nvfixed"
+      fi
+      cp_nodeclassref_name="$( [[ -f "${cp_rendered}" ]] && grep -A2 'nodeClassRef:' "${cp_rendered}" | grep 'name:' | head -1 | sed -E 's/^\s*name:\s*//' || true)"
+      if [[ -n "${cp_want_suffix}" ]]; then
+        if [[ "${cp_nodeclassref_name}" == *"-nvfixed"* ]]; then
+          :
+        else
+          echo "FAIL ${cp_label} is a device-plugin pool not opted out, but its NodePool's nodeClassRef (${cp_nodeclassref_name}) does not reference the -nvfixed EC2NodeClass"
+          cp_userdata_mismatch=$((cp_userdata_mismatch + 1))
+        fi
+      else
+        if [[ "${cp_nodeclassref_name}" == *"-nvfixed"* ]]; then
+          echo "FAIL ${cp_label} sets nvidiaVisibility: legacy, but its NodePool's nodeClassRef (${cp_nodeclassref_name}) still references the -nvfixed EC2NodeClass"
+          cp_userdata_mismatch=$((cp_userdata_mismatch + 1))
+        fi
+      fi
     else
+      cp_nc_count="$( [[ -f "${cp_rendered}" ]] && grep -c '^kind: EC2NodeClass' "${cp_rendered}" || echo 0)"
+      if [[ "${cp_nc_count}" -ne 1 ]]; then
+        echo "FAIL ${cp_label} is not a device-plugin pool but its render has ${cp_nc_count} EC2NodeClass document(s), want 1"
+        cp_userdata_mismatch=$((cp_userdata_mismatch + 1))
+      fi
       if [[ -f "${cp_rendered}" ]] && grep -q '^\s*userData:' "${cp_rendered}"; then
-        echo "FAIL ${cp_label} does not set accelerator.nvidiaToolkitConfig: true but its rendered EC2NodeClass still has a spec.userData"
+        echo "FAIL ${cp_label} is not a device-plugin pool but its rendered EC2NodeClass still has a spec.userData"
         cp_userdata_mismatch=$((cp_userdata_mismatch + 1))
       fi
     fi
   done
   if [[ "${cp_userdata_mismatch}" -eq 0 ]]; then
-    echo "PASS every cells/*/capacity-pool/*.yaml's rendered EC2NodeClass.spec.userData matches its own accelerator.nvidiaToolkitConfig opt-in (issue #162, ${#cell_capacity_pool_files[@]} file(s))"
+    echo "PASS every cells/*/capacity-pool/*.yaml's rendered EC2NodeClass pairing matches its own resolved accelerator.nvidiaVisibility (issue #162, ${#cell_capacity_pool_files[@]} file(s))"
   else
     failures=$((failures + cp_userdata_mismatch))
   fi
@@ -644,12 +678,13 @@ fi
 #
 # Half 1: charts/capacity-pool's EC2NodeClass.spec.userData embeds
 # files/nvidia-toolkit-config.sh verbatim (not a second, hand re-typed
-# copy of the edit logic), rendered only for a pool whose own values set
-# accelerator.nvidiaToolkitConfig: true. The script's own two set_bool
-# calls are checked here; every real cell's actual rendered output,
-# checked against that same cell's own opt-in, is checked above,
-# immediately after the existing per-cell capacity-pool render loop
-# (not duplicated here against a synthetic minimal-values render).
+# copy of the edit logic), rendered only for a pool whose own effective
+# accelerator.nvidiaVisibility resolves to "fixed". The script's own two
+# set_bool calls are checked here; every real cell's actual rendered
+# output, checked against that same cell's own resolved visibility, is
+# checked above, immediately after the existing per-cell capacity-pool
+# render loop (not duplicated here against a synthetic minimal-values
+# render).
 TOOLKIT_SCRIPT="${GITOPS_ROOT}/charts/capacity-pool/files/nvidia-toolkit-config.sh"
 if [[ -f "${TOOLKIT_SCRIPT}" ]]; then
   if grep -q 'set_bool accept-nvidia-visible-devices-envvar-when-unprivileged false' "${TOOLKIT_SCRIPT}" \
@@ -659,14 +694,49 @@ if [[ -f "${TOOLKIT_SCRIPT}" ]]; then
     echo "FAIL charts/capacity-pool/files/nvidia-toolkit-config.sh is missing one or both of the two config.toml key edits issue #162 requires"
     failures=$((failures + 1))
   fi
+  # issue #162 third review, blocker "the boot script still fails open":
+  # a plain `set -euo pipefail` does not propagate the ERR trap into a
+  # function (set_bool, nvidia_capable) -- `set -E` (errtrace) is
+  # required for fail_closed to actually fire on a failure inside one of
+  # those functions. Checked statically here so deleting -E regresses
+  # this even if nobody runs check_nvidia_toolkit_config.sh's own
+  # mktemp/mv-failure-style scenarios by hand.
+  if grep -qE '^set -Eeuo pipefail' "${TOOLKIT_SCRIPT}"; then
+    echo "PASS charts/capacity-pool/files/nvidia-toolkit-config.sh sets -E (errtrace) so its ERR trap reaches failures inside a function"
+  else
+    echo "FAIL charts/capacity-pool/files/nvidia-toolkit-config.sh does not set -E (errtrace) -- a failure inside set_bool() or nvidia_capable() would not reach fail_closed"
+    failures=$((failures + 1))
+  fi
+  # fail_closed must mask kubelet before it ever attempts shutdown -- the
+  # new defense-in-depth line for "shutdown itself failed, or the
+  # instance came back instead of powering off".
+  if grep -q 'systemctl mask kubelet' "${TOOLKIT_SCRIPT}"; then
+    echo "PASS charts/capacity-pool/files/nvidia-toolkit-config.sh masks kubelet inside fail_closed before attempting shutdown"
+  else
+    echo "FAIL charts/capacity-pool/files/nvidia-toolkit-config.sh does not mask kubelet inside fail_closed"
+    failures=$((failures + 1))
+  fi
+  # nvidia_capable() must not shell out to lspci through a pipe into
+  # grep -q: that pipeline is a SIGPIPE/pipefail false-negative hazard
+  # (see the script's own comment) and must have been replaced by a
+  # direct /sys/bus/pci/devices read.
+  if grep -q 'lspci' "${TOOLKIT_SCRIPT}"; then
+    echo "FAIL charts/capacity-pool/files/nvidia-toolkit-config.sh still shells out to lspci -- nvidia_capable() must read /sys/bus/pci/devices/*/vendor directly instead"
+    failures=$((failures + 1))
+  else
+    echo "PASS charts/capacity-pool/files/nvidia-toolkit-config.sh does not depend on lspci"
+  fi
 else
   echo "FAIL charts/capacity-pool/files/nvidia-toolkit-config.sh does not exist (issue #162's userData half is missing)"
   failures=$((failures + 1))
 fi
 
-# Half 1b: the edit logic itself is exercised against five real fixtures
-# (active key, commented key, missing key with a trailing table, missing
-# file, and a second run / idempotency check) -- see
+# Half 1b: the edit logic itself is exercised against three fixture
+# FILES (active key, commented key, missing key with a trailing table),
+# reused across six SCENARIOS (those three, plus a missing config file
+# while not NVIDIA-capable, a missing config file while NVIDIA-capable --
+# the only scenario that must fail closed -- and a second run /
+# idempotency check against the commented fixture) -- see
 # tests/fixtures/capacity-pool/nvidia-toolkit-config/ and
 # tests/check_nvidia_toolkit_config.sh.
 TOOLKIT_CONFIG_FIXTURE_TEST="${GITOPS_ROOT}/tests/check_nvidia_toolkit_config.sh"
@@ -767,6 +837,12 @@ expect_render_failure=(
   "capacity-pool/placement-group-name-and-id"
   "capacity-pool/placement-group-whitespace-name"
   "capacity-pool/invalid-expire-after"
+  # issue #162 third review: the chart fails the render, rather than
+  # guessing, for every nvidiaVisibility combination it cannot derive.
+  "capacity-pool/nvidia162-visibility-without-device-plugin"
+  "capacity-pool/nvidia162-invalid-visibility-value"
+  "capacity-pool/nvidia162-wrong-sharing-label-key"
+  "capacity-pool/nvidia162-custom-ami-rejected"
 )
 must_fail() {
   local key="$1" f

@@ -99,6 +99,15 @@ def main(addon_path: str) -> int:
           isinstance(default_name, str) and default_name in plain_names,
           f"got {default_name!r}, non-\"-fixed\" entries are {sorted(plain_names)}")
 
+    # issue #162 third review, item 5: no existing test asserted this
+    # was actually present in the rendered manifest at all -- this chart
+    # release's own values.securityContext.capabilities.add must contain
+    # SYS_ADMIN, set explicitly rather than left to the upstream chart's
+    # own derivation (addon.yaml's own top comment explains why).
+    caps = deep_get(doc, "values", "securityContext", "capabilities", "add") or []
+    check("values.securityContext.capabilities.add contains SYS_ADMIN",
+          isinstance(caps, list) and "SYS_ADMIN" in caps, f"got {caps!r}")
+
     if FAILURES:
         print(f"\nRESULT FAIL: {len(FAILURES)} device-plugin config.map check(s) failed")
         return 1
@@ -130,7 +139,7 @@ def _baseline_config_map() -> dict:
     }
 
 
-def _write_addon(path: str, config_map: dict, default_name: str = "whole") -> None:
+def _write_addon(path: str, config_map: dict, default_name: str = "whole", with_sys_admin: bool = True) -> None:
     doc = {
         "addon": "accel-nvidia-device-plugin",
         "values": {
@@ -140,6 +149,8 @@ def _write_addon(path: str, config_map: dict, default_name: str = "whole") -> No
             },
         },
     }
+    if with_sys_admin:
+        doc["values"]["securityContext"] = {"capabilities": {"add": ["SYS_ADMIN"]}}
     with open(path, "w", encoding="utf-8") as f:
         yaml.safe_dump(doc, f)
 
@@ -229,6 +240,14 @@ def selftest() -> int:
         "removing every \"-fixed\" entry fails the \"at least one fixed entry\" rule",
         _no_fixed_entries,
         "at least one \"-fixed\" entry exists in config.map",
+    )
+
+    case(
+        # issue #162 third review, item 5: removing securityContext
+        # entirely must fail only the SYS_ADMIN rule, not every rule.
+        "removing securityContext fails only the SYS_ADMIN rule",
+        lambda path: _write_addon(path, _baseline_config_map(), with_sys_admin=False),
+        "values.securityContext.capabilities.add contains SYS_ADMIN",
     )
 
     failures = 0

@@ -13,13 +13,12 @@
 # re-typed copy.
 #
 # Rendered only into a pool's own EC2NodeClass.spec.userData when that
-# pool's own values set accelerator.nvidiaToolkitConfig: true
-# (templates/ec2nodeclass.yaml) -- today the two real NVIDIA
-# device-plugin cells (gitops/cells/dp-a19-gpu-r3,
-# gitops/cells/dp-34-jobset-r1), not every pool this chart renders: a
-# CPU, Neuron or DRA-method pool that never opts in gets no userData
-# from this chart at all, so it cannot drift or have running jobs
-# evicted because of a later edit to this script.
+# pool's own effective accelerator.nvidiaVisibility resolves to "fixed"
+# (templates/ec2nodeclass.yaml and _helpers.tpl's own
+# capacity-pool.nvidiaVisibility) -- not every pool this chart renders: a
+# CPU, Neuron, DRA-method, or opted-out device-plugin pool gets no userData
+# from this chart at all, so it cannot drift or have running jobs evicted
+# because of a later edit to this script.
 # The file-existence check below is a second, independent guard for an
 # opted-in pool whose own node turns out not to have the toolkit
 # installed; nvidia_capable() additionally fails this node's own boot
@@ -27,45 +26,93 @@
 # NVIDIA-capable, rather than quietly treating a moved or missing
 # config path as "nothing to do".
 #
-# Not applied to a DRA-method pool in this PR: the DRA GPU driver's own
-# CDI allocation path does not read the two keys this script sets, so
-# there is no known mechanism for this edit to help a DRA node, and no
-# real-hardware test has looked for a different leak there -- left for
-# a follow-up that can actually test a DRA-method node.
+# Not applied to a DRA-method pool in this PR: DRA nodes install the same
+# nvidia-container-toolkit package, and that toolkit's own prestart hook
+# does not distinguish DRA-allocated devices from device-plugin-allocated
+# ones -- it only looks at whether the container itself is "privileged"
+# under its own definition. An unprivileged container's
+# NVIDIA_VISIBLE_DEVICES=all is read through the same legacy envvar path
+# this script disables, so a DRA node is likely still exposed to the same
+# leak this script closes here -- untested on a real DRA node, left for a
+# follow-up Issue, not assumed safe by omission.
 #
 # Fails closed, not open: if this node looks NVIDIA-capable but the config
 # file is missing, or the edit below cannot be verified to have taken
-# effect afterward, this script shuts the instance down rather than let it
-# join the cluster in an unverified state. A userData script's own failure
-# does not, by itself, stop kubelet from starting on this platform's AMI
-# (cloud-init logs a failed user-data script and continues the rest of
-# boot) -- shutting the instance down is this script's own, explicit
-# enforcement of "never joins at all", not a property of userData failure
-# on its own.
-set -euo pipefail
+# effect afterward, this script masks kubelet and shuts the instance down
+# rather than let it join the cluster in an unverified state. A userData
+# script's own failure does not, by itself, stop kubelet from starting on
+# this platform's AMI (cloud-init logs a failed user-data script and
+# continues the rest of boot) -- masking kubelet and shutting the instance
+# down are this script's own, explicit enforcement of "never joins at
+# all", not a property of userData failure on its own. kubelet is masked
+# BEFORE the shutdown attempt, not after: if shutdown itself fails, or the
+# instance is restarted by something outside this script's control instead
+# of actually powering off, kubelet still cannot start and join the
+# cluster in an unverified state.
+#
+# set -E (errtrace): the ERR trap below is not inherited into a function
+# call, a subshell, or a command substitution unless this is set -- without
+# it, a failure inside set_bool() (for example mv failing on a full disk)
+# would exit this script under plain set -e without ever running
+# fail_closed, silently leaving kubelet free to start anyway.
+set -Eeuo pipefail
 
 CFG="${CFG:-/etc/nvidia-container-runtime/config.toml}"
 
+# NVIDIA's PCI vendor ID, read directly from /sys -- not `lspci | grep`.
+# lspci piped into `grep -q` is a SIGPIPE hazard under pipefail: grep -q
+# exits as soon as it finds a match, which can send SIGPIPE to a
+# still-writing lspci; with pipefail set, that SIGPIPE-killed lspci makes
+# the whole pipeline register as "failed", which this script would
+# otherwise read as "lspci itself failed" and fall through to "not
+# NVIDIA-capable" -- a false negative most likely on a multi-GPU instance
+# with long lspci output (more text for grep to match early), and one this
+# script's own earlier g4dn.xlarge test (one GPU, short output) would
+# never have triggered or caught. Reading /sys directly also removes the
+# dependency on the lspci binary existing on PATH at all -- a second,
+# independent false-negative path the pipe version also fell into.
+NVIDIA_PCI_VENDOR_ID="0x10de"
+# Overridable only so the fixture test suite (check_nvidia_toolkit_config.sh)
+# can point this at an empty directory and get a deterministic "not
+# NVIDIA-capable" result on any host, including one that actually has an
+# NVIDIA GPU -- never set on a real node, where the default
+# /sys/bus/pci/devices is always what is read.
+SYS_PCI_DEVICES_DIR="${NVIDIA_TOOLKIT_CONFIG_SYS_PCI_DEVICES_DIR:-/sys/bus/pci/devices}"
+
 nvidia_capable() {
     command -v nvidia-ctk >/dev/null 2>&1 && return 0
-    command -v lspci >/dev/null 2>&1 && lspci 2>/dev/null | grep -qi nvidia && return 0
+    local vendor_file vendor
+    for vendor_file in "${SYS_PCI_DEVICES_DIR}"/*/vendor; do
+        [ -e "${vendor_file}" ] || continue
+        vendor="$(cat "${vendor_file}" 2>/dev/null || true)"
+        if [ "${vendor}" = "${NVIDIA_PCI_VENDOR_ID}" ]; then
+            return 0
+        fi
+    done
     return 1
 }
 
 fail_closed() {
     echo "[nvidia-toolkit-config] FATAL: $1 -- this node must not join with an unverified GPU-visibility setting" >&2
+    # Mask kubelet first, before attempting shutdown: even if shutdown
+    # fails, is delayed, or the instance comes back up instead of powering
+    # off, kubelet still cannot start and join the cluster in an
+    # unverified state. systemctl mask (not just stop) also survives any
+    # later `systemctl start kubelet` that does not first unmask it.
+    systemctl mask kubelet >/dev/null 2>&1 || true
     shutdown -h now >/dev/null 2>&1 || poweroff >/dev/null 2>&1 || true
     exit 1
 }
 
 # Any command that fails without being explicitly checked below (not only
 # the ones this script anticipates) still reaches fail_closed, not a bare
-# `set -e` exit that would leave kubelet free to start anyway.
+# `set -e` exit that would leave kubelet free to start anyway. Requires
+# set -E above to also fire inside set_bool() and nvidia_capable().
 trap 'fail_closed "unexpected failure at line ${LINENO}"' ERR
 
 if [ ! -f "${CFG}" ]; then
     if nvidia_capable; then
-        fail_closed "${CFG} does not exist, but this node looks NVIDIA-capable (nvidia-ctk or an NVIDIA PCI device is present)"
+        fail_closed "${CFG} does not exist, but this node looks NVIDIA-capable (nvidia-ctk present, or an NVIDIA PCI device at vendor ${NVIDIA_PCI_VENDOR_ID})"
     fi
     echo "[nvidia-toolkit-config] ${CFG} does not exist on this node -- not an NVIDIA node, or the toolkit is not installed here -- nothing to do" >&2
     exit 0
@@ -131,14 +178,33 @@ set_bool() {
 set_bool accept-nvidia-visible-devices-envvar-when-unprivileged false
 set_bool accept-nvidia-visible-devices-as-volume-mounts true
 
+# Verify the staged top-level region before it is ever written over CFG:
+# if this does not already hold both required keys in memory, nothing has
+# touched the real file yet.
+if ! grep -qE '^[[:space:]]*accept-nvidia-visible-devices-envvar-when-unprivileged[[:space:]]*=[[:space:]]*false[[:space:]]*$' "${HEAD_FILE}" \
+        || ! grep -qE '^[[:space:]]*accept-nvidia-visible-devices-as-volume-mounts[[:space:]]*=[[:space:]]*true[[:space:]]*$' "${HEAD_FILE}"; then
+    fail_closed "staged edit is missing one or both required keys before it was ever written to ${CFG}"
+fi
+
 cat "${HEAD_FILE}" "${TAIL_FILE}" >"${STAGE}.merged" || fail_closed "could not reassemble the edited config"
 chmod --reference="${CFG}" "${STAGE}.merged" 2>/dev/null || chmod 0644 "${STAGE}.merged"
 mv "${STAGE}.merged" "${CFG}" || fail_closed "final mv of the edited config over ${CFG} failed"
 
-if ! grep -qE '^[[:space:]]*accept-nvidia-visible-devices-envvar-when-unprivileged[[:space:]]*=[[:space:]]*false[[:space:]]*$' "${CFG}" \
-        || ! grep -qE '^[[:space:]]*accept-nvidia-visible-devices-as-volume-mounts[[:space:]]*=[[:space:]]*true[[:space:]]*$' "${CFG}"; then
-    fail_closed "verification failed: both keys are not active with the required values in ${CFG} after the edit"
+# Read CFG back and re-split it the same way set_bool() does, so this
+# check can only be satisfied by a top-level occurrence -- not one that
+# happens to live inside a later [table], which the pre-edit staged check
+# above already ruled out but a filesystem-level surprise during mv (for
+# example a different inode re-appearing with old content) would not.
+VERIFY_HEADER_LINE="$(grep -nE '^[[:space:]]*\[' "${CFG}" | head -1 | cut -d: -f1 || true)"
+if [ -n "${VERIFY_HEADER_LINE}" ]; then
+    VERIFY_HEAD="$(head -n "$((VERIFY_HEADER_LINE - 1))" "${CFG}")"
+else
+    VERIFY_HEAD="$(cat "${CFG}")"
+fi
+if ! printf '%s\n' "${VERIFY_HEAD}" | grep -qE '^[[:space:]]*accept-nvidia-visible-devices-envvar-when-unprivileged[[:space:]]*=[[:space:]]*false[[:space:]]*$' \
+        || ! printf '%s\n' "${VERIFY_HEAD}" | grep -qE '^[[:space:]]*accept-nvidia-visible-devices-as-volume-mounts[[:space:]]*=[[:space:]]*true[[:space:]]*$'; then
+    fail_closed "verification failed: both keys are not active with the required values in the top-level region of ${CFG} after the edit"
 fi
 
 echo "[nvidia-toolkit-config] ${CFG} now reads:"
-grep -nE '^[[:space:]]*(accept-nvidia-visible-devices-envvar-when-unprivileged|accept-nvidia-visible-devices-as-volume-mounts)[[:space:]]*=' "${CFG}"
+printf '%s\n' "${VERIFY_HEAD}" | grep -nE '^[[:space:]]*(accept-nvidia-visible-devices-envvar-when-unprivileged|accept-nvidia-visible-devices-as-volume-mounts)[[:space:]]*='
