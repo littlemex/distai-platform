@@ -73,6 +73,16 @@ values:
     methodLabel:
       key: distai.dev/nvidia-gpu-method
       value: device-plugin
+    # issue #162: names the config.map entry (accel-nvidia-device-plugin's
+    # own addon.yaml) this pool's nodes select, paired with this same
+    # chart's own EC2NodeClass.spec.userData fix to each node's NVIDIA
+    # toolkit config. "whole-fixed" is the plain, no-sharing entry that
+    # carries flags.plugin.deviceListStrategy: volume-mounts; "whole"
+    # (upstream's own default, envvar, no suffix) is unaffected and is
+    # what a node from before this value existed keeps selecting.
+    sharingLabel:
+      key: nvidia.com/device-plugin.config
+      value: whole-fixed
 valuesFrom:
   # The Cluster generator's own "name" field: this cell's cluster_name.
   - helmKey: clusterName

@@ -44,38 +44,50 @@
 # state (AGENTS.md section 4): always present, targets empty by default -
 # with no NodePool carrying the label, the DaemonSet schedules nothing.
 #
-# config.map.*.flags.plugin.deviceListStrategy: volume-mounts (issue
-# #162, every named config below, not only "whole" -- MPS sharing and
-# the device-list strategy are independent axes of the same schema).
-# Paired with charts/capacity-pool's own EC2NodeClass.spec.userData
-# (files/nvidia-toolkit-config.sh, see that chart's own README "NVIDIA
-# GPU visibility leak" section), which sets
-# accept-nvidia-visible-devices-as-volume-mounts: true and
-# accept-nvidia-visible-devices-envvar-when-unprivileged: false in
-# /etc/nvidia-container-runtime/config.toml at node boot: this
-# platform's device-plugin method used the chart's own default
-# ("envvar") until now, which is also the one half of the
-# NVIDIA-documented leak closure this platform's half of the fix
-# controls. Shipping only this half, on a node that already has
-# accept-nvidia-visible-devices-envvar-when-unprivileged: true, breaks
-# every real nvidia.com/gpu allocation on that node (the plugin's
-# volume-mount marker is never honored if the toolkit still only reads
-# the envvar), not merely leave the leak open -- so this half's
-# DaemonSet rollout must reach every existing node BEFORE the
-# capacity-pool change ships (the userData change only ever affects a
-# newly launched node, never an existing one, so this order is a
-# one-time GitOps merge-order requirement, not a per-node race: see the
-# fix's own pull request and that chart's own README for the full
-# mechanism and the pinned NVIDIA documentation).
-# flags.plugin.deviceListStrategy is the chart's own
-# nested-config-file shape, not a top-level Helm value (k8s-device-plugin
-# README, "As a configuration file" / "Passing configuration to the
-# plugin via a ConfigMap", tag v0.20.2, confirmed 2026-12-31) -- setting
-# deviceListStrategy: volume-mounts at this file's own top level (the
-# "Setting other helm chart values" form the same README also
-# documents) would not apply per named config, and the per-config shape
-# is what this chart's own node-label-driven multi-config mechanism
-# (config.map, used above for MPS) already depends on.
+# issue #162: four of the named configs below ("whole-fixed",
+# "mps-2-fixed", "mps-3-fixed", "mps-4-fixed") set
+# flags.plugin.deviceListStrategy: volume-mounts; the un-suffixed names
+# ("whole", "mps-2", "mps-3", "mps-4") are upstream's own unmodified
+# default (envvar) and are unchanged by this PR. flags.plugin.deviceListStrategy
+# is this chart's own nested-config-file shape, not a top-level Helm
+# value (k8s-device-plugin README, "As a configuration file" / "Passing
+# configuration to the plugin via a ConfigMap", tag v0.20.2) -- a
+# top-level deviceListStrategy value would apply to every named config
+# at once, which is exactly what this fix must not do.
+#
+# charts/capacity-pool's own NodePool template (issue #162; see that
+# chart's own templates/nodepool.yaml and README "NVIDIA GPU visibility
+# leak" section) sets every device-plugin-method node's
+# nvidia.com/device-plugin.config label to one of the four "-fixed"
+# names above, together with that same EC2NodeClass's spec.userData
+# fix to this node's own /etc/nvidia-container-runtime/config.toml
+# (accept-nvidia-visible-devices-as-volume-mounts: true,
+# accept-nvidia-visible-devices-envvar-when-unprivileged: false) --
+# both are static fields of that one chart's own NodePool/EC2NodeClass
+# pair, so every node it creates from the moment this merges carries
+# both together, atomically, with no rollout order to follow. A node
+# that already existed before this change keeps whatever
+# nvidia.com/device-plugin.config label it already had (none, or an
+# un-suffixed value), so it keeps selecting an un-suffixed, envvar
+# config here, matching its own not-yet-fixed config.toml -- unaffected
+# until Karpenter replaces it. config.default stays "whole" (unchanged,
+# envvar) for the same reason: it is what any node with no
+# nvidia.com/device-plugin.config label at all -- every node from
+# before this change -- still resolves to.
+#
+# securityContext is set explicitly below, not left to this chart's own
+# default derivation (nvidia-device-plugin.requiresCapSysAdmin in its
+# own templates/_helpers.tpl, read from its own pulled chart source,
+# tag v0.20.2): that helper already resolves to true whenever
+# values.config.map is used at all (its own hasConfigMap branch, taken
+# before it would otherwise range over each entry's own flags), which
+# this platform's device-plugin release has done since before issue
+# #162 for MPS sharing -- so SYS_ADMIN was already granted on this
+# chart's main-branch render, independent of deviceListStrategy or
+# migStrategy content in any one named config, and does not change
+# because of the entries added here. Setting it explicitly removes the
+# dependency on that derivation entirely, so a later edit to any one
+# named config's flags cannot silently change it.
 addon: accel-nvidia-device-plugin
 # RFC #41 Decision 1: gitops/addons/ is delivered unconditionally to
 # every cell, no opt-out, and check_addon_tiers.py requires every
@@ -109,16 +121,20 @@ values:
   # GPU sub-device sharing via NVIDIA's own MPS control daemon (this
   # chart's `sharing.mps` config block, confirmed against the upstream
   # README's "With CUDA MPS" section, tag v0.20.2, fetched 2026-11-22; MPS
-  # is marked experimental upstream since v0.15.0). One named config per
-  # replica count this platform has actually measured; "whole" (no
-  # sharing block at all) is config.default, so a node without
-  # capacity-pool's new accelerator.sharingLabel keeps today's unchanged
-  # behavior -- exactly one nvidia.com/gpu per physical device. A pool
-  # that sets accelerator.sharingLabel = {key:
-  # "nvidia.com/device-plugin.config", value: "mps-N"} (capacity-pool
-  # chart, additive to accelerator.methodLabel) gets that many
-  # nvidia.com/gpu resources advertised per physical GPU instead, each
-  # backed by the device plugin's own MPS control daemon.
+  # is marked experimental upstream since v0.15.0). One named config pair
+  # per replica count this platform has actually measured (an unsuffixed,
+  # envvar entry and its own "-fixed", volume-mounts entry -- issue #162,
+  # see the comment above config.map); "whole" (no sharing block at all)
+  # is config.default, so a node with no nvidia.com/device-plugin.config
+  # label at all keeps today's unchanged behavior -- exactly one
+  # nvidia.com/gpu per physical device. A pool that sets
+  # accelerator.sharingLabel = {key: "nvidia.com/device-plugin.config",
+  # value: "mps-N"} (capacity-pool chart, additive to
+  # accelerator.methodLabel) gets that many nvidia.com/gpu resources
+  # advertised per physical GPU instead, each backed by the device
+  # plugin's own MPS control daemon -- capacity-pool's own NodePool
+  # template renders the label as "mps-N-fixed", not "mps-N" verbatim,
+  # for a device-plugin-method pool (issue #162).
   #
   # What this config actually buys, stated precisely rather than
   # overclaimed (upstream README, same section): the MPS control daemon
@@ -136,6 +152,13 @@ values:
   # equal-share accounting) or the separate DRA GPU driver's own MPS
   # claim shape, not used by this platform today (#19 Decision 2 chose
   # device-plugin as the opt-in default method).
+  # securityContext (issue #162): explicit, not derived. See the comment
+  # above config.map for why this is the same value this release has
+  # already rendered since before issue #162.
+  securityContext:
+    capabilities:
+      add:
+        - SYS_ADMIN
   config:
     default: whole
     map:
@@ -143,9 +166,34 @@ values:
         version: v1
         flags:
           migStrategy: none
+      mps-2: |-
+        version: v1
+        sharing:
+          mps:
+            resources:
+            - name: nvidia.com/gpu
+              replicas: 2
+      mps-3: |-
+        version: v1
+        sharing:
+          mps:
+            resources:
+            - name: nvidia.com/gpu
+              replicas: 3
+      mps-4: |-
+        version: v1
+        sharing:
+          mps:
+            resources:
+            - name: nvidia.com/gpu
+              replicas: 4
+      whole-fixed: |-
+        version: v1
+        flags:
+          migStrategy: none
           plugin:
             deviceListStrategy: volume-mounts
-      mps-2: |-
+      mps-2-fixed: |-
         version: v1
         flags:
           plugin:
@@ -155,7 +203,7 @@ values:
             resources:
             - name: nvidia.com/gpu
               replicas: 2
-      mps-3: |-
+      mps-3-fixed: |-
         version: v1
         flags:
           plugin:
@@ -165,7 +213,7 @@ values:
             resources:
             - name: nvidia.com/gpu
               replicas: 3
-      mps-4: |-
+      mps-4-fixed: |-
         version: v1
         flags:
           plugin:
