@@ -306,9 +306,13 @@ this chart's own rendering.
 
 ### NVIDIA GPU visibility leak (issue #162)
 
-Every device-plugin-method pool (`accelerator.methodLabel.value:
-device-plugin`) renders **two** `EC2NodeClass` objects, unconditionally:
-the pool's own plain name (no `userData`, identical to every pool
+Every device-plugin-method pool (`accelerator.methodLabel.key:
+distai.dev/nvidia-gpu-method`, `.value: device-plugin` -- the key, not
+the value alone, since a Neuron-method pool's own `methodLabel` also
+carries `value: device-plugin`) renders **two** `EC2NodeClass` objects
+on an `amiFamily` this chart has verified `files/nvidia-toolkit-config.sh`
+for (today, `AL2023` only; see the paragraph below for a pool on any
+other family): the pool's own plain name (no `userData`, identical to every pool
 before issue #162) and a second object named `<pool>-nvfixed`, whose
 `spec.userData` (`files/nvidia-toolkit-config.sh`, embedded with every
 full-line comment stripped) edits
@@ -328,6 +332,17 @@ second, independent guard for a node that turns out not to have the
 toolkit installed; `nvidia_capable()` fails that node's own boot closed
 instead of treating a missing file as always safe to ignore (see "Fails
 closed" below).
+
+**On an `amiFamily` this chart has not verified the script for** (any
+value other than `AL2023` today -- see `templates/ec2nodeclass.yaml`'s
+own `$amiFamiliesThisScriptSupports` check), a device-plugin-method pool
+must set `nvidiaVisibility: legacy` to render at all: the render fails
+loudly otherwise, rather than ship an unverified `userData` script for
+an `amiFamily` it was never checked against. A `legacy` pool on such a
+family renders only the plain `EC2NodeClass`, with no `userData` at
+all -- the `-nvfixed` object is not rendered for it, since there is no
+value this pool's own `nvidiaVisibility` could resolve to on this family
+that would ever reference it.
 
 **The two `EC2NodeClass` objects are never shared outside this chart's
 own release.** Nothing in Karpenter itself enforces this: a different
@@ -349,8 +364,12 @@ whether kubelet's device-plugin `Allocate()` RPC was ever invoked for it
 -- a Pod that requested zero `nvidia.com/gpu` could still see every GPU on
 the node. The two settings this script sets
 (`accept-nvidia-visible-devices-envvar-when-unprivileged = false`,
-`accept-nvidia-visible-devices-as-volume-mounts = true`) make the toolkit
-trust only the device list kubelet itself mounts in.
+`accept-nvidia-visible-devices-as-volume-mounts = true`) stop an
+unprivileged container's own `NVIDIA_VISIBLE_DEVICES=all` from being
+honored, which is what the leak above depends on -- not a general
+guarantee that the toolkit only ever trusts a device list kubelet
+itself mounted in; see "What this does not close" below for the two
+ways a container can still reach a device this way.
 
 A plain-bash `spec.userData` script on this chart's pinned `AL2023`
 `amiFamily` runs before either `containerd` or `kubelet` starts --
@@ -405,10 +424,12 @@ attempt fails closed the same way.
 pool's own single `accelerator.nvidiaVisibility` write changes exactly
 one `NodePool` object -- its `nodeClassRef.name` and its
 `nvidia.com/device-plugin.config` label, together, in that one API
-write -- and nothing else; both `EC2NodeClass` objects this chart
-renders for that pool already exist unconditionally, before and after
-the change, so flipping the field can never point at an object Helm
-has pruned. A node that already existed when a pool's own field changes
+write -- and nothing else; on a supported `amiFamily`, both
+`EC2NodeClass` objects this chart renders for that pool already exist
+before and after the change, so flipping the field can never point at
+an object Helm has pruned (on an unsupported `amiFamily`, only `legacy`
+ever renders a valid object at all, so there is no second object to
+point at either way). A node that already existed when a pool's own field changes
 keeps whatever `EC2NodeClass`/label it actually launched with (Karpenter
 does not rewrite `userData` or a running node's own labels) -- but the
 *template* that field edits is exactly what Karpenter's own drift
@@ -446,15 +467,19 @@ safe two-step procedure, each step provable independently:
    with a `-fixed`/`-nvfixed` resolution (a pool whose `NodeClaim`s have
    all drained but whose own values still resolve to `fixed` would
    immediately re-create one on its very next scale-up). Only once every
-   value column above shows no `-fixed` suffix anywhere can the `-fixed`
-   entries be removed from `accel-nvidia-device-plugin`'s own
-   `config.map` with nothing left that reads them --
-   `gitops/tests/check_device_plugin_config_map.py --revert-step2` is
-   the tested way to run the checker through exactly this step (its own
-   plain/`-fixed` pairing rule, and the separate "at least one `-fixed`
-   entry exists" rule, are the only two it relaxes; see that script's
-   own module docstring and `--selftest`), then drop `--revert-step2`
-   again once the entries are gone for good.
+   value column above shows no `-fixed` suffix anywhere, revert these
+   files together, in one commit, rather than leaving any one of them
+   behind: `gitops/addons/accel-nvidia-device-plugin/addon.yaml` (drop
+   the four `-fixed` named configs from `values.config.map`),
+   `gitops/tests/check_device_plugin_config_map.py` (delete it -- its
+   own plain/`-fixed` pairing rule has nothing left to pair once no
+   `-fixed` entry exists), and `gitops/tests/0.static.sh` (delete its
+   two calls into that script, and the per-cell label collection that
+   feeds `--labels`). Reverting all three together in one commit is what
+   keeps `0.static.sh` green throughout: this script never gains a mode
+   that tolerates a `config.map` with no `-fixed` entries, so the
+   checker and its calls must leave with the entries they exist to
+   check, not stay behind to fail against them.
 
 **Reverting this whole mechanism** (not only opting one pool out) follows
 the same two steps at platform scope, in order, never the other way:
@@ -476,7 +501,7 @@ left on every node in those pools disappears from the rendered
 `NodePool` template entirely, a second `NodePool` spec change and a
 second round of Karpenter drift-eligibility for the same nodes, not a
 side effect of only the first step. Real-hardware evidence for both
-steps, including a GPU-requesting Pod working throughout, is in
+steps, including a GPU-requesting Pod confirmed at each step, is in
 "Confirmed on real hardware" below.
 
 This also changes how much the device plugin's own `config.map` sync
@@ -532,9 +557,10 @@ Karpenter `disruption` budget first, not after nodes have already
 started cycling. A later edit to
 `files/nvidia-toolkit-config.sh`'s own comments, with no functional
 change, does not drift any pool's nodes, because the embedded copy has
-every full-line comment stripped before rendering, and both
-`EC2NodeClass` objects already exist unconditionally regardless of
-which one changed.
+every full-line comment stripped before rendering, and on a supported
+`amiFamily` both `EC2NodeClass` objects already exist regardless of
+which one changed (on an unsupported `amiFamily` there is no
+`-nvfixed` object to drift in the first place).
 
 **What this does not close.** Two residual bypasses exist. A privileged
 container (`CAP_SYS_ADMIN`, which is exactly what makes a container not
@@ -812,8 +838,8 @@ step by hand, as with the smoke chart's `clusterQueue.resourceFlavor`.
     no `nvidia-smi` binary and no `/dev/nvidia*` device node -- the
     explicit value behaves identically to the default, not merely by
     reading the template.
-  - **Full two-step revert, GPU-requesting Pod proven working
-    throughout -- the replacement itself forced by hand, not observed
+  - **Full two-step revert, GPU-requesting Pod confirmed at each step
+    -- the replacement itself forced by hand, not observed
     from Karpenter's own drift detection.** The already-running node's
     own label, re-read immediately after patching the `NodePool` to the
     legacy values, was still unchanged (`whole-fixed`), with its GPU Pod
@@ -830,7 +856,15 @@ step by hand, as with the smoke chart's `clusterQueue.resourceFlavor`.
     untouched, commented-out defaults, and which still ran a
     GPU-requesting Pod correctly. Removing the addon's own `-fixed`
     `config.map` entries afterward (once no node referenced them) left
-    that Pod's GPU access working, unchanged.
+    that *already-running* Pod's GPU access working, unchanged -- a
+    running Pod keeps the device it already has regardless of the
+    `config.map` edit, so this does not by itself show a *newly
+    scheduled* Pod would still get a GPU after this step; the config-map
+    edit changes only the device plugin's own sharing-strategy
+    advertisement, not the per-node toolkit fix this issue is actually
+    about (unaffected by `config.map` sync order either way, as noted
+    above), but a fresh Pod was not separately scheduled to confirm this
+    directly.
   - **Injected real edit failure, replacement loop.** A read-only bind
     mount of `/etc/nvidia-container-runtime` onto itself (enforced by
     the kernel's own mount flags, which root cannot bypass -- the real,

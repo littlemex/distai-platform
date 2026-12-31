@@ -40,25 +40,17 @@ scanned as text) and checks every entry by name, individually:
 
 Note for anyone reverting the NVIDIA GPU visibility fix fleet-wide (see
 gitops/charts/capacity-pool/README.md's own "NVIDIA GPU visibility leak"
-section): the plain/"-fixed" pairing rule above, and the separate "at
-least one -fixed entry exists" rule, are both deliberately strict while
-any pool might still reference a "-fixed" entry, and both deliberately
-get in your way at exactly one point in that revert -- step 2 (removing
-the "-fixed" entries from config.map once no node anywhere still
-carries a "-fixed" label) intentionally leaves zero "-fixed" entries and
-every plain entry with no twin, which this script would otherwise
-reject by design. Pass --revert-step2 for that one step rather than
-weakening either rule permanently for the case they exist to catch:
-it skips only those two checks (every other rule, including that every
-remaining plain entry still does not set the strategy key, and that
-config.default still names one of them, still runs), and its own
-selftest (--selftest) proves it skips exactly those two and nothing
-else.
+section): this script has no relaxed mode for that revert's own step 2
+(removing the "-fixed" entries from config.map once no node anywhere
+still carries a "-fixed" label). Every rule above, including the
+plain/"-fixed" pairing and "at least one -fixed entry exists", stays
+strict always. Step 2 instead reverts this script itself, together with
+0.static.sh's own calls into it and the "-fixed" entries it checks, in
+one commit -- see the README for the exact paths.
 
 Run with a pinned PyYAML, e.g.:
     uv run --no-project -q --with pyyaml==6.0.2 python3 check_device_plugin_config_map.py <addon.yaml path>
     uv run --no-project -q --with pyyaml==6.0.2 python3 check_device_plugin_config_map.py <addon.yaml path> --labels whole-fixed mps-2-fixed
-    uv run --no-project -q --with pyyaml==6.0.2 python3 check_device_plugin_config_map.py <addon.yaml path> --revert-step2
     uv run --no-project -q --with pyyaml==6.0.2 python3 check_device_plugin_config_map.py --selftest
 
 Prints one "PASS <label>" or "FAIL <label>: <reason>" line per check and
@@ -111,7 +103,7 @@ def _strip_device_list_strategy(parsed: dict) -> dict:
     return out
 
 
-def main(addon_path: str, want_labels: list[str] | None = None, revert_step2: bool = False) -> int:
+def main(addon_path: str, want_labels: list[str] | None = None) -> int:
     with open(addon_path, "r", encoding="utf-8") as f:
         doc = yaml.safe_load(f)
     config_map = deep_get(doc, "values", "config", "map")
@@ -144,37 +136,30 @@ def main(addon_path: str, want_labels: list[str] | None = None, revert_step2: bo
                   f"flags.plugin.deviceListStrategy: volume-mounts",
                   strategy != "volume-mounts", f"got {strategy!r}")
 
-    # --revert-step2: step 2 of a fleet-wide revert removes every
-    # "-fixed" entry on purpose, once no node
-    # anywhere still carries a "-fixed" label -- this one rule, and the
-    # plain-entry pairing rule just below, are the only two this script
-    # relaxes for that step; everything else (including that a plain
-    # entry still does not set the strategy key, and that config.default
-    # still names one) keeps running unchanged.
-    if not revert_step2:
-        check("at least one \"-fixed\" entry exists in config.map", len(fixed_names) >= 1,
-              f"got {sorted(config_map.keys())}")
+    # Step 2 of a fleet-wide revert removes every "-fixed" entry on
+    # purpose, once no node anywhere still carries a "-fixed" label; this
+    # script has no relaxed mode for that -- see this file's own module
+    # docstring for what step 2 reverts instead.
+    check("at least one \"-fixed\" entry exists in config.map", len(fixed_names) >= 1,
+          f"got {sorted(config_map.keys())}")
     check("at least one non-\"-fixed\" entry exists in config.map", len(plain_names) >= 1,
           f"got {sorted(config_map.keys())}")
 
     # Every plain entry has a same-named "-fixed" twin, identical except for
     # the one key that twin is allowed to add -- and every "-fixed" entry
     # names a plain entry that actually exists (no orphan in either
-    # direction). See this file's own module docstring for why this rule
-    # is deliberately relaxed by --revert-step2 during step 2 of a
-    # fleet-wide revert.
-    if not revert_step2:
-        for name in plain_names:
-            fixed_name = f"{name}-fixed"
-            check(f"config.map[{name!r}] has a matching {fixed_name!r} twin",
-                  fixed_name in config_map, f"got {sorted(config_map.keys())}")
-            if fixed_name not in config_map:
-                continue
-            stripped = _strip_device_list_strategy(parsed_by_name[fixed_name])
-            check(f"config.map[{fixed_name!r}] is identical to config.map[{name!r}] "
-                  f"except for flags.plugin.deviceListStrategy",
-                  stripped == parsed_by_name[name],
-                  f"{name}={parsed_by_name[name]!r}, {fixed_name} minus the strategy key={stripped!r}")
+    # direction).
+    for name in plain_names:
+        fixed_name = f"{name}-fixed"
+        check(f"config.map[{name!r}] has a matching {fixed_name!r} twin",
+              fixed_name in config_map, f"got {sorted(config_map.keys())}")
+        if fixed_name not in config_map:
+            continue
+        stripped = _strip_device_list_strategy(parsed_by_name[fixed_name])
+        check(f"config.map[{fixed_name!r}] is identical to config.map[{name!r}] "
+              f"except for flags.plugin.deviceListStrategy",
+              stripped == parsed_by_name[name],
+              f"{name}={parsed_by_name[name]!r}, {fixed_name} minus the strategy key={stripped!r}")
     for name in fixed_names:
         base_name = name[: -len("-fixed")]
         check(f"config.map[{name!r}] names a plain entry {base_name!r} that exists",
@@ -462,74 +447,12 @@ def selftest() -> int:
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
-    # --revert-step2: on a config.map with every "-fixed" entry already
-    # removed -- step 2's own end state --
-    # the plain call must still fail (both rules it is meant to catch
-    # fire), and --revert-step2 must pass cleanly on the exact same
-    # file, proving it skips only those two rules and nothing else.
-    def _run_revert_step2(path: str) -> tuple[int, list[str]]:
-        global FAILURES
-        FAILURES = []
-        import contextlib
-        import io
-
-        buf = io.StringIO()
-        with contextlib.redirect_stdout(buf):
-            rc = main(path, revert_step2=True)
-        return rc, list(FAILURES)
-
-    tmp = tempfile.mkdtemp(prefix="check-device-plugin-config-map-selftest-revert-")
-    try:
-        addon_path = f"{tmp}/addon.yaml"
-        cm = _baseline_config_map()
-        del cm["whole-fixed"]
-        del cm["mps-2-fixed"]
-        _write_addon(addon_path, cm)
-        rc_plain, fails_plain = _run(addon_path)
-        ok_plain = (
-            rc_plain != 0
-            and any("at least one \"-fixed\" entry exists in config.map" in f for f in fails_plain)
-            and any("has a matching" in f and "twin" in f for f in fails_plain)
-        )
-        check("selftest: step 2's own end state (every \"-fixed\" entry removed) "
-              "fails the plain call on both rules --revert-step2 exists to skip",
-              ok_plain, f"got rc={rc_plain} failures={fails_plain}")
-        if not ok_plain:
-            failures += 1
-        rc_revert, fails_revert = _run_revert_step2(addon_path)
-        check("selftest: the same file passes cleanly with --revert-step2",
-              rc_revert == 0 and not fails_revert,
-              f"expected a clean pass, got rc={rc_revert} failures={fails_revert}")
-        if rc_revert != 0 or fails_revert:
-            failures += 1
-
-        # --revert-step2 must not become a blanket pass: a plain entry
-        # that still, wrongly, sets the strategy key must still fail.
-        cm_bad = _baseline_config_map()
-        del cm_bad["whole-fixed"]
-        del cm_bad["mps-2-fixed"]
-        cm_bad["mps-2"].setdefault("flags", {})["plugin"] = {"deviceListStrategy": "volume-mounts"}
-        addon_path_bad = f"{tmp}/addon-bad.yaml"
-        _write_addon(addon_path_bad, cm_bad)
-        rc_bad, fails_bad = _run_revert_step2(addon_path_bad)
-        check("selftest: --revert-step2 still fails a plain entry that wrongly "
-              "sets the strategy key",
-              rc_bad != 0 and any(
-                  "does not set flags.plugin.deviceListStrategy: volume-mounts" in f
-                  for f in fails_bad
-              ),
-              f"got rc={rc_bad} failures={fails_bad}")
-        if rc_bad == 0:
-            failures += 1
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
-
     return 1 if failures else 0
 
 
 _USAGE = (
     "usage: check_device_plugin_config_map.py <addon.yaml path> "
-    "[--revert-step2] [--labels LABEL ...] | "
+    "[--labels LABEL ...] | "
     "check_device_plugin_config_map.py --selftest"
 )
 
@@ -541,12 +464,10 @@ if __name__ == "__main__":
         sys.exit(2)
     _addon_path = sys.argv[1]
     _rest = sys.argv[2:]
-    _revert_step2 = "--revert-step2" in _rest
-    _rest = [a for a in _rest if a != "--revert-step2"]
     _labels: list[str] = []
     if _rest:
         if _rest[0] != "--labels":
             print(_USAGE, file=sys.stderr)
             sys.exit(2)
         _labels = _rest[1:]
-    sys.exit(main(_addon_path, want_labels=_labels, revert_step2=_revert_step2))
+    sys.exit(main(_addon_path, want_labels=_labels))
