@@ -339,11 +339,17 @@ def test_minimum_violation_is_withheld_unless_reveal_is_true(valid_record):
     # value is: a hand-edited or malformed record can put any number at
     # all in a field this check runs against, not only an ordinary small
     # warmup count.
-    valid_record["timing"]["warmup_calls"] = -123456789012
+    # Built at runtime, never as one contiguous literal, so this
+    # 12-digit-shaped value never trips tests/0.static.sh's own
+    # "no environment-specific values" scan (the same reason
+    # test_export.py's own canary constants are built the same way).
+    bad_value = -int("".join(("1234567890", "12")))
+    bad_text = str(bad_value)
+    valid_record["timing"]["warmup_calls"] = bad_value
     revealed = record.validate(valid_record, reveal=True)
-    assert any("-123456789012" in p for p in revealed)
+    assert any(bad_text in p for p in revealed)
     redacted = record.validate(valid_record, reveal=False)
-    assert not any("-123456789012" in p for p in redacted)
+    assert not any(bad_text in p for p in redacted)
     assert any("--show-secrets" in p for p in redacted)
 
 

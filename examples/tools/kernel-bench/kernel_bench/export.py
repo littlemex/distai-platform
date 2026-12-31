@@ -278,7 +278,7 @@ def _xpublic(schema_node, path):
     return xpublic
 
 
-_UNBOUNDED_DIGIT_RUN_RE = re.compile(r"[0-9]{7,}", re.ASCII)
+_UNBOUNDED_DIGIT_RUN_RE = re.compile(r"[0-9]{10,}", re.ASCII)
 _DOTTED_QUAD_SHAPE_RE = re.compile(r"(?:[0-9]{1,3}\.){3}[0-9]{1,3}", re.ASCII)
 
 
@@ -288,30 +288,32 @@ def _has_unbounded_digit_or_ipv4_shape(value):
     module hashes unconditionally rather than ever publishing as text --
     right before it is allowed raw, in place of a scattered set of
     per-format digit bounds each of which had to be individually correct
-    (RFC #169 section 9, round 8 review: a release component, a CUDA/
-    cuDNN/ROCm/git build tag, an instance-type size suffix or a
-    timestamp fraction that was not bounded tightly enough let an
-    account id or a private address ride along inside an otherwise
-    well-formed string). ``value`` is first normalised with Unicode
-    NFKC, which rewrites a full-width digit (``"\uff11\uff12\uff13"``) to its
-    ordinary ASCII form, so the ASCII-only digit classes below still
-    find it; both regexes are compiled with ``re.ASCII`` so neither
-    one's own digit class reaches past that normalised text into some
-    other Unicode "digit-like" character NFKC did not already fold
-    down. The normalised text then fails this check -- and the value it
-    came from degrades to the generic opaque substitute, never an abort
-    -- when it contains a run of seven or more digits anywhere (long
-    enough that no real version component, build tag, size suffix or
-    timestamp fraction any format below accepts ever needs one that
-    long) or four dot-separated, one-to-three-digit groups anywhere,
-    unanchored and regardless of what precedes or follows them (an
-    IPv4-shaped substring is still found immediately followed by a
-    pre-release/build suffix with no separator of its own, such as
-    ``"10.20.30.40rc1"``, which a check anchored to the whole string
-    would miss). The per-field formats below still decide whether a
-    value is shaped like a version/instance-type/timestamp at all; this
-    is the one check that decides whether crossing raw is actually
-    safe."""
+    (RFC #169 section 9: a release component, a CUDA/cuDNN/ROCm/git
+    build tag, an instance-type size suffix or a timestamp fraction that
+    was not bounded tightly enough let an account id or a private
+    address ride along inside an otherwise well-formed string).
+    ``value`` is first normalised with Unicode NFKC, which rewrites a
+    full-width digit (``"\uff11\uff12\uff13"``) to its ordinary ASCII
+    form, so the ASCII-only digit classes below still find it; both
+    regexes are compiled with ``re.ASCII`` so neither one's own digit
+    class reaches past that normalised text into some other Unicode
+    "digit-like" character NFKC did not already fold down. The
+    normalised text then fails this check -- and the value it came from
+    degrades to the generic opaque substitute, never an abort -- when it
+    contains a run of ten or more digits anywhere (a 12-digit account id
+    is the shortest real-world value this rule exists to catch; a run
+    that long is longer than any real version component, build tag or
+    size suffix any format below accepts ever needs, but still short
+    enough to let an 8-digit ``YYYYMMDD`` dev-build date, or any other
+    9-digit-or-shorter run, keep crossing raw) or four dot-separated,
+    one-to-three-digit groups anywhere, unanchored and regardless of
+    what precedes or follows them (an IPv4-shaped substring is still
+    found immediately followed by a pre-release/build suffix with no
+    separator of its own, such as ``"192.0.2.1rc1"``, which a check
+    anchored to the whole string would miss). The per-field formats
+    below still decide whether a value is shaped like a version/
+    instance-type/timestamp at all; this is the one check that decides
+    whether crossing raw is actually safe."""
     if not isinstance(value, str):
         return False
     normalized = unicodedata.normalize("NFKC", value)
@@ -335,15 +337,16 @@ _INSTANCE_FAMILY_RE = "(?:" + "|".join(
 # The size suffix's own digit runs are bounded the same way a version's
 # are: a real "Nxlarge" is always 1-3 digits ("2xlarge", "48xlarge"), and
 # a real "metal-Nxl" is always 1-3 digits too ("metal-24xl") -- an
-# unbounded \d+ let a 12-digit account id ride through disguised as
-# "p5.123456789012xlarge"/"p5.metal-123456789012xl".
+# unbounded \d+ let an account-id-length decimal run ride through
+# disguised as "p5.<12 digits>xlarge"/"p5.metal-<12 digits>xl".
 _INSTANCE_TYPE_RE = re.compile(
     r"^(?:ml\.)?" + _INSTANCE_FAMILY_RE + r"\.(?:nano|micro|small|medium|large|(?:\d{1,3})?xlarge|"
     r"metal(?:-\d{1,3}xl)?)$", re.IGNORECASE | re.ASCII)
 # The fractional-seconds run is bounded too: a real timestamp's own
 # sub-second precision never exceeds nanoseconds (9 digits); an unbounded
-# \.\d+ let a 12-digit account id ride through disguised as
-# "2026-12-25T00:00:00.123456789012Z".
+# \.\d+ let an account-id-length decimal run ride through disguised as
+# the fractional-seconds part of a timestamp, "2026-12-25T00:00:00.<12
+# digits>Z".
 _ISO_TIME_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$", re.ASCII)
 # Every digit run is bounded, and so is the number of dot-separated
 # components: an organisation- or account-chosen number smuggled into an
@@ -456,10 +459,10 @@ def _is_safe_version_string(value):
     published comparison must never merge what was different).
 
     The whole value is checked against ``_has_unbounded_digit_or_ipv4_shape``
-    before anything else: a run of seven or more digits anywhere, or a
+    before anything else: a run of ten or more digits anywhere, or a
     dotted-quad shape anywhere (including one directly followed by a
     pre-release/build suffix with no separator, such as
-    ``"10.20.30.40rc1"``), degrades the whole value to the generic
+    ``"192.0.2.1rc1"``), degrades the whole value to the generic
     opaque substitute, the same way an actual private address would --
     this function has no package name in scope to tell a genuine
     four-part version (``compiler_version``'s own ``"12.4.1.2"``) apart
@@ -1275,10 +1278,11 @@ def _collect_open_dict_entry(key, sub, schema_node, path, found, min_len):
                 # ``_ipv4_shaped_release``'s own narrower exact-four-
                 # part shape, closes the same bypass
                 # ``_replace_version_local_part`` itself closes: a run
-                # of seven or more digits with no dotted-quad shape at
-                # all (``"nvidia-cublas": "123456789012"``) is just as
-                # much a leak sitting in this field as a four-part one
-                # is.
+                # of ten or more digits with no dotted-quad shape at all
+                # (an account-id-length decimal run under a package
+                # name with no four-part convention of its own) is just
+                # as much a leak sitting in this field as a four-part
+                # one is.
                 if len(sub) >= min_len:
                     found.add(sub)
             elif sep and not _known_public_local_part_ok(local) and len(local) >= min_len:
@@ -2124,12 +2128,12 @@ def _replace_version_local_part(value, state, path, key):
     release is not exempt for this package and major version, it is
     checked the same way every other published string is
     (``_has_unbounded_digit_or_ipv4_shape``): a dotted-quad shape or a
-    run of seven or more digits anywhere opaques it wholesale, the same
+    run of ten or more digits anywhere opaques it wholesale, the same
     as a release with no version shape at all, rather than kept raw and
     left for the leak scanner to abort the whole export over later --
     this also catches a dotted-quad shape directly followed by a
     pre-release/build suffix with no separator of its own
-    (``"10.20.30.40rc1"``), which checking the release segment's own
+    (``"192.0.2.1rc1"``), which checking the release segment's own
     exact four-part shape alone would miss."""
     if not isinstance(value, str):
         return state.opaque(path, value)

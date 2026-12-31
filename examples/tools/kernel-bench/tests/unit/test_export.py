@@ -1945,9 +1945,9 @@ def test_cli_refuses_to_overwrite_a_derived_file_this_export_already_wrote(tmp_p
 
 
 def test_cli_export_refuses_a_batch_with_a_non_finite_measurement_before_writing_anything(tmp_path):
-    # Finding 3 (round 8 review): every record is serialized to its own
-    # final JSON text up front, before --out or any derived file is
-    # opened at all. tflops (and ms_median/ms_min/ms_max/ms_rounds) are
+    # Every record is serialized to its own final JSON text up front,
+    # before --out or any derived file is opened at all. tflops (and
+    # ms_median/ms_min/ms_max/ms_rounds) are
     # "keep" scalars with no "x-public-allow" of their own at all (an
     # ordinary measurement, not a value any of this module's own format
     # validators ever look at), so a non-finite float there crosses
@@ -2366,13 +2366,48 @@ def test_a_canary_never_crosses_raw_in_any_strict_format(valid_record, label, ca
     assert canary not in json.dumps(exported), label
 
 
+# -- the digit-run threshold's own boundary -------------------------------
+
+def test_has_unbounded_digit_or_ipv4_shape_keeps_a_nine_digit_run():
+    # A 9-digit run is the longest real, legitimate digit run any format
+    # below needs to accept whole (an ISO-8601 nanosecond-precision
+    # fractional second, _ISO_TIME_RE's own "\.\d{1,9}" bound) -- the
+    # threshold must stay above this length, or a real nanosecond
+    # timestamp would be opaqued for no actual leak.
+    assert export._has_unbounded_digit_or_ipv4_shape("123456789") is False
+
+
+def test_has_unbounded_digit_or_ipv4_shape_flags_a_ten_digit_run():
+    # The shortest run this rule exists to catch is a 12-digit account
+    # id; ten is the threshold itself, chosen to sit strictly below that
+    # real-world shape while staying strictly above every legitimate
+    # digit run any format below ever needs (nine digits, the case
+    # directly above).
+    assert export._has_unbounded_digit_or_ipv4_shape("1234567890") is True
+
+
+def test_has_unbounded_digit_or_ipv4_shape_keeps_an_eight_digit_dev_date():
+    # YYYYMMDD, exactly 8 digits -- a real pip dev-release date tag
+    # (e.g. "2.7.0.dev20250101"), well below the ten-digit threshold.
+    assert export._has_unbounded_digit_or_ipv4_shape("20250101") is False
+
+
+def test_iso_time_with_a_nine_digit_nanosecond_fraction_exports_without_refusal(valid_record):
+    rec = copy.deepcopy(valid_record)
+    rec["time_utc"] = "2026-12-25T00:00:00.123456789Z"
+    record.check(rec)
+    exported = export.export_record(rec, export.ExportState(), reveal=True)  # must not raise.
+    assert exported["time_utc"] == rec["time_utc"]
+
+
 # -- T2: ordinary values of every strict format export without refusal ---
 
 _T2_CASES = [
     ("CUDA 13 cuBLAS, a real four-part version", "nvidia-cublas", "13.0.0.19"),
     ("cuDNN 9.x, a real four-part version", "nvidia-cudnn-cu13", "9.5.1.17"),
     ("rc version", "torch", "2.7.0rc1"),
-    ("dev-dated version", "torch", "2.7.0.dev20250101"),
+    ("dev-dated version (an 8-digit YYYYMMDD date, below the 10-digit threshold)",
+     "torch", "2.7.0.dev20250101"),
     ("post-release version", "torch", "2.7.0.post1"),
     ("git-pinned local version", "torch", "2.7.0+git1a2b3c4"),
 ]
