@@ -394,6 +394,8 @@ never drifts because of this PR. A later edit to
 change, also does not drift an opted-in pool's nodes, because the
 embedded copy has every full-line comment stripped before rendering.
 
+**What this does not close: a Pod that can mount its own `hostPath` volume.** Both settings this script edits govern NVIDIA's own container-runtime prestart hook -- the step that decides which GPU device nodes to make visible *inside* a container it is starting. A Pod whose own spec mounts a host path directly (for example `/dev/nvidia0` or `/dev/nvidia-uvm` as a `hostPath` volume, or `/dev/null` bind-mounted over the runtime's own per-container device-mount staging path) reaches the device, or defeats the mount, without going through that hook at all, so neither `accept-nvidia-visible-devices-envvar-when-unprivileged` nor `accept-nvidia-visible-devices-as-volume-mounts` has anything to say about it -- the same gap "Security, reviewed and found incomplete" above already names as open finding 1: this platform has no admission control rejecting `hostPath` in any namespace today. Closing *that* gap (Pod Security Admission, Kyverno, or equivalent, scoped to reject a `hostPath` volume naming a device path) is a separate PR, not part of this one; this PR closes the leak a Pod's own **container image** causes by declaring `NVIDIA_VISIBLE_DEVICES=all`, which is the shape issue #162 itself reports and reproduces, not the broader already-known `hostPath` gap.
+
 #### The Neuron question
 
 Checked, not assumed: no, `accel-neuron-device-plugin` (chart
