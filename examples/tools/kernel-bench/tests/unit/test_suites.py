@@ -332,13 +332,13 @@ def test_load_all_raises_when_no_suite_files_exist_at_all(tmp_path):
 # neither of which ever selects a shape --
 
 def test_compare_and_migrate_succeed_in_a_cold_subprocess_with_a_broken_extra_suites_directory(tmp_path):
-    # This used to check "shapes.OPS == ('gemm', 'attention')" inside this
-    # same pytest process, where kernel_bench.shapes was already imported,
-    # successfully, long before this test ever ran -- load("shapes")
-    # always returns that same, already-imported module object, no matter
-    # what GEMM_TABLES/ATTENTION_TABLES were ever used for, so even
-    # "GEMM_TABLES = _gemm_tables()" added eagerly at the top of shapes.py
-    # (which would defeat the entire point of the lazy module
+    # A check like "shapes.OPS == ('gemm', 'attention')" run inside this
+    # same pytest process would prove nothing here: kernel_bench.shapes is
+    # already imported, successfully, long before this test ever runs --
+    # load("shapes") always returns that same, already-imported module
+    # object, no matter what GEMM_TABLES/ATTENTION_TABLES were ever used
+    # for, so even "GEMM_TABLES = _gemm_tables()" added eagerly at the top
+    # of shapes.py (which would defeat the entire point of the lazy module
     # __getattr__ this test means to guard) would still pass. Only a real
     # subprocess, which imports kernel_bench.shapes/cli cold, with
     # KERNEL_BENCH_EXTRA_SUITES naming a directory that does not exist at

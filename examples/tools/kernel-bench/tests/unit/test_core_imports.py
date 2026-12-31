@@ -364,13 +364,12 @@ def _direct_imports(dotted):
     ``__import__`` argument found anywhere in the file (inside a function
     body or not -- ``ast.walk`` does not care), itself resolved the same
     way when it is a relative literal. A level-0 ``from X import Y`` adds
-    both ``X`` and ``X.Y`` (``from kernel_bench
-    import backends`` used to record only ``kernel_bench``, never
-    ``kernel_bench.backends`` -- indistinguishable, at the AST level, from
-    importing an *attribute* named ``backends``, so this check adds both
-    rather than guessing which one a name actually is; the worst case is
-    one false positive on a coincidentally-named attribute, not a missed
-    backend import).
+    both ``X`` and ``X.Y``: ``from kernel_bench import backends`` is, at
+    the AST level, indistinguishable from importing an *attribute* named
+    ``backends``, so recording only ``kernel_bench`` would miss the
+    submodule import; this check adds both rather than guessing which
+    one a name actually is. The worst case is one false positive on a
+    coincidentally-named attribute, not a missed backend import.
 
     ``(set(), False)`` when ``dotted`` does not resolve to a file this
     repository owns (nothing further to read)."""

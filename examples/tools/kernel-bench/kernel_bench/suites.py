@@ -292,7 +292,8 @@ def table_names(op):
     ``--shapes <new table>`` fail even though the file loaded and
     validated fine. Ordered ``paper``, ``extra``, ``smoke`` (see
     ``_TABLE_ORDER_PRIORITY`` above), not plain alphabetical sorting,
-    which used to put ``extra`` before ``paper``."""
+    which puts ``extra`` before ``paper`` -- the wrong order for a reader
+    expecting the paper's own tables listed first."""
     names = (table for (op_, table) in _load_all() if op_ == op)
     return tuple(sorted(names, key=lambda t: (_TABLE_ORDER_PRIORITY.get(t, len(_TABLE_ORDER_PRIORITY)), t)))
 

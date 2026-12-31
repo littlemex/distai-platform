@@ -232,12 +232,11 @@ def shape_record(shape):
     """The ``shape`` fields of a result record. ``source`` is the suite
     file's own citation for this table (its own ``source`` field,
     threaded through by ``suites.gemm_tables``/``attention_tables``), not
-    a constant keyed off the table name -- an external suite's citation
-    used to never reach the record at all, since this used to hardcode
-    ``shapes.PAPER`` for ``table == "paper"`` only and ignore every suite
-    file's own ``source`` field otherwise, including the paper table's
-    own (which already carries the identical value, ``PAPER``, making the
-    constant redundant with the data it was meant to summarize)."""
+    a constant keyed off the table name: hardcoding ``shapes.PAPER`` for
+    ``table == "paper"`` only would leave an external suite file's own
+    ``source`` field unreachable, and would still duplicate the paper
+    table's own citation, which this field already carries as
+    ``PAPER``."""
     rec = {"id": shape.id, "table": shape.table, "dims": shape.dims()}
     if shape.op == "attention":
         rec["phase"] = shape.phase

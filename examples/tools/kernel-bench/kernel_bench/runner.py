@@ -40,10 +40,12 @@ def _err(e):
 class Context:
     """What every record of a process shares. ``accelerator``, ``toolchain``,
     ``cc`` and ``clock_policy`` all come from ``backend`` -- a ``Backend``
-    is required (a ``Context`` built with no
-    backend at all used to fall back on this module's own CUDA-shaped
-    reshaping defaults; every test that wants one now builds a small stub
-    ``Backend``, in ``tests/unit/backend_stub.py``, instead). ``attempt``
+    is required (a ``Context`` with no ``backend`` would otherwise need
+    this module's own CUDA-shaped reshaping as an implicit default,
+    hiding a backend-specific assumption inside the core itself; every
+    test that wants a ``Context`` instead builds a small stub
+    ``Backend``, in ``tests/unit/backend_stub.py``, so that assumption
+    stays explicit). ``attempt``
     and ``interleave_group_id`` come from ``opts`` when the CLI set them
     (RFC #169 section 4/7), else one is made here, once, for every record
     this process writes."""
@@ -247,11 +249,11 @@ def _entry_compatible(entry, ctx):
 
 def _setup_autotuner(ctx, opts, at, impl, shape, dist, layout_token):
     """Reset ``impl``'s autotuner (``at``, already fetched by the caller)
-    through ``ctx.backend.tuning`` (the engine
-    used to call the CUDA-only ``impls`` module directly here, so a second
-    backend's own autotuner would have a Triton-shaped cache operation
-    applied to it), then (bench mode only) try the tuned-config store or
-    the backend's own on-disk autotune cache for it. Returns the
+    through ``ctx.backend.tuning``, not the CUDA-only ``impls`` module
+    directly: calling ``impls`` here would apply its Triton-shaped cache
+    operation to every backend's autotuner, including one that is not
+    Triton-shaped at all. Then (bench mode only) try the tuned-config
+    store or the backend's own on-disk autotune cache for it. Returns the
     ``config.cache`` info to attach to this implementation's record, or
     ``None`` when neither applies, including when this backend has no
     tuning support at all (``ctx.backend.tuning is None``). Always leaves

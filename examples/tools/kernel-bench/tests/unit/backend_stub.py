@@ -16,13 +16,12 @@ backend_mod = load("backend")
 
 class FakeNonTritonTuning:
     """Tuned-configuration reuse (``backend.Backend.tuning``) backed by
-    nothing Triton-shaped at all (the fake CPU
-    backend used to have no implementation that exercises this protocol
-    with anything but a real Triton-style autotuner, so a second backend's
-    own, differently-shaped tuning object was never actually proven to fit
-    the same six methods). ``autotuner`` here is any object with a plain
-    ``dict``-like ``.choices`` the test gives it; this class never reaches
-    into Triton's own ``Config``/``Autotuner`` attributes."""
+    nothing Triton-shaped at all, so the fake CPU backend's own tests
+    prove the tuning protocol's six methods fit a differently-shaped
+    tuning object too, not only a real Triton-style autotuner.
+    ``autotuner`` here is any object with a plain ``dict``-like
+    ``.choices`` the test gives it; this class never reaches into
+    Triton's own ``Config``/``Autotuner`` attributes."""
 
     def __init__(self):
         self.resets = 0

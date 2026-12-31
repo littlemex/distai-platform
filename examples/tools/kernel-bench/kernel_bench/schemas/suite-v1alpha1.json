@@ -55,7 +55,7 @@
           "origin": {
             "type": ["object", "null"],
             "additionalProperties": false,
-            "description": "This row's own origin (RFC #169 sections 4 and 14): the same shape as a result record's own origin field, so a suite row can name exactly what a workload run's diagnostic re-run names. Overridden by --origin, but outranks an inherited environment value (kernel_bench.runner.Context._origin_for). run_id is checked against the Pod-label-safe id rule when the suite file is loaded (a bad one used to only fail once a case using it had already spent GPU time warming up, inside Context.base(), and the error path called base() again and raised a second time, losing that case's records and every later case's too).",
+            "description": "This row's own origin (RFC #169 sections 4 and 14): the same shape as a result record's own origin field, so a suite row can name exactly what a workload run's diagnostic re-run names. Overridden by --origin, but outranks an inherited environment value (kernel_bench.runner.Context._origin_for). run_id is checked against the Pod-label-safe id rule when the suite file is loaded, catching a bad one before any case using it has spent GPU time warming up: checking it only inside Context.base() instead would raise there, and the error path calling base() again would raise a second time, losing that case's records and every later case's too.",
             "properties": {
               "run_id": {"type": ["string", "null"]},
               "replica": {"type": ["integer", "null"]},

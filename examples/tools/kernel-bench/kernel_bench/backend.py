@@ -57,11 +57,12 @@ def shape_accelerator(flat, details_schema):
     accelbench/v1alpha1's ``accelerator`` (common fields only, everything
     else under ``details``, which always carries ``details_schema``);
     idempotent on a dict already in that shape. ``details_schema`` is
-    required and must be a non-empty string (a backend
-    that forgot to set one used to get the tag ``""`` instead of a clear
-    error, because ``"" is not None``) -- every backend calls this with
-    its own schema string, so the engine itself never has a CUDA (or any
-    other backend's) default to fall back on."""
+    required and must be a non-empty string, checked for emptiness and
+    not only ``is None`` (``"" is not None``, so an unset
+    ``details_schema`` would otherwise be tagged with the empty string
+    instead of raising a clear error here) -- every backend calls this
+    with its own schema string, so the engine itself never has a CUDA
+    (or any other backend's) default to fall back on."""
     if not details_schema:
         raise ValueError(f"details_schema must be a non-empty string, got {details_schema!r}")
     if _is_already_shaped_accelerator(flat):
