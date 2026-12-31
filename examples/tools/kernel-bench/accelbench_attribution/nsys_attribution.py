@@ -620,18 +620,23 @@ def _dtype_hint(kernel_name):
 
 
 def _case_suggestion(op, shapes, kernel_name):
-    """A ``kernel_bench bench`` case to try next (RFC #169 section 14's
-    loop closing on itself), when ``op`` is one this module knows how to
-    turn into one of ``kernel_bench``'s own ops, per ``_ATEN_OP_KINDS``
-    (``gemm``: ``aten::mm``/``addmm``/``matmul``/``linear``, 2D only -- a
-    batched ``matmul``'s shapes are reported as-is in ``aten_shapes`` but
-    no case is suggested for it, since ``kernel_bench``'s own gemm case is
-    not batched; ``attention``: ``aten::scaled_dot_product_attention``'s
-    own padded ``[B, H, S, D]`` convention, or ``_vllm_fa2_C::varlen_fwd``'s
-    packed, batch-less one), or ``None``
-    when it is not (an op outside this mapping, or a shape this mapping
-    cannot read with confidence -- reporting nothing is preferred over a
-    wrong shape).
+    """``(case_suggestion, unavailable_reason)``: a ``kernel_bench bench``
+    case to try next (RFC #169 section 14's loop closing on itself), when
+    ``op`` is one this module knows how to turn into one of
+    ``kernel_bench``'s own ops, per ``_ATEN_OP_KINDS`` (``gemm``:
+    ``aten::mm``/``addmm``/``matmul``/``linear``, 2D only -- a batched
+    ``matmul``'s shapes are reported as-is in ``aten_shapes`` but no case
+    is suggested for it, since ``kernel_bench``'s own gemm case is not
+    batched; ``attention``: ``aten::scaled_dot_product_attention``'s own
+    padded ``[B, H, S, D]`` convention), or ``(None, None)`` when the op
+    is outside this mapping or a shape this mapping cannot read with
+    confidence (reporting nothing is preferred over a wrong shape).
+    ``unavailable_reason`` is set (with ``case_suggestion`` staying
+    ``None``) only for an op this module recognizes but has a specific,
+    named reason to believe no ``kernel_bench`` case can ever express --
+    currently ``_vllm_fa2_C::varlen_fwd``'s real, paged-KV-cache call
+    shape (see below) -- so a reader can tell "not attempted" from "tried
+    and structurally impossible" apart in the derived data.
 
     ``--layout`` is deliberately left out (``None``): ``kernel_bench``'s
     own ``nk``/``kn`` names which memory layout the B matrix has, and
@@ -675,49 +680,67 @@ def _case_suggestion(op, shapes, kernel_name):
                     m *= d
                 dims = (m, out_features, in_features)
         if dims is None:
-            return None
+            return None, None
         m, n, k = dims
-        return {"op": "gemm", "shapes": f"{m}x{n}x{k}", **base}
+        return {"op": "gemm", "shapes": f"{m}x{n}x{k}", **base}, None
     if _ATEN_OP_KINDS.get(op) == "attention" and shapes:
         if len(shapes[0]) == 4:
             # `aten::scaled_dot_product_attention`'s own padded convention:
             # query/key/value are each `[B, H, S, D]`.
             b, h, s_q, d = shapes[0]
             s_kv = shapes[1][2] if len(shapes) > 1 and len(shapes[1]) == 4 else s_q
-            return {"op": "attention", "shapes": f"{b}x{h}x{s_q}x{s_kv}x{d}", **base}
-        if len(shapes[0]) == 3 and len(shapes) > 1 and len(shapes[1]) == 3:
-            # `_vllm_fa2_C::varlen_fwd`'s own packed convention: query/key
-            # are each `[total_tokens, num_heads, head_dim]`, every
-            # sequence's tokens concatenated along dim 0, not a padded
-            # `[B, H, S, D]` -- there is no batch dimension in the shape
-            # itself. The real per-sequence boundaries live in
-            # `cu_seqlens_q`/`cu_seqlens_k`, two more tensor arguments of
-            # this same call; this module does not read them, because
-            # their own position in the real argument list (after how
-            # many, if any, optional arguments such as `out` precede them)
-            # was not confirmed against a real capture, and guessing it
-            # wrong would silently substitute some other tensor's shape for
-            # a sequence-length count -- exactly the kind of wrong-shape
-            # guess this function exists to avoid making (see this
-            # function's own docstring). Lacking that, the packed call is
-            # reported as a single sequence of its own total length
-            # (`b=1`): exact when the call packs exactly one sequence
-            # (vLLM's own common case for a single in-flight prefill, and
-            # `kernel_bench`'s own benchmark convention of one sequence at
-            # a time), and an upper bound on `s_q`/`s_kv` for a call that
-            # packs more than one -- never an undercount, and never a
-            # wrong head count or head dimension, both read directly off
-            # `q`'s own shape. GQA (query/key head counts or dimensions
-            # that disagree) is outside `kernel_bench`'s own `attention` op
-            # (single-head-count-only, `kernel_bench/shapes.py`'s own
-            # `AttentionShape`), so that case returns `None` rather than
-            # picking one of the two disagreeing counts.
+            return {"op": "attention", "shapes": f"{b}x{h}x{s_q}x{s_kv}x{d}", **base}, None
+        if len(shapes[0]) == 3 and len(shapes) > 1 and len(shapes[1]) == 4:
+            # `_vllm_fa2_C::varlen_fwd`'s own real call shape (round 3's
+            # e2e run, 168 distinct real signatures saved to
+            # tests/unit/fixtures/): query is packed, `[total_tokens,
+            # num_heads, head_dim]`, every sequence's tokens concatenated
+            # along dim 0 (no batch dimension in its own shape), but k/v
+            # are *not* a matching packed `[total_tokens, num_heads,
+            # head_dim]` the way an earlier version of this branch
+            # assumed (confirmed wrong by that same e2e run -- the
+            # condition below never held on a real vLLM paged-attention
+            # capture) -- they are vLLM's own paged KV-cache buffer,
+            # `[num_blocks, block_size, 2, head_dim]`, a fixed-size
+            # allocation shared by every call regardless of how many
+            # tokens or sequences this particular call processes. Its
+            # shape says nothing at all about how much of the cache any
+            # one sequence in this call actually attends to (`s_kv`) --
+            # that lives in `block_table`'s and `cu_seqlens_k`'s own
+            # *values*, not in any tensor's *shape*, and this module reads
+            # only shapes (`emit_nvtx(record_shapes=True)`'s own limit,
+            # not something a position-in-the-argument-list guess could
+            # fix). `s_kv` is therefore unknowable here for every call,
+            # including a single-sequence one -- unlike the now-deleted
+            # `b=1` guess this replaced, there is no case, however small,
+            # where this op's real call shape is expressible as
+            # `kernel_bench`'s dense, uniform-length `attention` case
+            # (`--op attention --shapes BxHxSxD`): that case has no notion
+            # of a paged cache or a per-sequence context length read from
+            # a side table at all. `h`/`d` (head count/dimension) and,
+            # when `cu_seqlens_q` is present at its own real position
+            # (`shapes[4]`, a 1-D tensor of length `num_sequences + 1`),
+            # the batch size `b` are still read and reported in the
+            # reason text below, for a human to see what *was* knowable
+            # even though no case could be built from it.
             total_q, h, d = shapes[0]
-            total_k, h_kv, d_kv = shapes[1]
-            if h == h_kv and d == d_kv:
-                return {"op": "attention", "shapes": f"1x{h}x{total_q}x{total_k}x{d}", **base}
-        return None
-    return None
+            d_cache = shapes[1][3] if len(shapes[1]) == 4 else None
+            b = shapes[4][0] - 1 if len(shapes) > 4 and len(shapes[4]) == 1 and shapes[4][0] >= 1 else None
+            reason = (
+                "_vllm_fa2_C::varlen_fwd's key/value are vLLM's paged KV-cache buffer "
+                f"(shape {shapes[1]}), not a per-call tensor: the real per-sequence context "
+                "length (s_kv) lives in block_table's and cu_seqlens_k's own values, which "
+                "--pytorch=autograd-shapes-nvtx's shapes-only capture never records, so no "
+                "kernel_bench attention case (a dense, uniform-length [B, H, S, D] shape) can "
+                f"be built from this call. Read from the capture: total_q={total_q}, h={h}, "
+                f"d={d}" + (f" (cache head_dim={d_cache})" if d_cache is not None and d_cache != d else "") +
+                (f", b={b} sequences (from cu_seqlens_q)" if b is not None else
+                 ", b=? (cu_seqlens_q not found at its expected position)") +
+                ". kernel_bench would need an attention case that accepts real per-sequence "
+                "lengths and a paged KV cache, not a single uniform S across the batch.")
+            return None, reason
+        return None, None
+    return None, None
 
 
 def _new_bucket():
@@ -762,12 +785,19 @@ def attribute(conn):
     visibility only -- it is not the gap's divisor), ``non_kernel_gap_per_execution_ms``
     (``wall_time_ms / executions - kernel_time_ms / executions``),
     ``top_kernels`` (up to ``TOP_KERNELS`` rows of ``{"name", "kind",
-    "count", "time_ms", "aten_op", "aten_shapes", "case_suggestion"}``, by
-    total time, kernel time only; the last three are ``None`` unless the
-    capture has PyTorch op shapes -- ``--pytorch=autograd-shapes-nvtx`` --
-    and, for ``case_suggestion``, the enclosing op is also one this
-    module maps onto a ``kernel_bench`` op -- see the "enclosing PyTorch
-    op" note above ``_parse_aten_text``).
+    "count", "time_ms", "aten_op", "aten_shapes", "case_suggestion",
+    "case_suggestion_unavailable"}``, by total time, kernel time only;
+    the last four are ``None`` unless the capture has PyTorch op shapes --
+    ``--pytorch=autograd-shapes-nvtx`` -- and, for ``case_suggestion``,
+    the enclosing op is also one this module maps onto a ``kernel_bench``
+    op -- see the "enclosing PyTorch op" note above ``_parse_aten_text``.
+    ``case_suggestion_unavailable`` is set, with ``case_suggestion``
+    staying ``None``, only when this module recognizes the enclosing op
+    but has a specific, named reason no ``kernel_bench`` case can ever
+    express it (currently: ``_vllm_fa2_C::varlen_fwd``'s real,
+    paged-KV-cache call shape) -- see ``_case_suggestion``'s own
+    docstring; both are ``None`` together for every other op, mapped or
+    not, with nothing specific to say).
     ``unattributed`` has the same ``device_ops``/``kernel_time_ms``/
     ``copy_time_ms``/``top_kernels`` shape, for device ops whose launch
     could not be placed in any step interval of their own process (no
@@ -956,7 +986,8 @@ def attribute(conn):
         rows = []
         for (name, kind), ns in ranked:
             row = {"name": name, "kind": kind, "count": by_name_calls[(name, kind)], "time_ms": ns / 1e6,
-                   "aten_op": None, "aten_shapes": None, "case_suggestion": None}
+                   "aten_op": None, "aten_shapes": None, "case_suggestion": None,
+                   "case_suggestion_unavailable": None}
             aten_counter = by_name_aten.get((name, kind))
             if aten_counter:
                 # `most_common` on a Counter keyed by accumulated *time*
@@ -970,7 +1001,8 @@ def attribute(conn):
             case_counter = by_name_case.get((name, kind))
             if case_counter:
                 (op, shapes), _ = case_counter.most_common(1)[0]
-                row["case_suggestion"] = _case_suggestion(op, [list(s) for s in shapes], name)
+                row["case_suggestion"], row["case_suggestion_unavailable"] = \
+                    _case_suggestion(op, [list(s) for s in shapes], name)
             rows.append(row)
         return rows
 

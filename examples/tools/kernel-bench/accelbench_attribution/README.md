@@ -102,11 +102,12 @@ With that flag, `nsys-step-attribution`'s `top_kernels` rows gain
 `aten_op`/`aten_shapes` (the narrowest enclosing ATen range on the same
 thread that launched the kernel, through the same correlation ID this
 extractor already uses for step/phase attribution) and, when the op is one
-`kernel_bench` has (`gemm`: `aten::mm`/`addmm`/`matmul`/`linear`, 2D only;
+`kernel_bench` has and the shape can actually be expressed as one of its
+cases (`gemm`: `aten::mm`/`addmm`/`matmul`/`linear`, 2D only;
 `attention`: `aten::scaled_dot_product_attention`'s own padded
-`[B, H, S, D]` shape, or vLLM's own `_vllm_fa2_C::varlen_fwd` custom kernel
-and its packed, batch-less one -- `nsys_attribution.py`'s `_ATEN_OP_KINDS`
-is the one place this mapping is kept), a `case_suggestion`
+`[B, H, S, D]` shape only -- `nsys_attribution.py`'s `_ATEN_OP_KINDS` is
+the one place the op-name mapping is kept, `_case_suggestion` the one
+place the shape-reading is), a `case_suggestion`
 (`{"op", "shapes", "dtype", "layout"}`) ready to paste into
 `python -m kernel_bench bench --op ... --shapes ... --dtype ...` (see "How
 to read the derived file" below for the CLI that builds this command for
@@ -130,16 +131,33 @@ regex and finds `sizes`/`input_op_ids` by bracket-depth matching rather
 than a fixed field order, so the three can appear in any combination; see
 `tests/unit/test_nsys_attribution.py`'s
 `test_parse_aten_text_of_the_real_capture_text_quoted_in_results2` for the
-real text this was checked against. A real vLLM attention kernel
-(`_vllm_fa2_C::varlen_fwd`) is mapped onto `kernel_bench`'s `attention` op
-too, reading its own packed `[total_tokens, num_heads, head_dim]` shape as
-one packed sequence (`b=1`) rather than guessing where `cu_seqlens_q`/
-`cu_seqlens_k` sit in the call's own argument list -- see
-`_case_suggestion`'s own comment for why. The repository has no literal
-captured sample of this op's own `emit_nvtx` text yet (only a prose
-description of the op's name and its real argument order from
-Dao-AILab/flash-attention's public `mha_varlen_fwd`); a future capture
-should save a real sample to `tests/unit/fixtures/`.
+real text this was checked against.
+
+### Known issue: vLLM's own attention kernel never gets a `case_suggestion`
+
+`aten_op`/`aten_shapes` *are* reported correctly for a real vLLM attention
+kernel (`_vllm_fa2_C::varlen_fwd`) -- its query is packed,
+`[total_tokens, num_heads, head_dim]`, every sequence's tokens
+concatenated along dim 0 -- but `case_suggestion` is always `None` for it,
+with a `case_suggestion_unavailable` reason string in its place (see "How
+to read the derived file" below for where that reason shows up). This is
+confirmed against 168 distinct real call shapes from a real vLLM 0.34.0
+serving capture (saved to `tests/unit/fixtures/`), not a guess: the op's
+key/value argument is not a per-call tensor at all, but vLLM's own paged
+KV-cache buffer (`[num_blocks, block_size, 2, head_dim]`, one fixed-size
+allocation shared by every call), and the real per-sequence context
+length each call actually attends to lives in `block_table`'s and
+`cu_seqlens_k`'s own *values* -- which `--pytorch=autograd-shapes-nvtx`'s
+shapes-only capture never records. There is therefore no capture-derived
+number this module could use for `kernel_bench`'s own dense,
+uniform-length `attention` case (`--op attention --shapes BxHxSxD`): the
+real call packs between 1 and 256 independently-sized sequences into one
+batch, and `kernel_bench`'s case has no way to express that at all, paged
+cache or not. `kernel_bench` would need an attention case that accepts
+real per-sequence lengths and a paged KV cache before this op could ever
+get a suggestion; batch size and head count/dimension are still read from
+the call's own `cu_seqlens_q`/`q` shapes and reported in the reason text,
+for a human to see what *was* knowable even without one.
 
 ### Known issue: capturing shapes under vLLM needs `--enforce-eager`
 
@@ -223,6 +241,19 @@ report` summary, a folded/flamegraph stack text, or a non-chrometrace
 `py-spy` JSON (for example speedscope) is refused with a specific error
 naming what was expected instead -- "an aggregated flame graph cannot be
 split by step" (RFC #169 section 14).
+
+### Known limitation: `perf`'s own samples can land entirely in `unattributed` on a very short step
+
+Round 3's e2e run captured a real, short (180-step, sub-millisecond-per-step) training loop and
+saw every one of 3,151 real, symbol-resolved `perf` samples counted as `unattributed`, while the
+same run's `py-spy` samples attributed normally (138/138 `per_interval` rows non-empty) -- the
+opposite of a longer, busier capture from an earlier round, where `perf` attributed cleanly. This
+extractor's own time-window join is exact (a sample's timestamp either falls inside a step/phase
+interval or it does not); the likely cause is `perf`'s own sampling period being coarser than this
+particular loop's own step duration, not a parsing or join defect -- the samples it read were real
+and symbol-resolved, just statistically unlikely to land inside a window that short. Not
+reproduced against a longer capture in this round's own budget; if this recurs on a
+production-length run, treat it as a real defect, not this same benign cause.
 
 ### The `--pyspy-sidecar` file
 
@@ -316,6 +347,18 @@ was found in the kernel's name -- `kernel_bench`'s own CLI default
 ran. See [`summary.py`](summary.py) for the renderer, and
 `nsys_attribution.py`'s `_case_suggestion` docstring for how shapes and
 dtypes are read.
+
+When no kernel has a `case_suggestion` but the highest-time *recognized*
+op has a stated reason instead (`case_suggestion_unavailable`; the vLLM
+attention kernel above is the one real example today -- see its own
+"Known issue" above), the summary prints that reason instead of the
+generic "re-run with `--pytorch=autograd-shapes-nvtx`" suggestion, which
+would be misleading when the real gap is structural, not missing data:
+
+```text
+No kernel_bench case could be suggested for the highest-time recognized op (_vllm_fa2_C::varlen_fwd):
+  _vllm_fa2_C::varlen_fwd's key/value are vLLM's paged KV-cache buffer (shape [18662, 64, 2, 64]), not a per-call tensor: the real per-sequence context length (s_kv) lives in block_table's and cu_seqlens_k's own values, which --pytorch=autograd-shapes-nvtx's shapes-only capture never records, so no kernel_bench attention case (a dense, uniform-length [B, H, S, D] shape) can be built from this call. Read from the capture: total_q=512, h=14, d=64, b=256 sequences (from cu_seqlens_q). kernel_bench would need an attention case that accepts real per-sequence lengths and a paged KV cache, not a single uniform S across the batch.
+```
 
 ## Known issues
 

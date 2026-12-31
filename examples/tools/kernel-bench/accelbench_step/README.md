@@ -128,15 +128,26 @@ print(CHECKED_VLLM_VERSIONS)   # the only vllm versions this was checked against
 ```
 
 `install()` raises `VllmVersionError` with a clear message on any other
-`vllm` version rather than silently patching something that may not exist
+`vllm` version, or when the installed version's `EngineCore` has neither
+known step-loop method at all (a reorganized class a version bump should
+have caught), rather than silently patching something that may not exist
 or behave differently there -- check the message against the installed
-`vllm.__version__` before reporting it as a bug. It wraps `EngineCore.step`
-only (one `step(engine_step_n)` NVTX range per engine step, tagged
-`"prefill"` when the scheduler's waiting queue is non-empty going into the
-call, else `"decode"`); it does not open a `phase()` range, since which
-compute inside one `step()` call is prefill versus decode is not visible
-from outside vLLM's own scheduler. There is currently no supported hook
-for the older `LLMEngine`/`AsyncLLMEngine` classes.
+`vllm.__version__` before reporting it as a bug.
+
+It wraps **both** `EngineCore.step` and `EngineCore.step_with_batch_queue`
+(whichever the class actually has), not `step` alone: `EngineCore.
+run_busy_loop` calls one or the other, decided once per engine instance
+from `vllm_config.max_concurrent_batches`, and vLLM 0.34.0's own default
+(`async_scheduling=True`) always picks `step_with_batch_queue` -- an
+earlier version of this hook that only patched `step` silently
+instrumented nothing at all on that default config, with no exception and
+no step file ever written, on a server that served every request
+successfully. Each wrapped call opens one `step(engine_step_n)` NVTX
+range, with a nested `phase("prefill")` or `phase("decode")` range around
+the same call depending on whether the scheduler's waiting queue is
+non-empty going into it -- a heuristic read from the scheduler's own
+queue, not a stage name vLLM itself reports. There is currently no
+supported hook for the older `LLMEngine`/`AsyncLLMEngine` classes.
 
 `--enforce-eager` changes the performance being measured (it disables
 CUDA graphs): decide, before capturing, whether the question is "how fast

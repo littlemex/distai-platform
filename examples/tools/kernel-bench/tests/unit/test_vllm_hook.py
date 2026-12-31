@@ -14,9 +14,11 @@ import pytest
 
 from accelbench_step.vllm_hook import (
     CHECKED_VLLM_VERSIONS,
+    STEP_METHOD_NAMES,
     VllmVersionError,
     _stage_for,
     install,
+    patch_engine_core,
     patch_engine_core_step,
 )
 
@@ -51,20 +53,32 @@ class _FakeEngineCore:
         return f"step-{self.calls}"
 
 
-def _make_fake_engine_core_class():
+def _make_fake_engine_core_class(methods=("step",)):
     """A fresh class with the same shape as ``_FakeEngineCore``, for a
     test that patches it in place (see ``_FakeEngineCore``'s own
-    docstring for why sharing one class across such tests is wrong)."""
+    docstring for why sharing one class across such tests is wrong), with
+    one method per name in ``methods`` (default: ``step`` alone; pass
+    ``STEP_METHOD_NAMES`` for a class shaped like a real vLLM 0.34.0
+    ``EngineCore``, which has both ``step`` and ``step_with_batch_queue``
+    -- round 3 e2e's own repro, ``vllm_hook_defect_repro.md``). Every
+    method increments one shared ``self.calls`` counter (as the real
+    ``EngineCore`` only ever calls one of the two per instance, never
+    both) and returns ``f"{name}-{self.calls}"``, so a test can tell
+    which original method a wrapped call actually reached."""
 
     class _EngineCore:
         def __init__(self, waiting=()):
             self.scheduler = _FakeScheduler(waiting)
             self.calls = 0
 
-        def step(self):
+    def _make_method(name):
+        def method(self):
             self.calls += 1
-            return f"step-{self.calls}"
+            return f"{name}-{self.calls}"
+        return method
 
+    for name in methods:
+        setattr(_EngineCore, name, _make_method(name))
     return _EngineCore
 
 
@@ -154,6 +168,75 @@ def test_patch_engine_core_step_preserves_the_original_return_value_and_args():
     assert _WithArgs().step(5, extra="x") == (5, "x")
 
 
+# ---- patch_engine_core: every real entry point, round 3 e2e's own defect --
+#
+# vllm_hook_defect_repro.md (round 3 e2e, issue #180, RESULTS3.md's "New
+# df458b7 features" section): a real vLLM 0.34.0 EngineCore has both
+# ``step`` and ``step_with_batch_queue``, but a default config
+# (``async_scheduling=True``) only ever calls ``step_with_batch_queue`` --
+# patching ``step`` alone (the earlier, defective version of this module)
+# silently instrumented nothing on that config, with no exception and no
+# step file ever written, on a server that served every request
+# successfully.
+
+def test_patch_engine_core_patches_every_name_the_class_has_sharing_one_counter():
+    log = []
+    cls = _make_fake_engine_core_class(methods=STEP_METHOD_NAMES)
+    patched = patch_engine_core(cls, _recorder(log, "step"), _recorder(log, "phase"))
+    assert patched is True
+    engine = cls(waiting=[])
+    assert engine.step() == "step-1"
+    assert engine.step_with_batch_queue() == "step_with_batch_queue-2"
+    # One shared counter across both names, not two independent ones each
+    # starting at 0 -- numbered 0 then 1 in call order.
+    assert [entry for entry in log if entry[0] == "step"] == [("step", 0), ("step", 1)]
+
+
+def test_patch_engine_core_catches_a_call_through_step_with_batch_queue_alone():
+    # The real defect this fixes: a config that never calls step() at
+    # all must still produce a real (step, phase) pair.
+    log = []
+    cls = _make_fake_engine_core_class(methods=STEP_METHOD_NAMES)
+    patch_engine_core(cls, _recorder(log, "step"), _recorder(log, "phase"))
+    engine = cls(waiting=[])
+    assert engine.step_with_batch_queue() == "step_with_batch_queue-1"
+    assert [entry for entry in log if entry[0] == "step"] == [("step", 0)]
+
+
+def test_patch_engine_core_skips_a_name_the_class_does_not_have():
+    # A class shaped like an older/partial EngineCore (step only): the
+    # absent name is not an error by itself, only patched when present.
+    log = []
+    cls = _make_fake_engine_core_class(methods=("step",))
+    patched = patch_engine_core(cls, _recorder(log, "step"), _recorder(log, "phase"))
+    assert patched is True
+    assert not hasattr(cls, "step_with_batch_queue")
+
+
+def test_patch_engine_core_is_idempotent_across_both_names():
+    log = []
+    cls = _make_fake_engine_core_class(methods=STEP_METHOD_NAMES)
+    first = patch_engine_core(cls, _recorder(log, "step"), _recorder(log, "phase"))
+    second = patch_engine_core(cls, _recorder(log, "step"), _recorder(log, "phase"))
+    assert first is True
+    assert second is False  # already wrapped; a second install() must not double-wrap either name
+    engine = cls(waiting=[])
+    engine.step()
+    engine.step_with_batch_queue()
+    assert len([e for e in log if e[0] == "step"]) == 2  # one entry per call, not two per call
+
+
+def test_patch_engine_core_raises_when_the_class_has_neither_known_entry_point():
+    # A class reorganized in a way CHECKED_VLLM_VERSIONS' own version
+    # check could not catch (same __version__, different EngineCore
+    # shape): fail loudly rather than silently instrumenting nothing.
+    class _EmptyEngineCore:
+        pass
+
+    with pytest.raises(VllmVersionError, match="none of this module's known step-loop entry points"):
+        patch_engine_core(_EmptyEngineCore, _recorder([], "step"), _recorder([], "phase"))
+
+
 # ---- install() --------------------------------------------------------
 
 def _fake_vllm_module(version):
@@ -196,3 +279,51 @@ def test_install_patches_a_checked_vllm_version(monkeypatch, tmp_path):
         import accelbench_step
 
         accelbench_step.close()
+
+
+def test_install_also_patches_step_with_batch_queue_when_the_engine_core_has_it(monkeypatch, tmp_path):
+    # Round 3 e2e's own real-GPU finding (vllm_hook_defect_repro.md): a
+    # real vLLM 0.34.0 EngineCore's default config (async_scheduling=True)
+    # never calls step() at all, only step_with_batch_queue() -- install()
+    # must reach it too, not only step().
+    checked_version = CHECKED_VLLM_VERSIONS[0]
+    monkeypatch.setitem(sys.modules, "vllm", _fake_vllm_module(checked_version))
+    core_mod = types.ModuleType("vllm.v1.engine.core")
+    core_mod.EngineCore = _make_fake_engine_core_class(methods=STEP_METHOD_NAMES)
+    monkeypatch.setitem(sys.modules, "vllm.v1.engine.core", core_mod)
+    monkeypatch.setitem(sys.modules, "vllm.v1", types.ModuleType("vllm.v1"))
+    monkeypatch.setitem(sys.modules, "vllm.v1.engine", types.ModuleType("vllm.v1.engine"))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("ACCELBENCH_RUN_ID", "run-1")
+    monkeypatch.setenv("ACCELBENCH_REPLICA", "0")
+    monkeypatch.setenv("ACCELBENCH_ATTEMPT", "a1")
+    monkeypatch.setenv("RANK", "0")
+    try:
+        install()
+        engine = core_mod.EngineCore(waiting=[])
+        assert engine.step_with_batch_queue() == "step_with_batch_queue-1"
+        assert core_mod.EngineCore.step_with_batch_queue._accelbench_wrapped is True
+        assert core_mod.EngineCore.step._accelbench_wrapped is True
+    finally:
+        import accelbench_step
+
+        accelbench_step.close()
+
+
+def test_install_raises_when_the_checked_engine_core_has_no_known_step_method(monkeypatch):
+    # A class reorganized without a version bump CHECKED_VLLM_VERSIONS
+    # would have caught: install() must still fail loudly, not silently
+    # patch nothing.
+    checked_version = CHECKED_VLLM_VERSIONS[0]
+    monkeypatch.setitem(sys.modules, "vllm", _fake_vllm_module(checked_version))
+    core_mod = types.ModuleType("vllm.v1.engine.core")
+
+    class _EngineCoreWithNoStepMethod:
+        pass
+
+    core_mod.EngineCore = _EngineCoreWithNoStepMethod
+    monkeypatch.setitem(sys.modules, "vllm.v1.engine.core", core_mod)
+    monkeypatch.setitem(sys.modules, "vllm.v1", types.ModuleType("vllm.v1"))
+    monkeypatch.setitem(sys.modules, "vllm.v1.engine", types.ModuleType("vllm.v1.engine"))
+    with pytest.raises(VllmVersionError, match="none of this module's known step-loop entry points"):
+        install()

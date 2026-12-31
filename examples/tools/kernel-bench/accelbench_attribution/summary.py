@@ -10,7 +10,13 @@ sampled time and top CPU frames (cpu), and -- when ``attribute()`` found
 one -- a ready-to-run ``kernel_bench bench`` command line built from the
 single highest-time kernel that has a ``case_suggestion``, across every
 interval (nsys only; the cpu extractors have no case_suggestion to offer,
-since they report CPU frames, not GPU kernels).
+since they report CPU frames, not GPU kernels). When no kernel has one
+but the highest-time recognized op does have a stated
+``case_suggestion_unavailable`` reason instead (for example a real vLLM
+paged-attention call, which no ``kernel_bench`` case can express), that
+reason is printed instead of the generic "re-run with
+--pytorch=autograd-shapes-nvtx" suggestion, which would be misleading
+when the real gap is structural, not missing data.
 
 Imports nothing beyond the standard library.
 """
@@ -55,6 +61,7 @@ def render_nsys_summary(data):
     module docstring."""
     lines = ["nsys-step-attribution summary"]
     best = None  # (time_ms, step, phase, kernel_row)
+    unavailable = None  # (time_ms, kernel_row) -- highest-time kernel with a stated reason instead
     for row in data["per_interval"]:
         lines.append(f"\n{_label(row['step'], row['phase'])}:")
         lines.append(f"  wall={row['wall_time_ms']:.3f}ms kernel={row['kernel_time_ms']:.3f}ms "
@@ -65,6 +72,8 @@ def render_nsys_summary(data):
             lines.append(f"    {k['time_ms']:.3f}ms x{k['count']} {k['name']}{aten}")
             if k["case_suggestion"] is not None and (best is None or k["time_ms"] > best[0]):
                 best = (k["time_ms"], row["step"], row["phase"], k)
+            elif k.get("case_suggestion_unavailable") and (unavailable is None or k["time_ms"] > unavailable[0]):
+                unavailable = (k["time_ms"], k)
     if data["unattributed"]["device_ops"]:
         lines.append(f"\n{_label(None, None)}: {data['unattributed']['device_ops']} device ops "
                       f"({data['unattributed']['kernel_time_ms']:.3f}ms kernel time)")
@@ -76,6 +85,15 @@ def render_nsys_summary(data):
         lines.append(f"  {cmd}")
         if note:
             lines.append(f"  note: {note}")
+    elif unavailable is not None:
+        # A recognized op with a specific, stated reason no kernel_bench case can
+        # express it (``_case_suggestion``'s own docstring) -- distinct from "no op
+        # recognized at all": printing the generic re-run-with-autograd-shapes advice
+        # here would be actively misleading, since the capture already has shapes and
+        # the gap is structural, not missing data.
+        lines.append(f"\nNo kernel_bench case could be suggested for the highest-time "
+                      f"recognized op ({unavailable[1]['name']}):")
+        lines.append(f"  {unavailable[1]['case_suggestion_unavailable']}")
     else:
         lines.append("\nNo kernel in this capture mapped onto a kernel_bench case (no "
                       "case_suggestion); re-run `nsys profile` with --pytorch=autograd-shapes-nvtx "

@@ -72,6 +72,40 @@ def test_render_nsys_summary_without_any_case_suggestion_still_renders():
     assert "No kernel in this capture mapped onto a kernel_bench case" in text
 
 
+def test_render_nsys_summary_reports_the_unavailable_reason_instead_of_the_generic_fallback():
+    # Round 3 e2e's real capture (RESULTS3.md, Goal 3): every real
+    # _vllm_fa2_C::varlen_fwd call has aten_op/aten_shapes but no
+    # case_suggestion, only a case_suggestion_unavailable reason -- the
+    # generic "re-run with --pytorch=autograd-shapes-nvtx" fallback would
+    # be actively misleading here, since shapes data already exists and
+    # the gap is structural (a paged KV cache), not missing instrumentation.
+    data = _nsys_data()
+    data["per_interval"][0]["top_kernels"][0]["case_suggestion"] = None
+    data["per_interval"][0]["top_kernels"][0]["case_suggestion_unavailable"] = (
+        "_vllm_fa2_C::varlen_fwd's key/value are vLLM's paged KV-cache buffer, "
+        "not a per-call tensor: total_q=512, h=14, d=64, b=256 sequences "
+        "(from cu_seqlens_q).")
+    data["per_interval"][0]["top_kernels"][0]["name"] = "flash::flash_fwd_splitkv_kernel"
+    text = render_nsys_summary(data)
+    assert "No kernel_bench case could be suggested for the highest-time recognized op " \
+           "(flash::flash_fwd_splitkv_kernel):" in text
+    assert "total_q=512, h=14, d=64, b=256 sequences" in text
+    assert "re-run `nsys profile`" not in text  # the generic fallback must not also print
+
+
+def test_render_nsys_summary_prefers_a_real_case_suggestion_over_an_unavailable_reason():
+    # A real case_suggestion anywhere in the capture, even a smaller one,
+    # still wins over an unavailable reason on a bigger kernel: "best" is
+    # only ever a reportable case, never a fallback message.
+    data = _nsys_data()
+    data["per_interval"][0]["top_kernels"][1]["time_ms"] = 999.0
+    data["per_interval"][0]["top_kernels"][1]["aten_op"] = "_vllm_fa2_C::varlen_fwd"
+    data["per_interval"][0]["top_kernels"][1]["case_suggestion_unavailable"] = "some reason"
+    text = render_nsys_summary(data)
+    assert "python -m kernel_bench bench --op gemm --shapes 128x512x256 --dtype bf16" in text
+    assert "No kernel_bench case could be suggested" not in text
+
+
 def test_render_cpu_summary_perf():
     data = {"source": "perf", "per_interval": [
         {"step": 1, "phase": None, "samples": 10,

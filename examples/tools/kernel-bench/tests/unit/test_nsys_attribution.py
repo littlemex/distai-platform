@@ -14,6 +14,8 @@ wall/kernel/gap values, not only a count, so a fix to any of the above
 cannot pass while silently regressing the others).
 """
 
+import json
+import os
 import sqlite3
 
 import pytest
@@ -26,6 +28,17 @@ from accelbench_attribution.nsys_attribution import (
     _pid_of,
     attribute,
 )
+
+FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures")
+
+
+def _real_varlen_fwd_samples():
+    """The two real ``_vllm_fa2_C::varlen_fwd`` NVTX texts in
+    ``fixtures/real-vllm-varlen-fwd.samples.json`` (see ``fixtures/
+    README.md`` for provenance), keyed by their own ``label``."""
+    with open(os.path.join(FIXTURES, "real-vllm-varlen-fwd.samples.json"), encoding="utf-8") as f:
+        samples = json.load(f)
+    return {s["label"]: s for s in samples}
 
 # Event type ids are deliberately not 59/75 (the schema reference's own
 # numbers for the release this was checked against): the code looks them
@@ -636,29 +649,32 @@ def test_parse_aten_text_of_the_real_capture_text_quoted_in_results2():
     op, shapes = _parse_aten_text(text)
     assert op == "aten::addmm"
     assert shapes == [[1152], [2048, 896], [896, 1152], [], []]
-    suggestion = _case_suggestion(op, shapes, "ampere_bf16_s16816gemm_bf16_128x64_ldg8_f2f_stages_32x6_tn")
+    suggestion, unavailable = _case_suggestion(
+        op, shapes, "ampere_bf16_s16816gemm_bf16_128x64_ldg8_f2f_stages_32x6_tn")
     # RESULTS2.md's own comparison: the real capture's M=63/N=151936/K=896
     # bf16 LM-head GEMM is a different occurrence of aten::mm, not this
     # addmm call -- this only confirms the real text parses and maps to a
     # gemm case at all, not this specific shape's M/N/K.
     assert suggestion["op"] == "gemm"
     assert suggestion["dtype"] == "bf16"
+    assert unavailable is None
 
 
 # ---- _case_suggestion(): mapping an ATen op onto a kernel_bench case -----
 
 def test_case_suggestion_for_aten_mm_is_a_gemm_shape():
-    suggestion = _case_suggestion("aten::mm", [[128, 256], [256, 512]], "some_bf16_gemm_kernel")
+    suggestion, unavailable = _case_suggestion("aten::mm", [[128, 256], [256, 512]], "some_bf16_gemm_kernel")
     assert suggestion["op"] == "gemm"
     assert suggestion["shapes"] == "128x512x256"
     assert suggestion["dtype"] == "bf16"
     assert suggestion["layout"] is None  # deliberately never filled in -- see the docstring
+    assert unavailable is None
 
 
 def test_case_suggestion_for_aten_addmm_uses_the_two_matrix_arguments_not_the_bias():
     # aten::addmm(bias, mat1, mat2): mat1 is MxK, mat2 is KxN; the bias
     # (a 1D [N] or [M, N] tensor) is not one of the two matmul operands.
-    suggestion = _case_suggestion("aten::addmm", [[512], [64, 128], [128, 512]], "ampere_sgemm_kernel")
+    suggestion, _ = _case_suggestion("aten::addmm", [[512], [64, 128], [128, 512]], "ampere_sgemm_kernel")
     assert suggestion["op"] == "gemm"
     assert suggestion["shapes"] == "64x512x128"
 
@@ -669,7 +685,7 @@ def test_case_suggestion_for_aten_addmm_with_non_tensor_beta_alpha_args():
     # `[]` entries (five entries total for a three-tensor-argument
     # call); `len(shapes) == 3` rejected this, the shape real addmm
     # calls actually have.
-    suggestion = _case_suggestion(
+    suggestion, _ = _case_suggestion(
         "aten::addmm", [[512], [64, 128], [128, 512], [], []], "ampere_sgemm_kernel")
     assert suggestion["op"] == "gemm"
     assert suggestion["shapes"] == "64x512x128"
@@ -677,7 +693,7 @@ def test_case_suggestion_for_aten_addmm_with_non_tensor_beta_alpha_args():
 
 def test_case_suggestion_for_aten_linear_reads_out_features_and_in_features():
     # aten::linear(input, weight, bias?): weight is [out_features, in_features].
-    suggestion = _case_suggestion("aten::linear", [[32, 256], [512, 256]], "cutlass_fp16_gemm")
+    suggestion, _ = _case_suggestion("aten::linear", [[32, 256], [512, 256]], "cutlass_fp16_gemm")
     assert suggestion["op"] == "gemm"
     assert suggestion["shapes"] == "32x512x256"
     assert suggestion["dtype"] == "fp16"
@@ -689,70 +705,127 @@ def test_case_suggestion_for_aten_linear_flattens_leading_batch_dimensions():
     # [8, 128, 256] input against a [512, 256] weight is a 1024x512x256
     # GEMM (M = 8 * 128), not 1x512x256 (the previous code forced M=1 for
     # any input with more than 2 dimensions).
-    suggestion = _case_suggestion("aten::linear", [[8, 128, 256], [512, 256]], "cutlass_fp16_gemm")
+    suggestion, _ = _case_suggestion("aten::linear", [[8, 128, 256], [512, 256]], "cutlass_fp16_gemm")
     assert suggestion["shapes"] == "1024x512x256"
 
 
 def test_case_suggestion_for_scaled_dot_product_attention_is_an_attention_shape():
-    suggestion = _case_suggestion(
+    suggestion, unavailable = _case_suggestion(
         "aten::scaled_dot_product_attention", [[2, 8, 128, 64], [2, 8, 128, 64], [2, 8, 128, 64]],
         "flash_attn_fwd_kernel")
     assert suggestion["op"] == "attention"
     assert suggestion["shapes"] == "2x8x128x128x64"
+    assert unavailable is None
 
 
-# ---- coordinator's attention-op follow-up: _vllm_fa2_C::varlen_fwd -------
+# ---- round 3 e2e's real capture: _vllm_fa2_C::varlen_fwd is always a --
+# ---- paged KV-cache call, never expressible as a kernel_bench case ------
+#
+# RESULTS3.md (round 3 e2e, issue #180, Goal 3): a hand-written assumption
+# that k/v were a packed, batch-less [total_tokens, num_heads, head_dim]
+# tensor -- the same shape convention as q, just like
+# aten::scaled_dot_product_attention's own padded [B, H, S, D] convention
+# scales down to one sequence -- never matched any of 168 distinct real
+# call shapes collected against a real vllm==0.34.0 serving capture
+# (fixtures/real-vllm-varlen-fwd.samples.json; fixtures/README.md), so
+# `case_suggestion` stayed `None` for this op in every real capture, for a
+# different reason than the one a reader of the old code would expect: not
+# "no shape happened to match", but "the match condition itself never fires
+# against a real call" (shapes[1] is always 4D, the paged KV-cache buffer,
+# never the 3D packed tensor the old condition looked for). cu_seqlens_q's
+# own shape (one sequence count per call, read from the real text) shows
+# 1 to 256 sequences packed into a single call -- the deleted code's
+# dormant b=1 guess, had it ever matched, would have been wrong by up to
+# 256x.
 
-def test_case_suggestion_for_vllm_varlen_fwd_reads_the_packed_shape():
-    # RESULTS2.md (round 2 e2e, issue #180): a real vLLM 0.34.0 serving
-    # capture's single largest kernel was this op, not
-    # aten::scaled_dot_product_attention -- vLLM calls its own vendored
-    # flash-attention kernel directly. q/k are [total_tokens, num_heads,
-    # head_dim], packed (every sequence's tokens concatenated along dim
-    # 0), not aten::scaled_dot_product_attention's padded [B, H, S, D];
-    # this module reads them as the shape of one packed, b=1 sequence
-    # (see _case_suggestion's own comment on why it does not try to find
-    # cu_seqlens_q/cu_seqlens_k at all).
-    suggestion = _case_suggestion(
-        "_vllm_fa2_C::varlen_fwd", [[577, 16, 64], [577, 16, 64], [577, 16, 64]],
+def test_case_suggestion_for_a_real_batched_decode_capture_has_no_case_but_a_reason():
+    sample = _real_varlen_fwd_samples()[
+        "batched-decode-256-requests (512 tokens total, 256 sequences packed into one call)"]
+    op, shapes = _parse_aten_text(sample["text"])
+    assert op == "_vllm_fa2_C::varlen_fwd"
+    suggestion, unavailable = _case_suggestion(op, shapes, "flash::flash_fwd_splitkv_kernel<...>")
+    # Never a case: a paged KV cache has no single uniform S kernel_bench's
+    # dense `attention` case could use, for any number of sequences,
+    # including one -- see the comment above _case_suggestion's own
+    # paged-KV branch.
+    assert suggestion is None
+    assert unavailable is not None
+    assert "total_q=512" in unavailable
+    assert "h=14" in unavailable
+    assert "d=64" in unavailable
+    # b is read from cu_seqlens_q's own shape ([257] -> 256 sequences),
+    # matching the fixture's real cu_seqlens-derived sequence count.
+    assert f"b={sample['real_num_sequences_from_cu_seqlens']} sequences" in unavailable
+    assert "paged KV-cache buffer" in unavailable
+
+
+def test_case_suggestion_for_a_real_single_sequence_decode_capture_also_has_no_case():
+    # The smallest real call in the fixture set (one sequence, one token):
+    # even here there is no case, because s_kv (how much of the shared
+    # cache this one sequence attends to) is still only in cu_seqlens_k's
+    # and block_table's *values*, never in any tensor's *shape* -- unlike
+    # the deleted b=1 guess, a single-sequence call is not a special case
+    # that happens to work.
+    sample = _real_varlen_fwd_samples()["single-sequence-single-token-decode (b=1, s_q=1)"]
+    op, shapes = _parse_aten_text(sample["text"])
+    suggestion, unavailable = _case_suggestion(op, shapes, "flash::flash_fwd_splitkv_kernel<...>")
+    assert suggestion is None
+    assert "total_q=1" in unavailable
+    assert "h=14" in unavailable
+    assert "d=64" in unavailable
+    assert f"b={sample['real_num_sequences_from_cu_seqlens']} sequences" in unavailable
+
+
+def test_case_suggestion_for_vllm_varlen_fwd_without_cu_seqlens_reports_b_as_unknown():
+    # A shapes list shorter than 5 entries (no sizes[4] at all, e.g. an
+    # older/partial capture): b cannot be read, and the reason says so
+    # explicitly rather than guessing or omitting it.
+    suggestion, unavailable = _case_suggestion(
+        "_vllm_fa2_C::varlen_fwd", [[577, 16, 64], [18662, 64, 2, 64], [18662, 64, 2, 64], [577, 16, 64]],
         "flash::flash_fwd_splitkv_kernel<...>")
-    assert suggestion["op"] == "attention"
-    assert suggestion["shapes"] == "1x16x577x577x64"
+    assert suggestion is None
+    assert "b=? (cu_seqlens_q not found" in unavailable
 
 
-def test_case_suggestion_for_vllm_varlen_fwd_is_none_on_a_gqa_head_count_mismatch():
-    # kernel_bench's own AttentionShape has one head count, not a separate
-    # query/kv one (no GQA support); a real GQA call's q/k head counts
-    # disagree, which this function must not paper over by picking one of
-    # the two.
-    assert _case_suggestion(
-        "_vllm_fa2_C::varlen_fwd", [[577, 16, 64], [577, 4, 64], [577, 4, 64]],
-        "flash::flash_fwd_splitkv_kernel<...>") is None
+def test_case_suggestion_for_vllm_varlen_fwd_notes_a_cache_head_dim_mismatch():
+    # The paged cache's own head_dim (sizes[1][3]) is reported alongside
+    # q's when the two disagree -- GQA's kv head count can differ from q's
+    # head count in a real call, and a reader should see that the cache's
+    # own last dimension was read too, not only q's.
+    suggestion, unavailable = _case_suggestion(
+        "_vllm_fa2_C::varlen_fwd", [[577, 16, 64], [18662, 64, 2, 128], [18662, 64, 2, 128], [577, 16, 64], [2]],
+        "flash::flash_fwd_splitkv_kernel<...>")
+    assert suggestion is None
+    assert "cache head_dim=128" in unavailable
 
 
-def test_top_kernels_row_maps_vllm_varlen_fwd_as_the_narrowest_enclosing_op():
+def test_top_kernels_row_maps_vllm_varlen_fwd_to_no_case_with_a_reason():
+    sample = _real_varlen_fwd_samples()[
+        "single-sequence-single-token-decode (b=1, s_q=1)"]
+    op, shapes = _parse_aten_text(sample["text"])
     conn = _base_fixture()
-    _aten_range(conn, 1600, 2000,
-                "_vllm_fa2_C::varlen_fwd, sizes = [[577, 16, 64], [577, 16, 64], [577, 16, 64]]")
+    _aten_range(conn, 1600, 2000, sample["text"])
     _runtime_call(conn, correlation_id=1, start=1800, end=1810)
     _kernel(conn, correlation_id=1, start=0, end=100, name_string_id=3)
     data = attribute(conn)
     row = next(r for r in data["per_interval"] if (r["step"], r["phase"]) == (7, "forward"))
     top = row["top_kernels"][0]
     assert top["aten_op"] == "_vllm_fa2_C::varlen_fwd"
-    assert top["case_suggestion"]["op"] == "attention"
-    assert top["case_suggestion"]["shapes"] == "1x16x577x577x64"
+    assert top["aten_shapes"] == shapes
+    assert top["case_suggestion"] is None
+    assert top["case_suggestion_unavailable"] is not None
+    assert "total_q=1" in top["case_suggestion_unavailable"]
 
 
 def test_case_suggestion_is_none_for_an_op_outside_the_mapping():
-    assert _case_suggestion("aten::relu", [[128, 256]], "relu_kernel") is None
+    assert _case_suggestion("aten::relu", [[128, 256]], "relu_kernel") == (None, None)
 
 
 def test_case_suggestion_is_none_when_the_matmul_shapes_do_not_line_up():
     # K must agree between the two operands; a mismatch means this
     # reading of which shape is which is wrong, so no case is suggested
     # rather than a wrong one.
-    assert _case_suggestion("aten::mm", [[128, 999], [256, 512]], "some_gemm_kernel") is None
+    assert _case_suggestion("aten::mm", [[128, 999], [256, 512]], "some_gemm_kernel") == (None, None)
 
 
 def test_case_suggestion_reports_an_unsupported_dtype_separately():
@@ -762,7 +835,7 @@ def test_case_suggestion_reports_an_unsupported_dtype_separately():
     # cuBLAS's single-letter s/d/h/z precision prefixes, so a real kernel
     # named e.g. "ampere_sgemm_32x128_tn" is not recognized either way --
     # see REPORT.md.)
-    suggestion = _case_suggestion("aten::mm", [[128, 256], [256, 512]], "ampere_fp32_sgemm_32x128_tn")
+    suggestion, _ = _case_suggestion("aten::mm", [[128, 256], [256, 512]], "ampere_fp32_sgemm_32x128_tn")
     assert suggestion["dtype"] is None
     assert suggestion["observed_dtype"] == "fp32"
 
@@ -781,6 +854,7 @@ def test_top_kernels_row_carries_the_enclosing_aten_op_and_a_case_suggestion():
     assert top["aten_op"] == "aten::mm"
     assert top["aten_shapes"] == [[128, 256], [256, 512]]
     assert top["case_suggestion"] == {"op": "gemm", "shapes": "128x512x256", "dtype": None, "layout": None}
+    assert top["case_suggestion_unavailable"] is None
 
 
 def test_top_kernels_row_picks_the_narrowest_enclosing_aten_op():
@@ -835,3 +909,4 @@ def test_top_kernels_row_has_no_aten_op_when_the_capture_has_none():
     assert top["aten_op"] is None
     assert top["aten_shapes"] is None
     assert top["case_suggestion"] is None
+    assert top["case_suggestion_unavailable"] is None
