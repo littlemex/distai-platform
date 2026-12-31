@@ -798,6 +798,24 @@ step by hand, as with the smoke chart's `clusterQueue.resourceFlavor`.
     and confirmed gone afterward (`aws ec2 describe-instances` showing
     every instance `terminated`; `kubectl get` returning `NotFound` for
     every object name used).
+  - **`systemctl mask kubelet` itself fails on the pinned AMI, confirmed,
+    and the escalation it triggers is confirmed too.** A standalone
+    instance on this same AMI, never joined to Kubernetes, hit
+    `fail_closed()` (a read-only bind mount made its own `mktemp` staging
+    step fail). `systemctl mask kubelet` reported "File ... already
+    exists" and exit 1 (logged, not discarded) -- `kubelet.service` on
+    this AMI is a real, non-symlink file directly at
+    `/etc/systemd/system/kubelet.service`, not the usual path an `/etc`
+    override would shadow. The script's own escalation ran next: after
+    `shutdown -h now` stopped the instance, it was restarted (cloud-init
+    does not rerun) and read back directly: `/etc/systemd/system/kubelet.service`
+    is now a symlink to `/dev/null`, `systemctl is-enabled kubelet`
+    reports `masked`, and `systemctl start kubelet` is refused ("Unit
+    kubelet.service is masked"). The log carried exactly one `FATAL`
+    line, not two -- `fail_closed()`'s own diagnostic read of
+    `systemctl is-enabled kubelet` (itself exit 1 for a masked unit, by
+    systemd's own design) does not re-enter `fail_closed()` through the
+    `ERR` trap a second time.
 
 - **2026-11-22, `p4d.24xlarge` x2, `pool.networkInterfaces` multi-card EFA array (case 3: every
   card EFA-capable, same shape as `p5.48xlarge`/`p5e.48xlarge`/`p5en.48xlarge` -- see
