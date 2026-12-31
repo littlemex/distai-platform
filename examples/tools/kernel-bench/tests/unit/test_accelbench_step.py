@@ -88,7 +88,9 @@ def test_step_writes_one_whole_step_line(tmp_path):
     assert len(lines) == 2  # clock_pair + the step interval
     rec = lines[1]
     assert rec["step"] == 5 and rec["phase"] is None
-    assert rec["run_id"] == "run-1" and rec["replica"] == "7" and rec["attempt"] == "attempt-a"
+    # replica is an int here (review finding 15: kernel_bench.ids.env_run_identity
+    # parses ACCELBENCH_REPLICA with _as_int, and the steps schema now agrees).
+    assert rec["run_id"] == "run-1" and rec["replica"] == 7 and rec["attempt"] == "attempt-a"
     assert rec["rank"] == 3
     assert rec["start_ns"] <= rec["end_ns"]
 

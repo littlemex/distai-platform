@@ -60,10 +60,10 @@ def test_derived_path():
     # Review finding 16: the path now comes from kernel_bench.ids.derived_path
     # (one definition, not duplicated here), with the extractor's own
     # version in the name, under a per-n directory.
-    path = derived.derived_path("/run/root", "0", "a", 3, "nsys-step-attribution", "2")
-    assert path == kb_ids.derived_path("0", "a", 3, "nsys-step-attribution", "2") == \
+    assert kb_ids.derived_path("0", "a", 3, "nsys-step-attribution", "2") == \
         "derived/0-a/3/nsys-step-attribution-2.json"
-    assert path == os.path.join("/run/root", "derived/0-a/3/nsys-step-attribution-2.json")
+    path = derived.derived_path("/run/root", "0", "a", 3, "nsys-step-attribution", "2")
+    assert path == "/run/root/derived/0-a/3/nsys-step-attribution-2.json"
 
 
 def test_next_n_is_zero_when_nothing_written_yet(tmp_path):
