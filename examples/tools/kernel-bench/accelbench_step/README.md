@@ -205,6 +205,39 @@ individual kernels look like" (graphs off, needed for some profilers to
 see kernel boundaries at all) -- the two captures are not comparable to
 each other.
 
+With vLLM's own default (`VLLM_ENABLE_V1_MULTIPROCESSING=1`), `EngineCore`
+runs in a second process, not the one that calls `install()`: whether the
+patch above actually reaches it depends on vLLM's own multiprocessing
+start method, decided lazily the first time that second process is about
+to be launched. `fork` (vLLM's own default) forks this process's own
+memory -- including the already-patched `EngineCore` class -- so calling
+`install()` any time before that fork is enough, exactly as above.
+`spawn` (which vLLM itself forces instead, overriding
+`VLLM_WORKER_MULTIPROC_METHOD`, whenever this process has already
+initialized CUDA before the engine is constructed, or set explicitly, or
+under a Ray actor, NUMA-pinned CPUs, or WSL) starts a second process with
+no shared memory at all, which re-imports `vllm.v1.engine.core` from
+scratch: this process's own patched class is never seen there, so the
+engine instruments nothing, silently -- no exception, no step file, a
+server that still serves every request successfully. `install()` raises
+`MultiprocessingStartMethodError` instead of patching a class that
+second process would never see, when it can tell at call time that
+`spawn` already applies (`VLLM_WORKER_MULTIPROC_METHOD=spawn` already
+set, or `torch` already imported into this process with CUDA already
+initialized); this is necessarily best-effort, checked once, at call
+time, so call `install()` as early as practical, before this process
+does any of its own GPU/CUDA work, to keep `fork` in effect. The vLLM
+project's own serving image's entry point (`vllm serve`) is a plain CLI
+process that does no GPU/CUDA work of its own before constructing the
+engine, so a preload that calls `install()` before that construction
+keeps the default `fork` start method in effect; this is the
+configuration the hardware evidence in the PR this module shipped with
+was run under (see that PR's "Real hardware" section). Setting
+`VLLM_ENABLE_V1_MULTIPROCESSING=0` runs `EngineCore` in this same
+process instead, sidestepping this fork/spawn question entirely, at the
+cost of the isolation and restart behavior the second process otherwise
+gives vLLM.
+
 ## What it does not do
 
 It does not decide `run_id`, `replica` or `attempt`; those come from the
@@ -216,10 +249,11 @@ step file path and merge silently -- it defaults to a random id, generated
 once per process and reused for every step/phase write in that process
 (`kernel_bench.ids.default_attempt`), so the step file path itself is only
 as stable as one process's lifetime off-cluster, by design. A reader of
-that same process's step file (`accelbench_attribution`'s CLI, below)
-takes its own `run_id`/`replica`/`attempt` from the step file's own first
-interval line rather than guessing a default of its own, for exactly this
-reason -- see
+that same process's step file (`accelbench_attribution`'s CLI, below) still
+requires its own `--run-id` explicitly and only checks it against the step
+file's own first interval line (refusing on a mismatch); `--replica` and
+`--attempt`, left unset, are instead filled in from that same line rather
+than guessing a default of their own, for exactly this reason -- see
 [`../accelbench_attribution/README.md`](../accelbench_attribution/README.md).
 It does not write the run record of
 [RFC #118](https://github.com/littlemex/distai-platform/issues/118) or the

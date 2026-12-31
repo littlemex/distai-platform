@@ -102,11 +102,17 @@ class IntervalIndex:
         self._boundaries = sorted(bounds)
 
     def step_at(self, ns):
-        """The step interval containing ``ns``, or ``None``."""
-        for i in self.steps:
-            if i["start_ns"] <= ns < i["end_ns"]:
-                return i
-        return None
+        """The narrowest (innermost) step interval containing ``ns``, or
+        ``None`` when none does. Nested ``step()`` ranges are legal (RFC
+        #169 section 14's recursive-``step`` test exercises this on the
+        writer side); the same "narrowest wins" rule ``phase_at`` uses
+        for nested phases applies here too, so a launch inside an inner
+        step is attributed to that inner step, not the outer one it also
+        happens to be inside."""
+        containing = [i for i in self.steps if i["start_ns"] <= ns < i["end_ns"]]
+        if not containing:
+            return None
+        return min(containing, key=lambda i: i["end_ns"] - i["start_ns"])
 
     def phase_at(self, ns, step_n=None):
         """The narrowest (innermost) phase interval containing ``ns``, or
@@ -146,10 +152,18 @@ class IntervalIndex:
         scan is roughly 7 billion point-in-interval tests; this is
         O(intervals + samples) once the samples are sorted, which every
         caller of this method already needs to do for its own output
-        ordering). ``phase`` is every phase interval actually containing
-        ``ns`` at every nesting level, not only the narrowest one (RFC
-        #169 section 8's "kernels launched in that interval" is true of
-        every phase a launch is nested inside, not only the innermost), in
+        ordering). ``step`` is the single narrowest (innermost) step
+        range open at ``ns`` -- the same "narrowest wins" rule
+        ``step_at`` uses -- not every open step: unlike phases, a sample
+        or launch is reported under exactly one step number, so nested
+        ``step()`` ranges (legal; see ``step_at``'s own docstring) must
+        pick a winner the same way both callers of this method do, or
+        they would disagree with each other and with ``attribute``/
+        ``step_at`` on which step a nested launch belongs to. ``phase``
+        is every phase interval actually containing ``ns`` at every
+        nesting level, not only the narrowest one (RFC #169 section 8's
+        "kernels launched in that interval" is true of every phase a
+        launch is nested inside, not only the innermost), in
         outer-to-inner order, each honoring its own ``step`` tag exactly
         as ``phase_at`` does. Do not call ``step_at``/``phase_at``/
         ``attribute`` in a loop over many timestamps against one index;
@@ -169,7 +183,7 @@ class IntervalIndex:
         # opened at the same instant, so the phase's own step tag can
         # already see its step active.
         events.sort(key=lambda e: (e[0], e[1]))
-        active_step = None
+        active_steps = []  # every currently-open step range; step_n below picks the narrowest one
         active_phases = []  # insertion order is nesting order: NVTX push/pop is well-nested on one thread
         ei, n_events = 0, len(events)
         for ns in ns_sorted:
@@ -177,15 +191,16 @@ class IntervalIndex:
                 _, kind, interval = events[ei]
                 if kind == 0:
                     if interval.get("phase") is None:
-                        if active_step is interval:
-                            active_step = None
+                        active_steps[:] = [s for s in active_steps if s is not interval]
                     else:
                         active_phases[:] = [p for p in active_phases if p is not interval]
                 elif kind == 1:
-                    active_step = interval
+                    active_steps.append(interval)
                 else:
                     active_phases.append(interval)
                 ei += 1
+            active_step = (min(active_steps, key=lambda i: i["end_ns"] - i["start_ns"])
+                           if active_steps else None)
             step_n = active_step["step"] if active_step is not None else None
             phase_names = [
                 p["phase"] for p in active_phases
@@ -214,3 +229,28 @@ class IntervalIndex:
                 continue
             step_n, phase_n = self.attribute(a)
             yield a, b, step_n, phase_n
+
+
+def merge_ranges(ranges):
+    """``ranges`` (a list of ``(start_ns, end_ns)`` pairs that may overlap
+    or touch) collapsed into non-overlapping, time-ordered ranges covering
+    the same total wall-clock time, once each: a recursive ``phase()``
+    (or a step) that re-enters under the same name opens a second range
+    nested inside, or overlapping, the first, and summing each range's
+    own duration independently counts their overlap once per level of
+    nesting instead of once. Used by ``nsys_attribution``'s own
+    per-(step, phase) wall-time seeding for exactly this case;
+    ``cpu_attribution`` keeps an independent copy of the same rule for
+    its own frame merging rather than importing this one, so it can
+    still truthfully say it imports nothing beyond the standard
+    library."""
+    if not ranges:
+        return []
+    ordered = sorted(ranges)
+    merged = [list(ordered[0])]
+    for start, end in ordered[1:]:
+        if start <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], end)
+        else:
+            merged.append([start, end])
+    return [(s, e) for s, e in merged]

@@ -65,7 +65,7 @@ def _parser():
     # nsys (which has no step file to read it from) still defaults to
     # "0" -- see main().
     a.add_argument("--replica", default=None)
-    # No default: accelbench_step's own helper no longer defaults an
+    # No default: accelbench_step's own helper does not default an
     # unset ACCELBENCH_ATTEMPT to the literal "0" (it is a random
     # per-process id instead, since two unrelated runs both left at "0"
     # would otherwise collide), so this CLI defaulting to "0" on its own

@@ -411,10 +411,12 @@ def test_cli_cpu_reports_a_bad_pyspy_sidecar_schema_instead_of_a_raw_traceback(t
 def test_cli_cpu_reports_a_non_json_pyspy_input_with_a_specific_error(tmp_path, capsys):
     # --perf's own aggregated formats already get a named error
     # (AggregatedFormatError, from parse_perf_script); a non-JSON
-    # --pyspy input (a flame graph, a folded-stack file, ...) used to
-    # fail inside json.load with the same generic "a required input
-    # could not be read" message every other malformed-JSON input gets,
-    # rather than a message that names --pyspy and the format it needs.
+    # --pyspy input (a flame graph, a folded-stack file, ...) is not
+    # valid JSON, so this needs its own specific check: without one it
+    # would fail inside json.load with the same generic "a required
+    # input could not be read" message every other malformed-JSON input
+    # gets, rather than a message that names --pyspy and the format it
+    # needs.
     steps_path = tmp_path / "steps-rank0.jsonl"
     _steps_file(steps_path, pid=1)
     pyspy_path = tmp_path / "pyspy.flamegraph.txt"

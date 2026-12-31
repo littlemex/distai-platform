@@ -96,14 +96,24 @@ for any of several unrelated reasons, not only "no step was open": its
 own CUDA runtime launch call has no `correlationId` at all; the capture
 has no runtime row matching the `correlationId` it does have; its
 process has no `accelbench.step`/`accelbench.phase.*` ranges in this
-capture at all; or -- the time-based case -- its own launch timestamp
-falls outside every `accelbench.step` range of its own process (a phase
+capture at all (only possible when the result is not scoped to one
+`--pid` -- see "Scoping one `nsys` capture..." below -- since a
+`--pid`, explicit or implied by the capture having only one process,
+drops every op decoded to a *different* process outright, before it
+could ever reach `unattributed` this way); or -- the time-based case --
+its own launch timestamp falls outside every `accelbench.step` range of
+its own process (a phase
 being open at that instant is not enough on its own; only whether a
 *step* range contains it decides this, independent of whether any
-phase also covers that instant). A launch inside a phase that is explicitly tagged
-to a step which has, by that point, already ended is `unattributed` for
-this same reason, even though the tagged phase's own NVTX range is
-itself still open.
+phase also covers that instant). A launch inside a phase that is
+explicitly tagged to a step which has, by that point, already ended is
+*not* automatically `unattributed`: if a different step is open at that
+instant, the launch is attributed to that step's own whole-step row
+(with no phase), the phase's own step tag deciding only which phase
+matches, never which step does. The launch is `unattributed` for this
+reason only when no step interval at all covers that instant -- the
+same time-based case above -- regardless of whether the tagged phase's
+own NVTX range is still open.
 
 `per_interval` rows are inclusive at every nesting level a launch falls
 inside: a kernel counts toward its own innermost phase's row, toward
@@ -121,6 +131,14 @@ purely time-based device-op pass. `python -m accelbench_attribution
 attribute`'s own human-readable summary renders that `null` gap as
 `n/a (0 executions)` rather than raising; a caller reading the derived
 file's JSON directly must handle a `null` there itself.
+
+A row's `copy_time_ms` (memcpy/memset device time, kept out of
+`kernel_time_ms` since it runs no kernel) is *not* subtracted from
+`non_kernel_gap_per_execution_ms`: that gap is wall time minus
+`kernel_time_ms` alone, so copy time stays inside the gap. Do not read
+a non-trivial gap as pure idle/CPU-only time without also checking
+`copy_time_ms` for that same row -- a busy copy engine can account for
+some, or all, of it.
 
 ### Scoping one `nsys` capture shared by several processes to one of them
 
@@ -287,16 +305,29 @@ same way either way.)
 
 `perf`'s own samples are discrete points with no duration of their own,
 so each `per_interval` row (and the `unattributed` bucket) reports both a
-raw `samples` count and a derived `sampled_ms`, the count scaled by
-`mean_sample_interval_ms` -- this whole capture's own observed average
-gap between its kept samples' timestamps, not `perf record`'s configured
-sampling rate, which `perf script` output never states. `sampled_ms` (and
-`mean_sample_interval_ms` itself) is `null` when fewer than two samples
-survive filtering, rather than a misleading `0.0`: a single point, or
-none, has no gap to measure a rate from. `py-spy`'s own rows report
+raw `samples` count and a derived `sampled_ms`, estimating CPU time from
+each kept sample's own *thread*'s observed sampling rate (the gap
+between that one thread's own consecutive samples), not from
+`mean_sample_interval_ms` directly -- `mean_sample_interval_ms` pools
+every thread's samples into one capture-wide rate, which is close to
+the capture's own *elapsed* wall-clock span divided by sample count
+however many threads ran, not the *sum* of CPU time each thread
+actually used; a multi-threaded process's own threads run concurrently,
+so their CPU time must add up, and only a per-thread rate recovers
+that. A thread with fewer than two kept samples of its own falls back
+to the capture-wide `mean_sample_interval_ms` for its own samples
+instead (the best remaining estimate). `mean_sample_interval_ms` is
+still reported, for visibility into the capture's own sampling density,
+but is not `perf record`'s configured sampling rate either, which
+`perf script` output never states. `sampled_ms` (and
+`mean_sample_interval_ms`) is `null` when fewer than two samples survive
+filtering *in total*, rather than a misleading `0.0`: a single point, or
+none, has no gap to measure any rate from. `py-spy`'s own rows report
 `sampled_ms` directly (summed real span durations, not an estimate); the
 field name is the same across both sources so a caller does not need to
-branch on `source` just to read "how much CPU time landed here".
+branch on `source` just to read "how much CPU time landed here" -- but
+see `cpu_attribution.attribute_perf`'s own docstring for exactly how
+`perf`'s own figure is estimated versus `py-spy`'s measured one.
 
 `py-spy` attribution merges a frame that recurses on its own call stack
 into one span per thread instead of double-counting each level of
@@ -471,10 +502,17 @@ jq '.data.per_interval | sort_by(-.wall_time_ms) | .[0:5] |
 ```
 
 The suggested `kernel_bench bench` command line is built from the single
-kernel with the highest total time across the whole capture that has a
-`case_suggestion` (there may be none, for example when `--pytorch
-=autograd-shapes-nvtx` was not used, or when no captured kernel mapped
-onto an op `kernel_bench` has). When `case_suggestion["dtype"]` is `None`
+`top_kernels` entry with the highest `time_ms` that has a
+`case_suggestion`, scanning every `per_interval` row for it (there may
+be none, for example when `--pytorch=autograd-shapes-nvtx` was not
+used, or when no captured kernel mapped onto an op `kernel_bench` has).
+A `top_kernels` entry's own `time_ms` is already that kernel name's
+total device time *within its own row* (one step/phase interval) --
+scanning every row for the single highest such entry is not the same
+as summing one kernel's time across every interval it happens to
+appear in, which could make a different kernel's grand total the
+larger one even though no single row of its own ever ranks highest.
+When `case_suggestion["dtype"]` is `None`
 (the kernel's name did not plainly say `bf16`/`fp16`), the printed command
 omits `--dtype` and adds a note instead, naming `observed_dtype` when one
 was found in the kernel's name -- `kernel_bench`'s own CLI default

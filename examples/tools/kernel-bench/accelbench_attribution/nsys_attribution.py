@@ -142,7 +142,7 @@ from collections import Counter
 
 from accelbench_step.nvtx_names import PHASE_DOMAIN_PREFIX, STEP_DOMAIN, phase_name_from_domain
 
-from .stepfiles import IntervalIndex
+from .stepfiles import IntervalIndex, merge_ranges
 
 DETAILS_SCHEMA = "accelbench/details/nsys-step-attribution/v1alpha1"
 EXTRACTOR = "nsys-step-attribution"
@@ -828,7 +828,15 @@ def attribute(conn, pid=None):
     could not be placed in any step interval of their own process (no
     ``correlationId``, no matching runtime row, a launch time outside
     every ``accelbench.step`` range of that process, or a process this
-    capture has no step/phase ranges for at all)."""
+    capture has no step/phase ranges for at all). That last cause can
+    only happen when the result is not scoped to one ``pid`` (``pid``
+    is ``None`` and the capture has exactly one process, the common
+    case needing no ``--pid`` at all): a ``pid`` given explicitly, or
+    implied when scoping to the capture's only process, instead drops
+    every op decoded to any *other* process outright, before it can
+    reach ``unattributed`` -- see the loop below's own comment -- so a
+    scoped result never explains another process's missing ranges this
+    way."""
     by_pid = load_step_phase_intervals(conn)
     filter_pid = pid
     if filter_pid is not None and filter_pid not in by_pid:
@@ -859,15 +867,26 @@ def attribute(conn, pid=None):
 
     # Seed one row per interval this capture actually has, even one that
     # attributed no device op at all: a phase that ran no GPU work is
-    # itself a result, not a row to silently drop. Repeated occurrences
-    # of the same (pid, step, phase) are summed
-    # here, in wall time and in executions, before any device op is
-    # considered.
+    # itself a result, not a row to silently drop. ``executions`` counts
+    # every raw occurrence of the same (pid, step, phase), including a
+    # repeat under gradient accumulation (see this function's own
+    # docstring) and a recursive re-entry under the same number/name.
+    # ``wall_ns`` cannot be each occurrence's own duration summed the
+    # same way, though: a recursive `step()`/`phase()` re-entering under
+    # the same number/name opens a second range nested inside, or
+    # overlapping, the first, and summing each occurrence's own duration
+    # independently would count their overlap once per level of
+    # nesting. Each occurrence's range is collected here and unioned
+    # (``merge_ranges``, below) once every occurrence is known, so
+    # overlapping occurrences are counted once and sequential,
+    # non-overlapping ones (whose ranges never touch) still sum to the
+    # same total they always did.
+    step_ranges = {}  # (pid, step) -> [(start_ns, end_ns), ...]
+    phase_ranges = {}  # (pid, step, phase) -> [(start_ns, end_ns), ...]
     for pid, index in by_pid.items():
         for i in index.steps:
-            b = bucket_for(pid, i["step"], None)
-            b["wall_ns"] += i["end_ns"] - i["start_ns"]
-            b["executions"] += 1
+            bucket_for(pid, i["step"], None)["executions"] += 1
+            step_ranges.setdefault((pid, i["step"]), []).append((i["start_ns"], i["end_ns"]))
         for i in index.phases:
             # A phase's enclosing step is looked up by the phase's own
             # ``step`` tag number directly when the NVTX payload carries
@@ -921,9 +940,21 @@ def attribute(conn, pid=None):
             # negative or nonsensical amount.
             overlap_start = max(i["start_ns"], enclosing["start_ns"])
             overlap_end = min(i["end_ns"], enclosing["end_ns"])
-            b = bucket_for(pid, enclosing["step"], i["phase"])
-            b["wall_ns"] += max(0, overlap_end - overlap_start)
-            b["executions"] += 1
+            bucket_for(pid, enclosing["step"], i["phase"])["executions"] += 1
+            if overlap_end > overlap_start:
+                phase_ranges.setdefault((pid, enclosing["step"], i["phase"]), []).append(
+                    (overlap_start, overlap_end))
+
+    # The union, per key, of every occurrence collected above -- see the
+    # comment where ``step_ranges``/``phase_ranges`` are seeded. A key
+    # with no positive-length range at all (every occurrence had zero
+    # overlap) is left at ``_new_bucket()``'s own ``wall_ns: 0`` default,
+    # which is the same value a single such occurrence would have
+    # contributed on its own.
+    for (pid, step), ranges in step_ranges.items():
+        bucket_for(pid, step, None)["wall_ns"] = sum(e - s for s, e in merge_ranges(ranges))
+    for (pid, step, phase), ranges in phase_ranges.items():
+        bucket_for(pid, step, phase)["wall_ns"] = sum(e - s for s, e in merge_ranges(ranges))
 
     # Resolve every op's pid and launch once, up front: ``attribute_many``
     # needs each pid's device ops
@@ -994,9 +1025,20 @@ def attribute(conn, pid=None):
             # Inclusive at every nesting level, not only the narrowest
             # phase: a kernel launched
             # inside a 3-level-deep phase counts toward its own phase,
-            # every phase enclosing it, and the whole-step row.
-            target_step_phase = [(pid, r["step_n"], None)]
-            target_step_phase.extend((pid, r["step_n"], phase_name) for phase_name in r["phase_names"])
+            # every phase enclosing it, and the whole-step row. A
+            # recursive, same-named phase (``["forward", "forward"]`` in
+            # ``phase_names``, from a recursive `@phase("forward")`)
+            # would otherwise appear twice here, crediting this one
+            # kernel's time and count to that one row twice over; de-
+            # duplicate the keys -- `dict.fromkeys` keeps the first
+            # occurrence's own position, preserving the outer-to-inner
+            # order the step row and the loop below both rely on --
+            # so one launch is credited to each distinct row exactly
+            # once no matter how many of its enclosing ranges share a
+            # name.
+            target_step_phase = list(dict.fromkeys(
+                [(pid, r["step_n"], None)]
+                + [(pid, r["step_n"], phase_name) for phase_name in r["phase_names"]]))
         if not target_step_phase:
             unattributed["device_ops"] += 1
             if kind == "kernel":

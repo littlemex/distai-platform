@@ -14,8 +14,11 @@ import pytest
 from accelbench_step.vllm_hook import (
     CHECKED_VLLM_VERSIONS,
     STEP_METHOD_NAMES,
+    MultiprocessingStartMethodError,
     VllmVersionError,
+    _multiprocessing_would_spawn,
     _stage_for,
+    _v1_multiprocessing_enabled,
     install,
     patch_engine_core,
     patch_engine_core_step,
@@ -305,6 +308,72 @@ def test_install_also_patches_step_with_batch_queue_when_the_engine_core_has_it(
         import accelbench_step
 
         accelbench_step.close()
+
+
+# ---- _v1_multiprocessing_enabled / _multiprocessing_would_spawn -------
+
+def test_v1_multiprocessing_enabled_by_default_with_no_env_var_set():
+    assert _v1_multiprocessing_enabled({}) is True
+
+
+def test_v1_multiprocessing_disabled_only_by_the_literal_string_zero():
+    assert _v1_multiprocessing_enabled({"VLLM_ENABLE_V1_MULTIPROCESSING": "0"}) is False
+    assert _v1_multiprocessing_enabled({"VLLM_ENABLE_V1_MULTIPROCESSING": "1"}) is True
+
+
+def test_multiprocessing_would_spawn_when_the_env_var_says_so():
+    assert _multiprocessing_would_spawn({"VLLM_WORKER_MULTIPROC_METHOD": "spawn"}) is True
+    assert _multiprocessing_would_spawn({"VLLM_WORKER_MULTIPROC_METHOD": "fork"}) is False
+    assert _multiprocessing_would_spawn({}) is False
+
+
+def test_multiprocessing_would_spawn_when_torch_cuda_is_already_initialized(monkeypatch):
+    fake_torch = types.ModuleType("torch")
+    fake_torch.cuda = types.SimpleNamespace(is_initialized=lambda: True)
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+    assert _multiprocessing_would_spawn({}) is True
+
+
+def test_multiprocessing_would_not_spawn_when_torch_is_imported_but_cuda_is_not_initialized(monkeypatch):
+    fake_torch = types.ModuleType("torch")
+    fake_torch.cuda = types.SimpleNamespace(is_initialized=lambda: False)
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+    assert _multiprocessing_would_spawn({}) is False
+
+
+def test_multiprocessing_would_not_spawn_when_torch_is_not_imported_at_all(monkeypatch):
+    monkeypatch.delitem(sys.modules, "torch", raising=False)
+    assert _multiprocessing_would_spawn({}) is False
+
+
+# ---- install() refuses rather than patch a class the engine-core process
+# would never see once vLLM uses the 'spawn' multiprocessing start method --
+
+def test_install_raises_when_the_worker_multiproc_method_is_already_spawn(monkeypatch):
+    monkeypatch.setenv("VLLM_WORKER_MULTIPROC_METHOD", "spawn")
+    monkeypatch.delitem(sys.modules, "torch", raising=False)
+    with pytest.raises(MultiprocessingStartMethodError, match="spawn"):
+        install()
+
+
+def test_install_raises_when_torch_cuda_is_already_initialized(monkeypatch):
+    monkeypatch.delenv("VLLM_WORKER_MULTIPROC_METHOD", raising=False)
+    fake_torch = types.ModuleType("torch")
+    fake_torch.cuda = types.SimpleNamespace(is_initialized=lambda: True)
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+    with pytest.raises(MultiprocessingStartMethodError, match="CUDA"):
+        install()
+
+
+def test_install_does_not_raise_on_spawn_conditions_when_v1_multiprocessing_is_disabled(monkeypatch):
+    # VLLM_ENABLE_V1_MULTIPROCESSING=0 means EngineCore runs in this same
+    # process -- fork vs. spawn is then irrelevant, so the same
+    # spawn-looking conditions above must not block install() here.
+    monkeypatch.setenv("VLLM_ENABLE_V1_MULTIPROCESSING", "0")
+    monkeypatch.setenv("VLLM_WORKER_MULTIPROC_METHOD", "spawn")
+    monkeypatch.setitem(sys.modules, "vllm", None)  # still fails, but on vllm's own absence, not this check
+    with pytest.raises(VllmVersionError, match="not importable"):
+        install()
 
 
 def test_install_raises_when_the_checked_engine_core_has_no_known_step_method(monkeypatch):

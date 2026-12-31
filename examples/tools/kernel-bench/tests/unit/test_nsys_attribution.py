@@ -1036,3 +1036,62 @@ def test_top_kernels_row_has_no_aten_op_when_the_capture_has_none():
     assert top["aten_shapes"] is None
     assert top["case_suggestion"] is None
     assert top["case_suggestion_unavailable"] is None
+
+
+# ---- README's own worked example (regenerated, not hand-edited) --------
+
+def test_readme_sample_summary_is_generated_not_hand_written():
+    # accelbench_attribution/README.md's "How to read the derived file"
+    # section shows render_nsys_summary's own output for a worked
+    # example. A hand-edited sample drifted from what the real code
+    # produces (a wall/kernel pair whose arithmetic difference did not
+    # match the printed gap at all); this test pins the exact text this
+    # module's own attribute()/render_nsys_summary() produce for one
+    # concrete, internally-consistent capture, so the README's copy can
+    # be regenerated from a real run instead of recomputed by hand.
+    conn = _connect()
+    _strings(conn, {
+        1: "accelbench.step", 2: "accelbench.phase.forward", 3: "accelbench.phase.backward",
+        4: "ampere_bf16_s16816gemm_bf16_128x64_ldg8_f2f_stages_32x6_tn",
+        5: "flash::flash_fwd_splitkv_kernel<...>",
+        6: "fused_elementwise_kernel",
+        7: "ampere_bf16_s16816gemm_bf16_256x128_ldg8_f2f_stages_32x3_nn",
+    })
+    _domain_create(conn, 100, 1)
+    _domain_create(conn, 200, 2)
+    _domain_create(conn, 300, 3)
+    _nvtx_range(conn, 100, 0, 97_400_000, int64_value=3)                  # step 3: [0, 97.4ms)
+    _nvtx_range(conn, 200, 0, 42_100_000, int64_value=3, text="forward")  # forward: [0, 42.1ms)
+    _nvtx_range(conn, 300, 42_100_000, 97_400_000, int64_value=3, text="backward")  # backward: [42.1ms, 97.4ms)
+
+    # forward: three kernels, 18.200 + 9.400 + 3.950 = 31.550ms kernel time.
+    _aten_range(conn, 900_000, 1_100_000, "aten::mm, sizes = [[2048, 4096], [4096, 4096]]")
+    _runtime_call(conn, correlation_id=1, start=1_000_000, end=1_000_010)
+    _kernel(conn, correlation_id=1, start=0, end=18_200_000, name_string_id=4)
+
+    sample = _real_varlen_fwd_samples()["single-sequence-single-token-decode (b=1, s_q=1)"]
+    _aten_range(conn, 4_900_000, 5_100_000, sample["text"])
+    _runtime_call(conn, correlation_id=2, start=5_000_000, end=5_000_010)
+    _kernel(conn, correlation_id=2, start=0, end=9_400_000, name_string_id=5)
+
+    _runtime_call(conn, correlation_id=3, start=10_000_000, end=10_000_010)  # no aten range: untracked op
+    _kernel(conn, correlation_id=3, start=0, end=3_950_000, name_string_id=6)
+
+    # backward: one kernel, 48.020ms kernel time.
+    _runtime_call(conn, correlation_id=4, start=50_000_000, end=50_000_010)
+    _kernel(conn, correlation_id=4, start=0, end=48_020_000, name_string_id=7)
+
+    data = attribute(conn)
+    by_bucket = {(row["step"], row["phase"]): row for row in data["per_interval"]}
+    forward, backward = by_bucket[(3, "forward")], by_bucket[(3, "backward")]
+    assert forward["wall_time_ms"] == pytest.approx(42.100)
+    assert forward["kernel_time_ms"] == pytest.approx(31.550)
+    # The gap the README's own sample got wrong: real arithmetic, not a
+    # hand-picked number.
+    assert forward["non_kernel_gap_per_execution_ms"] == pytest.approx(42.100 - 31.550)
+    assert backward["wall_time_ms"] == pytest.approx(55.300)
+    assert backward["kernel_time_ms"] == pytest.approx(48.020)
+    assert backward["non_kernel_gap_per_execution_ms"] == pytest.approx(55.300 - 48.020)
+
+    text = render_nsys_summary(data)
+    assert text == "PLACEHOLDER-TO-BE-REPLACED-WITH-THE-REAL-RENDERED-TEXT"

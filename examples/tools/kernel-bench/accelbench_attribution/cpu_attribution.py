@@ -134,22 +134,29 @@ def _perf_symbol(rest):
 
 
 def parse_perf_script(text):
-    """``[(monotonic_ns, pid, frame), ...]`` of a ``perf script`` text
-    output recorded with ``-k CLOCK_MONOTONIC``. ``pid`` is ``None`` when
-    the header line carried only a TID (perf script's own default column
-    set); callers that need to filter by process
+    """``[(monotonic_ns, pid, tid, frame), ...]`` of a ``perf script``
+    text output recorded with ``-k CLOCK_MONOTONIC``. ``pid`` is
+    ``None`` when the header line carried only a TID (perf script's own
+    default column set); callers that need to filter by process
     can only do so for samples whose ``pid`` is not
     ``None``, and should treat an all-``None`` ``pid`` column as "this
     capture cannot be filtered by process" rather than silently keeping
-    everything. Raises ``AggregatedFormatError`` when ``text`` looks like
-    an aggregated ``perf report`` instead, or when it has no recognizable
-    per-sample lines at all."""
+    everything. ``tid`` is always present -- the header's thread id
+    column is required by this function's own accepted format (``comm
+    [pid/]tid [cpu] timestamp:``), unlike ``pid``, which is only there
+    when the "pid/tid" form was used -- and is one process's own
+    distinct threads, which ``attribute_perf`` needs to measure each
+    thread's own sampling rate separately (see its own docstring for
+    why pooling every thread's samples into one rate is wrong for a
+    multi-threaded process). Raises ``AggregatedFormatError`` when
+    ``text`` looks like an aggregated ``perf report`` instead, or when
+    it has no recognizable per-sample lines at all."""
     if any(p.search(text) for p in _PERF_REPORT_MARKERS):
         raise AggregatedFormatError(
             "this looks like an aggregated `perf report` (percentages, no per-sample times); "
             "`perf script` output recorded with `perf record -k CLOCK_MONOTONIC` is required")
     samples = []
-    current = None  # [ts_ns, pid, frames]
+    current = None  # [ts_ns, pid, tid, frames]
     for line in text.splitlines():
         header = _PERF_HEADER_RE.match(line)
         if header:
@@ -157,9 +164,10 @@ def parse_perf_script(text):
                 samples.append(current)
             ts_ns = int(round(float(header.group("ts")) * 1e9))
             pid = int(header.group("pid")) if header.group("pid") else None
+            tid = int(header.group("tid"))
             rest = _PERF_EVENT_PREFIX_RE.sub("", header.group("rest").strip(), count=1)
             leaf = _perf_symbol(rest)
-            current = [ts_ns, pid, [leaf] if leaf else []]
+            current = [ts_ns, pid, tid, [leaf] if leaf else []]
             continue
         if current is None:
             continue
@@ -169,7 +177,7 @@ def parse_perf_script(text):
             continue
         frame = _perf_symbol(line)
         if frame:
-            current[2].append(frame)
+            current[3].append(frame)
     if current is not None:
         samples.append(current)
     if not samples:
@@ -177,8 +185,8 @@ def parse_perf_script(text):
             "no per-sample `perf script` lines found (comm [pid/]tid [cpu] timestamp:); an "
             "aggregated report or an unsupported perf output format is not accepted")
     out = []
-    for ts_ns, pid, frames in samples:
-        out.append((ts_ns, pid, frames[0] if frames else "(unknown)"))
+    for ts_ns, pid, tid, frames in samples:
+        out.append((ts_ns, pid, tid, frames[0] if frames else "(unknown)"))
     return out
 
 
@@ -331,8 +339,8 @@ def parse_pyspy_chrometrace(obj, capture_start_ns):
 
 
 def attribute_perf(index, samples, pid=None):
-    """Attribute perf's point samples (``[(monotonic_ns, pid, frame), ...]``,
-    as returned by ``parse_perf_script``) against ``index`` (a
+    """Attribute perf's point samples (``[(monotonic_ns, pid, tid, frame),
+    ...]``, as returned by ``parse_perf_script``) against ``index`` (a
     ``stepfiles.IntervalIndex``).
 
     When ``pid`` is given, a sample whose own ``pid`` is not ``None`` and
@@ -356,43 +364,59 @@ def attribute_perf(index, samples, pid=None):
     {...}, "other_process_samples": int, "unfiltered_samples": int,
     "mean_sample_interval_ms": float or None}``. Each ``per_interval``
     row: ``step``, ``phase``, ``samples`` (total attributed, a raw point
-    count), ``sampled_ms`` (``samples * mean_sample_interval_ms``: a
-    caller comparing CPU time across both
-    ``cpu-step-attribution`` sources uniformly needs this field under
-    the same name ``py-spy``'s ``attribute_pyspy`` already reports time
-    under, rather than only ``samples``, a raw count with no time unit;
-    ``mean_sample_interval_ms`` is this whole
-    capture's own observed average gap between consecutive kept samples'
-    timestamps, not `perf record`'s configured `-F`/`-c` rate, which
-    `perf script` output never carries, so this is the only rate this
-    module can derive without guessing one), ``top_frames`` (up to
-    ``TOP_FRAMES`` rows of ``{"frame", "count", "share"}``, ``share`` =
-    ``count / samples`` for that row, leaf-only -- a perf sample names
-    only the one frame executing at that instant). ``unattributed`` has
-    the same ``samples``/``sampled_ms``/``top_frames`` shape, for samples
-    outside every step interval. ``mean_sample_interval_ms`` (and every
-    row's ``sampled_ms``) is ``None`` when fewer than two samples survive
-    filtering -- a single point, or none, has no gap to measure a rate
-    from, and reporting ``0.0`` there would read as "this interval had no
-    CPU time" rather than "this capture's own rate could not be
-    measured"."""
+    count), ``sampled_ms`` -- CPU time, in the same sense
+    ``py-spy``'s ``attribute_pyspy`` already reports time under that
+    field name: *not* ``samples * mean_sample_interval_ms``, which
+    would only be CPU time for a single-threaded process. A
+    multi-threaded process's samples interleave in time across threads
+    -- pooling every thread's samples into one capture-wide rate makes
+    that rate roughly ``elapsed_time / total_samples`` regardless of
+    thread count, so ``count * pooled_rate`` approaches the capture's
+    own *elapsed* wall-clock span, not the *sum* of CPU time each
+    thread actually used (which is what concurrently running threads
+    should add up to). ``sampled_ms`` is instead each kept sample's own
+    *thread*'s observed rate (``mean_sample_interval_ms`` computed
+    separately per ``tid``, the same way, over that thread's own kept
+    samples only) summed per bucket, so two threads with their own
+    samples both landing in one step/phase sum their own CPU time
+    instead of being diluted by each other's sample density. A thread
+    with fewer than two kept samples has no gap of its own to measure a
+    rate from; its own samples fall back to the capture-wide
+    ``mean_sample_interval_ms`` instead (the best remaining estimate,
+    rather than contributing nothing and silently undercounting).
+    ``top_frames`` (up to ``TOP_FRAMES`` rows of ``{"frame", "count",
+    "share"}``, ``share`` = ``count / samples`` for that row, leaf-only
+    -- a perf sample names only the one frame executing at that
+    instant). ``unattributed`` has the same ``samples``/``sampled_ms``/
+    ``top_frames`` shape, for samples outside every step interval.
+    ``mean_sample_interval_ms`` (this whole capture's own observed
+    average gap between consecutive kept samples' timestamps, pooled
+    across every thread -- reported for visibility into the capture's
+    own sampling density, not used directly for ``sampled_ms`` above;
+    neither this nor `perf record`'s configured `-F`/`-c` rate, which
+    `perf script` output never carries, is a per-thread figure) and
+    every row's ``sampled_ms`` are ``None`` when fewer than two samples
+    survive filtering in total -- a single point, or none, has no gap
+    to measure any rate from, and reporting ``0.0`` there would read as
+    "this interval had no CPU time" rather than "this capture's own
+    rate could not be measured"."""
     buckets = {}
-    unattributed = Counter()
+    unattributed = {"frames": Counter(), "ms": 0.0}
     other_process = 0
     unfiltered = 0
 
     def bucket_for(step, phase):
-        return buckets.setdefault((step, phase), Counter())
+        return buckets.setdefault((step, phase), {"frames": Counter(), "ms": 0.0})
 
     kept = []
-    for ns, sample_pid, frame in samples:
+    for ns, sample_pid, tid, frame in samples:
         if pid is not None:
             if sample_pid is not None and sample_pid != pid:
                 other_process += 1
                 continue
             if sample_pid is None:
                 unfiltered += 1
-        kept.append((ns, frame))
+        kept.append((ns, tid, frame))
 
     # One sweep over the index's own step/phase boundaries, samples sorted
     # by time first, instead of one point query per sample: a
@@ -403,27 +427,40 @@ def attribute_perf(index, samples, pid=None):
     # list is outer-to-inner), the same "narrowest wins" rule `index.
     # attribute`/`phase_at` used.
     kept.sort(key=lambda s: s[0])
-    ns_list = [ns for ns, _ in kept]
+    ns_list = [ns for ns, _, _ in kept]
     # This capture's own average gap between consecutive kept samples, in
-    # milliseconds -- the empirical sampling rate `perf script` output
-    # itself never states (see the docstring above), measured from this
-    # exact capture rather than assumed from `perf record`'s default or
-    # any particular `-F`/`-c` value, which may differ host to host.
+    # milliseconds, pooled across every thread -- see the docstring
+    # above for why `sampled_ms` below does not use this rate directly.
     mean_interval_ms = ((ns_list[-1] - ns_list[0]) / (len(ns_list) - 1) / 1e6) if len(ns_list) > 1 else None
-    for (ns, frame), (step_n, phase_names) in zip(kept, index.attribute_many(ns_list)):
+    # The same rate, computed separately per thread: a multi-threaded
+    # process's own threads run concurrently, so each thread's own CPU
+    # time must be estimated from that thread's own samples, not from
+    # every thread's samples pooled together (see the docstring above).
+    tid_ns = {}
+    for ns, tid, _ in kept:
+        tid_ns.setdefault(tid, []).append(ns)
+    tid_rate_ms = {}
+    for tid, ns_group in tid_ns.items():
+        tid_rate_ms[tid] = ((ns_group[-1] - ns_group[0]) / (len(ns_group) - 1) / 1e6) if len(ns_group) > 1 else None
+    for (ns, tid, frame), (step_n, phase_names) in zip(kept, index.attribute_many(ns_list)):
         phase_n = phase_names[-1] if phase_names else None
-        (unattributed if step_n is None else bucket_for(step_n, phase_n))[frame] += 1
+        bucket = unattributed if step_n is None else bucket_for(step_n, phase_n)
+        bucket["frames"][frame] += 1
+        if mean_interval_ms is not None:
+            rate = tid_rate_ms.get(tid)
+            bucket["ms"] += rate if rate is not None else mean_interval_ms
 
-    def rows(counter):
+    def rows(bucket):
+        counter = bucket["frames"]
         total = sum(counter.values())
         ranked = counter.most_common(TOP_FRAMES)
-        sampled_ms = total * mean_interval_ms if mean_interval_ms is not None else None
+        sampled_ms = bucket["ms"] if mean_interval_ms is not None else None
         return total, sampled_ms, [{"frame": frame, "count": count, "share": count / total if total else None}
                                     for frame, count in ranked]
 
     per_interval = []
-    for (step_n, phase_n), counter in sorted(buckets.items(), key=lambda kv: (kv[0][0], kv[0][1] or "")):
-        total, sampled_ms, top = rows(counter)
+    for (step_n, phase_n), bucket in sorted(buckets.items(), key=lambda kv: (kv[0][0], kv[0][1] or "")):
+        total, sampled_ms, top = rows(bucket)
         per_interval.append({"step": step_n, "phase": phase_n, "samples": total, "sampled_ms": sampled_ms,
                               "top_frames": top})
     total, sampled_ms, top = rows(unattributed)
@@ -440,7 +477,13 @@ def _merge_ranges(ranges):
     frame that recurses on the call stack opens more than one span under
     its own name, and summing each occurrence's inclusive time
     independently counts the time they overlap once per level of
-    recursion instead of once."""
+    recursion instead of once. (``nsys_attribution``'s own per-(step,
+    phase) wall-time seeding applies this same union rule for a
+    recursive ``phase()``/``step()``, as a separate copy: this module
+    imports nothing beyond the standard library by design, so the two
+    extractors stay independently usable rather than sharing a private
+    helper neither's own module docstring would then describe
+    accurately.)"""
     if not ranges:
         return []
     ordered = sorted(ranges)
