@@ -110,20 +110,28 @@ response, captured once, by hand): EFA count is the fixture's own
 network card 0 carries the primary `interface` entry in both types'
 `*.networkInterfaces.yaml`), not a separately measured field. For
 `p5.4xlarge`, which no capacity-pool NodePool targets and so was never
-captured by #50's generator, the same `aws ec2 describe-instance-types`
-call was run directly for this row instead (not cross-checked against
-`check_nic_layout.py`, which has no entry for it). GPU count and the
+captured by #50's generator, a dedicated `aws ec2 describe-instance-types`
+call was run and committed instead, as its own fixture
+(`tests/fixtures/p5.4xlarge.describe.json`, cross-checked against this row
+by `tests/0.static.sh` the same way the g6e rows are cross-checked against
+their own fixtures -- not cross-checked against `check_nic_layout.py`,
+which has no entry for `p5.4xlarge`). For the g6e rows, GPU count and the
 absence of NVLink are AWS's own published instance-type specification (a
 doc page), not re-derived from any fixture or describe-instance-types
-response, neither of which carries NVLink topology information. See the
-comment header in `profiles/overlay.conf` for exactly which source backs
-which field, row by row.
+response, neither of which carries NVLink topology information. **This does
+not generalize to `p5.4xlarge`**: its GPU count is read directly from its
+own fixture's `GpuInfo.Gpus[0].Count` field, not a doc page (the two happen
+to agree, but the source is the API response); NVLink is `false` simply
+because `GpuInfo.Gpus[0].Count == 1` leaves no second GPU on the host to
+link to, which is also not a doc-page fact. See the comment header in
+`profiles/overlay.conf` for exactly which source backs which field, row by
+row.
 
 | Instance type | GPUs (source) | EFA devices (source) | ENA devices (source) | NVLink (source) |
 | --- | --- | --- | --- | --- |
 | `g6e.12xlarge` | 4x L40S (official spec) | 1 (measured, #50 fixture) | 1 (inferred, #50 fixture) | No (official spec) |
 | `g6e.48xlarge` | 8x L40S (official spec) | 4 (measured, #50 fixture) | 1 (inferred, #50 fixture) | No (official spec) |
-| `p5.4xlarge` | 1x H100 (official spec) | 1 (measured directly, `describe-instance-types`) | 1 (same call, `MaximumNetworkCards`) | No (one GPU, nothing to link to) |
+| `p5.4xlarge` | 1x H100 (measured, own fixture's `GpuInfo.Gpus[0].Count`) | 1 (measured, own fixture's `EfaInfo.MaximumEfaInterfaces`) | 1 (inferred: the only network card carries the primary interface) | No (one GPU, nothing to link to) |
 | `p4d.24xlarge` (reference) | 8x A100 (upstream's own table) | 4 (upstream's own table, cross-checked against #50's `GROUND_TRUTH`) | 1 | Yes |
 
 The expected EFA count above is the instance type's maximum
@@ -132,7 +140,11 @@ interfaces than the type supports will always report a mismatch here by
 design — this tool has no way to distinguish "attached fewer on purpose"
 from "attached the wrong number by mistake," the exact ambiguity issue #30
 opens with, so it always expects the maximum and treats anything else as a
-defect to confirm by hand.
+defect to confirm by hand. `p5.4xlarge` has already hit this in practice,
+not only in theory: issue #179's own reporter ran a `p5.4xlarge` with no
+EFA interface attached and got check 2 FAIL (`expected=1, detected=0`) even
+with this row present — the correct result for that node's real
+configuration, not a defect in this row or in this PR's fix.
 
 ### NCCL bandwidth is out of scope for this pre-flight
 
