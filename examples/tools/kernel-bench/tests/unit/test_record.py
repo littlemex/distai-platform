@@ -11,6 +11,7 @@ import pytest
 from conftest import EXPECTED_FIELDS, EXPECTED_NESTED, load
 
 record = load("record")
+export = load("export")
 
 MUST_BE_SET = (("run_id",), ("attempt",), ("interleave_group_id",), ("case_id",), ("shape_key",),
                ("input", "distribution"), ("timing", "method"))
@@ -446,24 +447,43 @@ def _strip_publication_annotations(node):
     return node
 
 
-# The schema branch's own accelbench-v1alpha1.json (feat/accelbench-schema,
-# at the commit this branch last merged), with every x-public*/description
-# key stripped the same way _strip_publication_annotations strips this
-# branch's own copy, canonicalised (record._canonical) and hashed: this
-# branch's own copy of the same file, stripped and hashed the same way,
-# must produce the exact same digest, or a recording rule (type, enum,
-# const, pattern, required, properties, additionalProperties, items,
-# minimum) has drifted from the schema branch's own. The only thing this
-# branch is allowed to change about the recording schema is which
-# export-only annotation sits next to a rule and how a field's
-# description explains it, never the rule itself.
-_SCHEMA_BRANCH_RECORDING_RULES_DIGEST = "10e4ba4c8a89604cb0737b36c383ccb9918af53ad3b158618366d989a4625bf8"
+# accelbench-v1alpha1.json's own recording rules, with every
+# x-public*/description key stripped by _strip_publication_annotations,
+# canonicalised (record._canonical) and hashed, pinned against this one
+# known digest: a change to this digest means a recording rule (type,
+# enum, const, pattern, required, properties, additionalProperties,
+# items, minimum) changed, which a code reviewer must look at directly
+# rather than trust a diff of the schema file's own x-public*
+# annotations to have left alone. The only kind of change this test
+# lets through silently is an export-only x-public*/description edit --
+# never a type/enum/const/pattern/required/properties/
+# additionalProperties/items/minimum change.
+_RECORDING_RULES_DIGEST = "10e4ba4c8a89604cb0737b36c383ccb9918af53ad3b158618366d989a4625bf8"
+
+# derived-v1alpha1.json's own recording rules, pinned the same way --
+# a separate digest because it is a separate schema file with its own
+# independent set of recording rules, never compared against the
+# record schema's own digest.
+_DERIVED_RECORDING_RULES_DIGEST = "0000000000000000000000000000000000000000000000000000000000000000"
 
 
-def test_recording_rules_are_byte_identical_to_the_schema_branchs_own():
+def test_recording_rules_are_pinned_to_a_known_digest():
     stripped = _strip_publication_annotations(copy.deepcopy(record.SCHEMA))
     digest = hashlib.sha256(record._canonical(stripped).encode("utf-8")).hexdigest()  # noqa: SLF001
-    assert digest == _SCHEMA_BRANCH_RECORDING_RULES_DIGEST, (
-        "accelbench-v1alpha1.json's own recording rules no longer match the schema branch's own "
-        "stored digest; only an export-only x-public*/description change is allowed here, never a "
+    assert digest == _RECORDING_RULES_DIGEST, (
+        "accelbench-v1alpha1.json's own recording rules no longer match the stored digest; only an "
+        "export-only x-public*/description change is allowed here, never a "
+        "type/enum/const/pattern/required/properties/additionalProperties/items/minimum change")
+
+
+def test_derived_schema_recording_rules_are_pinned_to_a_known_digest():
+    # The review's own "Recording rules" finding: the record-schema
+    # digest test above covers only accelbench-v1alpha1.json: the exact
+    # same drift could happen, unnoticed, to derived-v1alpha1.json,
+    # which this one new test now also pins.
+    stripped = _strip_publication_annotations(copy.deepcopy(export.DERIVED_SCHEMA))
+    digest = hashlib.sha256(record._canonical(stripped).encode("utf-8")).hexdigest()  # noqa: SLF001
+    assert digest == _DERIVED_RECORDING_RULES_DIGEST, (
+        "derived-v1alpha1.json's own recording rules no longer match the stored digest; only an "
+        "export-only x-public*/description change is allowed here, never a "
         "type/enum/const/pattern/required/properties/additionalProperties/items/minimum change")

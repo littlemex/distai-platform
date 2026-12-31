@@ -470,8 +470,13 @@ def main(argv=None):
         state = export_mod.ExportState()
         records_in, derived_in = [], []
         for path in opts.files:
-            with open(path, encoding="utf-8") as f:
-                text = f.read()
+            try:
+                with open(path, encoding="utf-8") as f:
+                    text = f.read()
+            except OSError as e:
+                p.error(f"{path}: could not be read: {e}")
+            except UnicodeDecodeError as e:
+                p.error(f"{path}: is not valid UTF-8 text: {e}")
             try:
                 obj = json.loads(text)
             except ValueError:
@@ -528,24 +533,38 @@ def main(argv=None):
         # Collected from every input of this batch before any of them is
         # scrubbed, so a value that leaks only from a *different* record
         # than the one being checked is still caught, the same as one
-        # that record's own "drop"/"replace" fields hold.
+        # that record's own "drop"/"replace" fields hold. Kept strictly
+        # apart from deny_known below: batch_known is auto-collected
+        # (export_mod.collect_sensitive_values already subtracts this
+        # schema's own vocabulary and the public op/phase taxonomy from
+        # it, and export_record/export_derived subtract it further still
+        # -- a field's own allow-list exemption applies to this half),
+        # while deny_known is an operator's own named list, checked on
+        # every field regardless of that field's own allow-list, and
+        # never subtracted at all. Merging the two into one set here, as
+        # a single "known" bucket, would let an ordinary batch-collected
+        # schema word (for example the literal key "config", collected
+        # because it is wholesale "replace" inside another record's own
+        # free-form candidates[] entry) wrongly abort a *different*
+        # record's own, perfectly legitimate same-named field.
         batch_known = set()
         for r in records_in:
             batch_known |= export_mod.collect_sensitive_values(r, record.SCHEMA)
         for d in derived_in:
             batch_known |= export_mod.collect_sensitive_values(d, export_mod.DERIVED_SCHEMA)
+        deny_known = set()
         if opts.deny_file:
             try:
                 with open(opts.deny_file, encoding="utf-8") as f:
-                    batch_known |= {line.strip() for line in f if line.strip()}
+                    deny_known |= {line.strip() for line in f if line.strip()}
             except OSError as e:
                 p.error(f"--deny-file {opts.deny_file!r} could not be read: {e}")
             except UnicodeDecodeError as e:
                 p.error(f"--deny-file {opts.deny_file!r} is not valid UTF-8 text: {e}")
         try:
-            exported_records = [export_mod.export_record(r, state, batch_known, opts.show_secrets)
+            exported_records = [export_mod.export_record(r, state, batch_known, deny_known, opts.show_secrets)
                                 for r in records_in]
-            exported_derived = [export_mod.export_derived(d, state, batch_known, opts.show_secrets)
+            exported_derived = [export_mod.export_derived(d, state, batch_known, deny_known, opts.show_secrets)
                                 for d in derived_in]
         except (export_mod.UnknownSchemaVersion, export_mod.PublicExportLeak, export_mod.InvalidDerivedFile,
                 record.InvalidRecord, ValueError) as e:
@@ -566,7 +585,29 @@ def main(argv=None):
                 p.error(f"two derived inputs both resolve to {out_path!r} after export; "
                         "each record_id/extractor/extractor_version combination needs its own output path")
             seen_paths[out_path] = True
+        # os.path.realpath's own string comparison, above, cannot see a
+        # collision that is only a matter of letter case on a
+        # case-insensitive filesystem (the macOS/Windows default): two
+        # differently-cased paths can still resolve to the exact same
+        # inode, which the realpath-based check never notices because it
+        # never asks the filesystem itself. os.path.samefile does ask the
+        # filesystem (by device/inode, immune to case-folding), but it
+        # needs both paths to already exist -- true here for the first
+        # time, now that --out itself is about to be created/opened, so
+        # it is checked once more right before the write that would
+        # otherwise silently land in --map-out's own reserved file.
+        out_exists_already = os.path.exists(opts.out)
         with open(opts.out, "a", encoding="utf-8") as f:
+            if opts.map_out and os.path.exists(opts.map_out) and os.path.samefile(opts.out, opts.map_out):
+                f.close()
+                if not out_exists_already:
+                    os.remove(opts.out)
+                os.close(map_out_fd)
+                os.remove(opts.map_out)
+                p.error(f"--out {opts.out!r} and --map-out {opts.map_out!r} resolve to the same file on "
+                        "this filesystem (likely a case-only difference on a case-insensitive "
+                        "filesystem); the public export and its own private mapping must never be the "
+                        "same file")
             for rec in exported_records:
                 f.write(json.dumps(rec, allow_nan=False, separators=(", ", ": ")) + "\n")
         for rec, out_path in zip(exported_derived, derived_out_paths):
@@ -696,9 +737,21 @@ def main(argv=None):
             # were part of the published artifact.
             from . import export as export_mod
 
-            deny_known = set()
+            # Same two-bucket split as the export subcommand above, and
+            # for the same reason: batch_known is auto-collected (and
+            # already has this schema's own vocabulary and the public
+            # op/phase taxonomy subtracted out of it, by
+            # collect_sensitive_values itself), subject to each field's
+            # own allow-list exemption; deny_known is the operator's own
+            # named list, checked on every field regardless of that
+            # field's own allow-list, and never subtracted. Merging the
+            # two, as this used to, let an ordinary batch-collected
+            # schema word from one record wrongly abort a different
+            # record's own same-named, perfectly legitimate field.
+            batch_known = set()
             for r in records:
-                deny_known |= export_mod.collect_sensitive_values(r, record.SCHEMA)
+                batch_known |= export_mod.collect_sensitive_values(r, record.SCHEMA)
+            deny_known = set()
             if opts.deny_file:
                 try:
                     with open(opts.deny_file, encoding="utf-8") as f:
@@ -708,12 +761,19 @@ def main(argv=None):
                 except UnicodeDecodeError as e:
                     p.error(f"--deny-file {opts.deny_file!r} is not valid UTF-8 text: {e}")
             try:
-                table_text = table_fn(result["rows"], opts.format, deny_known, opts.show_secrets)
-            except (export_mod.UnknownSchemaVersion, export_mod.PublicExportLeak, record.InvalidRecord) as e:
+                table_text = table_fn(result["rows"], opts.format, batch_known, deny_known, opts.show_secrets)
+            except (export_mod.UnknownSchemaVersion, export_mod.PublicExportLeak, record.InvalidRecord,
+                    ValueError) as e:
                 p.error(f"--format {opts.format} publishes a table, so every record behind it must itself "
                         f"pass 'kernel-bench export --public': {e}")
             print(table_text)
-            notes = compare.format_notes(result)
+            # format_notes prints raw, unscrubbed text (run_ids, replica
+            # numbers, accuracy/error text) -- fine for --json (never
+            # meant for publishing in the first place), but not for a
+            # format whose whole point is "safe to publish": the
+            # redacted counts-only form is used here instead, unless an
+            # operator explicitly asked to see the raw text.
+            notes = compare.format_notes(result) if opts.show_secrets else compare.format_notes_redacted(result)
             if notes:
                 print(notes.lstrip("\n"), file=sys.stderr)
         else:

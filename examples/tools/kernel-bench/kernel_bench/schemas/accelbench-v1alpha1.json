@@ -630,16 +630,13 @@
                 "string",
                 "null"
               ],
+              "description": "tuned_store.shape_key's own canonical 'name=value,...' shape, built from this module's own dims/dtype/layout values -- including layout's own (x-public: replace, never a value safe to keep raw), so the whole key is opaqued rather than kept: a pattern narrow enough to reject an arbitrary operator string still matches every real 'name=value' pair this field ever holds, layout's own hyphenated, operator-chosen value among them.",
               "x-compare": {
                 "A": "info",
                 "B1": "info",
                 "B2": "info"
               },
-              "x-public": "keep",
-              "x-public-allow": {
-                "pattern": "^[A-Za-z_][A-Za-z0-9_]*=[\\w.+-]+(,[A-Za-z_][A-Za-z0-9_]*=[\\w.+-]+)*$",
-                "description": "tuned_store.shape_key's own canonical 'name=value,...' shape, built only from this module's own dims/dtype/layout values, never a raw operator string."
-              }
+              "x-public": "replace"
             },
             "hit": {
               "type": "boolean",
@@ -690,12 +687,22 @@
               "x-public": "replace"
             },
             "distribution": {
+              "description": "The same closed vocabulary input.distribution itself publishes under (inputs.NAMES) -- a tuned config was tuned against one of those same input distributions, never a free-form name of its own.",
               "x-compare": {
                 "A": "info",
                 "B1": "info",
                 "B2": "info"
               },
-              "x-public": "keep"
+              "x-public": "keep",
+              "x-public-allow": {
+                "enum": [
+                  "normal",
+                  "uniform",
+                  "int",
+                  "zeros"
+                ],
+                "description": "inputs.NAMES (test_export.py checks this list stays in sync) -- the same list input.distribution's own x-public-allow carries."
+              }
             }
           }
         },
@@ -1076,13 +1083,14 @@
             "positions": {
               "type": "object",
               "additionalProperties": true,
-              "description": "impl name -> its 0-based position per round. A key is published through the exact same per-export substitute the record's own top-level impl field gets, so the two always agree on the same name for the same implementation.",
+              "description": "impl name -> its 0-based position per round. A key is published through the exact same per-export substitute the record's own top-level impl field gets, so the two always agree on the same name for the same implementation. A value is always an integer (one round) or a list of integers (more than one round) -- never a string -- so publication drops anything else rather than let a non-numeric value cross raw just because it sits under a key that happened to pass the key check.",
               "x-compare": {
                 "A": "info",
                 "B1": "info",
                 "B2": "info"
               },
-              "x-public": "keep"
+              "x-public": "keep",
+              "x-public-value-format": "integer-or-list-of-integers"
             },
             "predecessors": {
               "type": "object",
@@ -1462,8 +1470,17 @@
             "B1": "key",
             "B2": "key"
           },
-          "x-public": "replace",
-          "description": "The accelerator model name a backend reports (for example nvidia-smi's own name); no closed vocabulary covers every real GPU model, so this is replaced like a generic identifier rather than left as open free text."
+          "x-public": "keep",
+          "x-public-allow": {
+            "enum": [
+              "NVIDIA A10G",
+              "NVIDIA B200",
+              "NVIDIA H100",
+              "NVIDIA L40S"
+            ],
+            "description": "Every literal GPU model name string this package's own code or tests actually name (grep -rhoE '\"NVIDIA [A-Za-z0-9 ]+\"|\"Tesla [A-Za-z0-9 ]+\"' across the repo); no closed vocabulary covers every real GPU model that could ever run this benchmark, so an unlisted name still degrades to the generic opaque substitute rather than being refused outright -- this allow list only lets the ones this project already knows about cross raw."
+          },
+          "description": "The accelerator model name a backend reports (for example nvidia-smi's own name)."
         },
         "driver": {
           "type": [

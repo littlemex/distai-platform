@@ -125,19 +125,17 @@ def _walk(value, schema, path, problems, root=None):
     at all, ``true`` meaning any undeclared key's value passes
     unchecked), and for arrays ``items``. Anything the schema does not
     constrain (no ``type``, e.g. ``config.values``) passes. This
-    recording-side validator deliberately supports neither
-    ``additionalProperties`` as a sub-schema nor ``propertyNames``: no
-    schema file this package ships (``accelbench-v1alpha1.json``,
-    ``derived-v1alpha1.json``, ``steps-v1alpha1.json``) uses either one,
-    and publication limits live only in export's own ``x-public``/
-    ``x-public-allow``/``x-public-allow-keys`` annotations, read by
-    ``export.py``, never in ``record.SCHEMA`` itself -- carrying the
-    machinery to let a future schema edit add a ``propertyNames`` bound
-    here, unused, was itself a standing invitation to recreate exactly
-    the closed-recording-schema mistake export.py's own ``x-public``
-    annotations exist to avoid everywhere else; removed rather than kept
-    "just in case" (``test_record.py``'s own schema-conformance tests,
-    which do not depend on either feature, still pass with it gone).
+    recording-side validator supports neither ``additionalProperties``
+    as a sub-schema nor ``propertyNames``: no schema file this package
+    ships (``accelbench-v1alpha1.json``, ``derived-v1alpha1.json``,
+    ``steps-v1alpha1.json``) needs either one, and publication limits
+    live only in export's own ``x-public``/``x-public-allow``/
+    ``x-public-allow-keys`` annotations, read by ``export.py``, never in
+    ``record.SCHEMA`` itself. Adding either feature here would let a
+    future schema edit bound a field's *recording* shape instead of its
+    *publication* shape -- the one mistake this module must never make,
+    since ``export.py``'s own annotations exist precisely so publication
+    limits never need to live here.
     ``root`` is the document a ``$ref`` here resolves against; it defaults to
     ``schema`` itself, which is correct for every call site in this
     package (no schema file this subset reads splits ``$ref`` and the

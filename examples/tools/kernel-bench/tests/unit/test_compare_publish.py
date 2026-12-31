@@ -239,6 +239,43 @@ def test_format_table_a_md_reduces_accuracy_error_to_the_exception_type():
     assert "ValueError" in table
 
 
+def test_format_table_a_md_keeps_the_base_label_for_an_unlisted_baseline_impl():
+    # The "(base)" annotation must survive publishing even when the row's
+    # own implementation name is not on impl's own allow list (so it is
+    # opaqued to a per-export token): comparing the *published* token
+    # against the row's own raw baseline name can never match, which
+    # would silently drop "(base)" the moment the real implementation is
+    # unlisted (finding 18) -- compared here against the row's own raw
+    # impl/baseline instead, while still displaying the published token.
+    records = [rec("svc-kernelbench-internal", [1.0, 1.0, 1.0], run_id="run-theta")]
+    result = compare.compare_a(records, baseline="svc-kernelbench-internal")
+    row = result["rows"][0]
+    assert row["impl"] == row["baseline"] == "svc-kernelbench-internal"
+    table = compare.format_table_a(result["rows"], "md")
+    assert "svc-kernelbench-internal" not in table
+    assert "(base)" in table
+
+
+def test_format_table_md_keeps_the_base_label_for_an_unlisted_baseline_impl():
+    records = [rec("svc-kernelbench-internal", [1.0, 1.0, 1.0], run_id="run-iota")]
+    summary = compare.summarize(records, baseline="svc-kernelbench-internal")
+    row = summary["rows"][0]
+    assert row["impl"] == row["baseline"] == "svc-kernelbench-internal"
+    table = compare.format_table(summary["rows"], "md")
+    assert "svc-kernelbench-internal" not in table
+    assert "(base)" in table
+
+
+def test_format_table_b2_md_keeps_the_base_label_for_an_unlisted_baseline_impl():
+    records = [_known_clock(rec("svc-kernelbench-internal", [1.0, 1.0, 1.0], run_id="run-kappa"))]
+    result = compare.compare_b2(records, baseline="svc-kernelbench-internal")
+    row = result["rows"][0]
+    assert row["impl"] == row["baseline"] == "svc-kernelbench-internal"
+    table = compare.format_table_b2(result["rows"], "md")
+    assert "svc-kernelbench-internal" not in table
+    assert "(base)" in table
+
+
 def test_format_table_a_md_reduces_warnings_to_a_count():
     records = [rec("cublas", [0.5, 0.5, 0.5], run_id="run-zeta", launch_bound=True)]
     result = compare.compare_a(records)

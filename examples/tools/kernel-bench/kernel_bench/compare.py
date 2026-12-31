@@ -507,7 +507,7 @@ def _publish_warnings_cell(warnings):
     return f"{len(warnings)} warning(s)" if warnings else "-"
 
 
-def _export_sample(row, state, extra_known=(), reveal=False):
+def _export_sample(row, state, batch_known=(), extra_known=(), reveal=False):
     """The real record(s) a row's own ``"_units"``/``"_sample"``/
     ``"_record"`` name (``_row``'s own ``contributing`` list for (B1),
     ``compare_a``/``compare_b2``'s single record for (A)/(B2)), scrubbed
@@ -526,10 +526,11 @@ def _export_sample(row, state, extra_known=(), reveal=False):
     here, for its own leak check and schema validation alone, so
     'kernel-bench compare --format md/csv' can promise every record
     behind a row passed 'export --public', not only the one record it
-    reads cells from. ``extra_known``/``reveal`` are passed straight
-    through to every one of those ``export_record`` calls, the same as
-    ``export``'s own ``--deny-file``/``--show-secrets``. Raises the same
-    exceptions export_record does
+    reads cells from. ``batch_known``/``extra_known``/``reveal`` are
+    passed straight through to every one of those ``export_record``
+    calls, the same as ``export``'s own batch-collected values/
+    ``--deny-file``/``--show-secrets``. Raises the same exceptions
+    export_record does
     (``UnknownSchemaVersion``, ``PublicExportLeak``, ``record.InvalidRecord``)
     for any one of them; the caller (``cli.py``) turns those into a clean
     error instead of a published row built from a record that export
@@ -537,12 +538,12 @@ def _export_sample(row, state, extra_known=(), reveal=False):
     units = row.get("_units")
     if units is not None:
         exported, *rest = units
-        out = export_mod.export_record(exported, state, extra_known, reveal)
+        out = export_mod.export_record(exported, state, batch_known, extra_known, reveal)
         for rec in rest:
-            export_mod.export_record(rec, state, extra_known, reveal)
+            export_mod.export_record(rec, state, batch_known, extra_known, reveal)
         return out
     sample = row.get("_sample") or row.get("_record")
-    return export_mod.export_record(sample, state, extra_known, reveal)
+    return export_mod.export_record(sample, state, batch_known, extra_known, reveal)
 
 
 _SHAPE_ID_SCHEMA = record_mod.SCHEMA["properties"]["shape"]["properties"]["id"]
@@ -745,7 +746,7 @@ def _render_rows(header, body, fmt, version_columns=frozenset(), reveal=False):
     return _table(header, body)
 
 
-def format_table(rows, fmt="text", extra_known=(), reveal=False):
+def format_table(rows, fmt="text", batch_known=(), extra_known=(), reveal=False):
     header = ["accelerator", "shape", "phase", "mask", "dtype", "layout", "input", "toolchain", "impl",
               "units", "ms (p10-p90)", "TFLOPS", "x base med (round p10-p90) [unit min-max]", "unit spread",
               "mean abs err"]
@@ -761,7 +762,7 @@ def format_table(rows, fmt="text", extra_known=(), reveal=False):
         header = header + ["source_run_ids"]
     body = []
     for r in rows:
-        exported = _export_sample(r, state, extra_known, reveal) if publish else None
+        exported = _export_sample(r, state, batch_known, extra_known, reveal) if publish else None
         shape_cell = r["shape"] if not publish else _published_shape_cell(exported, r.get("_collided_ids"), state)
         accelerator_cell = str(r["accelerator"]) if not publish else accelerator_name(exported)
         toolchain_cell = str(r["toolchain"]) if not publish else toolchain_name(exported)
@@ -774,7 +775,15 @@ def format_table(rows, fmt="text", extra_known=(), reveal=False):
         speed = (f"{_fmt(r['speedup_median'], '.3f')} ({_fmt(r['speedup_round_p10'], '.3f')}-"
                  f"{_fmt(r['speedup_round_p90'], '.3f')}) [{_fmt(r['speedup_unit_min'], '.3f')}-"
                  f"{_fmt(r['speedup_unit_max'], '.3f')}]")
-        impl = impl_value + (" (base)" if impl_value == r["baseline"] else "") + (
+        # Compared against the row's own *raw* impl/baseline, never the
+        # published impl_value: an unlisted implementation's own name is
+        # opaqued to a per-export token when publishing, so
+        # impl_value == r["baseline"] (comparing a token against the raw
+        # baseline name) can never be true even when this row's real
+        # implementation genuinely is its own run's baseline, silently
+        # dropping the "(base)" annotation the moment the name is not on
+        # the allow list. The *displayed* text is still impl_value.
+        impl = impl_value + (" (base)" if r["impl"] == r["baseline"] else "") + (
             " launch-bound" if r["launch_bound"] else "")
         layout_cell = _opaque_layout_cell(r["layout"], state) if publish else (r["layout"] or "-")
         row = [
@@ -853,6 +862,33 @@ def format_notes(summary):
     return "\n".join(parts)
 
 
+def format_notes_redacted(summary):
+    """The same four counts ``format_notes`` reports, with none of its
+    own identity-bearing text: ``format_notes`` names a real run_id and
+    replica (``_where``) on every error/skip/accuracy-failure line, and
+    prints a warning's own free text (which can itself embed either) and
+    an accuracy error's own raw message -- none of that belongs on
+    standard error next to a ``--format md``/``csv`` table a pipeline may
+    capture as part of the published artifact. Used there instead of
+    ``format_notes`` unless an operator explicitly passed
+    ``--show-secrets``, the same gate every other identity-revealing
+    message in this module and ``export.py`` already observes."""
+    parts = []
+    if summary["excluded_profile"]:
+        parts.append(f"\n{summary['excluded_profile']} profile record(s) left out (--include-profile compares them)")
+    if summary["errors"]:
+        parts.append(f"\n{len(summary['errors'])} record(s) with an error (pass --show-secrets to see them)")
+    if summary.get("skipped"):
+        parts.append(f"\n{len(summary['skipped'])} record(s) skipped, not an error "
+                      "(pass --show-secrets to see them)")
+    if summary["accuracy_failures"]:
+        parts.append(f"\n{len(summary['accuracy_failures'])} record(s) whose accuracy check failed "
+                      "(pass --show-secrets to see them)")
+    if summary["warnings"]:
+        parts.append(f"\n{len(summary['warnings'])} warning(s) (pass --show-secrets to see them)")
+    return "\n".join(parts)
+
+
 def _table(header, body_rows):
     lines = [header] + body_rows
     widths = [max(len(row[i]) for row in lines) for i in range(len(header))]
@@ -884,7 +920,7 @@ def _published_identity_cells(exported):
     }
 
 
-def format_table_a(rows, fmt="text", extra_known=(), reveal=False):
+def format_table_a(rows, fmt="text", batch_known=(), extra_known=(), reveal=False):
     """``compare_a``'s rows as text (``kernel-bench compare --comparison
     per-group``). Each row names its run, replica, accelerator model,
     toolchain and case (dtype, layout, phase, input distribution and
@@ -922,7 +958,7 @@ def format_table_a(rows, fmt="text", extra_known=(), reveal=False):
         layout_cell = _opaque_layout_cell(r["layout"], state) if publish else (r["layout"] or "-")
         acc_error_cell = _publish_error_cell(r["accuracy_error"]) if publish else (r["accuracy_error"] or "-")
         warnings_cell = _publish_warnings_cell(r["warnings"]) if publish else ("; ".join(r["warnings"]) or "-")
-        exported = _export_sample(r, state, extra_known, reveal) if publish else None
+        exported = _export_sample(r, state, batch_known, extra_known, reveal) if publish else None
         shape_cell = r["shape"] if not publish else _published_shape_cell(exported, r.get("_collided_ids"), state)
         accelerator_cell = str(r["accelerator"]) if not publish else accelerator_name(exported)
         toolchain_cell = str(r["toolchain"]) if not publish else toolchain_name(exported)
@@ -933,12 +969,15 @@ def format_table_a(rows, fmt="text", extra_known=(), reveal=False):
         phase_value = pub["phase"] if publish else r["phase"]
         causal_value = pub["causal"] if publish else r["causal"]
         timer_value = pub["timer"] if publish else r["timer"]
+        # Raw impl vs. raw baseline, not the published impl_value -- see
+        # format_table's own comment; an opaqued, unlisted implementation
+        # name serving as its own run's baseline must still show "(base)".
         body.append([run_cell, replica_cell, accelerator_cell, toolchain_cell,
                      shape_cell, dtype_value or "-", layout_cell,
                      ("-" if phase_value is None else phase_value) + ("" if causal_value is None else
                       ("/causal" if causal_value else "/full")),
                      input_cell, timer_value or "-",
-                     impl_value + (" (base)" if impl_value == r["baseline"] else ""),
+                     impl_value + (" (base)" if r["impl"] == r["baseline"] else ""),
                      ratio_cell, "yes" if r["launch_bound"] else "-", acc_error_cell, warnings_cell])
     return _render_rows(header, body, fmt, reveal=reveal)
 
@@ -965,7 +1004,7 @@ def _differing_version_keys(case_versions):
     return {k for k in keys if len({repr(versions.get(k)) for versions in case_versions}) > 1}
 
 
-def format_table_b2(rows, fmt="text", extra_known=(), reveal=False):
+def format_table_b2(rows, fmt="text", batch_known=(), extra_known=(), reveal=False):
     """``compare_b2``'s rows as text (``kernel-bench compare --comparison
     absolute``). Each row also names its case, since otherwise two rows
     with the same impl/accelerator/toolchain but different cases would be
@@ -989,7 +1028,8 @@ def format_table_b2(rows, fmt="text", extra_known=(), reveal=False):
     # itself builds -- never exported twice, and the "versions
     # (differing only)" column is computed from these same exported
     # maps, never from the raw ones (see _differing_version_keys).
-    exported_by_id = {id(r): _export_sample(r, state, extra_known, reveal) for r in rows} if publish else {}
+    exported_by_id = {id(r): _export_sample(r, state, batch_known, extra_known, reveal) for r in rows} \
+        if publish else {}
     by_case = {}
     for r in rows:
         by_case.setdefault(r["case_id"], []).append(r)
@@ -1023,11 +1063,13 @@ def format_table_b2(rows, fmt="text", extra_known=(), reveal=False):
         dtype_value = pub["dtype"] if publish else r["dtype"]
         phase_value = pub["phase"] if publish else r["phase"]
         causal_value = pub["causal"] if publish else r["causal"]
+        # Raw impl vs. raw baseline, not the published impl_value -- see
+        # format_table's own comment.
         body.append([accelerator_cell, shape_cell, dtype_value or "-", layout_cell,
                      ("-" if phase_value is None else phase_value) + ("" if causal_value is None else
                       ("/causal" if causal_value else "/full")),
                      input_cell, toolchain_cell, versions_cell,
-                     impl_value + (" (base)" if impl_value == r["baseline"] else ""), str(r["n"]),
+                     impl_value + (" (base)" if r["impl"] == r["baseline"] else ""), str(r["n"]),
                      run_ids_cell, _fmt(r["ms_median"], ".4f"), _fmt(r["tflops_median"], ".0f"),
                      acc_error_cell, str(r.get("nonfinite") or "-")])
     return _render_rows(header, body, fmt, version_columns={"versions (differing only)"}, reveal=reveal)
