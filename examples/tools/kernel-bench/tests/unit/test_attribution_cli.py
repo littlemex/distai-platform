@@ -1,9 +1,18 @@
 """CPU-only integration tests for `python -m accelbench_attribution
 attribute` (RFC #169 section 14; the CLI shape is PROVISIONAL, see
-REPORT.md)."""
+REPORT.md).
+
+Review findings covered here: 8 (both derived files from one `cpu` run
+share one record_id), 12/16 (`--perf` and `--pyspy` together write two
+derived files, one per source, each hashed against its own report), 13
+(a `--pid` filter, defaulting from the step file's own first interval),
+19 (`--run-id`/`--replica`/`--attempt` are validated, not just the step
+file's own writer-side fields)."""
 
 import json
 import sqlite3
+
+import pytest
 
 from accelbench_attribution.__main__ import main
 
@@ -17,34 +26,53 @@ def _nsys_sqlite(path):
         CREATE TABLE ENUM_NSYS_EVENT_TYPE (id INTEGER PRIMARY KEY, name TEXT);
         CREATE TABLE NVTX_EVENTS (
             start INTEGER, end INTEGER, eventType INTEGER, domainId INTEGER,
-            textId INTEGER, text TEXT, int64Value INTEGER
+            textId INTEGER, text TEXT, int64Value INTEGER, globalTid INTEGER
         );
-        CREATE TABLE CUPTI_ACTIVITY_KIND_RUNTIME (start INTEGER, end INTEGER, correlationId INTEGER);
+        CREATE TABLE CUPTI_ACTIVITY_KIND_RUNTIME (
+            start INTEGER, end INTEGER, correlationId INTEGER, globalTid INTEGER
+        );
         CREATE TABLE CUPTI_ACTIVITY_KIND_KERNEL (
-            start INTEGER, end INTEGER, correlationId INTEGER, demangledName INTEGER, shortName INTEGER
+            start INTEGER, end INTEGER, correlationId INTEGER, demangledName INTEGER, shortName INTEGER,
+            globalPid INTEGER
         );
     """)
     conn.executemany("INSERT INTO ENUM_NSYS_EVENT_TYPE (id, name) VALUES (?, ?)",
                       [(PUSH_POP, "NvtxPushPopRange"), (DOMAIN_CREATE, "NvtxDomainCreate")])
     conn.execute("INSERT INTO StringIds (id, value) VALUES (1, 'accelbench.step')")
     conn.execute("INSERT INTO StringIds (id, value) VALUES (2, 'kernelA')")
-    conn.execute("INSERT INTO NVTX_EVENTS (start, end, eventType, domainId, textId) VALUES (0, NULL, ?, 100, 1)",
-                 (DOMAIN_CREATE,))
-    conn.execute("INSERT INTO NVTX_EVENTS (start, end, eventType, domainId, int64Value) VALUES (0, 1000, ?, 100, 1)",
-                 (PUSH_POP,))
-    conn.execute("INSERT INTO CUPTI_ACTIVITY_KIND_RUNTIME (start, end, correlationId) VALUES (100, 110, 1)")
+    conn.execute("INSERT INTO NVTX_EVENTS (start, end, eventType, domainId, textId, globalTid) "
+                 "VALUES (0, NULL, ?, 100, 1, 1)", (DOMAIN_CREATE,))
+    conn.execute("INSERT INTO NVTX_EVENTS (start, end, eventType, domainId, int64Value, globalTid) "
+                 "VALUES (0, 1000, ?, 100, 1, 1)", (PUSH_POP,))
+    conn.execute("INSERT INTO CUPTI_ACTIVITY_KIND_RUNTIME (start, end, correlationId, globalTid) "
+                 "VALUES (100, 110, 1, 1)")
     conn.execute("INSERT INTO CUPTI_ACTIVITY_KIND_KERNEL (start, end, correlationId, demangledName, shortName) "
                  "VALUES (0, 500, 1, 2, 2)")
     conn.commit()
     conn.close()
 
 
-def test_cli_nsys_writes_a_derived_envelope(tmp_path, capsys):
+def _steps_file(path, pid=1):
+    path.write_text(
+        '{"schema": "accelbench/steps/v1alpha1", "kind": "clock_pair", "CLOCK_MONOTONIC_ns": 0, '
+        '"CLOCK_REALTIME_ns": 0, "uncertainty_ns": 0}\n'
+        '{"schema": "accelbench/steps/v1alpha1", "run_id": "run-1", "replica": "0", "attempt": "0", '
+        f'"rank": 0, "pid": {pid}, "step": 1, "phase": null, "start_ns": 0, "end_ns": 2000000000, '
+        '"clock": "CLOCK_MONOTONIC"}\n'
+    )
+
+
+# ---- nsys ------------------------------------------------------------
+
+def test_cli_nsys_writes_a_derived_envelope(tmp_path):
     sqlite_path = tmp_path / "profile.sqlite"
     _nsys_sqlite(str(sqlite_path))
+    report_path = tmp_path / "profile.nsys-rep"
+    report_path.write_bytes(b"not a real report, just hashed")
     out_dir = tmp_path / "run"
     status = main(["attribute", "--extractor", "nsys", "--run-id", "run-1", "--replica", "0",
-                    "--attempt", "0", "--out-dir", str(out_dir), "--sqlite", str(sqlite_path)])
+                    "--attempt", "0", "--out-dir", str(out_dir), "--sqlite", str(sqlite_path),
+                    "--report", str(report_path)])
     assert status == 0
     written = out_dir / "derived" / "0-0" / "0.nsys-step-attribution.json"
     assert written.exists()
@@ -55,18 +83,28 @@ def test_cli_nsys_writes_a_derived_envelope(tmp_path, capsys):
     assert env["data"]["per_interval"][0]["step"] == 1
 
 
+def test_cli_nsys_refuses_without_report(tmp_path):
+    # Review finding 16: without --report, the derived file's sha256
+    # would silently name the SQLite export instead of the real report.
+    sqlite_path = tmp_path / "profile.sqlite"
+    _nsys_sqlite(str(sqlite_path))
+    with pytest.raises(SystemExit):
+        main(["attribute", "--extractor", "nsys", "--run-id", "run-1", "--out-dir", str(tmp_path / "run"),
+              "--sqlite", str(sqlite_path)])
+
+
+def test_cli_nsys_requires_sqlite(tmp_path):
+    with pytest.raises(SystemExit):
+        main(["attribute", "--extractor", "nsys", "--run-id", "run-1", "--out-dir", str(tmp_path / "run")])
+
+
+# ---- cpu ----------------------------------------------------------------
+
 def test_cli_cpu_writes_a_derived_envelope(tmp_path):
     steps_path = tmp_path / "steps-rank0.jsonl"
-    steps_path.write_text(
-        '{"schema": "accelbench/steps/v1alpha1", "kind": "clock_pair", "CLOCK_MONOTONIC_ns": 0, '
-        '"CLOCK_REALTIME_ns": 0, "uncertainty_ns": 0}\n'
-        '{"schema": "accelbench/steps/v1alpha1", "run_id": "run-1", "replica": "0", "attempt": "0", '
-        '"rank": 0, "pid": 1, "step": 1, "phase": null, "start_ns": 0, "end_ns": 2000000000, '
-        '"clock": "CLOCK_MONOTONIC"}\n'
-    )
+    _steps_file(steps_path, pid=1)
     perf_path = tmp_path / "perf.script.txt"
-    perf_path.write_text(
-        "python 1/2 [000]  0.500000000:  1 cycles:  7f00 my_function (/bin/x)\n\n")
+    perf_path.write_text("python 1/2 [000]  0.500000000:  1 cycles:  7f00 my_function (/bin/x)\n\n")
     out_dir = tmp_path / "run"
     status = main(["attribute", "--extractor", "cpu", "--run-id", "run-1", "--replica", "0",
                     "--attempt", "0", "--out-dir", str(out_dir), "--steps", str(steps_path),
@@ -74,18 +112,104 @@ def test_cli_cpu_writes_a_derived_envelope(tmp_path):
     assert status == 0
     written = out_dir / "derived" / "0-0" / "0.cpu-step-attribution.json"
     env = json.loads(written.read_text())
+    assert env["data"]["source"] == "perf"
     assert env["data"]["per_interval"][0]["top_frames"][0]["frame"] == "my_function"
 
 
-def test_cli_cpu_refuses_when_neither_perf_nor_pyspy_given(tmp_path, capsys):
+def test_cli_cpu_refuses_when_neither_perf_nor_pyspy_given(tmp_path):
     steps_path = tmp_path / "steps-rank0.jsonl"
     steps_path.write_text(
         '{"schema": "accelbench/steps/v1alpha1", "kind": "clock_pair", "CLOCK_MONOTONIC_ns": 0, '
         '"CLOCK_REALTIME_ns": 0, "uncertainty_ns": 0}\n')
-    try:
+    with pytest.raises(SystemExit):
         main(["attribute", "--extractor", "cpu", "--run-id", "run-1", "--out-dir", str(tmp_path / "run"),
               "--steps", str(steps_path)])
-        raised = False
-    except SystemExit:
-        raised = True
-    assert raised
+
+
+def test_cli_requires_steps_for_cpu(tmp_path):
+    with pytest.raises(SystemExit):
+        main(["attribute", "--extractor", "cpu", "--run-id", "run-1", "--out-dir", str(tmp_path / "run")])
+
+
+def test_cli_cpu_filters_perf_samples_by_the_step_files_own_pid(tmp_path):
+    # Review finding 13: with no --pid given, the CLI defaults the perf
+    # pid filter to the step file's own first interval's "pid" field.
+    steps_path = tmp_path / "steps-rank0.jsonl"
+    _steps_file(steps_path, pid=1)
+    perf_path = tmp_path / "perf.script.txt"
+    perf_path.write_text(
+        "python 1/2 [000]  0.500000000:  1 cycles:  7f00 mine (/bin/x)\n\n"
+        "python 2/3 [000]  0.600000000:  1 cycles:  7f00 not_mine (/bin/x)\n\n")
+    out_dir = tmp_path / "run"
+    main(["attribute", "--extractor", "cpu", "--run-id", "run-1", "--out-dir", str(out_dir),
+          "--steps", str(steps_path), "--perf", str(perf_path)])
+    env = json.loads((out_dir / "derived" / "0-0" / "0.cpu-step-attribution.json").read_text())
+    assert env["data"]["other_process_samples"] == 1
+    frames = {f["frame"] for row in env["data"]["per_interval"] for f in row["top_frames"]}
+    assert frames == {"mine"}
+
+
+def test_cli_cpu_both_perf_and_pyspy_write_two_files_sharing_one_record_id(tmp_path):
+    # Review finding 8: readers join derived files on record_id; both
+    # extractor runs for one `cpu` invocation must share the same one.
+    # Review finding 12/16: perf and py-spy are never merged into one
+    # file.
+    steps_path = tmp_path / "steps-rank0.jsonl"
+    _steps_file(steps_path, pid=1)
+    perf_path = tmp_path / "perf.script.txt"
+    perf_path.write_text("python 1/2 [000]  0.500000000:  1 cycles:  7f00 mine (/bin/x)\n\n")
+    pyspy_path = tmp_path / "pyspy.chrometrace.json"
+    pyspy_path.write_text(json.dumps({"traceEvents": [
+        {"ph": "X", "ts": 500000, "dur": 10, "name": "py_frame", "pid": 1, "tid": 1}]}))
+    sidecar_path = tmp_path / "pyspy.sidecar.json"
+    sidecar_path.write_text(json.dumps({
+        "schema": "accelbench/pyspy-sidecar/v1alpha1", "capture_start_CLOCK_MONOTONIC_ns": 0,
+        "uncertainty_ns": 0}))
+    out_dir = tmp_path / "run"
+    status = main(["attribute", "--extractor", "cpu", "--run-id", "run-1", "--out-dir", str(out_dir),
+                    "--steps", str(steps_path), "--perf", str(perf_path), "--pyspy", str(pyspy_path),
+                    "--pyspy-sidecar", str(sidecar_path)])
+    assert status == 0
+    derived_dir = out_dir / "derived" / "0-0"
+    written = sorted(p.name for p in derived_dir.iterdir())
+    assert written == ["0.cpu-step-attribution.json", "1.cpu-step-attribution.json"]
+    envs = [json.loads((derived_dir / name).read_text()) for name in written]
+    record_ids = {env["record_id"] for env in envs}
+    assert record_ids == {"run-1/0/0/0"}
+    sources = {env["data"]["source"] for env in envs}
+    assert sources == {"perf", "pyspy"}
+
+
+def test_cli_n_cannot_be_given_with_both_perf_and_pyspy(tmp_path):
+    steps_path = tmp_path / "steps-rank0.jsonl"
+    _steps_file(steps_path, pid=1)
+    perf_path = tmp_path / "perf.script.txt"
+    perf_path.write_text("python 1/2 [000]  0.500000000:  1 cycles:  7f00 mine (/bin/x)\n\n")
+    pyspy_path = tmp_path / "pyspy.chrometrace.json"
+    pyspy_path.write_text(json.dumps({"traceEvents": [
+        {"ph": "X", "ts": 500000, "dur": 10, "name": "py_frame", "pid": 1, "tid": 1}]}))
+    sidecar_path = tmp_path / "pyspy.sidecar.json"
+    sidecar_path.write_text(json.dumps({
+        "schema": "accelbench/pyspy-sidecar/v1alpha1", "capture_start_CLOCK_MONOTONIC_ns": 0,
+        "uncertainty_ns": 0}))
+    with pytest.raises(SystemExit):
+        main(["attribute", "--extractor", "cpu", "--run-id", "run-1", "--out-dir", str(tmp_path / "run"),
+              "--steps", str(steps_path), "--perf", str(perf_path), "--pyspy", str(pyspy_path),
+              "--pyspy-sidecar", str(sidecar_path), "--n", "0"])
+
+
+# ---- id validation (review finding 19) ------------------------------------
+
+def test_cli_rejects_a_bad_run_id(tmp_path):
+    with pytest.raises(SystemExit):
+        main(["attribute", "--extractor", "cpu", "--run-id", "-bad-", "--out-dir", str(tmp_path / "run"),
+              "--steps", str(tmp_path / "missing.jsonl")])
+
+
+def test_cli_rejects_a_bad_replica_or_attempt(tmp_path):
+    with pytest.raises(SystemExit):
+        main(["attribute", "--extractor", "cpu", "--run-id", "run-1", "--replica", "has space",
+              "--out-dir", str(tmp_path / "run"), "--steps", str(tmp_path / "missing.jsonl")])
+    with pytest.raises(SystemExit):
+        main(["attribute", "--extractor", "cpu", "--run-id", "run-1", "--attempt", "-bad-",
+              "--out-dir", str(tmp_path / "run"), "--steps", str(tmp_path / "missing.jsonl")])

@@ -1,8 +1,11 @@
 """accelbench_step: the optional helper of RFC #169 section 14.
 
-Reads the ``ACCELBENCH_*`` environment variables (CONTRACT.md #1), opens
-NVTX ranges in the ``accelbench.step`` / ``accelbench.phase.<phase>``
-domains (CONTRACT.md #2), and appends to this rank's step file,
+Reads the ``ACCELBENCH_*`` environment variables (CONTRACT.md #1, now
+``kernel_bench.ids`` -- review finding 21: this package used to carry its
+own provisional copy of that contract, deleted once
+``feat/accelbench-schema`` existed on GitHub to merge), opens NVTX ranges
+in the ``accelbench.step`` / ``accelbench.phase.<phase>`` domains
+(CONTRACT.md #2), and appends to this rank's step file,
 ``artifacts/<replica>-<attempt>/steps-rank<rank>.jsonl`` (CONTRACT.md #3) --
 including the ``clock_pair`` line written once per file.
 
@@ -29,7 +32,10 @@ phase with a step some other way (for example, a phase that outlives the
 ``step`` and ``phase`` also work as decorators (``contextlib.
 ContextDecorator``), for a function called once per step or phase whose
 number or name is known only at call time -- give a zero-argument callable
-instead of a value, and it is resolved on every call:
+instead of a value, and it is resolved on every call. Each call gets its
+own fresh instance (``_recreate_cm``, below), not the one built at
+decoration time, so two overlapping or recursive calls never share one
+``_start_ns``/NVTX range (review finding 20):
 
     @step(lambda: trainer.global_step)
     def training_step(...):
@@ -45,33 +51,59 @@ sooner than that, and tests want a fresh one for the next identity).
 import contextlib
 import contextvars
 import os
-import re
 import threading
 import time
 
-from . import ids, nvtx_compat
+from kernel_bench import ids as kb_ids
+
+from . import nvtx_compat
+from .nvtx_names import PHASE_NAME_RE, STEP_DOMAIN, STEP_MESSAGE, phase_domain
 from .writer import StepFileWriter
 
 __all__ = ["step", "phase", "close"]
 
-_PHASE_NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
-
 _current_step = contextvars.ContextVar("accelbench_step_current_step", default=None)
 
 _lock = threading.Lock()
-_state = {"writer": None, "identity": None}
+_state = {"writer": None, "identity": None, "default_attempt": None}
 
 
 def _resolve(value):
     return value() if callable(value) else value
 
 
+def _default_attempt():
+    """A random attempt id, generated once per process and reused for
+    every later call that needs one (RFC #169 section 4: "otherwise a
+    random ID per process start" -- a *fresh* id on every call would
+    reopen a new, differently-named step file on every single
+    ``step``/``phase`` write instead of once per process; review finding
+    9: the previous default, the fixed string ``"0"``, let two unrelated
+    runs started in the same working directory with no attempt set
+    collide on one path and silently merge their step files)."""
+    with _lock:
+        if _state["default_attempt"] is None:
+            _state["default_attempt"] = kb_ids.default_attempt()
+        return _state["default_attempt"]
+
+
 def _writer_for(environ):
-    identity = ids.env_run_identity(os.environ if environ is None else environ)
-    if identity["run_id"] is None:
-        raise ids.InvalidRunIdentity(
+    raw = kb_ids.env_run_identity(os.environ if environ is None else environ)
+    if raw["run_id"] is None:
+        raise kb_ids.RunIdentityError(
             "ACCELBENCH_RUN_ID is not set; accelbench_step needs it to write the step file's "
             "run_id field (RFC #169 section 14)")
+    identity = {
+        "run_id": raw["run_id"],
+        # kernel_bench.ids.env_run_identity's replica is an int or None
+        # (schema review finding 15: the steps schema requires a string);
+        # this module's own contract is CONTRACT.md #3's step file, so it
+        # converts to the string the schema already requires regardless
+        # of which type the shared helper returns.
+        "replica": str(raw["replica"]) if raw["replica"] is not None else "0",
+        "attempt": raw["attempt"] if raw["attempt"] is not None else _default_attempt(),
+        "rank": raw["rank"],
+    }
     with _lock:
         if _state["writer"] is None or _state["identity"] != identity:
             if _state["writer"] is not None:
@@ -87,7 +119,10 @@ def _writer_for(environ):
 def close():
     """Close the process-wide step file writer, if one was opened. The next
     ``step``/``phase`` use re-opens (or re-creates) it from the
-    environment."""
+    environment. Does not forget the process's own random default
+    attempt (``_default_attempt``): closing and reopening the writer
+    mid-process must not start writing a second file under a second,
+    newly rolled attempt id."""
     with _lock:
         if _state["writer"] is not None:
             _state["writer"].close()
@@ -98,7 +133,9 @@ def close():
 class step(contextlib.ContextDecorator):
     """``with step(n):`` or ``@step(n)``: one training iteration or one
     engine iteration (RFC #169 section 14). Opens an NVTX range in the
-    ``accelbench.step`` domain with ``n`` as its payload, and on exit
+    ``accelbench.step`` domain (a constant message, ``n`` as its int64
+    payload -- review finding 10: a per-step message would give every
+    step its own NVTX name, breaking a by-name summary), and on exit
     appends one line (``phase: null``) to this rank's step file. ``n`` may
     be an ``int`` or a zero-argument callable returning one, resolved at
     enter time -- needed for the decorator form, where the same wrapped
@@ -111,11 +148,20 @@ class step(contextlib.ContextDecorator):
         self._n = n
         self._environ = environ
 
+    def _recreate_cm(self):
+        # A decorated function reuses one `step` instance across every
+        # call by default (`ContextDecorator`'s own `_recreate_cm`
+        # returns `self`); that instance's `__enter__`/`__exit__` store
+        # per-call state (`_start_ns`, `_cm`, `_token`) on `self`, so two
+        # overlapping calls -- two threads, or one recursive call --
+        # clobber each other's state. A fresh instance per call fixes
+        # this (review finding 20).
+        return step(self._n, environ=self._environ)
+
     def __enter__(self):
         self._resolved_n = int(_resolve(self._n))
         self._token = _current_step.set(self._resolved_n)
-        self._cm = nvtx_compat.annotate("accelbench.step", f"step {self._resolved_n}",
-                                         payload=self._resolved_n)
+        self._cm = nvtx_compat.annotate(STEP_DOMAIN, STEP_MESSAGE, payload=self._resolved_n)
         self._cm.__enter__()
         self._start_ns = time.monotonic_ns()
         return self
@@ -133,26 +179,38 @@ class phase(contextlib.ContextDecorator):
     step (RFC #169 section 14: forward, backward, prefill, decode,
     optimizer, rollout, ... -- the vocabulary is open). ``name`` must match
     ``[a-z][a-z0-9_]*`` (CONTRACT.md #2) and is checked eagerly, at
-    construction, since a bad name is a programming error rather than a
-    runtime condition to recover from mid-range.
+    construction (with ``fullmatch``, not ``match`` against a pattern
+    ending in ``$``: ``$`` matches before a final newline, so
+    ``"forward\\n"`` would otherwise pass -- review finding 19), since a
+    bad name is a programming error rather than a runtime condition to
+    recover from mid-range.
 
-    Opens an NVTX range in the ``accelbench.phase.<name>`` domain. The
-    ``step`` number written into the step file line comes from
+    Opens an NVTX range in the ``accelbench.phase.<name>`` domain, with
+    this phase's own step number (see below) as its int64 payload, the
+    same way ``step`` carries its own number (review finding 10) -- a
+    reader can recover which step a phase belonged to from the capture
+    alone, without the step file. The ``step`` number written into the
+    step file line, and carried as the NVTX payload, comes from
     ``step_n`` when given (an ``int`` or a zero-argument callable,
     resolved at enter time, like ``step``'s own argument), otherwise from
     the innermost enclosing ``with step(...):`` of the same task/thread, or
     ``None`` when there is none."""
 
     def __init__(self, name, step_n=None, environ=None):
-        if not _PHASE_NAME_RE.match(name):
+        if not PHASE_NAME_RE.fullmatch(name):
             raise ValueError(f"phase name {name!r} does not match [a-z][a-z0-9_]*")
         self._name = name
         self._step_n = step_n
         self._environ = environ
 
+    def _recreate_cm(self):
+        # Same reason as step._recreate_cm (review finding 20).
+        return phase(self._name, step_n=self._step_n, environ=self._environ)
+
     def __enter__(self):
         self._resolved_step = _resolve(self._step_n) if self._step_n is not None else _current_step.get()
-        self._cm = nvtx_compat.annotate(f"accelbench.phase.{self._name}", self._name)
+        payload = int(self._resolved_step) if self._resolved_step is not None else None
+        self._cm = nvtx_compat.annotate(phase_domain(self._name), self._name, payload=payload)
         self._cm.__enter__()
         self._start_ns = time.monotonic_ns()
         return self

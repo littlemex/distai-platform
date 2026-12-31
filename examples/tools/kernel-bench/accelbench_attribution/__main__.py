@@ -1,11 +1,13 @@
 """``python -m accelbench_attribution attribute ...``: the CLI entry point
 of both extractors (RFC #169 section 14; the module name and verb are
 PROVISIONAL -- see REPORT.md). Writes one ``accelbench/derived/v1alpha1``
-file into the run directory layout of RFC #169 sections 7/8:
+file into the run directory layout of RFC #169 sections 7/8 per source
+read (nsys: one file; cpu: one file per ``--perf``/``--pyspy`` given --
+review finding 12/16, see ``cpu_attribution.py``'s module docstring):
 ``<out-dir>/derived/<replica>-<attempt>/<n>.<extractor>.json``.
 
     python -m accelbench_attribution attribute --extractor nsys \\
-        --run-id RUN --out-dir RUN_DIR --sqlite profile.sqlite
+        --run-id RUN --out-dir RUN_DIR --sqlite profile.sqlite --report profile.nsys-rep
 
     python -m accelbench_attribution attribute --extractor cpu \\
         --run-id RUN --out-dir RUN_DIR --steps steps-rank0.jsonl \\
@@ -14,12 +16,16 @@ file into the run directory layout of RFC #169 sections 7/8:
 
 Exit status: 0 on success, 1 when the extractor itself refuses the input
 (for example an aggregated profile format, or a capture with no NVTX
-tracing), 2 for invalid arguments.
+tracing), 2 for invalid arguments (including an invalid ``--run-id``,
+``--replica`` or ``--attempt`` -- review finding 19).
 """
 
 import argparse
+import json
 import sqlite3
 import sys
+
+from kernel_bench import ids as kb_ids
 
 from . import cpu_attribution, derived, nsys_attribution
 from .stepfiles import IntervalIndex, read_step_file
@@ -40,20 +46,41 @@ def _parser():
     a.add_argument("--sqlite", help="nsys: the `nsys export --type sqlite` database")
     a.add_argument("--steps", help="cpu: one rank's steps-rank<rank>.jsonl")
     a.add_argument("--perf", help="cpu: perf script output (perf record -k CLOCK_MONOTONIC)")
+    a.add_argument("--pid", type=int, default=None,
+                    help="cpu/perf: filter samples to this process id (default: the step file's "
+                         "own pid, from its first interval line)")
+    a.add_argument("--include-other-processes", action="store_true",
+                    help="cpu/perf: do not filter perf samples by process id")
     a.add_argument("--pyspy", help="cpu: py-spy record --format chrometrace JSON")
     a.add_argument("--pyspy-sidecar", help="cpu: the capture-start sidecar for --pyspy (required with it)")
     a.add_argument("--report", help="the artifact this extractor read, for the derived file's sha256 "
-                                     "(default: --sqlite, or --perf then --pyspy for cpu)")
+                                     "(nsys: required, the .nsys-rep; cpu: defaults to --perf/--pyspy "
+                                     "itself, one per source)")
     return p
 
 
-def _run_nsys(opts):
+def _validate_ids(opts, p):
+    try:
+        kb_ids.validate_run_id(opts.run_id)
+        kb_ids.validate_run_id(opts.replica)
+        kb_ids.validate_run_id(opts.attempt)
+    except kb_ids.RunIdentityError as e:
+        p.error(str(e))
+
+
+def _run_nsys(opts, p):
+    if not opts.report:
+        p.error("--extractor nsys needs --report (the .nsys-rep this --sqlite export came from; "
+                "review finding 16: without it, the derived file's sha256 would silently name the "
+                "SQLite export instead of the report named in the record's artifacts[])")
     conn = sqlite3.connect(f"file:{opts.sqlite}?mode=ro", uri=True)
     try:
         data = nsys_attribution.attribute(conn)
     finally:
         conn.close()
-    return data, nsys_attribution.DETAILS_SCHEMA, nsys_attribution.EXTRACTOR, nsys_attribution.EXTRACTOR_VERSION
+    report_sha256 = derived.sha256_of_file(opts.report)
+    yield data, nsys_attribution.DETAILS_SCHEMA, nsys_attribution.EXTRACTOR, nsys_attribution.EXTRACTOR_VERSION, \
+        report_sha256
 
 
 def _run_cpu(opts, p):
@@ -61,48 +88,55 @@ def _run_cpu(opts, p):
         p.error("--extractor cpu needs at least one of --perf or --pyspy")
     if opts.pyspy and not opts.pyspy_sidecar:
         p.error("--pyspy needs --pyspy-sidecar")
-    import json
-
     _, intervals = read_step_file(opts.steps)
     index = IntervalIndex(intervals)
-    samples = []
     if opts.perf:
+        pid = opts.pid
+        if pid is None and not opts.include_other_processes and intervals:
+            pid = intervals[0].get("pid")
         with open(opts.perf, encoding="utf-8") as f:
-            samples.extend(cpu_attribution.parse_perf_script(f.read()))
+            samples = cpu_attribution.parse_perf_script(f.read())
+        data = cpu_attribution.attribute_perf(index, samples, pid=None if opts.include_other_processes else pid)
+        report_path = opts.report or opts.perf
+        yield data, cpu_attribution.DETAILS_SCHEMA, cpu_attribution.EXTRACTOR, cpu_attribution.EXTRACTOR_VERSION, \
+            derived.sha256_of_file(report_path)
     if opts.pyspy:
         with open(opts.pyspy_sidecar, encoding="utf-8") as f:
-            capture_start_ns, _ = cpu_attribution.read_pyspy_sidecar(json.load(f))
+            capture_start_ns, uncertainty_ns = cpu_attribution.read_pyspy_sidecar(json.load(f))
         with open(opts.pyspy, encoding="utf-8") as f:
-            samples.extend(cpu_attribution.parse_pyspy_chrometrace(json.load(f), capture_start_ns))
-    data = cpu_attribution.attribute(index, samples)
-    return data, cpu_attribution.DETAILS_SCHEMA, cpu_attribution.EXTRACTOR, cpu_attribution.EXTRACTOR_VERSION
+            spans = cpu_attribution.parse_pyspy_chrometrace(json.load(f), capture_start_ns)
+        data = cpu_attribution.attribute_pyspy(index, spans, uncertainty_ns=uncertainty_ns)
+        report_path = opts.report or opts.pyspy
+        yield data, cpu_attribution.DETAILS_SCHEMA, cpu_attribution.EXTRACTOR, cpu_attribution.EXTRACTOR_VERSION, \
+            derived.sha256_of_file(report_path)
 
 
 def main(argv=None):
     p = _parser()
     opts = p.parse_args(list(sys.argv[1:] if argv is None else argv))
+    _validate_ids(opts, p)
     if opts.extractor == "nsys" and not opts.sqlite:
         p.error("--extractor nsys needs --sqlite")
     if opts.extractor == "cpu" and not opts.steps:
         p.error("--extractor cpu needs --steps")
+    record_id = kb_ids.derived_record_id(opts.run_id, opts.replica, opts.attempt)
     try:
-        if opts.extractor == "nsys":
-            data, details_schema, extractor, version = _run_nsys(opts)
-        else:
-            data, details_schema, extractor, version = _run_cpu(opts, p)
+        results = list(_run_nsys(opts, p) if opts.extractor == "nsys" else _run_cpu(opts, p))
     except (nsys_attribution.NsysAttributionError, cpu_attribution.AggregatedFormatError) as e:
         print(f"{opts.extractor}-step-attribution: {e}", file=sys.stderr)
         return EXIT_REFUSED
 
-    report_path = opts.report or opts.sqlite or opts.perf or opts.pyspy
-    report_sha256 = derived.sha256_of_file(report_path)
-    n = opts.n if opts.n is not None else derived.next_n(opts.out_dir, opts.replica, opts.attempt)
-    env = derived.envelope(run_id=opts.run_id, replica=opts.replica, attempt=opts.attempt, n=n,
-                            report_sha256=report_sha256, extractor=extractor, extractor_version=version,
-                            details_schema=details_schema, data=data)
-    out_path = derived.derived_path(opts.out_dir, opts.replica, opts.attempt, n, extractor)
-    derived.write(out_path, env)
-    print(out_path)
+    if opts.n is not None and len(results) > 1:
+        p.error("--n names one file; --extractor cpu with both --perf and --pyspy writes one file "
+                "per source, so --n cannot be given with both (let each pick its own next number)")
+
+    for data, details_schema, extractor, version, report_sha256 in results:
+        n = opts.n if opts.n is not None else derived.next_n(opts.out_dir, opts.replica, opts.attempt)
+        env = derived.envelope(record_id=record_id, report_sha256=report_sha256, extractor=extractor,
+                                extractor_version=version, details_schema=details_schema, data=data)
+        out_path = derived.derived_path(opts.out_dir, opts.replica, opts.attempt, n, extractor)
+        derived.write(out_path, env)
+        print(out_path)
     return EXIT_OK
 
 

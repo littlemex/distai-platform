@@ -4,7 +4,20 @@ section 14 ("CPU profiles").
 Joins ``perf script`` output recorded with ``-k CLOCK_MONOTONIC`` and
 ``py-spy record --format chrometrace`` output to the step file of
 CONTRACT.md #3 by time, and reports, per (step, phase), the top CPU
-frames by sample count and share.
+frames.
+
+Review finding 12: the two sources are never combined into one result.
+``perf script`` gives discrete point-in-time leaf samples (one per
+sampling interrupt, no duration); ``py-spy``'s chrometrace gives
+durations (a span is open while a frame is on the call stack, and
+consecutive identical samples are merged into one span by the recorder,
+not by this module), and every frame on the sampled stack, not only the
+leaf. Pooling the two into one counter mixes samples with spans and leaf
+counts with inclusive-stack counts, so ``attribute_perf`` and
+``attribute_pyspy`` are two separate functions with two separate result
+shapes (``source: "perf"``/``"pyspy"`` in ``data``), and the CLI
+(``__main__.py``) writes one derived file per source instead of merging
+them before writing.
 
 Clocks: ``perf record -k CLOCK_MONOTONIC`` makes ``perf script``'s own
 timestamp column a direct ``CLOCK_MONOTONIC`` reading (seconds, with a
@@ -18,7 +31,12 @@ records the capture start on the clock used by the step files, with its
 uncertainty") to become comparable to the step file's intervals at all;
 ``read_pyspy_sidecar`` reads it (schema below, PROVISIONAL: cluster glue,
 which would write it when it launches ``py-spy``, is out of scope for
-this change -- see ``../README.md`` "Known issues" and REPORT.md).
+this change -- see ``../README.md`` "Known issues" and REPORT.md). Its
+``uncertainty_ns`` is no longer discarded (review finding 17): a split
+piece of a py-spy span shorter than the sidecar's own uncertainty is
+itself within the margin of error of a step/phase boundary, so it is
+reported separately (``boundary_uncertain_ms``) instead of being
+attributed to either side with false confidence.
 ``stepfiles.monotonic_to_realtime_ns`` is the general ``CLOCK_MONOTONIC``
 <-> ``CLOCK_REALTIME`` conversion CONTRACT.md #3's ``clock_pair`` line
 exists for; neither accepted format in this module needs it (``perf``
@@ -32,6 +50,20 @@ summary, a folded/flamegraph stack text, or a non-chrometrace ``py-spy``
 JSON shape (for example speedscope) -- "an aggregated flame graph cannot
 be split by step" (RFC #169 section 14).
 
+PROVISIONAL (not run against a real ``py-spy`` capture by this issue; see
+REPORT.md): the chrometrace parsing below follows review finding 1's own
+specification literally (paired ``"B"``/``"E"`` events per thread, plus
+``"X"`` complete events using their own ``dur``), and reconstructs, from
+the resulting call-stack nesting, both *inclusive* time (every frame on
+the stack while it was open) and *leaf* ("self") time (the span's own
+time range with every directly nested child span's range subtracted out)
+per frame -- but the exact shape of a real ``py-spy record --format
+chrometrace`` capture (whether siblings ever overlap, whether every event
+carries ``pid``/``tid``, whether ``"X"`` events ever nest) has not been
+checked against one. Swap in a real capture (see ``e2e/fixtures/`` and
+REPORT.md) before trusting this against anything but the review's own
+worked examples.
+
 Imports nothing beyond the standard library.
 """
 
@@ -41,31 +73,35 @@ from collections import Counter
 
 DETAILS_SCHEMA = "accelbench/details/cpu-step-attribution/v1alpha1"
 EXTRACTOR = "cpu-step-attribution"
-EXTRACTOR_VERSION = "1"
+EXTRACTOR_VERSION = "2"
 PYSPY_SIDECAR_SCHEMA = "accelbench/pyspy-sidecar/v1alpha1"
 
 TOP_FRAMES = 20
 
-# A perf script sample header, as printed by `perf script` with its default
-# column set (comm, pid/tid, [cpu], timestamp:, the rest of the line):
-#   python  12345/12346 [003]  1234.567890123:      1 cycles:ppp:  ...
-# PROVISIONAL (not checked against a real `perf script` run; see
-# REPORT.md): this is perf's own documented default output layout, not
-# re-verified here. The pid/tid pair is required so a sample is never
-# mistaken for an unrelated line of free text.
+# A perf script sample header, as printed by `perf script`. The default
+# column set gives only a TID (no pid/tid pair, no [cpu] unless the
+# sample actually carries one); `-F comm,pid,tid,time,cpu,event,ip,sym,dso`
+# (this directory's README now asks for `-F
+# comm,pid,tid,time,event,ip,sym,dso`, which has no [cpu] either) gives a
+# pid/tid pair. Review finding 2: an earlier version of this pattern
+# required both, which the README's own exact commands do not produce.
+#   python  12345/12346 [003]  1234.567890123:      1 cycles:ppp:  ...   (pid/tid, cpu)
+#   python  12346        1234.567890123:      1 cycles:ppp:  ...        (tid only, no cpu)
 _PERF_HEADER_RE = re.compile(
-    r"^(?P<comm>\S.*?)\s+(?P<pid>\d+)/(?P<tid>\d+)\s+\[\d+\]\s*(?P<ts>\d+\.\d+):\s*(?P<rest>.*)$")
+    r"^(?P<comm>\S.*?)\s+(?:(?P<pid>\d+)/)?(?P<tid>\d+)\s+(?:\[\d+\]\s*)?(?P<ts>\d+\.\d+):\s*(?P<rest>.*)$")
 # The sample count and event name between the timestamp and the symbol,
 # e.g. "1 cycles:ppp: ", present on a header line but not on an indented
 # call-chain line.
 _PERF_EVENT_PREFIX_RE = re.compile(r"^\d+\s+\S+:\s*")
-# A trailing symbol, with an optional leading address and an optional
-# "+0x.." offset and "(module)" both stripped, so that every sample of one
-# function counts as the same frame regardless of its exact offset or
-# which shared object resolved it, e.g. "ffffffff81234567 some_function+0x20
-# (/path/to/binary)" -> "some_function".
-_PERF_SYMBOL_RE = re.compile(
-    r"^(?:[0-9a-fA-F]+\s+)?(?P<frame>[^\s(][^(]*?)(?:\+0x[0-9a-fA-F]+)?(?:\s+\([^)]*\))?\s*$")
+# A trailing symbol. Review finding 11: the previous single regex used
+# `[^(]*?` for the frame name, which cannot match a symbol that itself
+# contains a parenthesis (`c10::(anonymous namespace)::run`,
+# `operator()`); the address, the final " (dso)" and the "+0x" offset are
+# now each stripped by their own anchored substitution instead, so a
+# parenthesis that is part of the symbol's own text is never touched.
+_PERF_LEADING_ADDR_RE = re.compile(r"^[0-9a-fA-F]+\s+")
+_PERF_TRAILING_DSO_RE = re.compile(r"\s+\([^()]*\)\s*$")
+_PERF_TRAILING_OFFSET_RE = re.compile(r"\+0x[0-9a-fA-F]+$")
 # perf report's own aggregated summary: a header naming its columns, or a
 # percentage-prefixed row.
 _PERF_REPORT_MARKERS = (
@@ -80,30 +116,40 @@ class AggregatedFormatError(ValueError):
 
 
 def _perf_symbol(rest):
-    m = _PERF_SYMBOL_RE.match(rest.strip())
-    return m.group("frame").strip() if m and m.group("frame").strip() else None
+    s = rest.strip()
+    s = _PERF_TRAILING_DSO_RE.sub("", s)
+    s = _PERF_TRAILING_OFFSET_RE.sub("", s)
+    s = _PERF_LEADING_ADDR_RE.sub("", s).strip()
+    return s or None
 
 
 def parse_perf_script(text):
-    """``[(monotonic_ns, frame), ...]`` of a ``perf script`` text output
-    recorded with ``-k CLOCK_MONOTONIC``. Raises ``AggregatedFormatError``
-    when ``text`` looks like an aggregated ``perf report`` instead, or
-    when it has no recognizable per-sample lines at all."""
+    """``[(monotonic_ns, pid, frame), ...]`` of a ``perf script`` text
+    output recorded with ``-k CLOCK_MONOTONIC``. ``pid`` is ``None`` when
+    the header line carried only a TID (perf script's own default column
+    set -- review finding 2); callers that need to filter by process
+    (review finding 13) can only do so for samples whose ``pid`` is not
+    ``None``, and should treat an all-``None`` ``pid`` column as "this
+    capture cannot be filtered by process" rather than silently keeping
+    everything. Raises ``AggregatedFormatError`` when ``text`` looks like
+    an aggregated ``perf report`` instead, or when it has no recognizable
+    per-sample lines at all."""
     if any(p.search(text) for p in _PERF_REPORT_MARKERS):
         raise AggregatedFormatError(
             "this looks like an aggregated `perf report` (percentages, no per-sample times); "
             "`perf script` output recorded with `perf record -k CLOCK_MONOTONIC` is required")
     samples = []
-    current = None  # [ts_ns, frames]
+    current = None  # [ts_ns, pid, frames]
     for line in text.splitlines():
         header = _PERF_HEADER_RE.match(line)
         if header:
             if current is not None:
                 samples.append(current)
             ts_ns = int(round(float(header.group("ts")) * 1e9))
+            pid = int(header.group("pid")) if header.group("pid") else None
             rest = _PERF_EVENT_PREFIX_RE.sub("", header.group("rest").strip(), count=1)
             leaf = _perf_symbol(rest)
-            current = [ts_ns, [leaf] if leaf else []]
+            current = [ts_ns, pid, [leaf] if leaf else []]
             continue
         if current is None:
             continue
@@ -113,16 +159,16 @@ def parse_perf_script(text):
             continue
         frame = _perf_symbol(line)
         if frame:
-            current[1].append(frame)
+            current[2].append(frame)
     if current is not None:
         samples.append(current)
     if not samples:
         raise AggregatedFormatError(
-            "no per-sample `perf script` lines found (comm pid/tid [cpu] timestamp:); an "
+            "no per-sample `perf script` lines found (comm [pid/]tid [cpu] timestamp:); an "
             "aggregated report or an unsupported perf output format is not accepted")
     out = []
-    for ts_ns, frames in samples:
-        out.append((ts_ns, frames[0] if frames else "(unknown)"))
+    for ts_ns, pid, frames in samples:
+        out.append((ts_ns, pid, frames[0] if frames else "(unknown)"))
     return out
 
 
@@ -135,61 +181,150 @@ def read_pyspy_sidecar(obj):
     return obj["capture_start_CLOCK_MONOTONIC_ns"], obj.get("uncertainty_ns", 0)
 
 
-def parse_pyspy_chrometrace(obj, capture_start_ns):
-    """``[(monotonic_ns, frame), ...]`` of a parsed ``py-spy record
-    --format chrometrace`` JSON object, using ``capture_start_ns`` (from
-    ``read_pyspy_sidecar``) to convert each event's capture-relative
-    microsecond ``ts`` into an absolute ``CLOCK_MONOTONIC`` reading.
+def _pyspy_thread_key(event):
+    return event.get("pid"), event.get("tid")
 
-    Every complete (``"ph": "X"``) event with a ``name`` is one sample of
-    one stack frame active at that moment -- py-spy emits one such event
-    per depth of the sampled stack, so a frame several levels up from the
-    leaf is counted once per sample it was active in, the same as the
-    leaf; "top frames" over many samples is therefore a profile across the
-    whole stack, not leaf-only. Raises ``AggregatedFormatError`` when
-    ``obj`` is not chrometrace-shaped (for example a speedscope profile)."""
-    if not isinstance(obj, dict) or "traceEvents" not in obj:
+
+def _pyspy_spans_for_thread(events, capture_start_ns):
+    """Reconstruct the call-stack spans of one ``(pid, tid)``'s events, in
+    file order: a ``"B"``/``"E"`` pair's duration is the time its frame
+    was open on the stack; a complete (``"X"``) event uses its own ``dur``
+    (review finding 1: an earlier version of this module read only
+    ``"X"`` events and ignored ``dur`` entirely, crediting every frame
+    the same flat weight regardless of how long it ran). Returns a list
+    of spans, each ``{"frame", "start_ns", "end_ns", "self_ranges"}``:
+    ``self_ranges`` is ``[start_ns, end_ns)`` with every direct child
+    span's own range removed, the "self"/leaf time distinguished from
+    the span's "inclusive" ``[start_ns, end_ns)`` (review finding 12)."""
+    spans = []
+    # Stack of open frames: each entry tracks its own direct children so
+    # that, once popped, self time can be computed as [start, end) minus
+    # the union of (already disjoint, by call-stack nesting) children.
+    stack = []
+
+    def finish(frame, start_ns, end_ns):
+        span = {"frame": frame, "start_ns": start_ns, "end_ns": end_ns, "children": []}
+        spans.append(span)
+        if stack:
+            stack[-1]["children"].append(span)
+        return span
+
+    for event in events:
+        ph = event.get("ph")
+        if ph == "B":
+            stack.append({"frame": event.get("name"), "start_ns": capture_start_ns + int(round(event["ts"] * 1000)),
+                           "children": []})
+        elif ph == "E":
+            if not stack:
+                continue
+            opened = stack.pop()
+            end_ns = capture_start_ns + int(round(event["ts"] * 1000))
+            span = finish(opened["frame"], opened["start_ns"], end_ns)
+            span["children"] = opened["children"]
+        elif ph == "X" and "dur" in event:
+            start_ns = capture_start_ns + int(round(event["ts"] * 1000))
+            end_ns = start_ns + int(round(event["dur"] * 1000))
+            finish(event.get("name"), start_ns, end_ns)
+
+    out = []
+    for span in spans:
+        children = sorted(span["children"], key=lambda c: c["start_ns"])
+        self_ranges = []
+        cursor = span["start_ns"]
+        for child in children:
+            if child["start_ns"] > cursor:
+                self_ranges.append((cursor, child["start_ns"]))
+            cursor = max(cursor, child["end_ns"])
+        if cursor < span["end_ns"]:
+            self_ranges.append((cursor, span["end_ns"]))
+        out.append({"frame": span["frame"], "start_ns": span["start_ns"], "end_ns": span["end_ns"],
+                     "self_ranges": self_ranges})
+    return out
+
+
+def parse_pyspy_chrometrace(obj, capture_start_ns):
+    """``[span, ...]`` (see ``_pyspy_spans_for_thread``) of a parsed
+    ``py-spy record --format chrometrace`` JSON value, using
+    ``capture_start_ns`` (from ``read_pyspy_sidecar``) to convert each
+    event's capture-relative microsecond ``ts``/``dur`` into absolute
+    ``CLOCK_MONOTONIC`` nanoseconds.
+
+    ``obj`` is either a bare list of trace events, or a dict with a
+    ``"traceEvents"`` list -- a real ``py-spy record --format
+    chrometrace`` capture (checked against one real EngineCore capture
+    from issue #180's e2e run, ``e2e/fixtures/vllm-pyspy.sample.json`` --
+    see its README) writes the bare list; the Trace Event Format spec's
+    own JSON Object Format (``{"traceEvents": [...], ...}``) is accepted
+    too, since nothing rules out some other py-spy version, or another
+    tool producing the same documented input shape, writing that instead.
+    Raises ``AggregatedFormatError`` when ``obj`` is not chrometrace-shaped
+    at all (for example a speedscope profile) or has no events this module
+    can turn into a span."""
+    if isinstance(obj, list):
+        events = obj
+    elif isinstance(obj, dict) and isinstance(obj.get("traceEvents"), list):
+        events = obj["traceEvents"]
+    else:
         if isinstance(obj, dict) and ("profiles" in obj or "shared" in obj):
             raise AggregatedFormatError(
                 "this looks like a speedscope profile, not chrometrace; py-spy record "
                 "--format chrometrace is required")
-        raise AggregatedFormatError("not a chrometrace object (no \"traceEvents\" list); an "
-                                     "aggregated py-spy format (for example flamegraph or raw) "
-                                     "is not accepted")
-    events = obj["traceEvents"]
-    if not isinstance(events, list):
-        raise AggregatedFormatError("\"traceEvents\" is not a list")
-    out = []
+        raise AggregatedFormatError(
+            "not a chrometrace value (neither a bare list of events -- the shape a real "
+            "py-spy record --format chrometrace capture writes -- nor a {\"traceEvents\": "
+            "[...]} object); an aggregated py-spy format (for example flamegraph or raw) "
+            "is not accepted")
+    by_thread = {}
     for event in events:
-        if event.get("ph") != "X" or "name" not in event or "ts" not in event:
+        ph = event.get("ph")
+        if ph not in ("B", "E", "X") or "ts" not in event:
             continue
-        out.append((capture_start_ns + int(round(event["ts"] * 1000)), event["name"]))
-    if not out:
-        raise AggregatedFormatError("no complete (\"ph\": \"X\") events with a per-sample "
-                                     "\"ts\" found in traceEvents")
-    return out
+        if ph == "X" and "dur" not in event:
+            continue
+        by_thread.setdefault(_pyspy_thread_key(event), []).append(event)
+    if not by_thread:
+        raise AggregatedFormatError("no complete (\"ph\": \"X\" with \"dur\") or paired "
+                                     "(\"ph\": \"B\"/\"E\") events found in traceEvents")
+    spans = []
+    for thread_events in by_thread.values():
+        spans.extend(_pyspy_spans_for_thread(thread_events, capture_start_ns))
+    return spans
 
 
-def attribute(index, samples):
-    """Attribute ``samples`` (an iterable of ``(monotonic_ns, frame)``, as
-    returned by ``parse_perf_script``/``parse_pyspy_chrometrace``) against
-    ``index`` (a ``stepfiles.IntervalIndex`` built from one rank's step
-    file).
+def attribute_perf(index, samples, pid=None):
+    """Attribute perf's point samples (``[(monotonic_ns, pid, frame), ...]``,
+    as returned by ``parse_perf_script``) against ``index`` (a
+    ``stepfiles.IntervalIndex``).
 
-    Returns ``{"per_interval": [...], "unattributed": {...}}`` (details
-    schema ``accelbench/details/cpu-step-attribution/v1alpha1``). Each
-    ``per_interval`` row: ``step``, ``phase``, ``samples`` (total
-    attributed), ``top_frames`` (up to ``TOP_FRAMES`` rows of ``{"frame",
-    "count", "share"}``, ``share`` = ``count / samples`` for that row).
+    When ``pid`` is given, a sample whose own ``pid`` is not ``None`` and
+    does not equal it is excluded and counted under
+    ``other_process_samples`` instead of being attributed (review finding
+    13: "perf samples from other processes are charged to this rank" --
+    a system-wide or launcher-wide ``perf record`` otherwise pools every
+    process's samples into whichever rank's step file happens to be
+    given). A sample whose own ``pid`` is ``None`` (the default, TID-only
+    ``perf script`` column set -- review finding 2) cannot be filtered
+    this way and is kept, since there is no information to filter on.
+
+    Returns ``{"source": "perf", "per_interval": [...], "unattributed":
+    {...}, "other_process_samples": int}``. Each ``per_interval`` row:
+    ``step``, ``phase``, ``samples`` (total attributed), ``top_frames``
+    (up to ``TOP_FRAMES`` rows of ``{"frame", "count", "share"}``,
+    ``share`` = ``count / samples`` for that row, leaf-only -- a perf
+    sample names only the one frame executing at that instant).
     ``unattributed`` has the same ``samples``/``top_frames`` shape, for
     samples outside every step interval."""
     buckets = {}
     unattributed = Counter()
+    other_process = 0
 
     def bucket_for(step, phase):
         return buckets.setdefault((step, phase), Counter())
 
-    for ns, frame in samples:
+    for ns, sample_pid, frame in samples:
+        if pid is not None and sample_pid is not None and sample_pid != pid:
+            other_process += 1
+            continue
         step_n, phase_n = index.attribute(ns)
         (unattributed if step_n is None else bucket_for(step_n, phase_n))[frame] += 1
 
@@ -204,4 +339,78 @@ def attribute(index, samples):
         total, top = rows(counter)
         per_interval.append({"step": step_n, "phase": phase_n, "samples": total, "top_frames": top})
     total, top = rows(unattributed)
-    return {"per_interval": per_interval, "unattributed": {"samples": total, "top_frames": top}}
+    return {"source": "perf", "per_interval": per_interval,
+            "unattributed": {"samples": total, "top_frames": top},
+            "other_process_samples": other_process}
+
+
+def attribute_pyspy(index, spans, uncertainty_ns=0):
+    """Attribute py-spy's spans (``[span, ...]``, as returned by
+    ``parse_pyspy_chrometrace``) against ``index``, splitting each span's
+    ``[start_ns, end_ns)`` -- and, separately, each of its ``self_ranges``
+    -- at every step/phase boundary it crosses (``IntervalIndex.split``;
+    review finding 1), and reporting a time, not a count, per frame.
+
+    A split piece shorter than ``uncertainty_ns`` (the py-spy sidecar's
+    own clock uncertainty, review finding 17) is reported under
+    ``boundary_uncertain_ms`` instead of a normal bucket: a piece that
+    thin could only exist because the true boundary crossing is less
+    certain than the piece itself, and attributing it to either side
+    would overstate the precision the clocks actually have.
+
+    Returns ``{"source": "pyspy", "per_interval": [...], "unattributed":
+    {...}, "boundary_uncertain_ms": float}``. Each ``per_interval`` row:
+    ``step``, ``phase``, ``inclusive_ms`` (total time any frame was
+    attributed here, counting a frame once per depth it was active at),
+    ``top_frames_inclusive`` and ``top_frames_leaf`` (up to ``TOP_FRAMES``
+    rows of ``{"frame", "time_ms", "share"}`` each, ``share`` against
+    that row's own ``inclusive_ms``/the sum of leaf time in that bucket
+    -- review finding 12: inclusive and leaf are reported and shared
+    separately, never pooled into one count)."""
+    inclusive = {}
+    leaf = {}
+    boundary_uncertain_ns = 0
+
+    def inc_for(step, phase):
+        return inclusive.setdefault((step, phase), Counter())
+
+    def leaf_for(step, phase):
+        return leaf.setdefault((step, phase), Counter())
+
+    def credit(ranges, frame, counters_for):
+        nonlocal boundary_uncertain_ns
+        for start_ns, end_ns in ranges:
+            for piece_start, piece_end, step_n, phase_n in index.split(start_ns, end_ns):
+                duration_ns = piece_end - piece_start
+                if duration_ns < uncertainty_ns:
+                    boundary_uncertain_ns += duration_ns
+                    continue
+                target = counters_for(step_n, phase_n) if step_n is not None else counters_for(None, None)
+                target[frame] += duration_ns
+
+    for span in spans:
+        credit([(span["start_ns"], span["end_ns"])], span["frame"], inc_for)
+        credit(span["self_ranges"], span["frame"], leaf_for)
+
+    def rows(counter):
+        total_ns = sum(counter.values())
+        ranked = sorted(counter.items(), key=lambda kv: kv[1], reverse=True)[:TOP_FRAMES]
+        return total_ns, [{"frame": frame, "time_ms": ns / 1e6,
+                            "share": ns / total_ns if total_ns else None} for frame, ns in ranked]
+
+    keys = sorted({k for k in inclusive if k != (None, None)} | {k for k in leaf if k != (None, None)},
+                  key=lambda kv: (kv[0], kv[1] or ""))
+    per_interval = []
+    for step_n, phase_n in keys:
+        inc_total_ns, inc_top = rows(inclusive.get((step_n, phase_n), Counter()))
+        _, leaf_top = rows(leaf.get((step_n, phase_n), Counter()))
+        per_interval.append({"step": step_n, "phase": phase_n, "inclusive_ms": inc_total_ns / 1e6,
+                              "top_frames_inclusive": inc_top, "top_frames_leaf": leaf_top})
+    unattr_inc_total, unattr_inc_top = rows(inclusive.get((None, None), Counter()))
+    _, unattr_leaf_top = rows(leaf.get((None, None), Counter()))
+    return {
+        "source": "pyspy", "per_interval": per_interval,
+        "unattributed": {"inclusive_ms": unattr_inc_total / 1e6, "top_frames_inclusive": unattr_inc_top,
+                          "top_frames_leaf": unattr_leaf_top},
+        "boundary_uncertain_ms": boundary_uncertain_ns / 1e6,
+    }

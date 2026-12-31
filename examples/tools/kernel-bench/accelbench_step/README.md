@@ -94,29 +94,36 @@ from accelbench_step import step, phase
 engine_step_n = 0
 while engine.has_unfinished_requests():
     with step(engine_step_n):
-        output = engine.step()  # one scheduler iteration: prefill, decode, or mixed
-        stage = "prefill" if engine.step_was_prefill_only() else "decode"
-        with phase(stage):
-            pass  # the phase line records engine_step_n and stage for this
-                  # already-finished step; wrap the actual compute call
-                  # instead of engine.step() itself once a specific vLLM
-                  # version's scheduler exposes a pre-call hook (PROVISIONAL,
-                  # not implemented by this change -- see "What it does not
-                  # do" below)
+        # The stage must be known *before* calling engine.step(), from the
+        # scheduler's own queue state, so that `phase` wraps the call that
+        # actually does the prefill or decode compute -- not a zero-width
+        # range opened after engine.step() has already returned and every
+        # one of its kernels has already been launched and attributed to
+        # (engine_step_n, None) instead (review finding 18).
+        stage = engine.scheduler.next_step_stage()  # version-specific; see below
+        if stage is not None:
+            with phase(stage):
+                output = engine.step()
+        else:
+            # The stage cannot be read ahead of the call on this engine
+            # version: omit the phase rather than write one that would
+            # mislead a reader into thinking it measured something.
+            output = engine.step()
     engine_step_n += 1
 ```
 
-The `with phase(stage): pass` line above is deliberately the simplest
-correct wrapping, not the most precise one: vLLM's own scheduler decides
-prefill vs. decode *inside* `engine.step()`, so a wrapping that opens the
-`phase` range before the call already knows (from the previous step, or
-from the scheduler's queue state) which kind this step is about to run.
-Getting the phase boundary to start exactly where the prefill or decode
-compute itself starts needs a hook inside the engine step, which is
-specific to the serving engine's own version and is a separate change to
-`examples/inference/vllm/` (RFC #169 section 13, step 10: "adding it to
-existing training and inference examples is a separate issue") -- not
-part of this package.
+`engine.scheduler.next_step_stage()` above is illustrative, not a real
+vLLM method: whether (and how) the stage of the *next* `engine.step()`
+call can be read from the scheduler's own queue state before making the
+call is specific to a serving engine's exact version, and is a separate
+change to `examples/inference/vllm/` (RFC #169 section 13, step 10:
+"adding it to existing training and inference examples is a separate
+issue") -- not part of this package. Wrapping `engine.step()` itself in
+`phase(stage)` only once that lookup exists is the one correct shape
+(review finding 18's fix); a `with phase(stage): pass` written around no
+code, as an earlier version of this README showed, is not -- it reports
+the kind of step this *was* without ever covering the time or the
+kernels that made it one.
 
 ## What it does not do
 

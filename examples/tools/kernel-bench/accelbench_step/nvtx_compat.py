@@ -17,8 +17,6 @@ section 14) is met on a binding that supports it and visible, if not
 machine-readable from the payload field, on one that does not.
 """
 
-import contextlib
-
 try:
     import nvtx as _nvtx
 except ImportError:  # pragma: no cover - exercised by injecting a fake module
@@ -38,16 +36,48 @@ class _NullRange:
         return False
 
 
-@contextlib.contextmanager
-def _with_payload_fallback(message, domain, payload):
-    try:
-        with _nvtx.annotate(message=message, domain=domain, payload=payload):
-            yield
-    except TypeError:
-        # This installed nvtx binding's annotate() does not accept payload=;
-        # fall back to carrying the value in the message text only.
-        with _nvtx.annotate(message=f"{message} payload={payload}", domain=domain):
-            yield
+class _PayloadFallbackRange:
+    """Opens ``_nvtx.annotate(..., payload=payload)``; if the installed
+    binding's ``annotate()`` rejects ``payload=`` (a ``TypeError`` raised
+    while *building or entering* the real NVTX range), re-opens it
+    without that keyword and folds the value into the message text
+    instead.
+
+    Review finding 7: an earlier version of this fallback wrapped the
+    caller's own ``with`` body in the same ``try/except TypeError`` used
+    to detect an unsupported keyword, as a ``@contextlib.contextmanager``
+    generator with the body's ``yield`` inside the ``try``. A
+    ``TypeError`` raised by the caller's own code was then
+    indistinguishable from "this binding does not accept ``payload=``",
+    so it was silently treated as the latter and the generator was
+    entered a second time -- which raises ``RuntimeError: generator
+    didn't stop after throw()`` instead of propagating the caller's
+    original exception, and skips the rest of ``step.__exit__``/
+    ``phase.__exit__`` (resetting the step ``ContextVar``, writing the
+    step file's line). Building and entering the real range is the only
+    thing this class's ``try`` ever covers; the caller's body runs
+    entirely outside it, under the real (or already-chosen fallback)
+    NVTX range, so a ``TypeError`` raised there is never caught here at
+    all."""
+
+    def __init__(self, domain, message, payload):
+        self._domain = domain
+        self._message = message
+        self._payload = payload
+        self._cm = None
+
+    def __enter__(self):
+        try:
+            cm = _nvtx.annotate(message=self._message, domain=self._domain, payload=self._payload)
+            cm.__enter__()
+        except TypeError:
+            cm = _nvtx.annotate(message=f"{self._message} payload={self._payload}", domain=self._domain)
+            cm.__enter__()
+        self._cm = cm
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        return self._cm.__exit__(exc_type, exc, tb)
 
 
 def annotate(domain, message, payload=None):
@@ -59,4 +89,4 @@ def annotate(domain, message, payload=None):
         return _NullRange()
     if payload is None:
         return _nvtx.annotate(message=message, domain=domain)
-    return _with_payload_fallback(message, domain, payload)
+    return _PayloadFallbackRange(domain, message, payload)

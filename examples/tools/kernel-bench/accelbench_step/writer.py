@@ -7,7 +7,7 @@ import json
 import os
 import time
 
-SCHEMA = "accelbench/steps/v1alpha1"
+from .nvtx_names import STEPS_FILE_SCHEMA as SCHEMA
 
 
 def read_clock_pair():
