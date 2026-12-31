@@ -499,24 +499,42 @@ def _collect_sensitive_values(value, schema_node, found, min_len=6):
     team name like ``"team-shadow-ops"`` matches none of them). Strings
     shorter than ``min_len`` are skipped -- a one- or two-character
     dropped value is too common to mean anything found verbatim
-    elsewhere is actually the same information."""
+    elsewhere is actually the same information.
+
+    A ``"replace"`` object or array that *also* declares its own
+    ``properties``/``additionalProperties`` (``accelerator.details``, the
+    one field this module hands to ``_walk_declared_object`` instead of
+    opaquing wholesale) is recursed into per child instead of collected
+    whole -- a declared ``"keep"`` child of that object genuinely survives
+    export unchanged (``details_schema``), so its own value is not
+    "a known internal value" at all; only a field with no further
+    declared shape to recurse into is ever wholesale-opaqued in the real
+    export path, and only those are collected whole here."""
     schema_node = schema_node if isinstance(schema_node, dict) else {}
     xpublic = schema_node.get("x-public", "keep")
-    if xpublic in ("drop", "replace"):
+    props = schema_node.get("properties") or {}
+    addl = schema_node.get("additionalProperties")
+    items_schema = schema_node.get("items")
+    has_declared_shape = bool(props) or isinstance(addl, dict) or bool(items_schema)
+    if xpublic in ("drop", "replace") and not has_declared_shape:
         _collect_all_strings(value, found, min_len)
         return
     if isinstance(value, dict):
-        props = schema_node.get("properties") or {}
-        addl = schema_node.get("additionalProperties")
         for key, sub in value.items():
             if key in props:
                 _collect_sensitive_values(sub, props[key], found, min_len)
             elif isinstance(addl, dict):
                 _collect_sensitive_values(sub, addl, found, min_len)
+            elif xpublic in ("drop", "replace"):
+                # An undeclared key under a "drop"/"replace" object with
+                # no additionalProperties schema of its own: this exact
+                # key would never survive export either way, so treat it
+                # (and everything under it) the same as the wholesale
+                # case above.
+                _collect_all_strings(sub, found, min_len)
     elif isinstance(value, list):
-        items_schema = schema_node.get("items") or {}
         for v in value:
-            _collect_sensitive_values(v, items_schema, found, min_len)
+            _collect_sensitive_values(v, items_schema or {}, found, min_len)
 
 
 def _collect_all_strings(value, found, min_len):
