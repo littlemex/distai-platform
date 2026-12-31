@@ -1094,7 +1094,39 @@ def test_readme_sample_summary_is_generated_not_hand_written():
     assert backward["non_kernel_gap_per_execution_ms"] == pytest.approx(55.300 - 48.020)
 
     text = render_nsys_summary(data)
-    print("----BEGIN-REAL-RENDERED-TEXT----")
-    print(text)
-    print("----END-REAL-RENDERED-TEXT----")
-    assert text == "PLACEHOLDER-TO-BE-REPLACED-WITH-THE-REAL-RENDERED-TEXT"
+    # Pinned verbatim from a real run of this module's own
+    # attribute()/render_nsys_summary() over the capture built above
+    # (examples/tools/kernel-bench/tests/0.static.sh's own "no
+    # process-history language" check already keeps this comment from
+    # claiming otherwise); accelbench_attribution/README.md's "How to
+    # read the derived file" sample is this same text.
+    assert text == (
+        "nsys-step-attribution summary\n"
+        "\n"
+        "step 3:\n"
+        "  wall=97.400ms kernel=79.570ms non_kernel_gap_per_execution=17.830ms calls=1\n"
+        "    48.020ms x1 ampere_bf16_s16816gemm_bf16_256x128_ldg8_f2f_stages_32x3_nn\n"
+        "    18.200ms x1 ampere_bf16_s16816gemm_bf16_128x64_ldg8_f2f_stages_32x6_tn "
+        "aten_op=aten::mm shapes=[[2048, 4096], [4096, 4096]]\n"
+        "    9.400ms x1 flash::flash_fwd_splitkv_kernel<...> aten_op=_vllm_fa2_C::varlen_fwd "
+        "shapes=[[1, 14, 64], [18662, 64, 2, 64], [18662, 64, 2, 64], [1, 14, 64], [2], [2], "
+        "[1], [], [1, 32], [], [], [], [], [], [], [], [], [], [], [], [], []]\n"
+        "    3.950ms x1 fused_elementwise_kernel\n"
+        "\n"
+        "step 3 / phase backward:\n"
+        "  wall=55.300ms kernel=48.020ms non_kernel_gap_per_execution=7.280ms calls=1\n"
+        "    48.020ms x1 ampere_bf16_s16816gemm_bf16_256x128_ldg8_f2f_stages_32x3_nn\n"
+        "\n"
+        "step 3 / phase forward:\n"
+        "  wall=42.100ms kernel=31.550ms non_kernel_gap_per_execution=10.550ms calls=1\n"
+        "    18.200ms x1 ampere_bf16_s16816gemm_bf16_128x64_ldg8_f2f_stages_32x6_tn "
+        "aten_op=aten::mm shapes=[[2048, 4096], [4096, 4096]]\n"
+        "    9.400ms x1 flash::flash_fwd_splitkv_kernel<...> aten_op=_vllm_fa2_C::varlen_fwd "
+        "shapes=[[1, 14, 64], [18662, 64, 2, 64], [18662, 64, 2, 64], [1, 14, 64], [2], [2], "
+        "[1], [], [1, 32], [], [], [], [], [], [], [], [], [], [], [], [], []]\n"
+        "    3.950ms x1 fused_elementwise_kernel\n"
+        "\n"
+        "Try the highest-time suggested kernel in isolation (step 3, "
+        "ampere_bf16_s16816gemm_bf16_128x64_ldg8_f2f_stages_32x6_tn):\n"
+        "  python -m kernel_bench bench --op gemm --shapes 2048x4096x4096 --dtype bf16"
+    )

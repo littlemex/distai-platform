@@ -461,23 +461,46 @@ capture itself failed partway through.
 
 Right after writing the path, the CLI also prints a short, human-readable
 summary of the same data to stderr -- pass `--no-summary` to suppress it.
-For `nsys-step-attribution`, it looks like this (shortened):
+For `nsys-step-attribution`, over a capture with one step holding a
+`forward` and a `backward` phase, it looks like this (the exact text
+`render_nsys_summary` produces for `tests/unit/test_nsys_attribution.py`'s
+own `test_readme_sample_summary_is_generated_not_hand_written`, pinned
+there so this sample cannot drift from the real code's own output again):
 
 ```text
 nsys-step-attribution summary
 
-step 3 / phase forward:
-  wall=42.100ms kernel=31.550ms non_kernel_gap_per_execution=0.012ms calls=1
+step 3:
+  wall=97.400ms kernel=79.570ms non_kernel_gap_per_execution=17.830ms calls=1
+    48.020ms x1 ampere_bf16_s16816gemm_bf16_256x128_ldg8_f2f_stages_32x3_nn
     18.200ms x1 ampere_bf16_s16816gemm_bf16_128x64_ldg8_f2f_stages_32x6_tn aten_op=aten::mm shapes=[[2048, 4096], [4096, 4096]]
-    9.400ms x1 flash::flash_fwd_splitkv_kernel<...> aten_op=_vllm_fa2_C::varlen_fwd shapes=[[3072, 32, 128], [18662, 64, 2, 128], [18662, 64, 2, 128], [3072, 32, 128]]
+    9.400ms x1 flash::flash_fwd_splitkv_kernel<...> aten_op=_vllm_fa2_C::varlen_fwd shapes=[[1, 14, 64], [18662, 64, 2, 64], [18662, 64, 2, 64], [1, 14, 64], [2], [2], [1], [], [1, 32], [], [], [], [], [], [], [], [], [], [], [], [], []]
+    3.950ms x1 fused_elementwise_kernel
 
 step 3 / phase backward:
-  wall=55.300ms kernel=48.020ms non_kernel_gap_per_execution=0.009ms calls=1
-    ...
+  wall=55.300ms kernel=48.020ms non_kernel_gap_per_execution=7.280ms calls=1
+    48.020ms x1 ampere_bf16_s16816gemm_bf16_256x128_ldg8_f2f_stages_32x3_nn
 
-Try the highest-time suggested kernel in isolation (step 3 / phase forward, ampere_bf16_s16816gemm_bf16_128x64_ldg8_f2f_stages_32x6_tn):
+step 3 / phase forward:
+  wall=42.100ms kernel=31.550ms non_kernel_gap_per_execution=10.550ms calls=1
+    18.200ms x1 ampere_bf16_s16816gemm_bf16_128x64_ldg8_f2f_stages_32x6_tn aten_op=aten::mm shapes=[[2048, 4096], [4096, 4096]]
+    9.400ms x1 flash::flash_fwd_splitkv_kernel<...> aten_op=_vllm_fa2_C::varlen_fwd shapes=[[1, 14, 64], [18662, 64, 2, 64], [18662, 64, 2, 64], [1, 14, 64], [2], [2], [1], [], [1, 32], [], [], [], [], [], [], [], [], [], [], [], [], []]
+    3.950ms x1 fused_elementwise_kernel
+
+Try the highest-time suggested kernel in isolation (step 3, ampere_bf16_s16816gemm_bf16_128x64_ldg8_f2f_stages_32x6_tn):
   python -m kernel_bench bench --op gemm --shapes 2048x4096x4096 --dtype bf16
 ```
+
+The whole-step row (`step 3:`) is inclusive of both phases -- its
+`kernel_time_ms` (79.570ms) is the two phases' own 31.550ms and 48.020ms
+added together, and its `top_kernels` list is the union of theirs, not a
+third, separate measurement. The suggested command names `step 3` here
+(the whole-step row), not `step 3 / phase forward`, even though the
+gemm kernel it is built from is the same one the `forward` row also
+lists at the same `time_ms`: `render_nsys_summary` keeps the first row
+it sees with the current highest `time_ms` and only replaces it on a
+*strictly greater* one (see its own `>`, not `>=`, comparison), and
+`per_interval` lists the whole-step row before either phase.
 
 For `cpu-step-attribution` reading a `py-spy` capture, the same shape but
 with sampled CPU time and frames instead of kernel time:
