@@ -464,7 +464,7 @@ _RECORDING_RULES_DIGEST = "10e4ba4c8a89604cb0737b36c383ccb9918af53ad3b158618366d
 # a separate digest because it is a separate schema file with its own
 # independent set of recording rules, never compared against the
 # record schema's own digest.
-_DERIVED_RECORDING_RULES_DIGEST = "0000000000000000000000000000000000000000000000000000000000000000"
+_DERIVED_RECORDING_RULES_DIGEST = "7699172b7daa13566709c60916e9c99a13b548d2801506df7ee68a04b5502896"
 
 
 def test_recording_rules_are_pinned_to_a_known_digest():

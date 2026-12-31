@@ -478,6 +478,10 @@ def test_shape_key_and_case_id_hashes_actually_change_across_different_inputs(va
     ("p6-b200.48xlarge", True),  # a hyphenated NodePool-family name must not be mistaken
     # for a hostname just because it has the same "word.word" shape.
     ("p6-b300.metal-24xl", True),
+    # ml.p5.48xlarge has three dot-separated labels, the same shape the
+    # generic "internal hostname" pattern looks for -- it must still
+    # cross raw once the instance-type format itself has approved it.
+    ("ml.p5.48xlarge", True),
     # an ordinary three-label hostname is not shaped like a cloud
     # instance type at all (no size suffix such as "48xlarge"/"metal"),
     # so it degrades to the generic opaque substitute the same as any
@@ -500,6 +504,40 @@ def test_instance_type_format_crosses_raw_only_when_shaped_like_one(valid_record
         assert out["context"]["instance_type"] == instance_type
     else:
         assert out["context"]["instance_type"] != instance_type
+
+
+@pytest.mark.parametrize("version", ["3.3.0rc1", "2.7.0.dev20250101"])
+def test_a_version_with_a_letter_and_multiple_dots_still_crosses_raw(valid_record, version):
+    # Both of these have at least two dots and at least one letter after
+    # the last digit run -- the exact shape the generic "internal
+    # hostname" pattern also looks for. accelerator.driver's own
+    # "version" format already approves both as real PEP 440/semver
+    # release segments; the pattern scanner must defer to that format,
+    # not re-reject an already-approved value merely because it also
+    # happens to look like a three-label hostname.
+    rec = copy.deepcopy(valid_record)
+    rec["accelerator"] = dict(rec["accelerator"], driver=version)
+    record.check(rec)  # must not raise
+    out = export.export_record(rec, export.ExportState())  # must not raise either
+    assert out["accelerator"]["driver"] == version
+    assert export.find_internal_leaks(out) == []
+
+
+def test_a_pythonhosted_wheel_url_crosses_raw_as_an_allowed_public_host():
+    # files.pythonhosted.org is on ALLOWED_PUBLIC_PROVENANCE_HOSTS and has
+    # no org/repo concept to restrict by (unlike github.com); a real wheel
+    # URL, including its versioned filename, must still cross raw end to
+    # end, not be mistaken for an internal hostname or an unlisted repo.
+    rec = _small_record("run-a", 0, "att-1")
+    rec["implementation"] = {"provenance": {
+        "source_uri": "https://files.pythonhosted.org/packages/.../torch-2.7.0-cp311-cp311-manylinux.whl",
+        "commit": "deadbeefcafefeed0011223344556677889900aa", "library_sha256": "b" * 64,
+        "compiler_version": "12.4", "target_architecture": "sm_90",
+    }}
+    out = export.export_record(rec, export.ExportState())
+    uri = out["implementation"]["provenance"]["source_uri"]
+    assert uri == "https://files.pythonhosted.org/packages/.../torch-2.7.0-cp311-cp311-manylinux.whl"
+    assert export.find_internal_leaks(out) == []
 
 
 def test_drop_wins_over_an_override_prepared_for_the_same_path():
@@ -1007,11 +1045,15 @@ def test_source_uri_on_an_allowlisted_host_with_an_unlisted_repo_is_replaced():
     # the Error/Exception suffix is therefore never a legitimate module
     # qualifier, only ever free text spliced directly onto it (a
     # hostname here, a package path elsewhere); only the segment after
-    # the last dot is kept, exactly the way "mymodule.CustomError" and
-    # "gpu07.corp.internal.ConnectError" -- indistinguishable by shape
-    # alone -- are now both reduced to their bare exception name.
-    ("mymodule.CustomError: bad input", "CustomError"),
-    ("gpu07.corp.internal.ConnectError: connection refused", "ConnectError"),
+    # the last dot is kept, exactly the way "mymodule.RuntimeError" and
+    # "gpu07.corp.internal.OSError" -- indistinguishable by shape alone
+    # -- are now both reduced to their bare, allow-listed exception
+    # name. A dotted prefix in front of a name that is *not* on the
+    # allow list (made up, exactly like "mymodule.CustomError") still
+    # does not cross raw just because the suffix shape matched.
+    ("mymodule.RuntimeError: bad input", "RuntimeError"),
+    ("gpu07.corp.internal.OSError: connection refused", "OSError"),
+    ("mymodule.CustomError: bad input", "(redacted error text)"),
 ])
 def test_exception_type_only(raw, expected):
     assert export.exception_type_only(raw) == expected
@@ -1529,7 +1571,7 @@ def test_collect_sensitive_values_subtracts_this_schemas_own_vocabulary():
     # across a whole batch never ends up with an ordinary schema word
     # in its own known-value set.
     rec = _small_record("run-a", 0, "att-1")
-    rec["config"] = {"source": "tune", "values": None,
+    rec["config"] = {"source": "autotune", "values": None,
                       "candidates": [{"config": {"BLOCK_M": 64}, "ms": 1.2}]}
     known = export.collect_sensitive_values(rec, record.SCHEMA)
     assert "config" not in known
@@ -1543,7 +1585,7 @@ def test_cli_export_batch_does_not_false_positive_on_an_ordinary_schema_word(tmp
     # "config" was also collected from record A.
     cli = load("cli")
     rec_a = _small_record("run-a", 0, "att-1")
-    rec_a["config"] = {"source": "tune", "values": None,
+    rec_a["config"] = {"source": "autotune", "values": None,
                         "candidates": [{"config": {"BLOCK_M": 64}, "ms": 1.2}]}
     rec_b = _small_record("run-b", 0, "att-2")
     file_a, file_b = tmp_path / "a.jsonl", tmp_path / "b.jsonl"

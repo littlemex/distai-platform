@@ -600,6 +600,29 @@ _VERSION_EXEMPT_LEAF_NAMES = frozenset(
 _VERSION_DICT_PATHS = frozenset({"toolchain.versions"})
 _FOUR_PART_VERSION_PACKAGE_NAMES = frozenset({"cudnn", "nvidia-cudnn-cu13"})
 
+# flops and bytes are real measurement fields whose own magnitude is
+# unbounded by design (a large GEMM's own FLOP count, a large profile's
+# own file size) and routinely lands on exactly twelve digits in
+# perfectly ordinary data -- 2*8192*8192*1024 is 137438953472, twelve
+# digits, and ordinary for a realistic kernel. The "12-digit account id"
+# pattern cannot tell that count apart from an actual AWS account id by
+# shape alone, so, the same way a version field is exempted from the
+# IPv4 check by name rather than by declared type, these two fields are
+# exempted from the account-id check by name. A field whose own
+# magnitude normally stays small (a seed, a millisecond timing, a clock
+# speed in MHz) keeps no such exemption: an account-id-shaped value
+# there is exactly as suspicious as it would be in a string field.
+_ACCOUNT_ID_EXEMPT_LEAF_NAMES = frozenset({"flops", "bytes"})
+
+# source_uri has no "x-public-allow" of its own at all (it is "replace",
+# governed entirely by _replace_source_uri's own host/org/repo allow
+# list in code); a real wheel or package path on an allowed host
+# ordinarily has several dots and letters in its own filename
+# ("torch-2.7.0-cp311-cp311-manylinux.whl") and would otherwise be
+# re-rejected by the generic "internal hostname" shape the moment
+# _replace_source_uri has already approved the host it sits on.
+_HOSTNAME_EXEMPT_LEAF_NAMES = frozenset({"source_uri"})
+
 def _scan_for_leaks(value, schema_node, path, exempt, found, reveal=False):
     """``find_internal_leaks``'s own recursion, walking ``value`` and
     ``schema_node`` together the same way ``_walk`` does: a real key
@@ -618,11 +641,15 @@ def _scan_for_leaks(value, schema_node, path, exempt, found, reveal=False):
     ``_VERSION_EXEMPT_LEAF_NAMES`` (by field name) or, for
     ``toolchain.versions``' own children, by ``_FOUR_PART_VERSION_PACKAGE_NAMES``
     (by package name, scoped to ``_VERSION_DICT_PATHS``) -- never "this
-    field has a pattern". The "internal hostname" category
-    has no such field-name exemption: whether a dotted string is a real
-    hostname or this module's own generated text (an EC2 instance type, a
-    generated artifact name) is decided by the value's own shape, in
-    ``_leak_matches``, not by which field it sits in. ``reveal`` defaults
+    field has a pattern", with two exceptions: a field whose own schema
+    names a strict ``"x-public-allow"`` ``"format"`` (``instance-type``,
+    ``version``) is exempt from the "internal hostname" category too,
+    since that format validator, not this generic shape check, is what
+    decided the value could stay raw at all; and ``source_uri``, which
+    has its own host/org/repo allow list in code
+    (``_replace_source_uri``) rather than a schema format, is granted
+    the same "internal hostname" exemption by name
+    (``_HOSTNAME_EXEMPT_LEAF_NAMES``). ``reveal`` defaults
     to false: the appended text is only ``"path: label (key)"``/``"path:
     label"``, never the matched text itself, so a refusal is not a second
     place the secret it complains about gets written down; pass
@@ -641,8 +668,31 @@ def _scan_for_leaks(value, schema_node, path, exempt, found, reveal=False):
             sub_path = f"{path}.{key}" if path else key
             if key in props:
                 child_schema = props[key]
-                child_exempt = (frozenset({"IPv4 address"}) if key in _VERSION_EXEMPT_LEAF_NAMES
-                                 else frozenset())
+                child_exempt = set()
+                if key in _VERSION_EXEMPT_LEAF_NAMES:
+                    child_exempt.add("IPv4 address")
+                if key in _ACCOUNT_ID_EXEMPT_LEAF_NAMES:
+                    child_exempt.add("12-digit account id")
+                # A field whose own "x-public-allow" names a strict
+                # format (instance-type, version, ...) only ever stays
+                # raw here because that format validator, not the
+                # generic pattern scanner, already approved its exact
+                # shape (_walk's own "keep" handling opaques anything
+                # that fails it). A dotted, letter-bearing value that
+                # format validator approves -- "ml.p5.48xlarge" (three
+                # labels), "3.3.0rc1"/"2.7.0.dev20250101" (a letter
+                # after the last digit run) -- is just as capable of
+                # also matching the generic "internal hostname" shape,
+                # which knows nothing about instance types or versions
+                # and would otherwise re-reject an already-approved
+                # value for the same reason a version's own digits
+                # already get the narrower IPv4 exemption above.
+                if isinstance(child_schema.get("x-public-allow"), dict) and \
+                        child_schema["x-public-allow"].get("format"):
+                    child_exempt.add("internal hostname")
+                if key in _HOSTNAME_EXEMPT_LEAF_NAMES:
+                    child_exempt.add("internal hostname")
+                child_exempt = frozenset(child_exempt)
             elif path in _VERSION_DICT_PATHS:
                 # An undeclared key under toolchain.versions' own open
                 # dictionary: the exemption is granted per *package name*
@@ -676,7 +726,12 @@ def _scan_for_leaks(value, schema_node, path, exempt, found, reveal=False):
         # A number is scanned as text too (an account-id-shaped seed, or
         # a dims/params value typed in as the account number itself): the
         # scalar branch above only ever saw a Python ``str``, so a JSON
-        # number never reached ``_leak_matches`` at all.
+        # number never reached ``_leak_matches`` at all. ``exempt`` is the
+        # same per-field set a string at this same position would use --
+        # ``flops``/``bytes`` carry the one extra "12-digit account id"
+        # exemption added by the dict branch above, since their own
+        # magnitude is unbounded by design and ordinarily reaches exactly
+        # twelve digits for a realistic kernel or profile.
         for label, match in _leak_matches(str(value)):
             if label in exempt:
                 continue
