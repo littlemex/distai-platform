@@ -3,6 +3,7 @@ survives, driven only by the record schema's own x-public annotations."""
 
 import copy
 import json
+import os
 
 import pytest
 
@@ -81,7 +82,6 @@ def test_realistic_internal_values_do_not_survive_export(valid_record):
     rec["artifacts"] = [{"path": f"/results/run-7f8d/profile-{_FAKE_EC2_NODE}.nsys-rep", "sha256": "c" * 64,
                           "bytes": 1024, "kind": "profile-report", "tool": "nsys", "tool_version": "2026.4"}]
     rec["impl_source"] = {"host": "internal-build-host.corp"}
-    rec["mystery_field"] = "/home/attacker/undeclared"  # not a FIELDS member at all
 
     out = export.export_record(rec, export.ExportState())
     blob = _dump(out)
@@ -90,24 +90,162 @@ def test_realistic_internal_values_do_not_survive_export(valid_record):
         "team-shadow-ops", "GPU-12345678-90ab-cdef-1234-567890abcdef", _FAKE_EC2_NODE, "ec2.internal",
         "kb-run-7f8d9-x9k2l", "svc-kernelbench", "AWS_SECRET_ACCESS_KEY", "s3cr3t-token",
         _FAKE_ACCOUNT_ID, _FAKE_PRIVATE_IP, "/home/", "/results/", "secret.json", "internal-build-host",
-        "mystery_field", "/home/attacker",
     ):
         assert secret not in blob, f"{secret!r} leaked into {blob}"
-    assert "mystery_field" not in out
     assert "origin" not in out
     assert "impl_source" not in out
     assert "context" not in out or "namespace" not in out["context"]
     assert export.find_internal_leaks(out) == []
 
 
-# -- a field annotated "keep" that holds an internal value is still caught
+# -- validate before scrub, not after (review finding 9) ------------------
 
-def test_a_keep_field_holding_an_internal_value_is_caught(valid_record):
+def test_a_record_with_an_undeclared_field_is_refused_not_silently_scrubbed(valid_record):
     rec = copy.deepcopy(valid_record)
-    assert record.SCHEMA["properties"]["shape"]["properties"]["table"]["x-public"] == "keep"
+    rec["mystery_field"] = "/home/attacker/undeclared"  # not a FIELDS member at all
+    with pytest.raises(record.InvalidRecord):
+        export.export_record(rec, export.ExportState())
+
+
+def test_a_record_with_a_type_confused_field_is_refused(valid_record):
+    rec = copy.deepcopy(valid_record)
+    rec["context"] = "not an object"  # the schema requires an object (or null).
+    with pytest.raises(record.InvalidRecord):
+        export.export_record(rec, export.ExportState())
+
+
+def test_a_derived_file_with_an_undeclared_field_is_refused():
+    obj = _derived("run-a/0/att-1/0")
+    obj["mystery_field"] = "/home/attacker/undeclared"
+    with pytest.raises(export.InvalidDerivedFile):
+        export.export_derived(obj, export.ExportState())
+
+
+def test_a_record_whose_record_id_disagrees_with_its_own_identity_fields_is_refused(valid_record):
+    rec = copy.deepcopy(valid_record)
+    rec["record_id"] = ids.record_id(rec["run_id"] + "-other", rec["replica"], rec["attempt"], 0)
+    with pytest.raises(record.InvalidRecord):
+        export.export_record(rec, export.ExportState())
+
+
+# -- export fails closed: a field may be "keep" only if its schema -------
+# bounds its content (review's structural fix) -----------------------------
+
+def test_every_keep_field_is_bounded():
+    """A future field annotated ``x-public: "keep"`` without being bounded
+    (an ``enum``, a ``pattern``, a plain scalar type, or a declared object/
+    array whose own children are each annotated and, if themselves
+    "keep", themselves bounded) must fail this test before it can ever
+    reach export.py's runtime fallback silently. Walks both schemas with
+    the exact same ``export.is_bounded`` the runtime scrubber (``_walk``)
+    itself calls, so the two can never disagree."""
+
+    def walk(node, path):
+        if not isinstance(node, dict):
+            return
+        if node.get("x-public") == "keep":
+            assert export.is_bounded(node), (
+                f"{path or '<root>'}: x-public is \"keep\" but this field's own schema node does not "
+                "bound its content (no enum/pattern/const, a free string, or an object/array with no "
+                "declared, fully-annotated shape) -- free text and open objects are never \"keep\"")
+        for key, sub in (node.get("properties") or {}).items():
+            walk(sub, f"{path}.{key}" if path else key)
+        addl = node.get("additionalProperties")
+        if isinstance(addl, dict):
+            walk(addl, f"{path}.<*>" if path else "<*>")
+        items = node.get("items")
+        if items:
+            walk(items, f"{path}[]" if path else "[]")
+
+    walk(record.SCHEMA, "")
+    walk(export.DERIVED_SCHEMA, "")
+
+
+def test_is_bounded_rejects_free_text_and_open_objects():
+    assert export.is_bounded({"type": "string"}) is False
+    assert export.is_bounded({"type": "object", "additionalProperties": True}) is False
+    assert export.is_bounded({"type": "array"}) is False
+
+
+def test_is_bounded_accepts_scalars_enums_and_patterns():
+    assert export.is_bounded({"type": "integer"}) is True
+    assert export.is_bounded({"type": "boolean"}) is True
+    assert export.is_bounded({"type": "string", "enum": ["a", "b"]}) is True
+    assert export.is_bounded({"type": "string", "pattern": "^[a-z]+$"}) is True
+    assert export.is_bounded({"const": "accelbench/v1alpha1"}) is True
+
+
+def test_a_keep_field_whose_value_does_not_match_its_own_pattern_is_opaqued_not_leaked(valid_record):
+    # shape.id is bounded by a safe-label pattern (review finding 14,
+    # round 2's own reasoning: it is provenance, chosen by whoever wrote
+    # the suite row); a value that does not actually match that pattern
+    # -- a path smuggled in despite the schema's own claim -- must still
+    # never cross raw just because the schema node "looks" bounded.
+    rec = copy.deepcopy(valid_record)
+    rec["shape"] = dict(rec["shape"], id="/home/svc-kernelbench/.config/private-shapes.json")
+    out = export.export_record(rec, export.ExportState())
+    assert out["shape"]["id"] != rec["shape"]["id"]
+    assert "svc-kernelbench" not in _dump(out)
+    assert export.find_internal_leaks(out) == []
+
+
+def test_drop_wins_over_an_override_prepared_for_the_same_path():
+    """Review finding 17: ``overrides`` (prepared for run_id/replica/
+    attempt/record_id/accelerator.index/accelerator.details/artifacts)
+    used to be consulted before a schema's own "drop", so flipping a
+    field's annotation to "drop" would not actually drop it if this
+    module also happened to override that same path. ``accelerator.
+    index`` is one of the overridden paths; this patches its own schema
+    node to "drop" just for this test and checks the override no longer
+    wins."""
+    import copy as _copy
+
+    patched = _copy.deepcopy(record.SCHEMA)
+    acc_schema = patched["properties"]["accelerator"]
+    acc_schema["properties"]["index"]["x-public"] = "drop"
+    out = export._walk(  # noqa: SLF001 - the function under test
+        {"index": 3, "type": "nvidia-gpu", "name": "NVIDIA B200", "driver": None, "details": None},
+        acc_schema, "accelerator", export.ExportState(), {"accelerator.index": 99})
+    assert "index" not in out
+
+
+# -- the value scanner is a second line of defence, not the first --------
+
+def test_export_record_still_runs_find_internal_leaks_as_a_last_resort(valid_record, monkeypatch):
+    """``_check_no_leaks`` (the value scanner, ``find_internal_leaks``) is
+    the second line of defence, not the first (review): ``_walk``'s own
+    bounded-keep rule is what actually stops a leak in normal operation
+    (see ``test_a_keep_field_whose_value_does_not_match_its_own_pattern_
+    is_opaqued_not_leaked`` above), but ``export_record`` still runs its
+    result back through the scanner before returning -- so a bug
+    elsewhere in this module (simulated here by monkeypatching ``_walk``
+    itself to simply return the record unchanged, as if every field's own
+    bounding had somehow been bypassed) is still caught rather than
+    published."""
+    rec = copy.deepcopy(valid_record)
     rec["shape"] = dict(rec["shape"], table="/home/svc-kernelbench/.config/private-shapes.json")
+    monkeypatch.setattr(export, "_walk", lambda value, schema_node, path, state, overrides: value)
     with pytest.raises(export.PublicExportLeak):
         export.export_record(rec, export.ExportState())
+
+
+def test_the_leak_scanner_does_not_re_scan_a_schema_proven_safe_path():
+    """Review finding 20: a value a bounded schema node already proved
+    safe (an enum/pattern) is not re-examined by the regex scanner, so a
+    version string that happens to parse like an IPv4 address is not
+    misidentified as one. ``accelerator.driver`` is one such path."""
+    assert export.find_internal_leaks({"accelerator": {"driver": "9.5.1.17"}}) == []
+    # The same literal string, under a path the schema does not prove
+    # safe, is still caught -- "exempt" is per-path, not per-value.
+    assert export.find_internal_leaks({"some_other_field": "9.5.1.17"}) != []
+
+
+def test_the_leak_scanner_validates_ipv4_octets():
+    # Review finding 20's companion: each dotted part must actually be
+    # 0-255, so a four-part version/label string is not misidentified as
+    # an IPv4 address just because it has the same dotted-quad shape.
+    assert export.find_internal_leaks({"field": "999.999.999.999"}) == []
+    assert export.find_internal_leaks({"field": "10.20.30.40"}) != []
 
 
 # -- a clean record exports with no leak warnings (no false positives) ----
@@ -219,16 +357,58 @@ def test_source_uri_on_an_internal_host_is_replaced():
     assert "internal.example.corp" not in uri
 
 
+@pytest.mark.parametrize("uri", [
+    "http://github.com/facebookexperimental/triton",  # review finding 4: scheme must be https, not http.
+    "https://user:s3cr3t@github.com/facebookexperimental/triton",  # userinfo refuses the host allow list outright.
+    "https://attacker.example/github.com",  # a path, not the host -- never matched by string containment.
+    "https://github.com.attacker.example/x",  # a look-alike host that merely ends with "github.com".
+])
+def test_source_uri_is_replaced_despite_looking_like_an_allowed_host(uri):
+    rec = _small_record("run-a", 0, "att-1")
+    rec["implementation"] = {"provenance": {
+        "source_uri": uri, "commit": "deadbeef", "library_sha256": "b" * 64, "compiler_version": "12.4",
+        "target_architecture": "sm_90",
+    }}
+    out = export.export_record(rec, export.ExportState())
+    assert out["implementation"]["provenance"]["source_uri"] != uri
+
+
+def test_source_uri_on_an_allowlisted_host_drops_the_query_string_and_fragment():
+    # Review finding 4: a query string or fragment can carry a token even
+    # on an allowed host (for example a signed download URL); kept only
+    # on the scheme, host and path.
+    rec = _small_record("run-a", 0, "att-1")
+    rec["implementation"] = {"provenance": {
+        "source_uri": "https://raw.githubusercontent.com/org/repo/main/file.py?token=GHSAT0AAAA#L10",
+        "commit": "deadbeef", "library_sha256": "b" * 64, "compiler_version": "12.4",
+        "target_architecture": "sm_90",
+    }}
+    out = export.export_record(rec, export.ExportState())
+    uri = out["implementation"]["provenance"]["source_uri"]
+    assert uri == "https://raw.githubusercontent.com/org/repo/main/file.py"
+    assert "GHSAT0AAAA" not in uri
+
+
 # -- error-shaped fields keep only the exception type name ------------------
 
 @pytest.mark.parametrize("raw,expected", [
     ("ValueError: /home/user/x.pt is not a tensor", "ValueError"),
     ("reference: FileNotFoundError: /home/user/missing", "reference: FileNotFoundError"),
+    ("case: RuntimeError: CUDA OOM", "case: RuntimeError"),
     ("no timing", "(redacted error text)"),
     (None, None),
+    # Review finding 3: the previous implementation split on every ": "
+    # and kept whichever parts came before and including the *first* one
+    # that merely looked like a capitalised identifier, so free prose
+    # ahead of the real exception name survived whole instead of being
+    # stripped, and a bare capitalised word with no Error/Exception
+    # suffix at all was mistaken for an exception type.
+    ("Pod kb-run-7f8d9 on gpu-b200-07: RuntimeError: CUDA OOM", "(redacted error text)"),
+    ("TeamShadowOps", "(redacted error text)"),
+    ("mymodule.CustomError: bad input", "mymodule.CustomError"),
 ])
 def test_exception_type_only(raw, expected):
-    assert export._exception_type_only(raw) == expected  # noqa: SLF001 - the function under test
+    assert export.exception_type_only(raw) == expected
 
 
 def test_error_fields_are_reduced_to_the_exception_type_in_a_real_record():
@@ -252,6 +432,42 @@ def test_artifact_path_is_replaced_with_a_generated_name_keeping_the_extension()
     assert out["artifacts"][0]["path"] == "artifact-0.nsys-rep"
     assert out["artifacts"][1]["path"] == "artifact-1"
     assert out["artifacts"][0]["sha256"] == "c" * 64
+    assert out["artifacts"][0]["tool_version"] == "2026.4"  # a declared "keep" field still survives.
+
+
+def test_artifact_path_fake_extension_built_from_an_internal_value_is_not_kept():
+    # Review finding 5's second half: a generic "looks like a short
+    # suffix" character class let a fake "extension" built from an
+    # internal value survive in the generated name; the kept extension
+    # is now matched against an explicit allow list instead.
+    rec = _small_record("run-a", 0, "att-1")
+    rec["artifacts"] = [
+        {"path": f"/results/profile.{_FAKE_EC2_NODE}", "sha256": "c" * 64, "bytes": 10,
+         "kind": "profile-report", "tool": "nsys", "tool_version": "2026.4"},
+        {"path": "/results/profile.team-shadow-ops", "sha256": "d" * 64, "bytes": 5,
+         "kind": "profile-report", "tool": "nsys", "tool_version": "2026.4"},
+    ]
+    out = export.export_record(rec, export.ExportState())
+    assert out["artifacts"][0]["path"] == "artifact-0"
+    assert out["artifacts"][1]["path"] == "artifact-1"
+    assert export.find_internal_leaks(out) == []
+
+
+def test_a_record_with_an_undeclared_artifact_key_is_refused():
+    # Review finding 5: this field used to copy every key of the raw
+    # artifact dict wholesale (dict(art)) and only override "path" on
+    # top, so an undeclared key the schema's own additionalProperties:
+    # false says an artifact may not have (for example a host the writer
+    # accidentally included) survived export anyway. Finding 9's
+    # validate-before-scrub now refuses the record outright before
+    # _export_artifacts is ever reached, which pre-empts this the same
+    # way it does for a top-level undeclared field.
+    rec = _small_record("run-a", 0, "att-1")
+    rec["artifacts"] = [{"path": "/results/a.nsys-rep", "sha256": "c" * 64, "bytes": 10,
+                          "kind": "profile-report", "tool": "nsys", "tool_version": "2026.4",
+                          "host": "internal-build-host.corp"}]
+    with pytest.raises(record.InvalidRecord):
+        export.export_record(rec, export.ExportState())
 
 
 # -- derived/ files: data dropped wholesale, record_id replaced to match --
@@ -279,8 +495,8 @@ def test_derived_record_id_matches_its_records_own_export():
 def test_derived_output_path_is_rebuilt_from_the_exported_record_id():
     out = export.export_derived(_derived("run-a/3/att-1/7"), export.ExportState())
     path = export.derived_output_path(out)
-    _run_id, replica, attempt, n = export._parse_record_id(out["record_id"])  # noqa: SLF001
-    assert path == ids.derived_path(replica, attempt, n, "nsys-step-attribution", "1")
+    run_id, replica, attempt, n = export._parse_record_id(out["record_id"])  # noqa: SLF001
+    assert path == os.path.join(run_id, ids.derived_path(replica, attempt, n, "nsys-step-attribution", "1"))
 
 
 # -- the environment-variable allow list (RFC #169 section 9) --------------
@@ -317,15 +533,70 @@ def test_cli_exports_records_to_a_scrubbed_jsonl_file(tmp_path, capsys):
     assert "exported 2 record" in out or "exported 2 record" in _err
 
 
-def test_cli_appends_to_an_existing_out_file(tmp_path):
+def test_cli_refuses_an_out_file_that_already_has_content(tmp_path):
+    # Review finding 11: a second export used to append to the same --out
+    # file, so two separate invocations (each starting its own fresh
+    # ExportState) could silently collide on opaque substitutes within one
+    # published file. One export now goes to one new file.
+    cli = load("cli")
+    infile = tmp_path / "records.jsonl"
+    infile.write_text(record.dumps(_small_record("run-a", 0, "att-1")) + "\n", encoding="utf-8")
+    outfile = tmp_path / "public.jsonl"
+    assert cli.main(["export", "--public", str(infile), "--out", str(outfile)]) == 0
+    with pytest.raises(SystemExit):
+        cli.main(["export", "--public", str(infile), "--out", str(outfile)])
+    assert len(outfile.read_text(encoding="utf-8").splitlines()) == 1
+
+
+def test_cli_allows_an_out_path_that_exists_but_is_empty(tmp_path):
     cli = load("cli")
     infile = tmp_path / "records.jsonl"
     infile.write_text(record.dumps(_small_record("run-a", 0, "att-1")) + "\n", encoding="utf-8")
     outfile = tmp_path / "public.jsonl"
     outfile.write_text("", encoding="utf-8")
     assert cli.main(["export", "--public", str(infile), "--out", str(outfile)]) == 0
-    assert cli.main(["export", "--public", str(infile), "--out", str(outfile)]) == 0
-    assert len(outfile.read_text(encoding="utf-8").splitlines()) == 2
+    assert len(outfile.read_text(encoding="utf-8").splitlines()) == 1
+
+
+def test_cli_rejects_a_file_whose_schema_field_is_neither_record_nor_derived(tmp_path):
+    # Review finding 19: an input this tool does not recognise used to be
+    # silently skipped rather than reported.
+    cli = load("cli")
+    path = tmp_path / "mystery.json"
+    path.write_text(json.dumps({"schema": "something-else/v9"}), encoding="utf-8")
+    with pytest.raises(SystemExit):
+        cli.main(["export", "--public", str(path), "--out", str(tmp_path / "out.jsonl")])
+
+
+def test_cli_rejects_an_unrecognized_jsonl_line_naming_the_line_number(tmp_path, capsys):
+    cli = load("cli")
+    path = tmp_path / "records.jsonl"
+    path.write_text(
+        record.dumps(_small_record("run-a", 0, "att-1")) + "\n"
+        + json.dumps({"schema": "something-else/v9"}) + "\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(SystemExit):
+        cli.main(["export", "--public", str(path), "--out", str(tmp_path / "out.jsonl")])
+    _out, err = capsys.readouterr()
+    assert ":2:" in err
+
+
+def test_cli_refuses_to_overwrite_a_derived_file_this_export_already_wrote(tmp_path):
+    # Review finding 10: two derived inputs that land on the same rebuilt
+    # output path (same record_id, extractor and extractor_version) used
+    # to silently overwrite each other.
+    cli = load("cli")
+    record_path = tmp_path / "records.jsonl"
+    record_path.write_text(record.dumps(_small_record("run-a", 0, "att-1")) + "\n", encoding="utf-8")
+    derived_path = tmp_path / "derived.jsonl"
+    one = _derived(ids.record_id("run-a", 0, "att-1", 0))
+    derived_path.write_text(json.dumps(one) + "\n" + json.dumps(one) + "\n", encoding="utf-8")
+    outfile = tmp_path / "public.jsonl"
+    derived_out_dir = tmp_path / "derived-out"
+    with pytest.raises(SystemExit):
+        cli.main(["export", "--public", str(record_path), str(derived_path), "--out", str(outfile),
+                  "--derived-out-dir", str(derived_out_dir)])
 
 
 def test_cli_requires_derived_out_dir_when_a_derived_file_is_given(tmp_path):

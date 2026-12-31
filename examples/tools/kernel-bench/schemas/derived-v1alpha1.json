@@ -5,7 +5,15 @@
   "description": "The envelope of one file under derived/<replica>-<attempt>/<n>/<extractor>-<version>.json (RFC #169 section 7, section 8, CONTRACT item 4; review finding 16 -- the path names the extractor's own version, so two versions of one extractor never collide). A derived file is never the source of truth: it summarizes a report named in a record's artifacts[], and a reader ignores it when 'sha256' does not match that artifact. Write-once like the rest of the store (section 7); a corrected extractor writes a new file under a new extractor_version instead of replacing this one.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema", "record_id", "sha256", "extractor", "extractor_version", "details_schema", "data"],
+  "required": [
+    "schema",
+    "record_id",
+    "sha256",
+    "extractor",
+    "extractor_version",
+    "details_schema",
+    "data"
+  ],
   "properties": {
     "schema": {
       "const": "accelbench/derived/v1alpha1",
@@ -30,17 +38,23 @@
       "type": "string",
       "description": "Which extractor wrote this file (for example nsys-step-attribution, cpu-step-attribution; the workload worker owns these two names, CONTRACT item 5).",
       "x-compare": "key",
-      "x-public": "keep"
+      "x-public": "keep",
+      "enum": [
+        "nsys-step-attribution",
+        "cpu-step-attribution"
+      ]
     },
     "extractor_version": {
       "type": "string",
       "description": "The extractor's own version; a corrected extractor gets a new version and a new file rather than overwriting this one.",
       "x-compare": "key",
-      "x-public": "keep"
+      "x-public": "keep",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.+-]{0,63}$"
     },
     "details_schema": {
       "type": "string",
-      "description": "Name and version of the schema that 'data' follows (for example accelbench/details/nsys-step-attribution/v1alpha1); this envelope's own validator checks only this tag, never the content of 'data'.",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_./-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$",
+      "description": "Name and version of the schema that 'data' follows (for example accelbench/details/nsys-step-attribution/v1alpha1); this envelope's own validator checks only this tag, never the content of 'data'. The same non-empty name/version pattern as accelbench-v1alpha1.json's own details_schema fields (review finding 19, round 2 -- an empty tag used to validate).",
       "x-compare": "key",
       "x-public": "keep"
     },

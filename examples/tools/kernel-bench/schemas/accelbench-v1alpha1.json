@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/littlemex/distai-platform/examples/tools/kernel-bench/schemas/accelbench-v1alpha1.json",
   "title": "accelbench/v1alpha1",
-  "description": "One measurement record (RFC #169 sections 2, 4, 5, 6, 7). Every field below carries 'x-compare' (key, warn, result or info -- RFC #169 section 4) and 'x-public' (keep, drop or replace -- RFC #169 section 9); kernel_bench/tests/unit/test_schema_annotations.py fails when either is missing on a field declared here. The annotation on a field is its value for comparison (A) (ratios inside one interleave group); comparisons (B1) and (B2) apply the deviations RFC #169's own section-4 table lists for those columns in code (kernel_bench/compare.py), not as a second schema annotation. 'kernel_bench' is this package's import name during the extraction's cluster-glue phase (RFC #169 section 0); the schema identifier is 'accelbench/v1alpha1' regardless.",
+  "description": "One measurement record (RFC #169 sections 2, 4, 5, 6, 7). Every field below carries 'x-compare' (key, warn, result or info -- RFC #169 section 4) and 'x-public' (keep, drop or replace -- RFC #169 section 9); kernel_bench/tests/unit/test_schema_annotations.py fails when either is missing on a field declared here. The annotation on a field is its value for comparison (A) (ratios inside one interleave group); comparisons (B1) and (B2) apply the deviations RFC #169's own section-4 table lists for those columns in code (kernel_bench/compare.py), not as a second schema annotation. 'kernel_bench' is this package's import name during the extraction's cluster-glue phase (RFC #169 section 0); the schema identifier is 'accelbench/v1alpha1' regardless. A child of an object whose own x-public is not \"keep\" and that is not individually declared in \"properties\" is dropped by default on export (review finding 15, round 2).",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -117,16 +117,15 @@
       "x-public": "replace"
     },
     "replica": {
-      "type": [
-        "integer",
-        "null"
-      ],
+      "type": "integer",
       "x-compare": {
         "A": "info",
         "B1": "info",
         "B2": "info"
       },
-      "x-public": "replace"
+      "x-public": "replace",
+      "minimum": 0,
+      "description": "An integer everywhere, never null (review finding 13, round 2: the Job's completion index, falling back to ACCELBENCH_REPLICA, defaulting to 0 when neither is set -- kernel_bench/cli.py never leaves it null)."
     },
     "attempt": {
       "type": "string",
@@ -145,17 +144,20 @@
         "B1": "info",
         "B2": "info"
       },
-      "x-public": "keep"
+      "x-public": "keep",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+      "description": "record.utc_now()'s own strftime format (RFC 3339 / ISO 8601, UTC only)."
     },
     "interleave_group_id": {
       "type": "string",
-      "description": "Opaque id for one process's schedule on one device in one attempt (RFC #169 section 4); never derived from a GPU UUID or Pod name.",
+      "description": "Opaque id for one process's schedule on one device in one attempt (RFC #169 section 4); never derived from a GPU UUID or Pod name. ids.new_interleave_group_id()'s own uuid4().hex shape.",
       "x-compare": {
         "A": "key",
         "B1": "ratios_per_group",
         "B2": "info"
       },
-      "x-public": "keep"
+      "x-public": "keep",
+      "pattern": "^[0-9a-f]{32}$"
     },
     "mode": {
       "type": "string",
@@ -179,7 +181,12 @@
         "B1": "key",
         "B2": "key"
       },
-      "x-public": "keep"
+      "x-public": "keep",
+      "enum": [
+        "gemm",
+        "attention"
+      ],
+      "description": "The closed set shapes.OPS defines (review: export's 'keep' fields must be schema-bounded -- enum, number, pattern, or a declared object whose children are all annotated -- so this needs a closed vocabulary like mode's, not a bare string)."
     },
     "shape": {
       "type": "object",
@@ -200,11 +207,13 @@
         "id": {
           "type": "string",
           "x-compare": {
-            "A": "key",
-            "B1": "key",
-            "B2": "key"
+            "A": "info",
+            "B1": "info",
+            "B2": "info"
           },
-          "x-public": "keep"
+          "x-public": "keep",
+          "description": "The shape's own label, chosen by whoever wrote the suite row; provenance only, like table and source, not part of the case's identity (review finding 14, round 2 -- renaming a row's id must not change shape_key/case_id, the same reasoning as table/source). Bounded so export's 'keep' can stay readable in published tables (review: unbounded free text is never keep).",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._+-]{0,127}$"
         },
         "table": {
           "type": "string",
@@ -213,17 +222,22 @@
             "B1": "info",
             "B2": "info"
           },
-          "x-public": "keep"
+          "x-public": "keep",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._+-]{0,127}$"
         },
         "dims": {
           "type": "object",
-          "additionalProperties": true,
+          "additionalProperties": {
+            "type": "integer",
+            "x-public": "keep"
+          },
           "x-compare": {
             "A": "key",
             "B1": "key",
             "B2": "key"
           },
-          "x-public": "keep"
+          "x-public": "keep",
+          "description": "Op-specific dimension name -> size (M/N/K for gemm, B/H/S/D for attention); every value is an integer regardless of the (op-dependent) key name, so this stays schema-bounded without declaring each op's own key names (review: an open object cannot be 'keep' unless its content is bounded some other way)."
         },
         "phase": {
           "type": [
@@ -235,7 +249,12 @@
             "B1": "key",
             "B2": "key"
           },
-          "x-public": "keep"
+          "x-public": "keep",
+          "enum": [
+            "fwd",
+            "bwd"
+          ],
+          "description": "The closed set shapes.PHASES defines."
         },
         "causal": {
           "type": [
@@ -256,7 +275,9 @@
             "B1": "info",
             "B2": "info"
           },
-          "x-public": "keep"
+          "x-public": "keep",
+          "pattern": "^arXiv:\\d{4}\\.\\d{4,5}$",
+          "description": "shapes.PAPER's own shape (the only value this package's own writer produces today)."
         }
       }
     },
@@ -289,7 +310,12 @@
         "B1": "key",
         "B2": "key"
       },
-      "x-public": "keep"
+      "x-public": "keep",
+      "enum": [
+        "bf16",
+        "fp16"
+      ],
+      "description": "The closed set runner.DTYPES defines."
     },
     "layout": {
       "type": "object",
@@ -300,7 +326,7 @@
         "B1": "key",
         "B2": "key"
       },
-      "x-public": "keep"
+      "x-public": "replace"
     },
     "input": {
       "type": "object",
@@ -324,17 +350,28 @@
             "B1": "key",
             "B2": "key"
           },
-          "x-public": "keep"
+          "x-public": "keep",
+          "enum": [
+            "normal",
+            "uniform",
+            "int",
+            "zeros"
+          ],
+          "description": "The closed set inputs.NAMES defines."
         },
         "params": {
           "type": "object",
-          "additionalProperties": true,
+          "additionalProperties": {
+            "type": "number",
+            "x-public": "keep"
+          },
           "x-compare": {
             "A": "key",
             "B1": "key",
             "B2": "key"
           },
-          "x-public": "keep"
+          "x-public": "keep",
+          "description": "Every distribution's own numeric parameter (mean/std, lo/hi, ...); every value is a number regardless of the (distribution-dependent) key name, so this stays schema-bounded the same way shape.dims does (review: an open object cannot be 'keep' unless its content is bounded some other way)."
         },
         "seed": {
           "type": "integer",
@@ -371,7 +408,8 @@
             "B1": "info",
             "B2": "info"
           },
-          "x-public": "keep"
+          "x-public": "keep",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._+-]{0,127}$"
         },
         "sha256": {
           "type": [
@@ -390,13 +428,14 @@
     },
     "impl": {
       "type": "string",
-      "description": "The implementation this record measured; the axis comparisons (A)/(B1)/(B2)/(C)/(D) vary.",
+      "description": "The implementation this record measured; the axis comparisons (A)/(B1)/(B2)/(C)/(D) vary. impls.REGISTRY grows over time, so this is bounded by a safe-label pattern rather than an enum (review: export's 'keep' must be schema-bounded).",
       "x-compare": {
         "A": "compared_item",
-        "B1": "compared_item",
-        "B2": "compared_item"
+        "B1": "key",
+        "B2": "key"
       },
-      "x-public": "keep"
+      "x-public": "keep",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._+-]{0,127}$"
     },
     "impl_source": {
       "type": [
@@ -447,7 +486,7 @@
             "B1": "warn",
             "B2": "warn"
           },
-          "x-public": "keep"
+          "x-public": "replace"
         },
         "cache": {
           "type": [
@@ -486,7 +525,9 @@
                 "B1": "info",
                 "B2": "info"
               },
-              "x-public": "keep"
+              "x-public": "keep",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9 _.,=+-]{0,255}$",
+              "description": "tuned_store.shape_key's own canonical 'name=value,...' format."
             },
             "hit": {
               "type": "boolean",
@@ -507,7 +548,7 @@
                 "B1": "info",
                 "B2": "info"
               },
-              "x-public": "keep"
+              "x-public": "replace"
             }
           }
         },
@@ -534,7 +575,8 @@
                 "B1": "info",
                 "B2": "info"
               },
-              "x-public": "keep"
+              "x-public": "keep",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._+-]{0,127}$"
             },
             "distribution": {
               "x-compare": {
@@ -542,7 +584,18 @@
                 "B1": "info",
                 "B2": "info"
               },
-              "x-public": "keep"
+              "x-public": "keep",
+              "enum": [
+                "normal",
+                "uniform",
+                "int",
+                "zeros"
+              ],
+              "description": "The closed set inputs.NAMES defines.",
+              "type": [
+                "string",
+                "null"
+              ]
             }
           }
         },
@@ -576,7 +629,7 @@
             "B1": "info",
             "B2": "info"
           },
-          "x-public": "keep",
+          "x-public": "replace",
           "description": "tune mode only: the autotuner candidates it measured; free-form per implementation."
         }
       }
@@ -631,7 +684,9 @@
                 "B1": "warn",
                 "B2": "warn"
               },
-              "x-public": "keep"
+              "x-public": "keep",
+              "pattern": "^[0-9a-f]{7,40}$",
+              "description": "A git commit hash."
             },
             "library_sha256": {
               "type": [
@@ -643,7 +698,9 @@
                 "B1": "warn",
                 "B2": "warn"
               },
-              "x-public": "keep"
+              "x-public": "keep",
+              "pattern": "^[0-9a-f]{64}$",
+              "description": "A SHA-256 hex digest, the same shape record.py's own _sha256_of produces."
             },
             "compiler_version": {
               "type": [
@@ -655,7 +712,9 @@
                 "B1": "warn",
                 "B2": "warn"
               },
-              "x-public": "keep"
+              "x-public": "keep",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.+-]{0,63}$",
+              "description": "A compiler/library version string, the same shape toolchain.versions' own values take."
             },
             "compiler_flags": {
               "type": [
@@ -683,7 +742,9 @@
                 "B1": "warn",
                 "B2": "warn"
               },
-              "x-public": "keep"
+              "x-public": "keep",
+              "pattern": "^[A-Za-z0-9_]{1,32}$",
+              "description": "A short architecture token (for example sm_90, gfx942)."
             }
           }
         }
@@ -724,26 +785,42 @@
             "B1": "key",
             "B2": "key"
           },
-          "x-public": "keep"
+          "x-public": "keep",
+          "enum": [
+            "events",
+            "do_bench"
+          ],
+          "description": "The closed set timing.METHODS defines."
         },
         "method_version": {
           "type": "string",
-          "description": "Separate from harness.version (RFC #169 section 4): the timing method can be reimplemented without the harness release changing.",
+          "description": "Separate from harness.version (RFC #169 section 4): the timing method can be reimplemented without the harness release changing. runner.TIMING_METHOD_VERSION's own shape: a short digit string.",
           "x-compare": {
             "A": "key",
             "B1": "key",
             "B2": "key"
           },
-          "x-public": "keep"
+          "x-public": "keep",
+          "pattern": "^[0-9]+$"
         },
         "interleaved": {
           "type": "boolean",
           "x-compare": {
-            "A": "key",
-            "B1": "key",
-            "B2": "key"
+            "A": [
+              "key",
+              "refuse_unless_true"
+            ],
+            "B1": [
+              "key",
+              "refuse_unless_true"
+            ],
+            "B2": [
+              "key",
+              "refuse_unless_true"
+            ]
           },
-          "x-public": "keep"
+          "x-public": "keep",
+          "description": "Must be true (RFC #169 section 4, \"key (true)\"); review finding 12, round 2 -- a record with false is excluded from every comparison with a warning, the same shape as refuse_if_unknown."
         },
         "rounds": {
           "type": "integer",
@@ -790,7 +867,7 @@
         "discarded_calls": {
           "type": "integer",
           "minimum": 0,
-          "description": "Measurements discarded at a round-to-round switch (RFC #169 section 6); one per round for the rotate-one order of step 2.",
+          "description": "Measurements discarded at a round-to-round switch (RFC #169 section 6); this package's own writer always reports 0 here, since its own rotate-one/carry-over-balanced orders (step 2, step 6) never discard a round -- a future backend that does is free to report a real count (review finding 22, round 2 -- this used to say \"one per round for the rotate-one order\", which the runner never actually wrote).",
           "x-compare": {
             "A": "info",
             "B1": "warn",
@@ -805,7 +882,12 @@
             "B1": "warn",
             "B2": "warn"
           },
-          "x-public": "keep"
+          "x-public": "keep",
+          "enum": [
+            "warm: the same inputs back to back, L2 not cleared",
+            "cold: triton.testing.do_bench clears L2 before every call"
+          ],
+          "description": "runner.L2_NOTE's own closed set of two sentences, one per timing.method."
         },
         "order": {
           "type": "object",
@@ -832,7 +914,12 @@
                 "B1": "warn",
                 "B2": "warn"
               },
-              "x-public": "keep"
+              "x-public": "keep",
+              "enum": [
+                "rotate-one",
+                "carry-over-balanced"
+              ],
+              "description": "schedule.order_record's own design names (RFC #169 section 6)."
             },
             "seed": {
               "type": [
@@ -871,7 +958,14 @@
             },
             "positions": {
               "type": "object",
-              "additionalProperties": true,
+              "additionalProperties": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "x-public": "keep"
+                },
+                "x-public": "keep"
+              },
               "description": "impl name -> its 0-based position per round.",
               "x-compare": {
                 "A": "info",
@@ -882,7 +976,18 @@
             },
             "predecessors": {
               "type": "object",
-              "additionalProperties": true,
+              "additionalProperties": {
+                "type": "array",
+                "items": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._+-]{0,127}$",
+                  "x-public": "keep"
+                },
+                "x-public": "keep"
+              },
               "description": "impl name -> its predecessor per round (null for position 0).",
               "x-compare": {
                 "A": "info",
@@ -985,7 +1090,8 @@
                 "B1": "info",
                 "B2": "info"
               },
-              "x-public": "keep"
+              "x-public": "keep",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._+-]{0,127}$"
             },
             "sm_mhz_median": {
               "type": [
@@ -1002,7 +1108,15 @@
             "slowdown": {
               "type": "array",
               "items": {
-                "type": "string"
+                "type": "string",
+                "enum": [
+                  "sw_power_cap",
+                  "hw_slowdown",
+                  "sw_thermal_slowdown",
+                  "hw_thermal_slowdown",
+                  "hw_power_brake_slowdown"
+                ],
+                "description": "clocks.SLOWDOWN's own closed set of NVML throttle reasons."
               },
               "x-compare": {
                 "A": "info",
@@ -1047,7 +1161,12 @@
         "B1": "key",
         "B2": "key"
       },
-      "x-public": "keep"
+      "x-public": "keep",
+      "enum": [
+        "2*M*N*K",
+        "forward 4*B*H*S_q*S_kv*D (two matrix products), halved when causal; backward 2.5 times the forward count"
+      ],
+      "description": "shapes.GEMM_FLOPS_CONVENTION/ATTENTION_FLOPS_CONVENTION, the only two literal values this package's own writer produces."
     },
     "ms_median": {
       "type": [
@@ -1137,12 +1256,79 @@
             "B1": "info",
             "B2": "info"
           },
-          "x-public": "keep"
+          "x-public": "keep",
+          "enum": [
+            "float64 matmul on the GPU",
+            "float64 scaled_dot_product_attention (math backend) on the GPU",
+            "float64"
+          ],
+          "description": "accuracy.py's own literal descriptions of the reference computation (the third is runner.py's exception-path fallback)."
         },
         "outputs": {
           "type": "object",
-          "additionalProperties": true,
-          "description": "Free-form per op (c, o, or dq/dk/dv).",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "One output tensor's accuracy (review finding 2: this entry's own shape is declared, instead of being free-form, so export can scrub its 'error' the same as the top-level error field; the key itself -- c, o, dq, dk, dv -- stays free per op, only its value is bounded).",
+            "x-compare": {
+              "A": "result",
+              "B1": "result",
+              "B2": "result"
+            },
+            "x-public": "keep",
+            "properties": {
+              "max_abs": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "x-compare": {
+                  "A": "result",
+                  "B1": "result",
+                  "B2": "result"
+                },
+                "x-public": "keep"
+              },
+              "mean_abs": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "x-compare": {
+                  "A": "result",
+                  "B1": "result",
+                  "B2": "result"
+                },
+                "x-public": "keep"
+              },
+              "nonfinite": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "x-compare": {
+                  "A": "info",
+                  "B1": "info",
+                  "B2": "info"
+                },
+                "x-public": "keep"
+              },
+              "error": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Raw text of why this one output's own accuracy check failed; replaced on export the same as the top-level error field (RFC #169 section 9, review finding 2).",
+                "x-compare": {
+                  "A": "result",
+                  "B1": "result",
+                  "B2": "result"
+                },
+                "x-public": "replace"
+              }
+            }
+          },
+          "description": "Free-form key per op (c, o, or dq/dk/dv); each entry's own value is declared (review finding 2).",
           "x-compare": {
             "A": "result",
             "B1": "result",
@@ -1217,7 +1403,12 @@
             "B1": "key",
             "B2": "key"
           },
-          "x-public": "keep"
+          "x-public": "keep",
+          "enum": [
+            "nvidia-gpu",
+            "neuron"
+          ],
+          "description": "envinfo.py's own closed set (README, 'Neuron': accelerator.type: neuron for that backend)."
         },
         "name": {
           "type": "string",
@@ -1226,7 +1417,9 @@
             "B1": "key",
             "B2": "key"
           },
-          "x-public": "keep"
+          "x-public": "keep",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._+-]{0,127}$",
+          "description": "The driver-reported product name (for example 'NVIDIA B200'); bounded by a safe-label pattern, not an enum, since new GPU models ship continuously (review: export's 'keep' must be schema-bounded)."
         },
         "driver": {
           "type": [
@@ -1238,7 +1431,8 @@
             "B1": "warn",
             "B2": "warn"
           },
-          "x-public": "keep"
+          "x-public": "keep",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.+-]{0,63}$"
         },
         "index": {
           "type": [
@@ -1272,7 +1466,8 @@
                 "B1": "info",
                 "B2": "info"
               },
-              "x-public": "keep"
+              "x-public": "keep",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_./-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$"
             },
             "node": {
               "type": [
@@ -1280,6 +1475,32 @@
                 "null"
               ],
               "description": "The Kubernetes node name, as internal as context.node; dropped on export the same way.",
+              "x-compare": {
+                "A": "info",
+                "B1": "info",
+                "B2": "info"
+              },
+              "x-public": "drop"
+            },
+            "uuid": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "The GPU UUID nvidia-smi reports; replaced with a run-local index on export, the same as accelerator.index (RFC #169 section 9; review finding 15, round 2 -- this child was undeclared, so the parent's own replace did not say what happens to it).",
+              "x-compare": {
+                "A": "info",
+                "B1": "info",
+                "B2": "info"
+              },
+              "x-public": "replace"
+            },
+            "visible_devices": {
+              "type": [
+                "array",
+                "null"
+              ],
+              "description": "The ordinals or UUIDs CUDA_VISIBLE_DEVICES restricted this process to; dropped on export, not merely replaced, since the list itself (not just one UUID) is internal (review finding 15, round 2).",
               "x-compare": {
                 "A": "info",
                 "B1": "info",
@@ -1316,12 +1537,17 @@
             "B1": "warn",
             "B2": "key"
           },
-          "x-public": "keep"
+          "x-public": "keep",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._+-]{0,127}$"
         },
         "versions": {
           "type": "object",
-          "additionalProperties": true,
-          "description": "Package name -> version; the backend chooses the names, the core only tests equality (RFC #169 section 3).",
+          "additionalProperties": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.+-]{0,63}$",
+            "x-public": "keep"
+          },
+          "description": "Package name -> version; the backend chooses the names, the core only tests equality (RFC #169 section 3). Every value is bounded to a version/package-token shape (letters, digits, '.', '_', '+', '-'; no '/', ':' or whitespace), so this stays schema-bounded without declaring each backend's own package names (review: an open object cannot be 'keep' unless its content is bounded some other way).",
           "x-compare": {
             "A": "key",
             "B1": "warn",
@@ -1332,7 +1558,7 @@
         "details": {
           "type": "object",
           "additionalProperties": true,
-          "description": "Per-family content (for CUDA: python, torch_cuda, cudnn, triton_distributions, triton_module_version).",
+          "description": "Per-family content the core does not compare (for CUDA: triton_distributions only -- python, torch_cuda, cudnn and triton_module_version moved to toolchain.versions, review finding 9, round 1, so the core's comparisons see them; review finding 22, round 2 -- this description still listed all five here).",
           "x-compare": {
             "A": "info",
             "B1": "info",
@@ -1348,7 +1574,8 @@
                 "B1": "info",
                 "B2": "info"
               },
-              "x-public": "keep"
+              "x-public": "keep",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_./-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$"
             }
           },
           "required": [
@@ -1387,7 +1614,10 @@
               "key",
               "warn_if_unknown"
             ],
-            "B1": "warn_if_unknown",
+            "B1": [
+              "warn",
+              "warn_if_unknown"
+            ],
             "B2": [
               "key",
               "refuse_if_unknown"
@@ -1405,7 +1635,8 @@
             "B1": "info",
             "B2": "info"
           },
-          "x-public": "keep"
+          "x-public": "keep",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._+-]{0,127}$"
         },
         "evidence": {
           "type": "array",
@@ -1418,7 +1649,7 @@
             "B1": "info",
             "B2": "info"
           },
-          "x-public": "keep"
+          "x-public": "replace"
         },
         "requested": {
           "type": "array",
@@ -1451,7 +1682,14 @@
                   "B1": "warn",
                   "B2": "key"
                 },
-                "x-public": "keep"
+                "x-public": "keep",
+                "enum": [
+                  "power_limit_w",
+                  "clocks_max_sm_mhz",
+                  "sm_clock_mhz",
+                  "mem_clock_mhz"
+                ],
+                "description": "The backend-defined names this schema's own description for this field lists."
               },
               "value": {
                 "type": [
@@ -1472,7 +1710,11 @@
                   "B1": "warn",
                   "B2": "key"
                 },
-                "x-public": "keep"
+                "x-public": "keep",
+                "enum": [
+                  "W",
+                  "MHz"
+                ]
               }
             }
           }
@@ -1508,7 +1750,14 @@
                   "B1": "warn",
                   "B2": "key"
                 },
-                "x-public": "keep"
+                "x-public": "keep",
+                "enum": [
+                  "power_limit_w",
+                  "clocks_max_sm_mhz",
+                  "sm_clock_mhz",
+                  "mem_clock_mhz"
+                ],
+                "description": "The backend-defined names this schema's own description for this field lists."
               },
               "value": {
                 "type": [
@@ -1529,7 +1778,11 @@
                   "B1": "warn",
                   "B2": "key"
                 },
-                "x-public": "keep"
+                "x-public": "keep",
+                "enum": [
+                  "W",
+                  "MHz"
+                ]
               }
             }
           }
@@ -1601,7 +1854,8 @@
             "B1": "info",
             "B2": "info"
           },
-          "x-public": "keep"
+          "x-public": "keep",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._+-]{0,127}$"
         },
         "data": {
           "type": [
@@ -1625,7 +1879,8 @@
                 "B1": "info",
                 "B2": "info"
               },
-              "x-public": "keep"
+              "x-public": "keep",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_./-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$"
             }
           },
           "required": [
@@ -1666,7 +1921,8 @@
               "B1": "info",
               "B2": "info"
             },
-            "x-public": "keep"
+            "x-public": "keep",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._+-]{0,127}$"
           },
           "round": {
             "type": "integer",
@@ -1721,7 +1977,12 @@
             "B1": "key",
             "B2": "key"
           },
-          "x-public": "keep"
+          "x-public": "keep",
+          "enum": [
+            "nsys",
+            "ncu"
+          ],
+          "description": "profile.PROFILERS' own closed set."
         },
         "tool_version": {
           "type": [
@@ -1733,7 +1994,8 @@
             "B1": "key",
             "B2": "key"
           },
-          "x-public": "keep"
+          "x-public": "keep",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.+-]{0,63}$"
         },
         "capture": {
           "type": [
@@ -1745,7 +2007,11 @@
             "B1": "key",
             "B2": "key"
           },
-          "x-public": "keep"
+          "x-public": "keep",
+          "enum": [
+            "cudaProfilerStart/Stop around the timed rounds; NVTX ranges kernel_bench/IMPL/roundN"
+          ],
+          "description": "profile.py's own literal description of how it captures a profile."
         },
         "clock_control": {
           "type": [
@@ -1758,7 +2024,10 @@
             "B1": "key",
             "B2": "key"
           },
-          "x-public": "keep"
+          "x-public": "keep",
+          "enum": [
+            "boost"
+          ]
         },
         "command": {
           "type": [
@@ -1795,7 +2064,8 @@
             "B1": "info",
             "B2": "info"
           },
-          "x-public": "keep"
+          "x-public": "keep",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._+-]{0,127}$"
         },
         "ncu_set": {
           "type": [
@@ -1807,7 +2077,9 @@
             "B1": "key",
             "B2": "key"
           },
-          "x-public": "keep"
+          "x-public": "keep",
+          "pattern": "^[A-Za-z0-9_-]{1,64}$",
+          "description": "Nsight Compute's --set name (cli.py's own --ncu-set; open-ended, so bounded by a short-identifier pattern rather than an enum)."
         },
         "ncu_launch_count": {
           "type": [
@@ -1886,7 +2158,11 @@
               "B1": "info",
               "B2": "info"
             },
-            "x-public": "keep"
+            "x-public": "keep",
+            "enum": [
+              "profile-report"
+            ],
+            "description": "The only kind this package's own writer (profile.py) produces today."
           },
           "tool": {
             "type": [
@@ -1898,7 +2174,12 @@
               "B1": "info",
               "B2": "info"
             },
-            "x-public": "keep"
+            "x-public": "keep",
+            "enum": [
+              "nsys",
+              "ncu"
+            ],
+            "description": "profile.PROFILERS' own closed set."
           },
           "tool_version": {
             "type": [
@@ -1910,7 +2191,8 @@
               "B1": "info",
               "B2": "info"
             },
-            "x-public": "keep"
+            "x-public": "keep",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.+-]{0,63}$"
           }
         }
       }
@@ -1940,7 +2222,9 @@
             "B1": "info",
             "B2": "info"
           },
-          "x-public": "keep"
+          "x-public": "keep",
+          "pattern": "^\\d+\\.\\d+\\.\\d+$",
+          "description": "kernel_bench.__version__'s own semver shape."
         },
         "commit": {
           "type": [
@@ -1952,7 +2236,9 @@
             "B1": "info",
             "B2": "info"
           },
-          "x-public": "keep"
+          "x-public": "keep",
+          "pattern": "^[0-9a-f]{7,40}$",
+          "description": "A git commit hash of this harness release."
         },
         "plugins": {
           "type": "array",
@@ -1983,7 +2269,8 @@
                   "B1": "info",
                   "B2": "info"
                 },
-                "x-public": "keep"
+                "x-public": "keep",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._+-]{0,127}$"
               },
               "version": {
                 "type": [
@@ -1995,7 +2282,8 @@
                   "B1": "info",
                   "B2": "info"
                 },
-                "x-public": "keep"
+                "x-public": "keep",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.+-]{0,63}$"
               }
             }
           }
@@ -2029,7 +2317,9 @@
             "B1": "info",
             "B2": "info"
           },
-          "x-public": "keep"
+          "x-public": "keep",
+          "pattern": "^[a-z0-9]+\\.[a-z0-9]+$",
+          "description": "An AWS-style EC2 instance type ('family.size', for example g6e.xlarge)."
         },
         "namespace": {
           "type": [
@@ -2189,7 +2479,8 @@
             "B1": "info",
             "B2": "info"
           },
-          "x-public": "keep"
+          "x-public": "drop",
+          "description": "RFC #169 section 9: origin as a whole is x-public: drop; no child of it is kept on export, including this one (review finding 15, round 2)."
         }
       }
     },
@@ -2211,13 +2502,13 @@
         "string",
         "null"
       ],
-      "description": "Legacy field from #168: set when an implementation was not run because it cannot run here; not a #169 comparability field, but every field in this schema is annotated regardless.",
+      "description": "Legacy field from #168: set when an implementation was not run because it cannot run here; not a #169 comparability field, but every field in this schema is annotated regardless. Replaced on export (RFC #169 section 9, review: free text is never keep); is_skipped() only needs this field's presence, not its text.",
       "x-compare": {
         "A": "never_compared",
         "B1": "never_compared",
         "B2": "never_compared"
       },
-      "x-public": "keep"
+      "x-public": "replace"
     }
   }
 }
