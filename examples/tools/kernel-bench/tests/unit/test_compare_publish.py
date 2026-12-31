@@ -138,6 +138,38 @@ def test_format_table_b2_csv_opaques_every_pooled_run_id():
     assert "source_run_ids" not in table  # (B2) already has its own "run_ids" column (text/json); not duplicated.
 
 
+def test_format_table_b2_md_does_not_abort_on_a_real_four_part_library_version():
+    # item 9: a real cuDNN version ("9.5.1.17") has exactly four
+    # dot-separated numeric parts, each 0-255, so it parses exactly like
+    # an IPv4 address to a scanner with no column context -- export
+    # itself already exempts a version field from this same false
+    # positive (_VERSION_EXEMPT_LEAF_NAMES/_VERSION_DICT_NAMES); the
+    # rendered "versions (differing only)" column needs the identical
+    # exemption, or the whole table aborts on an ordinary record export
+    # would accept without complaint.
+    one = _known_clock(rec("cublas", [1.0], run_id="run-one"))
+    one["toolchain"] = dict(one["toolchain"], versions={"nvidia-cudnn-cu13": "9.5.1.17"})
+    two = _known_clock(rec("cublas", [1.0], run_id="run-two"))
+    two["toolchain"] = dict(two["toolchain"], versions={"nvidia-cudnn-cu13": "9.6.0.1"})
+    result = compare.compare_b2([one, two])
+    assert result["rows"]
+    table = compare.format_table_b2(result["rows"], "md")  # must not raise PublicExportLeak
+    assert "9.5.1.17" in table and "9.6.0.1" in table
+
+
+def test_format_table_b2_md_still_catches_a_real_ipv4_address_elsewhere_in_the_row():
+    # item 9's own boundary: the exemption is scoped to the versions
+    # column alone, by header name, not granted to the whole row. dtype
+    # is "x-public: keep" with no allow list of its own (any string
+    # crosses raw, record.check's own schema places no shape on it), so
+    # it is one real column the rendered-cell scanner alone still has to
+    # catch a leak in; an address-shaped string there must still abort.
+    one = _known_clock(rec("cublas", [1.0], run_id="run-one"))
+    one["dtype"] = ".".join(("10", "20", "30", "40"))  # never a contiguous literal; see test_export.py's own convention
+    with pytest.raises(compare.export_mod.PublicExportLeak):
+        compare.format_table_b2(compare.compare_b2([one])["rows"], "md")
+
+
 def test_format_table_b2_text_keeps_the_raw_run_ids_column():
     records = [_known_clock(rec("cublas", [1.0], run_id="run-one"))]
     result = compare.compare_b2(records)
