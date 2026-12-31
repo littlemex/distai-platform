@@ -25,9 +25,7 @@ reports as a stage name (see ``_stage_for``). An earlier version of this
 module patched only ``step``, which instrumented nothing at all on a
 default-config real serving run -- no exception, no step file, a
 capture with zero ``accelbench.step``/``accelbench.phase.*`` ranges, on
-a server that served every request successfully (round 3 e2e's own
-repro: ``e2e/round3/fixtures/vllm_hook_defect_repro.md``, not shipped in
-this repo). Only step-level attribution is supported: a step is not
+a server that served every request successfully. Only step-level attribution is supported: a step is not
 broken down any further within one call, and ``--enforce-eager`` changes
 the measured performance (``torch.compile``'s own warm-up and
 recompilation cost otherwise shows up inside the first several steps'

@@ -204,7 +204,7 @@ def test_migrate_treats_a_null_replica_as_zero():
     assert new["record_id"] == f"{new['run_id']}/0/att-1/0"
 
 
-# -- visible_devices: converted, not passed through raw (real-GPU round 4) -
+# -- visible_devices: converted, not passed through raw -------------------
 
 def test_migrate_converts_a_raw_visible_devices_string_from_a_real_main_record():
     # origin/main's own (unfixed) envinfo.py writes
@@ -212,9 +212,9 @@ def test_migrate_converts_a_raw_visible_devices_string_from_a_real_main_record()
     # unmodified Kubernetes GPU Pod (the NVIDIA device plugin sets
     # NVIDIA_VISIBLE_DEVICES=void). migrate must not pass that string
     # through unconverted: the schema requires an array or null. The real
-    # value is taken from a real `main` bench of cublas gemm on an A10G
-    # (e2e/round4/outputs/main-old-schema.jsonl), with the real GPU UUID
-    # replaced by the placeholder already used throughout this file.
+    # value is taken from a real `main` bench of cublas gemm on an A10G,
+    # with the real GPU UUID replaced by the placeholder already used
+    # throughout this file.
     old = legacy_record(visible_devices="void")
     [new] = migrate.migrate_records([old], attempt="att-1")
     record.check(new)

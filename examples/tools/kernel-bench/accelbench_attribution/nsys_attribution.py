@@ -421,8 +421,8 @@ _MAPPABLE_ATEN_OPS = tuple(_ATEN_OP_KINDS)
 # this module never fills that field in.)
 _BENCH_DTYPES = ("bf16", "fp16")
 # A kernel's own (mangled or demangled) name usually names its dtype
-# directly (CUTLASS/cuBLAS template instantiations do, as seen in the
-# e2e run's own top kernel, ..._bf16_s16816gemm...): a best-effort,
+# directly (CUTLASS/cuBLAS template instantiations do, e.g. a real kernel
+# named ..._bf16_s16816gemm...): a best-effort,
 # order-sensitive substring search, not a guarantee -- a dtype found this
 # way that is not one of kernel_bench's own `_BENCH_DTYPES` is reported
 # as `observed_dtype` instead of forced into `dtype`.

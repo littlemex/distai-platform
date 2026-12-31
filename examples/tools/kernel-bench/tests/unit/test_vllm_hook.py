@@ -58,8 +58,8 @@ def _make_fake_engine_core_class(methods=("step",)):
     docstring for why sharing one class across such tests is wrong), with
     one method per name in ``methods`` (default: ``step`` alone; pass
     ``STEP_METHOD_NAMES`` for a class shaped like a real vLLM 0.34.0
-    ``EngineCore``, which has both ``step`` and ``step_with_batch_queue``
-    -- round 3 e2e's own repro, ``vllm_hook_defect_repro.md``). Every
+    ``EngineCore``, which has both ``step`` and ``step_with_batch_queue``).
+    Every
     method increments one shared ``self.calls`` counter (as the real
     ``EngineCore`` only ever calls one of the two per instance, never
     both) and returns ``f"{name}-{self.calls}"``, so a test can tell
@@ -280,8 +280,7 @@ def test_install_patches_a_checked_vllm_version(monkeypatch, tmp_path):
 
 
 def test_install_also_patches_step_with_batch_queue_when_the_engine_core_has_it(monkeypatch, tmp_path):
-    # Round 3 e2e's own real-GPU finding (vllm_hook_defect_repro.md): a
-    # real vLLM 0.34.0 EngineCore's default config (async_scheduling=True)
+    # A real vLLM 0.34.0 EngineCore's default config (async_scheduling=True)
     # never calls step() at all, only step_with_batch_queue() -- install()
     # must reach it too, not only step().
     checked_version = CHECKED_VLLM_VERSIONS[0]

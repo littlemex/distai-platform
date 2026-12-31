@@ -461,9 +461,9 @@ def test_migrate_cli_leaves_no_partial_out_file_when_one_record_fails_final_vali
     # migrate_one's own checks (run identity, interleave grouping, ...)
     # pass for both records here; only record.dumps's schema validation
     # rejects the second one. render_lines must raise before --out is
-    # created at all -- the real-GPU round-4 failure had exactly this
-    # shape: a legacy accelerator.visible_devices string that migrate_one
-    # happily carried through, and only the final schema check caught.
+    # created at all -- a real legacy accelerator.visible_devices string
+    # that migrate_one happily carried through, with only the final
+    # schema check catching it, is exactly this shape.
     from test_migrate import legacy_record
 
     good, bad = legacy_record(impl="cublas"), legacy_record(impl="triton", replica=1)
