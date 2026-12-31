@@ -1,15 +1,15 @@
 """CPU-only unit tests for accelbench_attribution.cpu_attribution (RFC
 #169 section 14, "CPU profiles").
 
-Review findings covered here: 1 (py-spy "B"/"E" pairing with duration,
-leaf vs inclusive), 2 (perf script's default column set has no [cpu] and
-only a TID), 11 (a symbol containing literal parens), 12 (perf and
-py-spy are reported separately, never pooled), 13 (perf samples filtered
-by pid), 17 (clock-uncertainty-sized split pieces are not attributed to
-either side), 22 (the "real capture" tests at the bottom of this file
+Covered here: py-spy "B"/"E" pairing with duration,
+leaf vs inclusive; perf script's default column set has no [cpu] and
+only a TID; a symbol containing literal parens; perf and
+py-spy are reported separately, never pooled; perf samples filtered
+by pid; clock-uncertainty-sized split pieces are not attributed to
+either side; the "real capture" tests at the bottom of this file
 use actual `perf script`/`py-spy record --format chrometrace` output,
 not hand-written text built to match the parser -- see
-``fixtures/README.md``).
+``fixtures/README.md``.
 """
 
 import json
@@ -39,14 +39,14 @@ PERF_SAMPLE_WITH_PID_AND_CPU = (
     "\t7f1234abcd00 caller_function+0x55 (/usr/bin/python)\n"
 )
 
-# review finding 2: perf script's own default column set -- a TID, no pid,
+# perf script's own default column set -- a TID, no pid,
 # no [cpu] -- as opposed to the `-F comm,pid,tid,time,...` fixture above.
 PERF_SAMPLE_TID_ONLY_NO_CPU = (
     "python 12346        1234.567890123:      1 cycles:ppp:  "
     "7f1234abcdef leaf_function+0x12 (/usr/bin/python)\n\n"
 )
 
-# review finding 11: a symbol containing literal parens (a lambda / an
+# A symbol containing literal parens (a lambda / an
 # anonymous namespace / operator()) must not be truncated at the first
 # "(".
 PERF_SAMPLE_PARENS_IN_SYMBOL = (
@@ -104,12 +104,11 @@ def test_parse_perf_script_header_symbol_without_call_graph():
 
 
 def test_parse_perf_script_dash_f_column_list_has_no_sample_count():
-    # Review's second round, finding 2's own literal failing input: `-F
-    # comm,pid,tid,time,event,ip,sym,dso` (this directory's README,
-    # Blocking 3's own fix) has no `period` column, so the text right
+    # `-F comm,pid,tid,time,event,ip,sym,dso` (this directory's README's
+    # own recommended column set) has no `period` column, so the text right
     # after the timestamp is the event name alone ("cycles:ppp:"), not a
-    # count followed by the event name. Requiring the count turned the
-    # event name itself into the (wrong) leaf symbol.
+    # count followed by the event name. Requiring the count would turn
+    # the event name itself into the (wrong) leaf symbol.
     text = "python 1/2 5.000000: cycles:ppp:\n\n"
     samples = parse_perf_script(text)
     assert samples == [(5_000_000_000, 1, "(unknown)")]
@@ -117,17 +116,16 @@ def test_parse_perf_script_dash_f_column_list_has_no_sample_count():
 
 def test_parse_perf_script_dash_f_column_list_with_a_real_symbol():
     # The same -F list, with the ip/sym/dso columns a real sample has
-    # after the event name (review's second round, finding 2).
+    # after the event name.
     text = "python 1/2 5.000000: cycles:ppp:  7faa some_function (/bin/x)\n\n"
     samples = parse_perf_script(text)
     assert samples == [(5_000_000_000, 1, "some_function")]
 
 
 def test_parse_perf_script_recorded_without_dash_g_right_aligned_comm():
-    # Review's second round, finding 6's own literal failing input:
-    # recorded without `-g`, `perf script` right-aligns `comm` in 16
+    # Recorded without `-g`, `perf script` right-aligns `comm` in 16
     # columns instead of left-aligning it with no leading indent --
-    # requiring a non-space in column 0 raised "no per-sample lines" on
+    # requiring a non-space in column 0 would raise "no per-sample lines" on
     # every single sample of such a capture.
     text = ("          python 12346  1000.000001:  250000 task-clock:ppp:  "
             "7f10 f+0x1 (/bin/x)\n\n")
@@ -154,7 +152,7 @@ def test_read_pyspy_sidecar_rejects_wrong_schema():
 
 
 def test_parse_pyspy_chrometrace_pairs_b_and_e_events_into_a_span():
-    # Review finding 1's own worked example: a paired "B"/"E" span, not
+    # A paired "B"/"E" span, not
     # an "X" event.
     obj = {"traceEvents": [
         {"ph": "B", "ts": 0, "name": "f", "pid": 1, "tid": 1},
@@ -203,10 +201,10 @@ def test_parse_pyspy_chrometrace_keeps_threads_independent():
 
 
 def test_parse_pyspy_chrometrace_closes_an_unmatched_b_event_at_the_last_seen_timestamp():
-    # Review's third round, finding 7: a capture that stops mid-frame
+    # A capture that stops mid-frame
     # (py-spy was killed, or the process exited, before every open
-    # frame got its own "E") used to drop that frame's span entirely
-    # instead of reporting its real, if truncated, sampled time.
+    # frame got its own "E") still gets a span for that frame, reporting
+    # its real, if truncated, sampled time rather than dropping it.
     obj = {"traceEvents": [
         {"ph": "B", "ts": 0, "name": "f", "pid": 1, "tid": 1},       # never closed
         {"ph": "B", "ts": 1000, "name": "g", "pid": 1, "tid": 1},
@@ -266,7 +264,7 @@ def test_attribute_perf_counts_top_frames_per_step_and_phase_and_shares_to_one()
 
 
 def test_attribute_perf_filters_other_processes_by_pid():
-    # Review finding 13: a capture that mixes several processes' samples
+    # A capture that mixes several processes' samples
     # must not charge another process's time to this rank.
     index = IntervalIndex([{"step": 1, "phase": None, "start_ns": 0, "end_ns": 1000}])
     samples = [(10, 111, "mine"), (20, 222, "not_mine"), (30, 111, "mine")]
@@ -278,11 +276,10 @@ def test_attribute_perf_filters_other_processes_by_pid():
 
 
 def test_attribute_perf_keeps_pid_less_samples_when_filtering():
-    # A sample whose own pid is None (the TID-only default column set,
-    # review finding 2) cannot be filtered and is kept either way, but
-    # (review's second round, finding 3) is now also counted under
-    # unfiltered_samples instead of looking identical to a normally
-    # pid-checked sample.
+    # A sample whose own pid is None (the TID-only default column set)
+    # cannot be filtered and is kept either way, but is also counted
+    # under unfiltered_samples instead of looking identical to a
+    # normally pid-checked sample.
     index = IntervalIndex([{"step": 1, "phase": None, "start_ns": 0, "end_ns": 1000}])
     samples = [(10, None, "unknown_pid"), (20, 222, "not_mine")]
     data = attribute_perf(index, samples, pid=111)
@@ -297,13 +294,10 @@ def test_attribute_perf_unfiltered_samples_is_zero_without_a_pid_filter():
     assert data["unfiltered_samples"] == 0
 
 
-# ---- round 8's finding: attribute_perf never set "sampled_ms" at all, ----
-# ---- so a caller checking that exact field name -- the one attribute_ ----
-# ---- pyspy's rows always carry -- uniformly across both cpu-step- --------
-# ---- attribution sources saw every perf row report it missing, even on ---
-# ---- a capture whose correctly-named "samples" field showed the real -----
-# ---- attribution had worked ("0 of N rows with sampled_ms", read as -----
-# ---- "nothing attributed" even though it was not) -------------------------
+# ---- attribute_perf's rows set "sampled_ms", the same field name -------
+# ---- attribute_pyspy's rows always carry, so a caller checking it ------
+# ---- uniformly across both cpu-step-attribution sources finds a time, --
+# ---- not only the raw "samples" count, on every attributed row. --------
 
 def test_attribute_perf_reports_sampled_ms_from_this_captures_own_mean_sample_interval():
     # mean_sample_interval_ms is this exact capture's own observed
@@ -352,7 +346,7 @@ def test_attribute_perf_sampled_ms_scales_the_captures_one_rate_by_each_buckets_
 # ---- attribute_pyspy() -------------------------------------------------
 
 def test_attribute_pyspy_reports_inclusive_and_leaf_separately():
-    # Review finding 12: a parent frame's inclusive time must include its
+    # A parent frame's inclusive time must include its
     # child's time, but its leaf (self) time must not.
     index = IntervalIndex([{"step": 1, "phase": None, "start_ns": 0, "end_ns": 10_000_000}])
     spans = [
@@ -386,9 +380,9 @@ def test_attribute_pyspy_splits_a_span_across_a_step_boundary():
 
 
 def test_attribute_pyspy_reports_uncertain_boundary_pieces_separately():
-    # Review finding 17: a piece thinner than the sidecar's own clock
+    # A piece thinner than the sidecar's own clock
     # uncertainty is not attributed to either side of the boundary it
-    # straddles. Review's second round, finding 7: the margin carved out
+    # straddles. The margin carved out
     # is +/- uncertainty_ns/2 around the boundary itself (here, the whole
     # 1000ns piece on each side falls inside that 2500ns half-margin, so
     # the whole span is uncertain), not the piece's own length in
@@ -409,7 +403,7 @@ def test_attribute_pyspy_reports_uncertain_boundary_pieces_separately():
 
 
 def test_attribute_pyspy_boundary_uncertainty_is_distance_not_piece_length():
-    # Review's second round, finding 7's own failing input: a short piece
+    # A short piece
     # far from any boundary is not uncertain just because it is short,
     # and a long piece that crosses a boundary is uncertain only in the
     # narrow margin actually touching that crossing, not along its whole
@@ -443,11 +437,11 @@ def test_attribute_pyspy_boundary_uncertainty_is_distance_not_piece_length():
 
 
 def test_attribute_pyspy_inclusive_share_is_against_leaf_total_not_sum_of_inclusive():
-    # Review's second round, finding 8's own failing input: f spans this
+    # f spans this
     # whole 10ms bucket, g is nested inside it for 3ms. Summing every
     # frame's own inclusive time as the denominator (f: 10ms, g: 3ms,
-    # "total" 13ms) gave f a 77% share of a bucket it was open for the
-    # entirety of; the share must be against the bucket's own total
+    # "total" 13ms) would give f only a 77% share of a bucket it was
+    # open for the entirety of; the share must be against the bucket's own total
     # sampled (leaf) time, which both f and g's self_ranges already sum
     # to exactly (10ms), so f's own share is 100%.
     index = IntervalIndex([{"step": 1, "phase": None, "start_ns": 0, "end_ns": 10_000_000}])
@@ -465,7 +459,7 @@ def test_attribute_pyspy_inclusive_share_is_against_leaf_total_not_sum_of_inclus
 
 
 def test_attribute_pyspy_a_root_frame_in_a_deep_stack_gets_its_real_share():
-    # The same bug, at a deeper stack: a root frame open for the whole
+    # The same share calculation, at a deeper stack: a root frame open for the whole
     # bucket with 19 frames nested somewhere inside it must still get
     # (close to) a 100% inclusive share, not roughly 1/20th from summing
     # every depth's own inclusive time as the denominator.
@@ -480,7 +474,6 @@ def test_attribute_pyspy_a_root_frame_in_a_deep_stack_gets_its_real_share():
 
 
 def test_attribute_pyspy_counts_a_recursive_frame_once():
-    # Review's second round, finding 8's "count recursive frames once":
     # `fib` recurses 3 levels deep, each one open for the same 10ms
     # bucket's whole span; summing each occurrence's inclusive time
     # independently would report 30ms of "fib" in a 10ms bucket.
@@ -505,14 +498,14 @@ def test_attribute_pyspy_unattributed_time_outside_every_step():
 
 
 def test_attribute_pyspy_does_not_merge_two_threads_concurrently_in_the_same_frame():
-    # Review's third round, finding 6: two threads each running their own
+    # Two threads each running their own
     # 10ms occurrence of a frame called "wait", fully overlapping in
     # time, are two real, concurrently-running 10ms spans -- 20ms of
     # real wall-clock work -- not one recursive call merged down to
     # 10ms. Merging by bare frame name alone (ignoring which thread a
-    # span came from) used to collapse them into one 10ms inclusive
+    # span came from) would collapse them into one 10ms inclusive
     # range while leaf time (credited per span occurrence, already
-    # thread-safe) still summed to 20ms -- inclusive *smaller* than
+    # thread-safe) still sums to 20ms -- inclusive *smaller* than
     # leaf, a contradiction, since every leaf sample of a frame is by
     # definition also inside that frame's own inclusive time.
     index = IntervalIndex([{"step": 1, "phase": None, "start_ns": 0, "end_ns": 10_000_000}])
@@ -533,7 +526,7 @@ def test_attribute_pyspy_does_not_merge_two_threads_concurrently_in_the_same_fra
 def test_attribute_pyspy_qualifies_two_same_named_frames_from_different_files():
     # Two functions that happen to share a name but live in different
     # files must not be merged into one row either (the same grouping
-    # key finding 6's fix needs also keeps filenames apart).
+    # key that keeps threads apart also keeps filenames apart).
     index = IntervalIndex([{"step": 1, "phase": None, "start_ns": 0, "end_ns": 10_000_000}])
     spans = [
         {"frame": "forward", "filename": "a.py", "start_ns": 0, "end_ns": 4_000_000,
@@ -552,15 +545,14 @@ def test_attribute_pyspy_qualifies_two_same_named_frames_from_different_files():
     assert leaf_by_frame["forward (b.py)"] == pytest.approx(6.0)
 
 
-# ---- real captures (review findings 1, 2, 22) -----------------------
+# ---- real captures ----------------------------------------------------
 #
-# e2e/fixtures/README.md (issue #180's e2e run): real `perf script -k
-# CLOCK_MONOTONIC -g` and real `py-spy record --format chrometrace`
-# output against a real vLLM EngineCore process, not text built by hand
-# to match this module's own parser. The real `py-spy` capture surfaced
-# one more gap neither review finding anticipated: a real capture's
+# Real `perf script -k CLOCK_MONOTONIC -g` and real `py-spy record
+# --format chrometrace` output against a real vLLM EngineCore process,
+# not text built by hand to match this module's own parser (see
+# ``fixtures/README.md`` for provenance). A real `py-spy` capture's
 # top-level JSON value is a bare *list* of events, not a
-# ``{"traceEvents": [...]}`` object -- ``parse_pyspy_chrometrace`` now
+# ``{"traceEvents": [...]}`` object -- ``parse_pyspy_chrometrace``
 # accepts both.
 
 def _read_fixture(name):
@@ -569,16 +561,15 @@ def _read_fixture(name):
 
 
 def test_real_perf_script_capture_parses_without_refusal():
-    # The README records that an earlier version of this parser refused
-    # this exact file ("no per-sample perf script lines found") -- the
-    # default `perf script` column set it was checked against (review
-    # finding 2) and a header line with no inline symbol, only indented
-    # call-chain lines below it (`perf record -g`), which review finding
-    # 2's own fixtures did not happen to exercise.
+    # This real capture's default `perf script` column set and its
+    # header lines (no inline symbol, only indented call-chain lines
+    # below it from `perf record -g`) differ from the hand-built
+    # fixtures above, so this exercises the parser against the real
+    # shape instead.
     samples = parse_perf_script(_read_fixture("real-vllm-perf.script.sample.txt"))
     assert len(samples) > 0
-    # This capture's header lines carry a bare thread id, no pid/tid pair
-    # (review finding 2): every sample's own pid is unknown.
+    # This capture's header lines carry a bare thread id, no pid/tid
+    # pair: every sample's own pid is unknown.
     assert all(pid is None for _, pid, _ in samples)
     assert all(frame for _, _, frame in samples)
 
