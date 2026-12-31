@@ -9,18 +9,27 @@ from conftest import load
 migrate = load("migrate")
 record = load("record")
 
+_UNSET = object()  # tells legacy_record() to omit visible_devices entirely, vs. set it to None
+
 
 def legacy_record(impl="cublas", run_id="run-1", replica=0, uuid="GPU-a", toolchain="upstream",
                   mode="bench", error=None, skipped=None, power_limit_w=None, clocks_max_sm_mhz=None,
-                  profile=None):
+                  profile=None, visible_devices=_UNSET):
     """A #168 (kernel-bench/v1) record, built by hand (conftest.make_record
-    now builds the new format)."""
+    now builds the new format).
+
+    ``visible_devices``, when given, is the *raw* value #168's own
+    (unfixed) envinfo.py wrote -- a string such as ``"void"``, not the
+    array migrate must produce (see
+    test_migrate_converts_a_raw_visible_devices_string_from_a_real_main_record)."""
     rounds = [1.0, 1.0, 1.0] if error is None and skipped is None else []
     accelerator = {"type": "nvidia-gpu", "name": "fake", "driver": "0", "uuid": uuid}
     if power_limit_w is not None:
         accelerator["power_limit_w"] = power_limit_w
     if clocks_max_sm_mhz is not None:
         accelerator["clocks_max_sm_mhz"] = clocks_max_sm_mhz
+    if visible_devices is not _UNSET:
+        accelerator["visible_devices"] = visible_devices
     rec = {
         "record": "kernel-bench/v1", "run_id": run_id, "mode": mode, "replica": replica,
         "time_utc": "2026-12-20T00:00:00Z",
@@ -193,3 +202,67 @@ def test_migrate_treats_a_null_replica_as_zero():
     record.check(new)
     assert new["replica"] == 0
     assert new["record_id"] == f"{new['run_id']}/0/att-1/0"
+
+
+# -- visible_devices: converted, not passed through raw (real-GPU round 4) -
+
+def test_migrate_converts_a_raw_visible_devices_string_from_a_real_main_record():
+    # origin/main's own (unfixed) envinfo.py writes
+    # accelerator.visible_devices as a raw string -- "void" on a real,
+    # unmodified Kubernetes GPU Pod (the NVIDIA device plugin sets
+    # NVIDIA_VISIBLE_DEVICES=void). migrate must not pass that string
+    # through unconverted: the schema requires an array or null. The real
+    # value is taken from a real `main` bench of cublas gemm on an A10G
+    # (e2e/round4/outputs/main-old-schema.jsonl), with the real GPU UUID
+    # replaced by the placeholder already used throughout this file.
+    old = legacy_record(visible_devices="void")
+    [new] = migrate.migrate_records([old], attempt="att-1")
+    record.check(new)
+    assert new["accelerator"]["details"]["visible_devices"] == ["void"]
+
+
+def test_migrate_converts_a_comma_separated_visible_devices_string():
+    old = legacy_record(visible_devices="0,1,2")
+    [new] = migrate.migrate_records([old], attempt="att-1")
+    record.check(new)
+    assert new["accelerator"]["details"]["visible_devices"] == ["0", "1", "2"]
+
+
+def test_migrate_leaves_an_absent_visible_devices_as_null():
+    old = legacy_record()  # no visible_devices key at all, as #168 always wrote before envinfo existed
+    [new] = migrate.migrate_records([old], attempt="att-1")
+    record.check(new)
+    assert new["accelerator"]["details"].get("visible_devices") is None
+
+
+# -- render_lines / write_atomically: no partial --out on a bad record -----
+
+def test_render_lines_validates_every_record_before_any_file_is_touched():
+    [new] = migrate.migrate_records([legacy_record()], attempt="att-1")
+    [line] = migrate.render_lines([new])
+    assert line == record.dumps(new)
+
+
+def test_render_lines_raises_invalid_record_for_a_record_that_fails_the_schema():
+    broken = dict(migrate.migrate_records([legacy_record()], attempt="att-1")[0])
+    del broken["layout"]
+    with pytest.raises(record.InvalidRecord):
+        migrate.render_lines([broken])
+
+
+def test_write_atomically_refuses_to_replace_an_existing_out_file(tmp_path):
+    out = tmp_path / "new.jsonl"
+    out.write_text("already here\n", encoding="utf-8")
+    with pytest.raises(FileExistsError):
+        migrate.write_atomically(str(out), ['{"a": 1}'])
+    # The existing file is untouched, and no stray temporary file survives
+    # in the same directory.
+    assert out.read_text(encoding="utf-8") == "already here\n"
+    assert list(tmp_path.iterdir()) == [out]
+
+
+def test_write_atomically_leaves_nothing_behind_when_out_does_not_yet_exist_and_succeeds(tmp_path):
+    out = tmp_path / "new.jsonl"
+    migrate.write_atomically(str(out), ["line one", "line two"])
+    assert out.read_text(encoding="utf-8") == "line one\nline two\n"
+    assert list(tmp_path.iterdir()) == [out]

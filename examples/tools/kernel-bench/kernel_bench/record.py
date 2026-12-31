@@ -489,17 +489,38 @@ def read_jsonl(path, notes=None, warnings=None, legacy=None):
     return records
 
 
-def parse_legacy_lines(lines, unreadable=None, line_numbers=None):
+def parse_legacy_lines(lines, problems=None, line_numbers=None):
     """Like ``parse_lines``, but for #168's ``kernel-bench/v1`` lines (for
     ``migrate``). When ``line_numbers`` is given, the 1-based line number
     of each returned record is appended to it, positionally matching the
     returned list -- so a caller can later say exactly which line of
     which file a record came from, for ``migrate``'s own error
-    messages."""
+    messages.
+
+    No non-blank line is ever dropped with nothing to show for it: when
+    ``problems`` is given, one ``(line_number, reason)`` pair is appended
+    for every line that is not migrated, through the one path below
+    (``problems.append``) regardless of which of the three reasons
+    applies, so a caller reports all three the same way. ``reason`` is
+    one of ``"already in the new format"`` (the line is a valid
+    ``accelbench/v1alpha1`` record -- most likely this file was migrated
+    once already, and is being passed to ``migrate`` again by mistake),
+    ``"not a kernel-bench record"`` (anything else that does not start
+    like a #168 line -- garbage input, a comment, a line copied from an
+    unrelated file), or ``"unreadable"`` (the line starts like a #168
+    record but is not valid JSON, or not a JSON object -- for example cut
+    off when a log stream stopped). A blank line is the only line this
+    function skips silently, with no entry in ``problems`` at all, since
+    it carries no information to report."""
     out = []
     for n, line in enumerate(lines, 1):
         line = line.strip()
+        if not line:
+            continue
         if not is_legacy_record_line(line):
+            if problems is not None:
+                reason = "already in the new format" if is_record_line(line) else "not a kernel-bench record"
+                problems.append((n, reason))
             continue
         try:
             rec = json.loads(line)
@@ -509,8 +530,8 @@ def parse_legacy_lines(lines, unreadable=None, line_numbers=None):
             out.append(rec)
             if line_numbers is not None:
                 line_numbers.append(n)
-        elif unreadable is not None:
-            unreadable.append(n)
+        elif problems is not None:
+            problems.append((n, "unreadable"))
     return out
 
 
@@ -519,15 +540,19 @@ def read_legacy_jsonl(path, notes=None, sources=None):
     ``sources`` is given, one ``"path:line"`` string is appended to it per
     record returned, positionally matching the returned list -- pass it
     straight through to ``migrate.migrate_records``, which prefixes every
-    error with the one that names the failing record."""
-    unreadable = []
+    error with the one that names the failing record.
+
+    When ``notes`` is given, one ready-to-print ``"path:line: reason"``
+    string is appended for every line ``parse_legacy_lines`` reports a
+    problem for (see its own docstring for the three reasons) -- one line
+    of input, one line of output, so a long run does not hide how many
+    lines, or which ones, were not migrated."""
+    problems = [] if notes is not None else None
     line_numbers = [] if sources is not None else None
     with open(path, encoding="utf-8") as f:
-        records = parse_legacy_lines(f, unreadable, line_numbers)
-    if unreadable and notes is not None:
-        shown = ", ".join(str(n) for n in unreadable[:10]) + (", ..." if len(unreadable) > 10 else "")
-        notes.append(f"{path}: {len(unreadable)} legacy record line(s) could not be read and were skipped "
-                     f"(line {shown})")
+        records = parse_legacy_lines(f, problems, line_numbers)
+    if problems:
+        notes.extend(f"{path}:{n}: {reason}" for n, reason in problems)
     if sources is not None:
         sources.extend(f"{path}:{n}" for n in line_numbers)
     return records
