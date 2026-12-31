@@ -64,7 +64,7 @@ frame's own ``filename`` is the literal string ``"<string>"`` (py-spy's
 own placeholder, not a real path) -- see ``tests/unit/fixtures/
 real-vllm-pyspy.sample.json`` and its README. Whether sibling spans on
 one thread ever overlap, and whether ``"X"`` events ever nest, remain
-unchecked against a real capture (no such capture has been seen yet);
+unchecked against a real capture;
 ``test_cpu_attribution.py``'s own worked examples cover both cases so
 the code does not assume either way.
 

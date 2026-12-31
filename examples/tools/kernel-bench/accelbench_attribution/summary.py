@@ -64,8 +64,17 @@ def render_nsys_summary(data):
     unavailable = None  # (time_ms, kernel_row) -- highest-time kernel with a stated reason instead
     for row in data["per_interval"]:
         lines.append(f"\n{_label(row['step'], row['phase'])}:")
+        gap = row["non_kernel_gap_per_execution_ms"]
+        # None only when executions is 0 (nsys_attribution.attribute's own
+        # docstring): an interval a device op was attributed to by launch
+        # time, but the seeding loop above never counted an occurrence
+        # for (time-tagged seeding and time-overlap device-op attribution
+        # can disagree on an untagged phase that opens before the step it
+        # ends up folded into). Rendered as "n/a" rather than crashing
+        # ":.3f" on None.
+        gap_text = f"{gap:.3f}ms" if gap is not None else "n/a (0 executions)"
         lines.append(f"  wall={row['wall_time_ms']:.3f}ms kernel={row['kernel_time_ms']:.3f}ms "
-                      f"non_kernel_gap_per_execution={row['non_kernel_gap_per_execution_ms']:.3f}ms "
+                      f"non_kernel_gap_per_execution={gap_text} "
                       f"calls={row['executions']}")
         for k in row["top_kernels"][:TOP_ROWS]:
             aten = f" aten_op={k['aten_op']} shapes={k['aten_shapes']}" if k["aten_op"] else ""

@@ -4,8 +4,8 @@ capture (RFC #169 section 8/14).
 Every other test of this extractor (``test_nsys_attribution.py``) builds
 its own hand-written SQLite fixture, which can hide a bug a real capture
 would expose: a hand-written fixture's own
-``globalPid`` column was never packed the way a real Nsight Systems
-export's is (see
+``globalPid`` column is not packed the way a real Nsight Systems
+export packs it (see
 ``test_nsys_attribution.py``'s
 ``test_two_processes_reusing_the_same_correlation_id_and_domain_id_do_not_collide``,
 right next to this file, which packs it the real way): a hand-written

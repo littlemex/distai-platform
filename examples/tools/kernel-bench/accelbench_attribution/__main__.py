@@ -15,9 +15,9 @@ docstring): ``<out-dir>/derived/<replica>-<attempt>/<n>/
         --perf perf.script --pyspy pyspy.chrometrace.json \\
         --pyspy-sidecar pyspy.sidecar.json
 
-``--attempt`` and ``--replica`` are required for ``nsys`` (there is no
-step file to read them from; ``--replica`` still defaults to ``"0"``
-there) but optional for ``cpu`` (read from ``--steps``'s own first
+``--attempt`` is required for ``nsys`` (there is no step file to read
+it from); ``--replica`` is optional there too, defaulting to ``"0"``.
+Both are optional for ``cpu`` (read from ``--steps``'s own first
 interval line when not given).
 
 stdout prints exactly one line per derived file written: the path

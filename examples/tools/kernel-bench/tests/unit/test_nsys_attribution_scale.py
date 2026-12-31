@@ -14,8 +14,8 @@ synthetic capture with about 200,000 kernels and about 50,000 ATen
 ranges -- large enough that an O(kernels x ranges) scan (about 10**10
 comparisons here) would not finish in any reasonable CI time budget --
 and requires ``attribute()`` itself to finish within ``TIME_BUDGET_S``
-on the runner this is intended to run on (a shared EC2 CPU-only runner,
-not a laptop).
+on the CI runner this is intended to run on (a shared, CPU-only
+machine, not a developer's own laptop).
 """
 
 import sqlite3

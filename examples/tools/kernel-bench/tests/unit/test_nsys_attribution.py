@@ -28,6 +28,7 @@ from accelbench_attribution.nsys_attribution import (
     _pid_of,
     attribute,
 )
+from accelbench_attribution.summary import render_nsys_summary
 
 FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures")
 
@@ -349,6 +350,49 @@ def test_a_phase_tagged_with_a_step_opened_after_that_step_already_ended():
     assert rollout["executions"] == 1
 
 
+def test_an_untagged_phase_opened_before_its_overlapping_step_gets_a_zero_execution_row_with_a_null_gap():
+    # An untagged phase (no NVTX int64 payload at all) is seeded into a
+    # bucket by the time-point lookup in the main seeding loop below --
+    # the step containing *the phase's own start*. When the phase opens
+    # before any step does, that lookup finds no enclosing step and the
+    # phase is never seeded at all (no bucket, no execution counted).
+    # A kernel launched later, once a step has opened while the phase is
+    # still open, is still attributed to (step, phase) by the device-op
+    # loop's own, separate time-overlap lookup (IntervalIndex.
+    # attribute_many, keyed on the *kernel's launch* time, not the
+    # phase's start) -- creating this bucket for the first time with
+    # kernel time but no execution ever counted into it. This is a
+    # legitimate, if unusual, result (device_ops=1, executions=0,
+    # non_kernel_gap_per_execution_ms=None), not data corruption: the
+    # derived file still writes it (data is unconstrained JSON, null is
+    # a valid value), but render_nsys_summary's ":.3f" formatting of a
+    # None gap must not crash on it.
+    conn = _connect()
+    _strings(conn, {1: "accelbench.step", 2: "accelbench.phase.rollout", 3: "kernelA"})
+    _domain_create(conn, 100, 1)
+    _domain_create(conn, 200, 2)
+    _nvtx_range(conn, 200, 0, 10_000, text="rollout")       # untagged phase: [0, 10_000)
+    _nvtx_range(conn, 100, 2_000, 8_000, int64_value=7)     # step 7: [2_000, 8_000), opens after the phase
+    _runtime_call(conn, correlation_id=1, start=3_000, end=3_010)  # launched inside both
+    _kernel(conn, correlation_id=1, start=0, end=100, name_string_id=3)
+    data = attribute(conn)
+    by_bucket = {(row["step"], row["phase"]): row for row in data["per_interval"]}
+    assert (7, "rollout") in by_bucket
+    rollout = by_bucket[(7, "rollout")]
+    assert rollout["device_ops"] == 1
+    assert rollout["executions"] == 0
+    assert rollout["non_kernel_gap_per_execution_ms"] is None
+    # The derived file's writer needs only JSON-serializability (the
+    # envelope's own "data" field is unconstrained, validated by this
+    # module's code, not a schema -- derived-v1alpha1.json's own
+    # description); None becomes JSON null, not a write-time failure.
+    json.dumps(rollout)
+    # Reproduces the bug: before the fix, formatting a None gap with
+    # ":.3f" raises TypeError here.
+    text = render_nsys_summary(data)
+    assert "n/a" in text
+
+
 # ---- the gap's divisor is executions, and a copy is not a kernel -----
 
 def test_non_kernel_gap_per_execution_ms_divides_by_executions_not_device_op_count():
@@ -371,7 +415,7 @@ def test_non_kernel_gap_per_execution_ms_divides_by_executions_not_device_op_cou
     assert row["non_kernel_gap_per_execution_ms"] == pytest.approx(7.0)
 
 
-def test_memcpy_and_memset_time_is_kept_out_of_kernel_time_and_the_gap():
+def test_memcpy_and_memset_time_is_kept_out_of_kernel_time_but_stays_inside_the_gap():
     conn = _connect()
     _strings(conn, {1: "accelbench.step", 2: "kernelA"})
     _domain_create(conn, 100, 1)
@@ -388,7 +432,9 @@ def test_memcpy_and_memset_time_is_kept_out_of_kernel_time_and_the_gap():
     assert row["kernel_time_ms"] == pytest.approx(2.0)  # the memcpy's 4ms is not counted here
     assert row["copy_time_ms"] == pytest.approx(4.0)
     assert row["device_ops"] == 2
-    # Still (wall / executions) - (kernel / executions), unaffected by the copy.
+    # Still (wall / executions) - (kernel / executions): the memcpy's 4ms is not
+    # subtracted here either, so it stays inside this 8ms gap rather than being
+    # accounted for on its own.
     assert row["non_kernel_gap_per_execution_ms"] == pytest.approx(10.0 - 2.0)
 
 

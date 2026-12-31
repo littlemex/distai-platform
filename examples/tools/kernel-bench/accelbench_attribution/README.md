@@ -290,15 +290,16 @@ split by step" (RFC #169 section 14).
 
 ### Known limitation: `perf`'s own samples can land entirely in `unattributed` on a very short step
 
-A real, short (180-step, sub-millisecond-per-step) training loop capture had every one of 3,151
-real, symbol-resolved `perf` samples counted as `unattributed`, while the same run's `py-spy`
-samples attributed normally (138/138 `per_interval` rows non-empty) -- the opposite of a longer,
-busier capture, where `perf` attributed cleanly. This extractor's own time-window join is exact (a
-sample's timestamp either falls inside a step/phase interval or it does not); the likely cause is
-`perf`'s own sampling period being coarser than this particular loop's own step duration, not a
-parsing or join defect -- the samples it read were real and symbol-resolved, just statistically
-unlikely to land inside a window that short. Not yet reproduced against a longer capture; if this
-recurs on a production-length run, treat it as a real defect, not this same benign cause.
+`perf`'s own sampling period can be coarser than a very short step's duration, so every sample it
+captured can land in `unattributed` by chance even though every sample was real and
+symbol-resolved: this extractor's own time-window join is exact (a sample's timestamp either falls
+inside a step/phase interval or it does not), so a sampling period coarser than the step is a
+sampling-granularity effect, not a parsing or join defect. A 180-step, sub-millisecond-per-step
+training loop capture showed this: all 3,151 `perf` samples landed in `unattributed`, while the
+same run's `py-spy` samples attributed normally (138/138 `per_interval` rows non-empty). On a
+capture where this happens, check `perf record`'s own sampling period (`-F`/`-c`) against the
+step's duration, and prefer `py-spy` for a step this short; a capture with the same symptom at a
+production-length step duration is a real defect, not this cause.
 
 ### The `--pyspy-sidecar` file
 
@@ -401,7 +402,7 @@ generic "re-run with `--pytorch=autograd-shapes-nvtx`" suggestion, which
 would be misleading when the real gap is structural, not missing data:
 
 ```text
-No kernel_bench case could be suggested for the highest-time recognized op (_vllm_fa2_C::varlen_fwd):
+No kernel_bench case could be suggested for the highest-time recognized op (flash::flash_fwd_splitkv_kernel<...>):
   _vllm_fa2_C::varlen_fwd's key/value are vLLM's paged KV-cache buffer (shape [18662, 64, 2, 64]), not a per-call tensor: the real per-sequence context length (s_kv) lives in block_table's and cu_seqlens_k's own values, which --pytorch=autograd-shapes-nvtx's shapes-only capture never records, so no kernel_bench attention case (a dense, uniform-length [B, H, S, D] shape) can be built from this call. Read from the capture: total_q=512, h=14, d=64, b=256 sequences (from cu_seqlens_q). kernel_bench would need an attention case that accepts real per-sequence lengths and a paged KV cache, not a single uniform S across the batch.
 ```
 

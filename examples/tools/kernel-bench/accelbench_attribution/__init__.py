@@ -11,6 +11,5 @@ library (``sqlite3``, ``json``, ``re``, ...): see ``../README.md``'s
 "Running the tests" for why this extends the core's own stdlib-only rule
 to this package too. This package sits alongside the schema that defines
 its derived-file shape (``kernel_bench/ids.py`` and
-``kernel_bench/schemas/``); if that schema's own ownership changes, this
-package's placement may move with it.
+``kernel_bench/schemas/``).
 """

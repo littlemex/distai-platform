@@ -49,16 +49,18 @@ own pin is updated, and update this citation together with it):
   launch call (``cudaGraphLaunch``/``cuGraphLaunch``, itself a normal
   ``CUPTI_ACTIVITY_KIND_RUNTIME`` row with its own ``correlationId``)
   rather than to the capture-time launch; that one claim is not checked
-  against a real capture (no GPU run) and is flagged in ``../README.md``
-  "Known issues".
+  against a real capture of a CUDA-graph-using workload, and is flagged
+  in ``../README.md`` "Known issues".
 - ``CUPTI_ACTIVITY_KIND_MEMCPY``, ``CUPTI_ACTIVITY_KIND_MEMSET`` -- used
   when present (tables are created lazily; a capture with no memcpy/memset
   activity has neither), same shape as the kernel table for the columns
   used here (``start``, ``end``, ``correlationId``, ``globalPid`` when the
   export has it), reported as their own device-op kind instead of a
-  kernel name, and kept **out of** ``kernel_time_ms``/``non_kernel_gap_per_execution_ms``
-  (a copy is not a kernel; their time is reported
-  separately, under ``copy_time_ms``).
+  kernel name, and kept **out of** ``kernel_time_ms`` (a copy is not a
+  kernel; their time is reported separately, under ``copy_time_ms``,
+  which is not subtracted from ``non_kernel_gap_per_execution_ms``
+  either -- copy time can remain inside the gap rather than being
+  accounted for on its own).
 - ``CUPTI_ACTIVITY_KIND_RUNTIME`` -- one row per CUDA runtime API call on
   the CPU (``cudaLaunchKernel``, ``cudaGraphLaunch``, ...): ``start``,
   ``end`` (host ns; this call's own CPU interval is what gets matched
@@ -99,9 +101,9 @@ and, despite the page's prose reading as if ``globalPid`` (present on
 ``CUPTI_ACTIVITY_KIND_KERNEL`` and, when the export has it, the
 memcpy/memset tables) already carried the decoded PID on its own, a real
 capture disproves that: a kernel row's ``globalPid`` for a process whose
-real pid is, say, ``1946`` can be ``(0x1000000 + 1946) * 0x1000000 ==
-281507625172992`` -- ``_pid_of``'s own formula, applied to that value,
-still recovers ``1946``, the same way it would from a ``globalTid`` --
+pid is, say, ``4242`` can be ``(0x1000000 + 4242) * 0x1000000 ==
+281546145660928`` -- ``_pid_of``'s own formula, applied to that value,
+still recovers ``4242``, the same way it would from a ``globalTid`` --
 so reading ``globalPid`` raw does not match any process a capture has
 launches for, and every kernel silently becomes unattributed.
 ``_device_ops`` therefore
@@ -800,7 +802,9 @@ def attribute(conn, pid=None):
     (kernel device time only, launched anywhere inside this interval,
     inclusive of any nested phase for a whole-step row),
     ``copy_time_ms`` (memcpy/memset device time, kept out of
-    ``kernel_time_ms``/``non_kernel_gap_per_execution_ms``),
+    ``kernel_time_ms`` but reported separately and not subtracted from
+    ``non_kernel_gap_per_execution_ms``, so copy time can remain inside
+    the gap rather than being accounted for on its own),
     ``device_ops`` (total kernel+memcpy+memset count, reported for
     visibility only -- it is not the gap's divisor), ``non_kernel_gap_per_execution_ms``
     (``wall_time_ms / executions - kernel_time_ms / executions``),
