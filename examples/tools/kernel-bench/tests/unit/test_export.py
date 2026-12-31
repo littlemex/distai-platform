@@ -1080,6 +1080,53 @@ def test_cli_refuses_a_second_export_into_a_derived_out_dir_an_earlier_export_al
     assert not out_b.exists()
 
 
+def test_cli_export_batch_collects_known_values_across_separate_input_files(tmp_path):
+    # item 4: collection used to be per record, so a value that leaked
+    # from one record's own "drop"/"replace" field was never checked
+    # against a *different* record of the same export batch.
+    cli = load("cli")
+    rec_a = _small_record("run-a", 0, "att-1")
+    rec_a["layout"] = {"b": {"note": "team-shadow-ops"}}
+    rec_b = _small_record("run-b", 0, "att-2")
+    rec_b["shape"] = dict(rec_b["shape"], source="suite-team-shadow-ops-v2")
+    file_a, file_b = tmp_path / "a.jsonl", tmp_path / "b.jsonl"
+    file_a.write_text(record.dumps(rec_a) + "\n", encoding="utf-8")
+    file_b.write_text(record.dumps(rec_b) + "\n", encoding="utf-8")
+
+    # record B alone: nothing in this one record's own fields marks
+    # "team-shadow-ops" as sensitive -- it only becomes known because of
+    # record A, which is not part of this export call.
+    assert cli.main(["export", "--public", str(file_b), "--out", str(tmp_path / "b-alone.jsonl")]) == 0
+
+    # record A and B together: A's own "layout" (wholesale "replace")
+    # puts "team-shadow-ops" into the batch-wide known set, which must
+    # then also catch it surfacing raw in B's own unrelated "keep" field.
+    with pytest.raises(SystemExit):
+        cli.main(["export", "--public", str(file_a), str(file_b), "--out", str(tmp_path / "together.jsonl")])
+
+
+def test_cli_deny_file_adds_operator_named_values_to_the_known_value_check(tmp_path):
+    # item 4: a name the operator knows is internal but no field of this
+    # schema ever holds -- added on top of what the check already
+    # collects from this record's own "drop"/"replace" fields.
+    cli = load("cli")
+    rec = _small_record("run-a", 0, "att-1")
+    rec["shape"] = dict(rec["shape"], source="suite-team-shadow-ops-v2")
+    infile = tmp_path / "records.jsonl"
+    infile.write_text(record.dumps(rec) + "\n", encoding="utf-8")
+
+    # No deny list: this record's own fields never mark "team-shadow-ops"
+    # as sensitive on their own (it is free text in a "keep" field with
+    # no allow list), so the export succeeds.
+    assert cli.main(["export", "--public", str(infile), "--out", str(tmp_path / "clean.jsonl")]) == 0
+
+    deny_file = tmp_path / "deny.txt"
+    deny_file.write_text("team-shadow-ops\n", encoding="utf-8")
+    with pytest.raises(SystemExit):
+        cli.main(["export", "--public", str(infile), "--out", str(tmp_path / "denied.jsonl"),
+                  "--deny-file", str(deny_file)])
+
+
 def test_cli_requires_derived_out_dir_when_a_derived_file_is_given(tmp_path):
     cli = load("cli")
     derived_path = tmp_path / "derived.json"
