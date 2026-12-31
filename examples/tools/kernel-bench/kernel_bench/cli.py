@@ -155,6 +155,14 @@ def parser():
                    help="directory to write each scrubbed derived/ file under, at its own rebuilt "
                         "derived/<replica>-<attempt>/<n>/<extractor>-<version>.json path; required when a "
                         "derived/ file is among the inputs")
+    e.add_argument("--map-out", default=None, metavar="FILE",
+                   help="private JSON file mapping every opaque substitute this export handed out back to "
+                        "the real value it stands for (export.ExportState.mapping); never written unless "
+                        "given explicitly, and never meant to be published -- it exists only so the "
+                        "operator who ran this export can trace a substitute back later. A substitute from "
+                        "one export never matches the same real value's substitute from a separate export "
+                        "(a fresh, random nonce every time), so this file and the --out it maps are a pair: "
+                        "neither is useful without the other")
     return p
 
 
@@ -394,6 +402,14 @@ def main(argv=None):
             # instead of trying to make substitutes consistent across two
             # separate calls.
             p.error(f"--out {opts.out!r} already exists and is not empty; write one export to one new file")
+        if opts.map_out and os.path.exists(opts.map_out) and os.path.getsize(opts.map_out) > 0:
+            # Same reasoning as --out immediately above: --map-out's own
+            # mapping is specific to this one ExportState's own nonce
+            # (item 5), so appending a second export's mapping onto an
+            # existing one would mix two unrelated nonces under one file
+            # with no way to tell which substitute came from which.
+            p.error(f"--map-out {opts.map_out!r} already exists and is not empty; write one export's "
+                    "mapping to one new file")
         state = export_mod.ExportState()
         records_in, derived_in = [], []
         for path in opts.files:
@@ -490,8 +506,16 @@ def main(argv=None):
             except FileExistsError:
                 p.error(f"{out_path} already exists; refusing to overwrite a derived file this export "
                         "already wrote")
+        if opts.map_out:
+            # Written last, after --out and every derived file are
+            # already safely on disk -- if something above had failed
+            # partway, there would be no mapping whose own substitutes
+            # do not fully match what actually got published.
+            with open(opts.map_out, "w", encoding="utf-8") as f:
+                json.dump(state.mapping(), f, allow_nan=False, separators=(", ", ": "), indent=2)
         print(f"kernel-bench: exported {len(exported_records)} record(s) to {opts.out}"
-              + (f" and {len(exported_derived)} derived file(s) to {opts.derived_out_dir}" if derived_in else ""),
+              + (f" and {len(exported_derived)} derived file(s) to {opts.derived_out_dir}" if derived_in else "")
+              + (f" (mapping: {opts.map_out})" if opts.map_out else ""),
               file=sys.stderr)
         return EXIT_OK
     if opts.mode == "compare":
