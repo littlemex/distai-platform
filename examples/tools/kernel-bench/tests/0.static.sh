@@ -106,8 +106,16 @@ fi
 
 echo "=== no internal review-history references ==="
 # --exclude keeps this check from matching its own pattern string below.
+# "finding [0-9]" alone (not only "review finding") catches every other
+# way a citation was actually phrased in this tree -- "bug finding 7",
+# "(finding 20)", "(finding 1)", or "review" and "finding" split onto two
+# lines by an 79-column comment wrap ("...any more (review\n# finding 9,
+# round 2: ...")), none of which the literal two-word phrase "review
+# finding" on one line would have caught. "finding" with no number after
+# it is never itself a citation (nor used as the English verb anywhere in
+# this tree), so this cannot flag a legitimate sentence.
 REVIEW_HISTORY_MATCHES="$(grep -rniE --exclude="$(basename "${BASH_SOURCE[0]}")" \
-    "review finding|strict round" "${BASE_DIR}/README.md" "${BASE_DIR}/kernel_bench" "${BASE_DIR}/tests" 2>/dev/null || true)"
+    "finding [0-9]+|strict round" "${BASE_DIR}/README.md" "${BASE_DIR}/kernel_bench" "${BASE_DIR}/tests" 2>/dev/null || true)"
 if [[ -n "${REVIEW_HISTORY_MATCHES}" ]]; then
     echo "${REVIEW_HISTORY_MATCHES}"
     check "no internal review-history references (review finding / round) in README.md, kernel_bench, tests" 1

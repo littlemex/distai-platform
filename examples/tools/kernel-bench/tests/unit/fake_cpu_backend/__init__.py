@@ -30,8 +30,8 @@ tuning, mid-run failure and accuracy, not just one trivial kernel:
   call from the interleaved rounds onward -- a real mid-run failure
   driven through the whole engine (not only the narrower fakes in
   ``test_measurement.py``), exercising ``timing.interleaved``'s discard
-  (finding 1) and ``schedule.order_record``'s executed-order ``balanced``
-  (finding 10) end to end.
+  and ``schedule.order_record``'s executed-order ``balanced``
+  end to end.
 
 ``accuracy_check`` is a real check (not
 ``lambda op: None``, a backend that declines every accuracy check): the

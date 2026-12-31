@@ -136,8 +136,8 @@ class Backend:
     # (index) -> this backend's notion of compute capability (opaque to
     # the engine; only ever handed back to this backend's own functions).
     capability: Callable[[int], object]
-    # (accelerator) -> {mode, set_by, evidence, requested, limits} (review
-    # finding 3); start from ``default_clock_policy`` and add to it.
+    # (accelerator) -> {mode, set_by, evidence, requested, limits}; start
+    # from ``default_clock_policy`` and add to it.
     clock_policy: Callable[[dict], dict]
     # (op) -> every Impl this backend has for the op (the engine's
     # ``select`` filters this by name, default-selection and

@@ -33,13 +33,12 @@ def test_backend_object_advertises_the_same_timer_methods_the_function_knows():
         assert callable(cuda_backend.BACKEND.timer(method))
 
 
-# -- toolchain_record()/clock_policy() against a patched envinfo (review
-# finding 11, round 2: the move under backends/cuda/ dropped the test
-# that named all four CUDA version keys, and its replacement -- if any --
-# only ever checked keys it chose itself, so a mutation that drops one of
+# -- toolchain_record()/clock_policy() against a patched envinfo: a test
+# that names all four CUDA version keys explicitly, so a mutation that
+# drops one of
 # the real four from _TOOLCHAIN_VERSION_KEYS, or that makes clock_policy
 # ignore the accelerator's own details and return the bland default
-# instead, would still pass) --
+# instead, does not silently pass --
 
 _FAKE_TOOLCHAIN_INFO = {
     "name": "upstream", "python": "3.12.3", "packages": {"transformers": "6.1.0"},
@@ -51,8 +50,8 @@ _FAKE_TOOLCHAIN_INFO = {
 def test_toolchain_record_names_all_four_cuda_version_keys(monkeypatch):
     # The mutation this guards against: dropping any one of these four
     # from _TOOLCHAIN_VERSION_KEYS silently stops that key from reaching
-    # toolchain.versions, so a tuned-store entry tagged with it (review
-    # finding 3) could replay across a real version change undetected.
+    # toolchain.versions, so a tuned-store entry tagged with it
+    # could replay across a real version change undetected.
     monkeypatch.setattr(cuda_backend.envinfo, "toolchain_info", lambda: dict(_FAKE_TOOLCHAIN_INFO))
     rec = cuda_backend.toolchain_record()
     for key, value in {"python": "3.12.3", "torch_cuda": "12.8", "cudnn": 90800,

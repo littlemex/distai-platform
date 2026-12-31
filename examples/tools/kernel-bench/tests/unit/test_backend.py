@@ -219,7 +219,7 @@ def test_a_default_timer_not_in_timer_methods_is_rejected_at_construction():
 
 def test_a_backend_with_no_timer_methods_at_all_may_still_leave_default_timer_empty():
     # A genuinely timer-less stub (every test-only backend_stub.py
-    # default) is not the bug finding 7 describes; the check only
+    # default) must not trip this check; it only
     # applies once there is something default_timer could fail to be a
     # member of.
     back = _minimal_backend(timer_methods=(), default_timer="")

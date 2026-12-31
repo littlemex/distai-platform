@@ -80,9 +80,9 @@ _NOT_A_CORE_MODULE = {"__main__"}
 
 # Named here only as documentation/examples of what this check rejects
 # (and for the two tests below that check a known name and an unlisted
-# one are caught the same way) -- not read by _closure any more (review
-# finding 9, round 2: a deny list never contains a name nobody thought to
-# add, such as "jax"). The two this repository's own cuda backend uses
+# one are caught the same way) -- not read by _closure any more, since a
+# deny list never contains a name nobody thought to
+# add, such as "jax". The two this repository's own cuda backend uses
 # (torch, triton), the two profiling/monitoring libraries it also reaches
 # (pynvml, nvtx), and the other accelerator families' own dependencies
 # RFC #169's "common vs per-accelerator-family" table (section 12) names

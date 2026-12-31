@@ -230,7 +230,7 @@ def test_a_row_with_an_invalid_origin_run_id_is_rejected_when_the_suite_file_loa
         suites.table_names("gemm")
 
 
-# -- the file's own bytes are hashed, not the decoded text (finding 20) --
+# -- the file's own bytes are hashed, not the decoded text --
 
 def test_the_suite_hash_is_of_the_files_raw_bytes_not_the_decoded_text(tmp_path):
     raw = json.dumps(_gemm_file()).encode("utf-8") + b"\r\n"  # a CRLF line ending a text-mode read would normalize
