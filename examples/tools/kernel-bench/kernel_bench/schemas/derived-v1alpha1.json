@@ -32,19 +32,34 @@
       "pattern": "^[0-9a-f]{64}$",
       "description": "SHA-256 of the report this file was extracted from (the same hash the record's artifacts[] entry carries); a reader ignores this file when the two disagree.",
       "x-compare": "info",
-      "x-public": "keep"
+      "x-public": "keep",
+      "x-public-allow": {
+        "pattern": "^[0-9a-f]{64}$",
+        "description": "The same SHA-256 pattern this field's own recording-side pattern already requires, made export's own explicit governance instead of leaning on that recording pattern implicitly."
+      }
     },
     "extractor": {
       "type": "string",
       "description": "Which extractor wrote this file (for example nsys-step-attribution, cpu-step-attribution).",
       "x-compare": "key",
-      "x-public": "keep"
+      "x-public": "keep",
+      "x-public-allow": {
+        "enum": [
+          "nsys-step-attribution",
+          "cpu-step-attribution"
+        ],
+        "description": "The short form of details_schema's own two allow-listed tags below (test_export.py checks this list stays in sync); an extractor outside this list is replaced instead of kept."
+      }
     },
     "extractor_version": {
       "type": "string",
       "description": "The extractor's own version; a corrected extractor gets a new version and a new file rather than overwriting this one.",
       "x-compare": "key",
-      "x-public": "keep"
+      "x-public": "keep",
+      "x-public-allow": {
+        "format": "number",
+        "description": "A bare digit-string counter (the real test fixtures use \"1\"); a corrected extractor gets a new version and a new file rather than overwriting this one."
+      }
     },
     "details_schema": {
       "type": "string",

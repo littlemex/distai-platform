@@ -134,11 +134,11 @@ def _walk(value, schema, path, problems, root=None):
     ``export.py``, never in ``record.SCHEMA`` itself -- carrying the
     machinery to let a future schema edit add a ``propertyNames`` bound
     here, unused, was itself a standing invitation to recreate exactly
-    the closed-recording-schema mistake export's own review round 4
-    found and removed everywhere else; removed rather than kept "just in
-    case" (``test_record.py``'s own schema-conformance tests, which do
-    not depend on either feature, still pass with it gone). ``root`` is
-    the document a ``$ref`` here resolves against; it defaults to
+    the closed-recording-schema mistake export.py's own ``x-public``
+    annotations exist to avoid everywhere else; removed rather than kept
+    "just in case" (``test_record.py``'s own schema-conformance tests,
+    which do not depend on either feature, still pass with it gone).
+    ``root`` is the document a ``$ref`` here resolves against; it defaults to
     ``schema`` itself, which is correct for every call site in this
     package (no schema file this subset reads splits ``$ref`` and the
     ``$defs`` it points into across two different root documents)."""
@@ -258,8 +258,8 @@ def utc_now():
     return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-# Re-exported for callers that used to reach these through ``record``
-# (RFC #169 section 14 moved the rule itself into ``ids``).
+# Re-exported here too, alongside the rule itself (RFC #169 section 14,
+# ``ids``), for a caller that still reaches these through ``record``.
 make_run_id = ids.make_run_id
 
 

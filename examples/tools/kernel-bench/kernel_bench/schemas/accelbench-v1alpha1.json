@@ -144,7 +144,11 @@
         "B1": "info",
         "B2": "info"
       },
-      "x-public": "keep"
+      "x-public": "keep",
+      "x-public-allow": {
+        "format": "iso-time",
+        "description": "An ISO 8601 timestamp; this field's own value never carries anything but the time a record was written."
+      }
     },
     "interleave_group_id": {
       "type": "string",
@@ -181,7 +185,14 @@
         "B1": "key",
         "B2": "key"
       },
-      "x-public": "keep"
+      "x-public": "keep",
+      "x-public-allow": {
+        "enum": [
+          "gemm",
+          "attention"
+        ],
+        "description": "shapes.OPS (test_export.py checks this list stays in sync); an op outside this list is replaced instead of kept."
+      }
     },
     "shape": {
       "type": "object",
@@ -209,15 +220,52 @@
           "x-public": "keep",
           "x-public-allow": {
             "enum": [
-              "GB1", "GB2", "GB3", "GB4", "GB5", "GB6", "GB7", "GB8", "GB9", "GB10",
-              "GB11", "GB12", "GB13", "GB14", "GB15", "GB16",
-              "GX1", "GX2", "GX3", "GX4", "GX5", "GX6",
-              "GS1", "GS2", "GS3",
-              "AFC1", "AFC2", "AFC3", "AFC4", "AFC5",
-              "AFN1", "AFN2", "AFN3", "AFN4", "AFN5",
-              "ABC1", "ABC2", "ABC3", "ABC4", "ABC5",
-              "AX1", "AX2", "AX3", "AX4",
-              "AS1", "AS2"
+              "GB1",
+              "GB2",
+              "GB3",
+              "GB4",
+              "GB5",
+              "GB6",
+              "GB7",
+              "GB8",
+              "GB9",
+              "GB10",
+              "GB11",
+              "GB12",
+              "GB13",
+              "GB14",
+              "GB15",
+              "GB16",
+              "GX1",
+              "GX2",
+              "GX3",
+              "GX4",
+              "GX5",
+              "GX6",
+              "GS1",
+              "GS2",
+              "GS3",
+              "AFC1",
+              "AFC2",
+              "AFC3",
+              "AFC4",
+              "AFC5",
+              "AFN1",
+              "AFN2",
+              "AFN3",
+              "AFN4",
+              "AFN5",
+              "ABC1",
+              "ABC2",
+              "ABC3",
+              "ABC4",
+              "ABC5",
+              "AX1",
+              "AX2",
+              "AX3",
+              "AX4",
+              "AS1",
+              "AS2"
             ],
             "description": "shapes.py's own built-in GemmShape/AttentionShape rows, every table (paper/extra/smoke), both ops (test_export.py checks this list stays in sync with shapes.all_rows). An id outside this list -- shapes.py's own \"custom-\" prefix for an explicit MxNxK/BxHxSxD token, or any other suite's row -- is replaced instead, the same as a field with no allow list at all."
           },
@@ -253,7 +301,8 @@
               "D"
             ],
             "description": "Every dimension name shapes.py's own GemmShape/AttentionShape ever construct a dims dict with (test_export.py checks this list stays in sync); a key outside this list is dropped, never kept raw or replaced."
-          }
+          },
+          "x-public-value-format": "number"
         },
         "phase": {
           "type": [
@@ -265,7 +314,14 @@
             "B1": "key",
             "B2": "key"
           },
-          "x-public": "keep"
+          "x-public": "keep",
+          "x-public-allow": {
+            "enum": [
+              "fwd",
+              "bwd"
+            ],
+            "description": "shapes.PHASES (test_export.py checks this list stays in sync); null already passes the enum check unconditionally (record._walk), so a gemm record (phase always null) is unaffected."
+          }
         },
         "causal": {
           "type": [
@@ -286,7 +342,13 @@
             "B1": "info",
             "B2": "info"
           },
-          "x-public": "keep"
+          "x-public": "keep",
+          "x-public-allow": {
+            "enum": [
+              "arXiv:2605.10905"
+            ],
+            "description": "shapes.PAPER, the only value shapes.py's own shape_record ever writes here; a custom shape never sets this key at all (test_export.py checks this stays in sync)."
+          }
         }
       }
     },
@@ -319,7 +381,14 @@
         "B1": "key",
         "B2": "key"
       },
-      "x-public": "keep"
+      "x-public": "keep",
+      "x-public-allow": {
+        "enum": [
+          "bf16",
+          "fp16"
+        ],
+        "description": "runner.DTYPES, also --dtype's own CLI choices (test_export.py checks this list stays in sync)."
+      }
     },
     "layout": {
       "type": "object",
@@ -354,7 +423,16 @@
             "B1": "key",
             "B2": "key"
           },
-          "x-public": "keep"
+          "x-public": "keep",
+          "x-public-allow": {
+            "enum": [
+              "normal",
+              "uniform",
+              "int",
+              "zeros"
+            ],
+            "description": "inputs.NAMES (test_export.py checks this list stays in sync)."
+          }
         },
         "params": {
           "type": "object",
@@ -373,7 +451,8 @@
               "high"
             ],
             "description": "Every key inputs.py's own distribution samplers ever write (test_export.py checks this list stays in sync); a key outside this list is dropped."
-          }
+          },
+          "x-public-value-format": "number"
         },
         "seed": {
           "type": "integer",
@@ -423,7 +502,11 @@
             "B1": "info",
             "B2": "info"
           },
-          "x-public": "keep"
+          "x-public": "keep",
+          "x-public-allow": {
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "The same SHA-256 pattern this field's own recording-side pattern already requires, made export's own explicit governance instead of leaning on that recording pattern implicitly."
+          }
         }
       }
     },
@@ -552,7 +635,11 @@
                 "B1": "info",
                 "B2": "info"
               },
-              "x-public": "keep"
+              "x-public": "keep",
+              "x-public-allow": {
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]*=[\\w.+-]+(,[A-Za-z_][A-Za-z0-9_]*=[\\w.+-]+)*$",
+                "description": "tuned_store.shape_key's own canonical 'name=value,...' shape, built only from this module's own dims/dtype/layout values, never a raw operator string."
+              }
             },
             "hit": {
               "type": "boolean",
@@ -697,7 +784,11 @@
                 "B1": "warn",
                 "B2": "warn"
               },
-              "x-public": "keep"
+              "x-public": "keep",
+              "x-public-allow": {
+                "pattern": "^[0-9a-f]{40}$",
+                "description": "A full 40-hex-character git commit sha; anything shorter or otherwise shaped (a 12-digit account-like number, free text) is replaced instead of kept, export-only -- record.check itself still accepts any string here."
+              }
             },
             "library_sha256": {
               "type": [
@@ -709,7 +800,11 @@
                 "B1": "warn",
                 "B2": "warn"
               },
-              "x-public": "keep"
+              "x-public": "keep",
+              "x-public-allow": {
+                "pattern": "^[0-9a-f]{64}$",
+                "description": "A SHA-256 digest; export-only, record.check still accepts any string here."
+              }
             },
             "compiler_version": {
               "type": [
@@ -721,7 +816,11 @@
                 "B1": "warn",
                 "B2": "warn"
               },
-              "x-public": "keep"
+              "x-public": "keep",
+              "x-public-allow": {
+                "format": "version",
+                "description": "A loose PEP 440/semver-shaped version string."
+              }
             },
             "compiler_flags": {
               "type": [
@@ -750,7 +849,11 @@
                 "B1": "warn",
                 "B2": "warn"
               },
-              "x-public": "keep"
+              "x-public": "keep",
+              "x-public-allow": {
+                "pattern": "^sm_[0-9]+[a-z]?$",
+                "description": "CUDA's own virtual-architecture naming convention (for example sm_90, sm_100a); export-only."
+              }
             }
           }
         }
@@ -791,7 +894,14 @@
             "B1": "key",
             "B2": "key"
           },
-          "x-public": "keep"
+          "x-public": "keep",
+          "x-public-allow": {
+            "enum": [
+              "events",
+              "do_bench"
+            ],
+            "description": "--timer's own CLI choices (test_export.py checks this list stays in sync)."
+          }
         },
         "method_version": {
           "type": "string",
@@ -801,7 +911,11 @@
             "B1": "key",
             "B2": "key"
           },
-          "x-public": "keep"
+          "x-public": "keep",
+          "x-public-allow": {
+            "format": "number",
+            "description": "runner.TIMING_METHOD_VERSION, a bare digit-string counter."
+          }
         },
         "interleaved": {
           "type": "boolean",
@@ -882,7 +996,14 @@
             "B1": "warn",
             "B2": "warn"
           },
-          "x-public": "keep"
+          "x-public": "keep",
+          "x-public-allow": {
+            "enum": [
+              "warm: the same inputs back to back, L2 not cleared",
+              "cold: triton.testing.do_bench clears L2 before every call"
+            ],
+            "description": "runner.L2_NOTE's own two literal values (test_export.py checks this list stays in sync)."
+          }
         },
         "order": {
           "type": "object",
@@ -909,7 +1030,13 @@
                 "B1": "warn",
                 "B2": "warn"
               },
-              "x-public": "keep"
+              "x-public": "keep",
+              "x-public-allow": {
+                "enum": [
+                  "rotate-one"
+                ],
+                "description": "schedule.order_record's own only design today (test_export.py checks this list stays in sync); a future carry-over-balanced design (RFC #169 section 6 step 3) adds its own name here when it ships."
+              }
             },
             "seed": {
               "type": [
@@ -949,32 +1076,24 @@
             "positions": {
               "type": "object",
               "additionalProperties": true,
-              "description": "impl name -> its 0-based position per round.",
+              "description": "impl name -> its 0-based position per round. A key is published through the exact same per-export substitute the record's own top-level impl field gets, so the two always agree on the same name for the same implementation.",
               "x-compare": {
                 "A": "info",
                 "B1": "info",
                 "B2": "info"
               },
-              "x-public": "keep",
-              "x-public-allow-keys": {
-                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
-                "description": "Every impls.py implementation name shape (schedule.py keys this dict by impl name); a key outside this shape is dropped."
-              }
+              "x-public": "keep"
             },
             "predecessors": {
               "type": "object",
               "additionalProperties": true,
-              "description": "impl name -> its predecessor per round (null for position 0).",
+              "description": "impl name -> its predecessor per round (null for position 0). Both the key and a non-null value are published through the exact same per-export substitute impl itself gets.",
               "x-compare": {
                 "A": "info",
                 "B1": "info",
                 "B2": "info"
               },
-              "x-public": "keep",
-              "x-public-allow-keys": {
-                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
-                "description": "Same as positions above."
-              }
+              "x-public": "keep"
             }
           }
         },
@@ -1090,7 +1209,17 @@
               "type": "array",
               "items": {
                 "type": "string",
-                "x-public": "keep"
+                "x-public": "keep",
+                "x-public-allow": {
+                  "enum": [
+                    "sw_power_cap",
+                    "hw_slowdown",
+                    "sw_thermal_slowdown",
+                    "hw_thermal_slowdown",
+                    "hw_power_brake_slowdown"
+                  ],
+                  "description": "clocks.SLOWDOWN (test_export.py checks this list stays in sync)."
+                }
               },
               "x-compare": {
                 "A": "info",
@@ -1135,7 +1264,14 @@
         "B1": "key",
         "B2": "key"
       },
-      "x-public": "keep"
+      "x-public": "keep",
+      "x-public-allow": {
+        "enum": [
+          "2*M*N*K",
+          "forward 4*B*H*S_q*S_kv*D (two matrix products), halved when causal; backward 2.5 times the forward count"
+        ],
+        "description": "shapes.GEMM_FLOPS_CONVENTION/ATTENTION_FLOPS_CONVENTION, the only two literal strings this field is ever set to (test_export.py checks this list stays in sync)."
+      }
     },
     "ms_median": {
       "type": [
@@ -1225,7 +1361,13 @@
             "B1": "info",
             "B2": "info"
           },
-          "x-public": "keep"
+          "x-public": "keep",
+          "x-public-allow": {
+            "enum": [
+              "float64"
+            ],
+            "description": "The only literal this field is ever set to (runner.py/accuracy.py); export-only."
+          }
         },
         "outputs": {
           "type": "object",
@@ -1305,7 +1447,13 @@
             "B1": "key",
             "B2": "key"
           },
-          "x-public": "keep"
+          "x-public": "keep",
+          "x-public-allow": {
+            "enum": [
+              "nvidia-gpu"
+            ],
+            "description": "runner.CUDA_ACCELERATOR_TYPE, the only backend this package implements today (test_export.py checks this list stays in sync); a future backend's own new type is recorded freely and simply replaced here until this list is updated to match."
+          }
         },
         "name": {
           "type": "string",
@@ -1314,7 +1462,8 @@
             "B1": "key",
             "B2": "key"
           },
-          "x-public": "keep"
+          "x-public": "replace",
+          "description": "The accelerator model name a backend reports (for example nvidia-smi's own name); no closed vocabulary covers every real GPU model, so this is replaced like a generic identifier rather than left as open free text."
         },
         "driver": {
           "type": [
@@ -1326,7 +1475,11 @@
             "B1": "warn",
             "B2": "warn"
           },
-          "x-public": "keep"
+          "x-public": "keep",
+          "x-public-allow": {
+            "format": "version",
+            "description": "An NVIDIA driver version string; accelerator.driver is deliberately not IPv4-exempt in export.py's own leak scanner (a real driver version's first segment is always well above 255), so this allow check and that scanner do not contradict each other."
+          }
         },
         "index": {
           "type": [
@@ -1476,7 +1629,7 @@
               "cudnn",
               "triton_module_version"
             ],
-            "description": "envinfo.PACKAGES plus runner._TOOLCHAIN_VERSION_KEYS (test_export.py checks this list stays in sync); a key outside this list is dropped, never kept raw -- a future backend's own new package name is recorded (record.check never restricts this), published once this list is updated to match."
+            "description": "envinfo.PACKAGES plus runner._TOOLCHAIN_VERSION_KEYS (test_export.py checks this list stays in sync); a key outside this list gets its own consistent per-export substitute name instead of being kept raw or dropped -- a future backend's own new package name is recorded (record.check never restricts this), and still published, under a substitute, until this list is updated to match, so two toolchains that differ only by one unlisted package still look different after export."
           }
         },
         "details": {
@@ -1572,7 +1725,7 @@
           "type": "array",
           "items": {
             "type": "string",
-            "x-public": "keep"
+            "x-public": "replace"
           },
           "description": "The declaration and the observations that led to 'mode' (RFC #169 section 5).",
           "x-compare": {
@@ -1613,7 +1766,14 @@
                   "B1": "warn",
                   "B2": "key"
                 },
-                "x-public": "keep"
+                "x-public": "keep",
+                "x-public-allow": {
+                  "enum": [
+                    "power_limit_w",
+                    "clocks_max_sm_mhz"
+                  ],
+                  "description": "The only two limit names runner._clock_policy ever writes (test_export.py checks this list stays in sync); requested mirrors limits' own vocabulary (RFC #169 step 8a)."
+                }
               },
               "value": {
                 "type": [
@@ -1634,7 +1794,14 @@
                   "B1": "warn",
                   "B2": "key"
                 },
-                "x-public": "keep"
+                "x-public": "keep",
+                "x-public-allow": {
+                  "enum": [
+                    "W",
+                    "MHz"
+                  ],
+                  "description": "The only two units runner._clock_policy ever writes (test_export.py checks this list stays in sync)."
+                }
               }
             }
           }
@@ -1670,7 +1837,14 @@
                   "B1": "warn",
                   "B2": "key"
                 },
-                "x-public": "keep"
+                "x-public": "keep",
+                "x-public-allow": {
+                  "enum": [
+                    "power_limit_w",
+                    "clocks_max_sm_mhz"
+                  ],
+                  "description": "The only two limit names runner._clock_policy ever writes (test_export.py checks this list stays in sync)."
+                }
               },
               "value": {
                 "type": [
@@ -1691,7 +1865,14 @@
                   "B1": "warn",
                   "B2": "key"
                 },
-                "x-public": "keep"
+                "x-public": "keep",
+                "x-public-allow": {
+                  "enum": [
+                    "W",
+                    "MHz"
+                  ],
+                  "description": "The only two units runner._clock_policy ever writes (test_export.py checks this list stays in sync)."
+                }
               }
             }
           }
@@ -1777,7 +1958,7 @@
             "B1": "info",
             "B2": "info"
           },
-          "x-public": "keep",
+          "x-public": "drop",
           "properties": {
             "details_schema": {
               "type": "string",
@@ -1788,7 +1969,11 @@
                 "B2": "info"
               },
               "x-public": "keep",
-              "pattern": "^[A-Za-z0-9][A-Za-z0-9_./-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$"
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_./-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$",
+              "x-public-allow": {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_./-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$",
+                "description": "This field's own recording-side schema-tag pattern, made export's own explicit governance instead of leaning on that recording pattern implicitly; unreachable in practice since the parent telemetry.data is \"drop\" and wins first, but still declared so the allow-list-only check does not have to reason about reachability."
+              }
             }
           },
           "required": [
@@ -1884,7 +2069,14 @@
             "B1": "key",
             "B2": "key"
           },
-          "x-public": "keep"
+          "x-public": "keep",
+          "x-public-allow": {
+            "enum": [
+              "nsys",
+              "ncu"
+            ],
+            "description": "--profiler's own CLI choices (test_export.py checks this list stays in sync)."
+          }
         },
         "tool_version": {
           "type": [
@@ -1908,7 +2100,13 @@
             "B1": "key",
             "B2": "key"
           },
-          "x-public": "keep"
+          "x-public": "keep",
+          "x-public-allow": {
+            "enum": [
+              "cudaProfilerStart/Stop around the timed rounds; NVTX ranges kernel_bench/IMPL/roundN"
+            ],
+            "description": "The only literal profile.py's own run() ever writes here."
+          }
         },
         "clock_control": {
           "type": [
@@ -1921,7 +2119,13 @@
             "B1": "key",
             "B2": "key"
           },
-          "x-public": "keep"
+          "x-public": "keep",
+          "x-public-allow": {
+            "enum": [
+              "boost"
+            ],
+            "description": "The only non-null literal profile.py's own run() ever writes here (null the rest of the time)."
+          }
         },
         "command": {
           "type": [
@@ -2030,7 +2234,11 @@
               "B1": "info",
               "B2": "info"
             },
-            "x-public": "keep"
+            "x-public": "keep",
+            "x-public-allow": {
+              "pattern": "^[0-9a-f]{64}$",
+              "description": "A SHA-256 digest; export-only, record.check still accepts any string here."
+            }
           },
           "bytes": {
             "type": "integer",
@@ -2049,7 +2257,13 @@
               "B1": "info",
               "B2": "info"
             },
-            "x-public": "keep"
+            "x-public": "keep",
+            "x-public-allow": {
+              "enum": [
+                "profile-report"
+              ],
+              "description": "The only literal profile.py's own run()/migrate.py ever write here (test_export.py checks this stays in sync)."
+            }
           },
           "tool": {
             "type": [
@@ -2061,7 +2275,14 @@
               "B1": "info",
               "B2": "info"
             },
-            "x-public": "keep"
+            "x-public": "keep",
+            "x-public-allow": {
+              "enum": [
+                "nsys",
+                "ncu"
+              ],
+              "description": "--profiler's own CLI choices, the same as profile.tool (test_export.py checks this list stays in sync)."
+            }
           },
           "tool_version": {
             "type": [
@@ -2103,7 +2324,11 @@
             "B1": "info",
             "B2": "info"
           },
-          "x-public": "keep"
+          "x-public": "keep",
+          "x-public-allow": {
+            "format": "version",
+            "description": "kernel_bench's own __version__."
+          }
         },
         "commit": {
           "type": [
@@ -2115,7 +2340,11 @@
             "B1": "info",
             "B2": "info"
           },
-          "x-public": "keep"
+          "x-public": "keep",
+          "x-public-allow": {
+            "pattern": "^[0-9a-f]{40}$",
+            "description": "A full 40-hex-character git commit sha; export-only, record.check still accepts any string here."
+          }
         },
         "plugins": {
           "type": "array",
@@ -2192,7 +2421,11 @@
             "B1": "info",
             "B2": "info"
           },
-          "x-public": "keep"
+          "x-public": "keep",
+          "x-public-allow": {
+            "format": "instance-type",
+            "description": "A cloud instance-type shape such as p5.48xlarge or ml.p5.48xlarge; an ordinary hostname (gpu07.internal) does not match and is replaced instead."
+          }
         },
         "namespace": {
           "type": [
