@@ -1,0 +1,161 @@
+"""Run identity (RFC #169 section 14): the Pod-label-safe id rule, the
+ACCELBENCH_* environment variables, "which run_id a benchmark uses", and
+origin resolution."""
+
+import pytest
+
+from conftest import load
+
+ids = load("ids")
+
+
+# -- validate_run_id -----------------------------------------------------
+
+@pytest.mark.parametrize("value", ["a", "a1", "run-1", "run_1", "run.1", "a" * 63,
+                                   "20261225T000000Z-abcdef"])
+def test_valid_ids_pass(value):
+    assert ids.validate_run_id(value) == value
+
+
+@pytest.mark.parametrize("value", ["", "-abc", "abc-", "a/b", "a b", "a" * 64, None, 123, "_abc", ".abc"])
+def test_invalid_ids_are_rejected(value):
+    with pytest.raises(ids.RunIdentityError):
+        ids.validate_run_id(value)
+
+
+def test_default_attempt_and_interleave_group_id_are_valid_and_unique():
+    a, b = ids.default_attempt(), ids.default_attempt()
+    assert a != b
+    ids.validate_run_id(a)
+    g, h = ids.new_interleave_group_id(), ids.new_interleave_group_id()
+    assert g != h
+    ids.validate_run_id(g)
+
+
+def test_make_run_id_is_deterministic_given_now_and_token():
+    import datetime
+
+    now = datetime.datetime(2026, 12, 25, tzinfo=datetime.timezone.utc)
+    assert ids.make_run_id(now, "abcdef") == "20261225T000000Z-abcdef"
+
+
+# -- env_run_identity ------------------------------------------------------
+
+def test_env_run_identity_reads_every_variable():
+    env = {"ACCELBENCH_RUN_ID": "run-1", "ACCELBENCH_RUN_KIND": "bench",
+           "ACCELBENCH_REPLICA": "2", "ACCELBENCH_ATTEMPT": "att-1", "RANK": "3"}
+    assert ids.env_run_identity(env) == {
+        "run_id": "run-1", "run_kind": "bench", "replica": 2, "attempt": "att-1", "rank": 3,
+    }
+
+
+def test_env_run_identity_defaults_on_an_empty_environment():
+    assert ids.env_run_identity({}) == {
+        "run_id": None, "run_kind": None, "replica": None, "attempt": None, "rank": 0,
+    }
+
+
+def test_env_run_identity_does_not_judge_a_mismatched_run_kind_alone():
+    # No run_kind is given here; env_run_identity does not raise -- only a
+    # caller that also knows whether --run-id was given (resolve_run_id)
+    # decides that is an error.
+    env = {"ACCELBENCH_RUN_ID": "run-1"}
+    identity = ids.env_run_identity(env)
+    assert identity["run_id"] == "run-1" and identity["run_kind"] is None
+
+
+def test_env_run_identity_rejects_a_malformed_run_id():
+    with pytest.raises(ids.RunIdentityError):
+        ids.env_run_identity({"ACCELBENCH_RUN_ID": "not/valid"})
+
+
+# -- resolve_run_id: "Which run_id a benchmark uses" ------------------------
+
+def test_cli_run_id_wins_over_everything():
+    run_id, origin = ids.resolve_run_id("cli-run", environ={"ACCELBENCH_RUN_ID": "env-run",
+                                                             "ACCELBENCH_RUN_KIND": "workload"})
+    assert (run_id, origin) == ("cli-run", None)
+
+
+def test_inherited_bench_run_id_is_used_directly():
+    run_id, origin = ids.resolve_run_id(None, environ={"ACCELBENCH_RUN_ID": "env-run",
+                                                        "ACCELBENCH_RUN_KIND": "bench"})
+    assert (run_id, origin) == ("env-run", None)
+
+
+def test_inherited_workload_run_id_becomes_the_origin_of_a_new_run():
+    run_id, origin = ids.resolve_run_id(None, environ={"ACCELBENCH_RUN_ID": "workload-run",
+                                                        "ACCELBENCH_RUN_KIND": "workload"})
+    assert origin == "workload-run"
+    assert run_id != "workload-run"
+    ids.validate_run_id(run_id)
+
+
+def test_no_run_id_anywhere_generates_one():
+    run_id, origin = ids.resolve_run_id(None, environ={})
+    assert origin is None
+    ids.validate_run_id(run_id)
+
+
+def test_run_id_without_a_valid_kind_is_an_error_unless_run_id_flag_given():
+    with pytest.raises(ids.RunIdentityError):
+        ids.resolve_run_id(None, environ={"ACCELBENCH_RUN_ID": "env-run", "ACCELBENCH_RUN_KIND": "bogus"})
+    # --run-id makes the mismatched kind irrelevant.
+    run_id, origin = ids.resolve_run_id("cli-run", environ={"ACCELBENCH_RUN_ID": "env-run",
+                                                             "ACCELBENCH_RUN_KIND": "bogus"})
+    assert (run_id, origin) == ("cli-run", None)
+
+
+def test_multi_rank_needs_a_shared_id():
+    with pytest.raises(ids.RunIdentityError):
+        ids.resolve_run_id(None, environ={}, multi_rank=True)
+    with pytest.raises(ids.RunIdentityError):
+        # An inherited *workload* id does not count as a shared one.
+        ids.resolve_run_id(None, environ={"ACCELBENCH_RUN_ID": "workload-run",
+                                          "ACCELBENCH_RUN_KIND": "workload"}, multi_rank=True)
+    # A shared bench id, or --run-id, both satisfy multi_rank.
+    run_id, _ = ids.resolve_run_id(None, environ={"ACCELBENCH_RUN_ID": "bench-run",
+                                                  "ACCELBENCH_RUN_KIND": "bench"}, multi_rank=True)
+    assert run_id == "bench-run"
+    run_id, _ = ids.resolve_run_id("cli-run", environ={}, multi_rank=True)
+    assert run_id == "cli-run"
+
+
+# -- resolve_origin ----------------------------------------------------
+
+def test_origin_precedence_cli_then_suite_then_env_then_inherited():
+    assert ids.resolve_origin(cli_origin="cli-origin", suite_origin="suite-origin",
+                              environ={"ACCELBENCH_ORIGIN_RUN_ID": "env-origin"}) == ("cli-origin", None)
+    assert ids.resolve_origin(suite_origin="suite-origin",
+                              environ={"ACCELBENCH_ORIGIN_RUN_ID": "env-origin"}) == ("suite-origin", None)
+    assert ids.resolve_origin(environ={"ACCELBENCH_ORIGIN_RUN_ID": "env-origin"}) == ("env-origin", None)
+    assert ids.resolve_origin(environ={"ACCELBENCH_RUN_ID": "workload-run",
+                                       "ACCELBENCH_RUN_KIND": "workload"}) == ("workload-run", None)
+
+
+def test_origin_is_none_without_any_source():
+    assert ids.resolve_origin(environ={}) == (None, None)
+
+
+def test_origin_is_ignored_with_a_warning_for_more_than_one_case():
+    origin, warning = ids.resolve_origin(cli_origin="cli-origin", environ={}, case_count=3)
+    assert origin is None
+    assert "cli-origin" not in (warning or "")
+    assert "3 cases" in warning
+
+
+def test_bench_run_kind_does_not_supply_an_origin():
+    # A bench-kind inherited id is this run's *own* id (resolve_run_id),
+    # not an origin; resolve_origin only looks at a workload-kind one.
+    assert ids.resolve_origin(environ={"ACCELBENCH_RUN_ID": "bench-run",
+                                       "ACCELBENCH_RUN_KIND": "bench"}) == (None, None)
+
+
+# -- record_id / derived_record_id --------------------------------------
+
+def test_record_id_shape():
+    assert ids.record_id("run-1", 0, "att-1", 2) == "run-1/0/att-1/2"
+
+
+def test_derived_record_id_is_record_id_zero():
+    assert ids.derived_record_id("run-1", 0, "att-1") == ids.record_id("run-1", 0, "att-1", 0)

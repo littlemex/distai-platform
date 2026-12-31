@@ -17,7 +17,7 @@ import argparse
 import os
 import sys
 
-from . import record, shapes
+from . import ids, record, shapes
 from .inputs import DEFAULT as DEFAULT_DIST
 from .inputs import parse_distribution
 
@@ -54,7 +54,16 @@ def _add_case_args(p, mode):
     p.add_argument("--accuracy", choices=("fp64", "off"), default="fp64")
     p.add_argument("--no-clock-samples", dest="clock_samples", action="store_false",
                    help="do not poll the SM clock with nvidia-smi while the rounds run")
-    p.add_argument("--run-id", default=None, help="default: a new ID from the UTC time and random digits")
+    p.add_argument("--run-id", default=None,
+                   help="which run_id this process uses (RFC #169 section 14); default: an inherited "
+                        "ACCELBENCH_RUN_ID of kind bench, else a new ID from the UTC time and random digits")
+    p.add_argument("--origin", default=None,
+                   help="the run_id this case was measured to improve (RFC #169 section 4); default: "
+                        "ACCELBENCH_ORIGIN_RUN_ID, else an inherited ACCELBENCH_RUN_ID of kind workload; "
+                        "accepted only when this invocation measures exactly one case")
+    p.add_argument("--attempt", default=None,
+                   help="this process's attempt id (RFC #169 section 7); default: ACCELBENCH_ATTEMPT, "
+                        "else a random id made once at process start")
     p.add_argument("--replica", type=int, default=None, help="default: $JOB_COMPLETION_INDEX when set")
     p.add_argument("--out", default=None, help="append records to this JSONL file (they also go to stdout)")
     p.add_argument("--no-stdout", action="store_true", help="do not print records to stdout")
@@ -100,6 +109,11 @@ def parser():
                    help="print the rows as JSON lines (errors and warnings go to standard error)")
     ls = sub.add_parser("list", help="shape tables and implementations")
     ls.add_argument("--op", choices=shapes.OPS, default=None)
+    m = sub.add_parser("migrate", help="convert kernel-bench/v1 (#168) records to accelbench/v1alpha1")
+    m.add_argument("files", nargs="+", help="kernel-bench/v1 JSONL files or saved container logs")
+    m.add_argument("--out", required=True, help="accelbench/v1alpha1 JSONL file to write (created or appended)")
+    m.add_argument("--attempt", default=None,
+                   help="default: one random attempt id shared by every record of this migration run")
     return p
 
 
@@ -139,7 +153,26 @@ def _finish_case_opts(p, opts):
         p.error("--launches must be >= 1")
     if opts.replica is None and os.environ.get("JOB_COMPLETION_INDEX", "").isdigit():
         opts.replica = int(os.environ["JOB_COMPLETION_INDEX"])
-    opts.run_id = opts.run_id or record.make_run_id()
+    # RFC #169 section 14, "Which run_id a benchmark uses". kernel-bench
+    # today runs one process per invocation (no multi-rank mode of its
+    # own), so multi_rank is always False here; ids.resolve_run_id's
+    # multi_rank path exists for a future distributed-benchmark caller and
+    # is exercised directly by ids' own unit tests (PROVISIONAL, REPORT.md).
+    try:
+        # The second element (an inherited workload run_id this run's own
+        # id was generated to replace) is also what resolve_origin finds on
+        # its own lowest-priority path below; opts.run_id is all this call
+        # needs to keep.
+        opts.run_id, _ = ids.resolve_run_id(opts.run_id, multi_rank=False)
+        opts.attempt = opts.attempt or os.environ.get(ids.ENV_ATTEMPT) or ids.default_attempt()
+        ids.validate_run_id(opts.attempt)
+    except ids.RunIdentityError as e:
+        p.error(str(e))
+    opts.interleave_group_id = ids.new_interleave_group_id()
+    case_count = len(opts.shapes) * len(opts.dists)
+    opts.origin_run_id, origin_warning = ids.resolve_origin(cli_origin=opts.origin, case_count=case_count)
+    if origin_warning:
+        print(f"kernel-bench: {origin_warning}", file=sys.stderr)
     opts.record_mode = opts.record_mode or opts.mode
     opts.profile_info = None
     # Defined only on the tune and bench subparsers respectively; always
@@ -206,6 +239,24 @@ def main(argv=None):
     opts = p.parse_args(argv)
     if opts.mode == "list":
         return _list(opts.op)
+    if opts.mode == "migrate":
+        from . import migrate
+
+        unreadable = []
+        old_records = []
+        for path in opts.files:
+            old_records.extend(record.read_legacy_jsonl(path, unreadable))
+        try:
+            new_records = migrate.migrate_records(old_records, attempt=opts.attempt)
+        except migrate.MigrationError as e:
+            p.error(str(e))
+        with open(opts.out, "a", encoding="utf-8") as f:
+            for rec in new_records:
+                f.write(record.dumps(rec) + "\n")
+        for note in unreadable:
+            print(f"kernel-bench: {note}", file=sys.stderr)
+        print(f"kernel-bench: migrated {len(new_records)} record(s) to {opts.out}", file=sys.stderr)
+        return 0
     if opts.mode == "compare":
         from . import compare
 

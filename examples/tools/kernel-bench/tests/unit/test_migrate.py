@@ -1,0 +1,88 @@
+"""migrate: #168's kernel-bench/v1 records become accelbench/v1alpha1
+(RFC #169 section 2; see migrate.py's module docstring for the
+PROVISIONAL choices made for fields #168 never recorded)."""
+
+import pytest
+
+from conftest import load
+
+migrate = load("migrate")
+record = load("record")
+
+
+def legacy_record(impl="cublas", run_id="run-1", replica=0, uuid="GPU-a", toolchain="upstream",
+                  mode="bench", error=None, skipped=None):
+    """A #168 (kernel-bench/v1) record, built by hand (conftest.make_record
+    now builds the new format)."""
+    rounds = [1.0, 1.0, 1.0] if error is None and skipped is None else []
+    rec = {
+        "record": "kernel-bench/v1", "run_id": run_id, "mode": mode, "replica": replica,
+        "time_utc": "2026-12-20T00:00:00Z",
+        "accelerator": {"type": "nvidia-gpu", "name": "fake", "driver": "0", "uuid": uuid},
+        "toolchain": {"name": toolchain, "python": "3.12", "packages": {"torch": "2.10.0"}},
+        "impl": impl, "impl_source": None, "op": "gemm",
+        "shape": {"id": "GS1", "table": "smoke", "dims": {"M": 1024, "N": 1024, "K": 1024}},
+        "dtype": "bf16", "layout": {"b": {"stored": "NK"}},
+        "input": {"distribution": "normal", "params": {"mean": 0.0, "std": 1.0}, "seed": 0},
+        "config": {"source": "library", "values": None},
+        "timing": {"method": "events", "rounds": len(rounds) or 3, "launches_per_round": 10,
+                  "warmup_calls": 10, "ms_rounds": rounds},
+        "ms_median": 1.0 if rounds else None, "ms_p10": 1.0 if rounds else None,
+        "ms_p90": 1.0 if rounds else None, "flops": 2 * 1024 ** 3, "flops_convention": "2*M*N*K",
+        "tflops": 2.0 if rounds else None, "accuracy": None, "warmup": None, "profile": None,
+        "error": error, "skipped": skipped,
+    }
+    return rec
+
+
+def test_migrate_one_record():
+    old = legacy_record()
+    [new] = migrate.migrate_records([old], attempt="att-1")
+    record.check(new)
+    assert new["schema"] == "accelbench/v1alpha1"
+    assert new["run_id"] == "run-1" and new["attempt"] == "att-1"
+    assert new["record_id"] == "run-1/0/att-1/0"
+    assert new["impl"] == "cublas" and new["ms_median"] == 1.0
+    assert new["accelerator"]["details"]["uuid"] == "GPU-a"
+    assert new["toolchain"]["versions"] == {"torch": "2.10.0"}
+    assert new["clock_policy"]["mode"] == "unknown"
+    assert new["timing"]["order"]["balanced"] is False
+    assert new["shape_key"] and new["case_id"]
+
+
+def test_migrate_rejects_a_non_legacy_record():
+    with pytest.raises(migrate.MigrationError):
+        migrate.migrate_records([{"record": "accelbench/v1alpha1"}])
+
+
+def test_migrate_assigns_one_interleave_group_per_unit():
+    old_a1 = legacy_record(impl="cublas")
+    old_a2 = legacy_record(impl="triton")
+    old_b = legacy_record(impl="cublas", replica=1, uuid="GPU-b")
+    new_a1, new_a2, new_b = migrate.migrate_records([old_a1, old_a2, old_b])
+    assert new_a1["interleave_group_id"] == new_a2["interleave_group_id"]
+    assert new_a1["interleave_group_id"] != new_b["interleave_group_id"]
+
+
+def test_migrate_assigns_increasing_record_ids_per_run():
+    old1, old2 = legacy_record(impl="cublas"), legacy_record(impl="triton")
+    new1, new2 = migrate.migrate_records([old1, old2], attempt="att-1")
+    assert new1["record_id"] == "run-1/0/att-1/0"
+    assert new2["record_id"] == "run-1/0/att-1/1"
+
+
+def test_migrate_keeps_error_and_skipped_records_valid():
+    [err] = migrate.migrate_records([legacy_record(error="ValueError: boom")])
+    record.check(err)
+    assert err["error"] == "ValueError: boom" and err["ms_median"] is None
+    [skip] = migrate.migrate_records([legacy_record(skipped="needs compute capability 9.0")])
+    record.check(skip)
+    assert skip["skipped"] == "needs compute capability 9.0"
+
+
+def test_migrate_default_attempt_is_shared_across_the_batch():
+    old1, old2 = legacy_record(impl="cublas"), legacy_record(impl="triton")
+    new1, new2 = migrate.migrate_records([old1, old2])
+    assert new1["attempt"] == new2["attempt"]
+    record.check(new1)
+    record.check(new2)

@@ -493,7 +493,7 @@ def test_a_tuned_store_entry_from_a_different_triton_is_a_miss(tmp_path):
                            _store_entry(winner, triton_module_version="3.8.0"), toolchain="upstream")
     opts = make_opts(tuned_store_use=str(tmp_path))
     ctx = make_ctx(opts)
-    ctx.toolchain["triton_module_version"] = "3.9.0"
+    ctx.toolchain.setdefault("details", {})["triton_module_version"] = "3.9.0"
     _, _, _, configs, _ = warm_up(ctx, opts, chosen, "normal")
     cfg = configs["plain"]
     assert cfg["source"] == "autotune"
