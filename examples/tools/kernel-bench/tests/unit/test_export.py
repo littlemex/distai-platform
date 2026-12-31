@@ -294,6 +294,38 @@ def test_a_four_part_package_version_under_an_additional_properties_scope_is_not
     assert out["toolchain"]["versions"]["nvidia-cudnn-cu12"] == "9.5.1.17"
 
 
+def test_the_leak_scanner_catches_file_and_cache_uris_and_dict_keys():
+    # Review finding 8's remaining examples: "file:" and "cache:" never
+    # name a host the way "https://github.com/..." does, so they are
+    # caught by scheme alone; and a leak can sit in a dict *key*, not
+    # only its value (config.values before it was reclassified to
+    # "replace" -- proven here directly against the scanner, independent
+    # of which fields happen to be "replace" today).
+    assert export.find_internal_leaks({"field": "file:///home/alice/shapes.json"}) != []
+    assert export.find_internal_leaks({"field": "cache:/home/alice/x"}) != []
+    assert export.find_internal_leaks({"config": {"values": {"/home/alice/kernel.cu": 1}}}) != []
+    # A legitimate public URL is still not a false positive.
+    assert export.find_internal_leaks({"field": "https://github.com/org/repo"}) == []
+
+
+def test_layout_and_clock_policy_evidence_survive_export_as_their_own_declared_type():
+    # layout (object) and clock_policy.evidence (array) are "replace"
+    # fields whose own schema type is not "string"; ExportState.opaque
+    # always returns one opaque string, which used to leave the exported
+    # value itself a bare string where the schema demands an object or
+    # an array -- the same "exported record violates its own schema"
+    # problem as the required-but-dropped fields above, just for a kept
+    # key instead of a missing one.
+    rec = _small_record("run-a", 0, "att-1")
+    rec["layout"] = {"b": {"stored": "NK"}, "note": "owned by team-shadow-ops"}
+    rec["clock_policy"]["evidence"] = ["node " + _FAKE_EC2_NODE + " reported power_limit_w 300"]
+    out = export.export_record(rec, export.ExportState())
+    assert isinstance(out["layout"], dict)
+    assert isinstance(out["clock_policy"]["evidence"], list)
+    assert record.validate_against_schema(out) == []
+    assert export.find_internal_leaks(out) == []
+
+
 # -- a clean record exports with no leak warnings (no false positives) ----
 
 def test_a_clean_record_exports_without_raising(valid_record):

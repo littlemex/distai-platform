@@ -318,6 +318,12 @@ _LEAK_PATTERNS = {
     # further "/" at all ("/shapes-alice.json", review finding 8) is
     # matched too.
     "absolute filesystem path": re.compile(r"(?<![:/\w])/(?:[\w.-]+/)*[\w.-]+"),
+    # A local-filesystem URI scheme (review finding 8): unlike "https"/
+    # "github.com/org/repo", which are a public, intentionally "keep"
+    # host, "file:" and "cache:" never name a host at all, only a path on
+    # whatever machine wrote the record -- the scheme name alone is
+    # internal regardless of what the path half contains.
+    "local-filesystem URI": re.compile(r"\b(?:file|cache):/{1,3}[\w./-]+"),
 }
 
 
@@ -358,11 +364,39 @@ def _proven_safe_paths(schema, path=""):
 
 def _leak_scan_path(path):
     """``find_internal_leaks``'s own dotted path, with every list index
-    collapsed to ``[]`` and every dict key under an additionalProperties
-    scope collapsed to ``<*>``, so it can be compared against
-    ``_proven_safe_paths`` (computed from the schema's shape, which knows
-    nothing about a particular record's own indices or key names)."""
+    collapsed to ``[]`` so it compares the same way regardless of which
+    index a particular record happens to use. A dict key that stands in
+    for an ``additionalProperties`` scope's own ``<*>`` template (for
+    example the real package name under ``toolchain.versions``) is *not*
+    collapsed here -- which key names are template wildcards depends on
+    the schema, not on anything a bare path string can tell apart from an
+    ordinary declared property of the same name -- so that half of the
+    comparison is ``_is_exempt_path``'s job, matching the wildcard
+    templates in ``_proven_safe_paths`` against the real key instead."""
     return re.sub(r"\[\d+\]", "[]", path)
+
+
+def _exempt_template_pattern(template):
+    """``template`` (a dotted path, some of whose segments may be the
+    literal string ``<*>`` from ``_proven_safe_paths``) compiled into a
+    regex that matches exactly the real paths it stands for: ``<*>``
+    matches any one key name with no further ``.`` in it (never crossing
+    into the next segment), everything else is matched literally."""
+    return re.compile("^" + "[^.]+".join(re.escape(part) for part in template.split("<*>")) + "$")
+
+
+def _is_exempt_path(scan_path, exempt):
+    """True when ``scan_path`` (already through ``_leak_scan_path``)
+    matches one of ``exempt``'s own templates -- a plain string compares
+    literally (``split("<*>")`` on a string with no ``<*>`` is a no-op),
+    a template with one or more ``<*>`` segments (an
+    ``additionalProperties`` scope: review finding 8's own
+    ``toolchain.versions`` package-version example, which a bare
+    set-membership check against the literal runtime key never matched,
+    so a perfectly valid four-octet version number there still looked
+    like an IPv4 address and aborted the whole export) matches any real
+    key in that position."""
+    return any(_exempt_template_pattern(template).match(scan_path) for template in exempt)
 
 
 _EXEMPT_LEAK_PATHS = (_proven_safe_paths(record_mod.SCHEMA) | _proven_safe_paths(DERIVED_SCHEMA))
@@ -386,10 +420,20 @@ def find_internal_leaks(obj, exempt_paths=None):
 
     def _scan(value, path):
         scan_path = _leak_scan_path(path)
-        if scan_path in exempt:
+        if _is_exempt_path(scan_path, exempt):
             return
         if isinstance(value, dict):
             for k, v in value.items():
+                # The key itself, not only the value under it (review
+                # finding 8): a "replace" field with no specific mechanics
+                # substitutes the *whole* dict with one opaque token
+                # (ExportState.opaque), so an open object's own keys never
+                # reach here at all; this only matters for a "keep" field
+                # whose additionalProperties lets a key name through
+                # verbatim (config.values before it was reclassified, or
+                # any future field shaped the same way).
+                for label, match in _leak_matches(k):
+                    found.append(f"{path}: {label} (key): {match}")
                 _scan(v, f"{path}.{k}" if path else k)
         elif isinstance(value, list):
             for i, v in enumerate(value):
@@ -522,14 +566,41 @@ def _replace_error_text(value, state, path):  # noqa: ARG001 - uniform replacer 
     return exception_type_only(value)
 
 
+def _replace_whole_object(value, state, path):
+    """A "replace" field whose own schema type is "object", not "string"
+    (``layout``): ``ExportState.opaque`` always returns one opaque
+    *string* token, which would make this field fail its own schema's
+    type check in the exported output (a record that does not satisfy
+    the schema it claims is not a safe publication contract, the same
+    problem ``_restore_required_drops`` fixes for a dropped-but-required
+    key). Wrapped in a single-key object instead -- still just the one
+    opaque token underneath, never any part of ``value`` itself."""
+    return {"opaque": state.opaque(path, value)}
+
+
+def _replace_whole_array(value, state, path):
+    """Same idea as ``_replace_whole_object``, for a "replace" field
+    whose own schema type is "array" (``clock_policy.evidence``): the
+    opaque token is wrapped in a one-element list instead of returned
+    bare."""
+    return [state.opaque(path, value)]
+
+
 # Per-field substitution mechanics for a "replace" field this module knows
 # something specific about; every other "replace" field (RFC #169 section
 # 9's "replaced" leaves, minus the ones overridden wholesale below, for
 # example config.cache.store, artifacts[].path's siblings that are not
 # "path" itself) falls back to ExportState.opaque, keyed by its own path,
-# inside _walk.
+# inside _walk. layout and clock_policy.evidence need their own entry
+# here (not the generic fallback) only because their own schema type is
+# not "string" -- replica, accelerator.index and accelerator.details are
+# also "replace" with a non-string type, but each already gets a
+# type-correct substitute through ``overrides`` instead, computed from
+# other fields of the same record, so they never reach this table at all.
 _REPLACERS = {
     "implementation.provenance.source_uri": _replace_source_uri,
+    "layout": _replace_whole_object,
+    "clock_policy.evidence": _replace_whole_array,
 }
 
 
