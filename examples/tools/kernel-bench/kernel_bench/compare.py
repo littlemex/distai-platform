@@ -94,6 +94,7 @@ import io
 
 from . import comparability
 from . import export as export_mod
+from . import record as record_mod
 from .stats import percentile
 
 # Default baseline per (accelerator type, op). Records of another
@@ -508,17 +509,41 @@ def _export_sample(row, state):
     return export_mod.export_record(sample, state)
 
 
+_SHAPE_ID_SCHEMA = record_mod.SCHEMA["properties"]["shape"]["properties"]["id"]
+
+
+def _published_collided_shape_id(value, state):
+    """One *collided* shape id, published the exact way ``export_record``
+    would publish it under ``shape.id``'s own schema node (item 8): raw
+    when it is one of shapes.py's built-in rows (``_SHAPE_ID_SCHEMA``'s
+    own "x-public-allow" list), opaqued otherwise. The sample's own id
+    needs no such helper -- it already went through exactly this rule
+    inside ``_export_sample``'s own call to ``export_record`` -- but a
+    shape.id collision's *extra* ids (``_row``'s own ``collided_ids``)
+    are raw values straight off the comparison, never exported, so they
+    need the same rule applied directly here."""
+    allow = _SHAPE_ID_SCHEMA.get("x-public-allow")
+    if allow is not None and export_mod._allow_matches(value, allow):  # noqa: SLF001 - same rule, one schema node
+        return value
+    return state.opaque("shape.id", value)
+
+
 def _published_shape_cell(exported_sample, collided_ids, state):
     """``shape`` the same way ``format_table*`` already built it from the
-    raw sample (the sample's own id, plus any shape.id collision this row
-    also names, deduplicated and joined with "+") -- read off the
-    exported sample for the sample's own id, and opaqued under the exact
-    field name (``"shape.id"``) ``export_record`` itself would use for a
-    collided id that is not the sample's own, so every id on this row
-    gets the same per-export substitute a direct ``export_record`` call
-    on its own record would."""
-    ids_ = [exported_sample["shape"]["id"]] + [state.opaque("shape.id", cid) for cid in (collided_ids or [])]
-    return "+".join(dict.fromkeys(ids_))
+    raw sample (the sample's own id, already published by
+    ``_export_sample``, plus any shape.id collision this row also names,
+    each published by ``_published_collided_shape_id``, deduplicated and
+    joined with "+") -- plus, when the exported sample still carries
+    ``shape.dims`` (``x-public: "keep"``, item 8), every dimension
+    name/value next to the id(s) so a published table still says what
+    was measured (RFC #169 finding F4), not only an opaque or built-in
+    label with no numbers behind it."""
+    ids_ = [exported_sample["shape"]["id"]] + \
+        [_published_collided_shape_id(cid, state) for cid in (collided_ids or [])]
+    label = "+".join(dict.fromkeys(ids_))
+    dims = exported_sample["shape"].get("dims") or {}
+    dims_text = ",".join(f"{k}={v}" for k, v in dims.items())
+    return f"{label}({dims_text})" if dims_text else label
 
 
 

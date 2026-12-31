@@ -206,8 +206,22 @@
             "B1": "info",
             "B2": "info"
           },
-          "x-public": "replace",
-          "description": "The shape's own label, chosen by whoever wrote the suite row; provenance only, like table and source, not part of the case's identity -- renaming a row's id must not change shape_key/case_id, the same reasoning as table/source."
+          "x-public": "keep",
+          "x-public-allow": {
+            "enum": [
+              "GB1", "GB2", "GB3", "GB4", "GB5", "GB6", "GB7", "GB8", "GB9", "GB10",
+              "GB11", "GB12", "GB13", "GB14", "GB15", "GB16",
+              "GX1", "GX2", "GX3", "GX4", "GX5", "GX6",
+              "GS1", "GS2", "GS3",
+              "AFC1", "AFC2", "AFC3", "AFC4", "AFC5",
+              "AFN1", "AFN2", "AFN3", "AFN4", "AFN5",
+              "ABC1", "ABC2", "ABC3", "ABC4", "ABC5",
+              "AX1", "AX2", "AX3", "AX4",
+              "AS1", "AS2"
+            ],
+            "description": "shapes.py's own built-in GemmShape/AttentionShape rows, every table (paper/extra/smoke), both ops (test_export.py checks this list stays in sync with shapes.all_rows). An id outside this list -- shapes.py's own \"custom-\" prefix for an explicit MxNxK/BxHxSxD token, or any other suite's row -- is replaced instead, the same as a field with no allow list at all."
+          },
+          "description": "The shape's own label, chosen by whoever wrote the suite row; provenance only, like table and source, not part of the case's identity -- renaming a row's id must not change shape_key/case_id, the same reasoning as table/source. Kept raw only for a row this package's own code is known to have written (above); a user-chosen label read from any other suite is replaced."
         },
         "table": {
           "type": "string",
