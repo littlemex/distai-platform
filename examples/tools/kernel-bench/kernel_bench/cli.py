@@ -125,12 +125,21 @@ def parser():
     c.add_argument("--include-profile", action="store_true",
                    help="also compare records of profile mode (timed under a profiler; left out by default)")
     c.add_argument("--json", action="store_true",
-                   help="print the rows as JSON lines (errors and warnings go to standard error); "
-                        "takes priority over --format")
+                   help="print the rows as JSON lines, unscrubbed (errors and warnings go to standard "
+                        "error); refused together with --format md/csv, which publish a scrubbed table "
+                        "instead")
     c.add_argument("--format", choices=("text", "md", "csv"), default="text",
                    help="text (default, fixed-width columns), md (GitHub-flavoured markdown table) or csv "
                         "(RFC 4180); md and csv add a source_run_ids column naming the opaque run id(s) "
-                        "behind every row (RFC #169 section 4); ignored when --json is given")
+                        "behind every row (RFC #169 section 4); refused together with --json")
+    c.add_argument("--deny-file", default=None, metavar="FILE",
+                   help="one team/customer name per line, added to the known-sensitive-value check for "
+                        "every record behind a --format md/csv table, the same as 'kernel-bench export "
+                        "--public --deny-file'; ignored for --format text/--json, which are never scrubbed")
+    c.add_argument("--show-secrets", action="store_true",
+                   help="same as 'kernel-bench export --public --show-secrets': a PublicExportLeak "
+                        "refusal from a --format md/csv table includes the actual matched text, not only "
+                        "the field path and category")
     ls = sub.add_parser("list", help="shape tables and implementations")
     ls.add_argument("--op", choices=shapes.OPS, default=None)
     m = sub.add_parser("migrate", help="convert kernel-bench/v1 (#168) records to accelbench/v1alpha1")
@@ -164,11 +173,17 @@ def parser():
                         "(a fresh, random nonce every time), so this file and the --out it maps are a pair: "
                         "neither is useful without the other")
     e.add_argument("--deny-file", default=None, metavar="FILE",
-                   help="one team/customer name per line, added to the known-sensitive-value check (item "
-                        "4) for every record in this batch, on top of what that check already collects from "
-                        "each record's own 'drop'/'replace' fields -- for a name this schema has no field "
-                        "of its own for (a customer's name mentioned nowhere a field declares, for example) "
-                        "but the operator knows is internal regardless")
+                   help="one team/customer name per line, added to the known-sensitive-value check for "
+                        "every record in this batch, on top of what that check already collects from each "
+                        "record's own 'drop'/'replace' fields -- for a name this schema has no field of "
+                        "its own for (a customer's name mentioned nowhere a field declares, for example) "
+                        "but the operator knows is internal regardless. Matched case-insensitively, with "
+                        "only a letter or digit counted as a word boundary")
+    e.add_argument("--show-secrets", action="store_true",
+                   help="when a PublicExportLeak refusal is raised, include the actual matched text in the "
+                        "error message, not only the field path and category -- off by default, since a "
+                        "refusal is for deciding whether to fix an export, not a second place for the value "
+                        "it complains about to get written into a terminal or a log")
     return p
 
 
@@ -408,14 +423,50 @@ def main(argv=None):
             # instead of trying to make substitutes consistent across two
             # separate calls.
             p.error(f"--out {opts.out!r} already exists and is not empty; write one export to one new file")
-        if opts.map_out and os.path.exists(opts.map_out) and os.path.getsize(opts.map_out) > 0:
-            # Same reasoning as --out immediately above: --map-out's own
-            # mapping is specific to this one ExportState's own nonce
-            # (item 5), so appending a second export's mapping onto an
-            # existing one would mix two unrelated nonces under one file
-            # with no way to tell which substitute came from which.
-            p.error(f"--map-out {opts.map_out!r} already exists and is not empty; write one export's "
-                    "mapping to one new file")
+        map_out_fd = None
+        if opts.map_out:
+            # --map-out must never resolve to the same file as --out, or
+            # to anything inside --derived-out-dir: the public export and
+            # its own private mapping sharing one path or directory tree
+            # would let whichever write happens last silently clobber the
+            # other, with nothing here to catch it.
+            map_out_resolved = os.path.realpath(opts.map_out)
+            if map_out_resolved == os.path.realpath(opts.out):
+                p.error(f"--map-out {opts.map_out!r} resolves to the same file as --out {opts.out!r}; "
+                        "the public export and its own private mapping must never be the same file")
+            if opts.derived_out_dir:
+                derived_dir_resolved = os.path.realpath(opts.derived_out_dir)
+                if map_out_resolved == derived_dir_resolved \
+                        or map_out_resolved.startswith(derived_dir_resolved + os.sep):
+                    p.error(f"--map-out {opts.map_out!r} resolves to a path inside --derived-out-dir "
+                            f"{opts.derived_out_dir!r}; the public derived/ files and the private mapping "
+                            "must never share a directory tree")
+            if os.path.exists(opts.map_out):
+                if os.path.getsize(opts.map_out) > 0:
+                    # Same reasoning as --out immediately above:
+                    # --map-out's own mapping is specific to this one
+                    # ExportState's own nonce, so appending a second
+                    # export's mapping onto an existing one would mix two
+                    # unrelated nonces under one file with no way to tell
+                    # which substitute came from which.
+                    p.error(f"--map-out {opts.map_out!r} already exists and is not empty; write one "
+                            "export's mapping to one new file")
+                os.remove(opts.map_out)
+            # Reserved exclusively, with no group/other access, before a
+            # single byte of the public --out or any derived/ file is
+            # written -- a bare existence check followed by a later plain
+            # "w" open leaves a window in which --out's own write (or
+            # anything else) could claim this exact path first; this
+            # reservation closes that window, and the mode keeps the
+            # mapping unreadable to anything but its own owner from the
+            # instant it exists. The mapping's own content is written
+            # only at the very end, once --out and every derived file are
+            # already safely on disk.
+            try:
+                map_out_fd = os.open(opts.map_out, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            except FileExistsError:
+                p.error(f"--map-out {opts.map_out!r} already exists; write one export's mapping to one "
+                        "new file")
         state = export_mod.ExportState()
         records_in, derived_in = [], []
         for path in opts.files:
@@ -474,23 +525,30 @@ def main(argv=None):
             # instead.
             p.error(f"--derived-out-dir {opts.derived_out_dir!r} already exists and is not empty; write "
                     "one export to one new directory")
-        # item 4: collected from every input of this batch before any of
-        # them is scrubbed, so a value that leaks only from a *different*
-        # record than the one being checked is still caught, the same as
-        # one that record's own "drop"/"replace" fields hold.
+        # Collected from every input of this batch before any of them is
+        # scrubbed, so a value that leaks only from a *different* record
+        # than the one being checked is still caught, the same as one
+        # that record's own "drop"/"replace" fields hold.
         batch_known = set()
         for r in records_in:
             batch_known |= export_mod.collect_sensitive_values(r, record.SCHEMA)
         for d in derived_in:
             batch_known |= export_mod.collect_sensitive_values(d, export_mod.DERIVED_SCHEMA)
         if opts.deny_file:
-            with open(opts.deny_file, encoding="utf-8") as f:
-                batch_known |= {line.strip() for line in f if line.strip()}
+            try:
+                with open(opts.deny_file, encoding="utf-8") as f:
+                    batch_known |= {line.strip() for line in f if line.strip()}
+            except OSError as e:
+                p.error(f"--deny-file {opts.deny_file!r} could not be read: {e}")
+            except UnicodeDecodeError as e:
+                p.error(f"--deny-file {opts.deny_file!r} is not valid UTF-8 text: {e}")
         try:
-            exported_records = [export_mod.export_record(r, state, batch_known) for r in records_in]
-            exported_derived = [export_mod.export_derived(d, state, batch_known) for d in derived_in]
+            exported_records = [export_mod.export_record(r, state, batch_known, opts.show_secrets)
+                                for r in records_in]
+            exported_derived = [export_mod.export_derived(d, state, batch_known, opts.show_secrets)
+                                for d in derived_in]
         except (export_mod.UnknownSchemaVersion, export_mod.PublicExportLeak, export_mod.InvalidDerivedFile,
-                record.InvalidRecord) as e:
+                record.InvalidRecord, ValueError) as e:
             p.error(str(e))
         # Every derived file's own output path is computed and checked
         # for an in-batch collision (two derived inputs of *this*
@@ -525,11 +583,16 @@ def main(argv=None):
                 p.error(f"{out_path} already exists; refusing to overwrite a derived file this export "
                         "already wrote")
         if opts.map_out:
-            # Written last, after --out and every derived file are
-            # already safely on disk -- if something above had failed
-            # partway, there would be no mapping whose own substitutes
-            # do not fully match what actually got published.
-            with open(opts.map_out, "w", encoding="utf-8") as f:
+            # Its content is written last, after --out and every derived
+            # file are already safely on disk -- if something above had
+            # failed partway, there would be no mapping whose own
+            # substitutes do not fully match what actually got published
+            # -- but the file itself (and its 0600 mode) was already
+            # reserved, exclusively, before any of that public content
+            # was written, closing the window a bare "did it exist
+            # already" check followed by a later plain "w" open would
+            # leave.
+            with os.fdopen(map_out_fd, "w", encoding="utf-8") as f:
                 json.dump(state.mapping(), f, allow_nan=False, separators=(", ", ": "), indent=2)
         print(f"kernel-bench: exported {len(exported_records)} record(s) to {opts.out}"
               + (f" and {len(exported_derived)} derived file(s) to {opts.derived_out_dir}" if derived_in else "")
@@ -544,6 +607,16 @@ def main(argv=None):
         if opts.comparison != "ratios" and opts.include_profile:
             p.error("--include-profile only applies to --comparison ratios; --comparison "
                     f"{opts.comparison} always leaves profile records out")
+        if opts.json and opts.format != "text":
+            # --json's own rows are never run through export.export_record
+            # at all (they are not meant for publishing); silently letting
+            # --json win over a --format md/csv the caller also asked for
+            # would print those same unscrubbed rows under a flag whose
+            # whole point is the opposite guarantee, with nothing to say
+            # so -- refused outright instead.
+            p.error(f"--json and --format {opts.format} are both given; --json's own rows are never "
+                    "scrubbed for publishing, so combining it with a publishing format is refused rather "
+                    "than silently picking one")
         records, unreadable, schema_warnings, legacy = [], [], [], []
         for path in opts.files:
             records.extend(record.read_jsonl(path, unreadable, schema_warnings, legacy))
@@ -622,8 +695,20 @@ def main(argv=None):
             # publishing pipeline would otherwise capture them as if they
             # were part of the published artifact.
             from . import export as export_mod
+
+            deny_known = set()
+            for r in records:
+                deny_known |= export_mod.collect_sensitive_values(r, record.SCHEMA)
+            if opts.deny_file:
+                try:
+                    with open(opts.deny_file, encoding="utf-8") as f:
+                        deny_known |= {line.strip() for line in f if line.strip()}
+                except OSError as e:
+                    p.error(f"--deny-file {opts.deny_file!r} could not be read: {e}")
+                except UnicodeDecodeError as e:
+                    p.error(f"--deny-file {opts.deny_file!r} is not valid UTF-8 text: {e}")
             try:
-                table_text = table_fn(result["rows"], opts.format)
+                table_text = table_fn(result["rows"], opts.format, deny_known, opts.show_secrets)
             except (export_mod.UnknownSchemaVersion, export_mod.PublicExportLeak, record.InvalidRecord) as e:
                 p.error(f"--format {opts.format} publishes a table, so every record behind it must itself "
                         f"pass 'kernel-bench export --public': {e}")
