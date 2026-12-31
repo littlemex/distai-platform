@@ -499,8 +499,9 @@ device-plugin-method pools, not a `dra`-method one. A DRA node installs
 the same `nvidia-container-toolkit`, and that toolkit's own prestart
 hook does not care which allocation mechanism assigned the device, so a
 DRA node is likely still exposed to the same leak; this has not been
-tested, and closing it is left for a follow-up Issue rather than
-claimed either way here. See `charts/capacity-pool`'s own README
+tested, and is not claimed either way here. A follow-up Issue
+describing this gap exists as a draft only; it has not yet been filed.
+See `charts/capacity-pool`'s own README
 for the full mechanism and why a boot-time file edit was chosen over a
 DaemonSet.
 

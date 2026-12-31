@@ -83,7 +83,13 @@
 # exempt from this one-time replacement either: that pool's own node
 # template still gains a plain, un-suffixed nvidia.com/device-plugin.config
 # label (for example "whole") it did not carry before, the same kind of
-# NodePool spec change. config.default stays "whole" (unchanged, envvar)
+# NodePool spec change. The same mechanism runs in the other direction
+# too: a pool later reverted with nvidiaVisibility: legacy writes a
+# different label value again ("whole" instead of "whole-fixed"),
+# making that pool's own already-running nodes eligible for drift-based
+# replacement a second time, not a revert that leaves them alone (see
+# the chart README's own revert-procedure guidance). config.default
+# stays "whole" (unchanged, envvar)
 # for the same reason: it is what any node with no
 # nvidia.com/device-plugin.config label at all -- every node from before
 # any pool adopted this fix, until it is replaced -- still resolves to.

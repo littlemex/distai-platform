@@ -374,11 +374,18 @@ either the fully old or the fully new file, never a half-written one.
 
 **Fails closed, not open.** A userData script's own failure does not,
 by itself, stop kubelet from starting on this platform's AMI; this
-script enforces "never joins at all" explicitly, by masking kubelet
-(`systemctl mask kubelet`, so it cannot start even if the shutdown
-below fails or the instance restarts) and then shutting the instance
-down (`shutdown -h now`, falling back to `poweroff`), in three cases:
-the config file is missing but the node looks NVIDIA-capable
+script enforces "never joins at all" explicitly, by masking kubelet so
+it cannot start even if the shutdown below fails or the instance
+restarts, and then shutting the instance down (`shutdown -h now`,
+falling back to `poweroff`), in three cases. Masking kubelet is
+attempted with `systemctl mask kubelet` first, but on the pinned AMI
+`kubelet.service` is a real, non-symlink file directly at
+`/etc/systemd/system/kubelet.service`, so `mask` always refuses there
+with "File ... already exists" and masks nothing; the script detects
+that exact failure and escalates by hand to the same end state `mask`
+would have reached, a `/dev/null` symlink over that same path,
+confirmed on real hardware (see the PR's own Test Results). The three
+cases this covers: the config file is missing but the node looks NVIDIA-capable
 (`nvidia-ctk` on `PATH`, or an NVIDIA PCI device found by reading
 `/sys/bus/pci/devices/*/vendor` directly -- not by piping `lspci` into
 `grep`, which can false-negative on a `SIGPIPE` or a missing `lspci`
@@ -401,40 +408,53 @@ one `NodePool` object -- its `nodeClassRef.name` and its
 write -- and nothing else; both `EC2NodeClass` objects this chart
 renders for that pool already exist unconditionally, before and after
 the change, so flipping the field can never point at an object Helm
-has pruned. A node that already existed when a pool's own field
-changes keeps whatever `EC2NodeClass`/label it already launched with
-(Karpenter does not rewrite `userData` or a running node's own labels)
-and is simply unaffected for its remaining lifetime, the same as a pool
-that stays on `legacy`. Reverting a pool means **setting
-`accelerator.nvidiaVisibility: legacy` explicitly** -- removing the
-field is not equivalent and does the opposite: unset resolves to
-`"fixed"`, the secure-by-default value, so deleting the field re-opts a
-pool back in rather than out. This is the safe two-step procedure, each
-step provable independently:
+has pruned. A node that already existed when a pool's own field changes
+keeps whatever `EC2NodeClass`/label it actually launched with (Karpenter
+does not rewrite `userData` or a running node's own labels) -- but the
+*template* that field edits is exactly what Karpenter's own drift
+detection compares a running node's launch-time spec against, the same
+mechanism that makes turning this fix on for a pool with running nodes
+replace them (see "One real, one-time consequence" further below).
+Opting a pool back out is not exempt: it is the same kind of `NodePool`
+spec change, in the same direction of risk, subject to the same
+disruption-budget guidance (that pool's own `disruption.budgets` and any
+`do-not-disrupt` annotation) -- not a change that leaves running nodes
+alone by nature, only one that can be bounded the same way the rollout
+can. Reverting a pool means **setting `accelerator.nvidiaVisibility:
+legacy` explicitly** -- removing the field is not equivalent and does the
+opposite: unset resolves to `"fixed"`, the secure-by-default value, so
+deleting the field re-opts a pool back in rather than out. This is the
+safe two-step procedure, each step provable independently:
 
 1. **Field change.** Set `nvidiaVisibility: legacy` on the pool(s) being
-   reverted. This affects only nodes Karpenter launches afterward -- a
-   node already running keeps whatever `EC2NodeClass`/label it already
-   had, unchanged.
+   reverted. Karpenter may mark every node already running in that pool
+   as drifted and eligible for replacement, the same as the rollout
+   itself; a node Karpenter has not yet replaced keeps whatever
+   `EC2NodeClass`/label it already had until it is.
 2. **Config-map cleanup**, only once every one of the following is
    clear of a `-fixed`-suffixed `nvidia.com/device-plugin.config`
-   reference, not only running `Node` objects: `kubectl get nodes -l
-   'nvidia.com/device-plugin.config'` across every pool (not only the
-   one being reverted), `kubectl get nodeclaims -l
-   'nvidia.com/device-plugin.config'` (a `NodeClaim` can be mid-launch,
+   reference, not only running `Node` objects -- `-L`, not `-l`, so the
+   actual label *value* is printed in a column, not only whether the
+   label key exists at all (a selector alone cannot tell a `whole` node
+   from a `whole-fixed` one): `kubectl get nodes -l
+   'nvidia.com/device-plugin.config' -L nvidia.com/device-plugin.config`
+   across every pool (not only the one being reverted), `kubectl get
+   nodeclaims -l 'nvidia.com/device-plugin.config' -L
+   nvidia.com/device-plugin.config` (a `NodeClaim` can be mid-launch,
    with a label already written but no `Node` object yet), and every
    `NodePool` template this platform's own gitops tree still renders
    with a `-fixed`/`-nvfixed` resolution (a pool whose `NodeClaim`s have
    all drained but whose own values still resolve to `fixed` would
-   immediately re-create one on its very next scale-up). Only once all
-   three are clear can the `-fixed` entries be removed from
-   `accel-nvidia-device-plugin`'s own `config.map` with nothing left
-   that reads them -- `gitops/tests/check_device_plugin_config_map.py`'s
-   own plain/`-fixed` pairing rule is deliberately strict up to this
-   point and deliberately gets in the way at exactly this step (see that
-   script's own module docstring): run it only through step 1, or drop
-   each plain entry's own pairing check by hand, while step 2 is in
-   progress.
+   immediately re-create one on its very next scale-up). Only once every
+   value column above shows no `-fixed` suffix anywhere can the `-fixed`
+   entries be removed from `accel-nvidia-device-plugin`'s own
+   `config.map` with nothing left that reads them --
+   `gitops/tests/check_device_plugin_config_map.py --revert-step2` is
+   the tested way to run the checker through exactly this step (its own
+   plain/`-fixed` pairing rule, and the separate "at least one `-fixed`
+   entry exists" rule, are the only two it relaxes; see that script's
+   own module docstring and `--selftest`), then drop `--revert-step2`
+   again once the entries are gone for good.
 
 **Reverting this whole mechanism** (not only opting one pool out) follows
 the same two steps at platform scope, in order, never the other way:
@@ -446,9 +466,18 @@ introduced it (which removes the `-fixed` `config.map` entries and the
 commits first, while a node somewhere still carries a `-fixed` label or
 references the `-nvfixed` object, leaves that node's own device-plugin
 Pod pointed at a `config.map` entry and an `EC2NodeClass` that no
-longer exist. Real-hardware evidence for both steps, including a
-GPU-requesting Pod working throughout, is in "Confirmed on real
-hardware" below.
+longer exist. Reverting the commits causes a second round of drift of
+its own, disclosed here rather than left implicit: once
+`capacity-pool.nvidia162` itself is gone, `templates/nodepool.yaml` goes
+back to its pre-#162 shape, which writes `nvidia.com/device-plugin.config`
+only when a pool sets `accelerator.sharingLabel.key` itself -- neither
+real cell does, so the plain, un-suffixed label (`"whole"`) that step 1
+left on every node in those pools disappears from the rendered
+`NodePool` template entirely, a second `NodePool` spec change and a
+second round of Karpenter drift-eligibility for the same nodes, not a
+side effect of only the first step. Real-hardware evidence for both
+steps, including a GPU-requesting Pod working throughout, is in
+"Confirmed on real hardware" below.
 
 This also changes how much the device plugin's own `config.map` sync
 order matters, verified against the pinned chart's own source
@@ -491,47 +520,57 @@ and immediate, not a separate or unrelated mechanism: expect those
 nodes to be replaced on merge, subject to that pool's own disruption
 budget and any `do-not-disrupt` annotation on a Pod that should not be
 evicted, the same as any other change to that pool's own values would
-cause. Operators rolling this out fleet-wide should set or check each
-pool's own Karpenter `disruption` budget before merging, not after
-nodes have already started cycling. A later edit to
+cause. The same mechanism runs in the other direction too: a pool that
+was `"fixed"` and is later set to `nvidiaVisibility: legacy` to revert
+(see "One field, one object, nothing to sequence" above) writes a
+different label value yet again (`"whole"` instead of `"whole-fixed"`),
+which is the same kind of `NodePool` spec change and makes that pool's
+own already-running nodes eligible for drift-based replacement a second
+time, not a revert that leaves them alone. Operators rolling this out,
+or reverting it, fleet-wide should set or check each pool's own
+Karpenter `disruption` budget first, not after nodes have already
+started cycling. A later edit to
 `files/nvidia-toolkit-config.sh`'s own comments, with no functional
 change, does not drift any pool's nodes, because the embedded copy has
 every full-line comment stripped before rendering, and both
 `EC2NodeClass` objects already exist unconditionally regardless of
 which one changed.
 
-**What this does not close.** Two residual bypasses exist, and neither
-is new here. A privileged container (`CAP_SYS_ADMIN`, which is exactly
-what makes a container not "unprivileged" under the toolkit's own
-definition) can still set `NVIDIA_VISIBLE_DEVICES` and be honored
-regardless of these settings. A Pod permitted to mount its own
-`hostPath` volume can bind-mount over the runtime's own per-container
-device-staging path and defeat the `volume-mounts` strategy this way,
-without going through the prestart hook these settings govern at all --
-and this fix is itself what makes that route meaningful: before this
-fix, `accept-nvidia-visible-devices-as-volume-mounts` defaulted to
-`false`, so the toolkit did not honor a `volume-mounts`-staged device at
-all; enabling it here (required for the device plugin's own
-`volume-mounts` strategy to work) also enables the toolkit to honor a
-device staged by any other means that lands in the same path, including
-a Pod's own `hostPath` mount. This is still a net improvement: the
-`hostPath` route requires an actual `hostPath` mount permission on the
-Pod, a materially higher bar than the leak this closes, which needed
-nothing beyond a container image that happened to set an environment
-variable. This platform has no admission control (Pod Security
-Admission, Kyverno, or equivalent) rejecting `hostPath` in any
-namespace today, and closing that is a separate PR, not part of this
-one. A `hostPath` volume naming a GPU device node directly (for example
-`/dev/nvidia0`) is a narrower concern than it first appears: the
-kernel's own device cgroup, not anything these settings govern, is what
-normally decides whether an unprivileged container's `hostPath` mount
-of a character device node is actually usable, independent of these
-settings either way -- that boundary is not verified here either way,
-only noted as a different mechanism than the one these settings change.
-This closes the leak a Pod's own **container image** causes by
-declaring `NVIDIA_VISIBLE_DEVICES=all`, which is the shape issue #162
-itself reports and reproduces, not the broader, separately-tracked
-`hostPath` gap.
+**What this does not close.** Two residual bypasses exist. A privileged
+container (`CAP_SYS_ADMIN`, which is exactly what makes a container not
+"unprivileged" under the toolkit's own definition) can still set
+`NVIDIA_VISIBLE_DEVICES` and be honored regardless of these settings --
+that route already existed before this fix and is unchanged by it. A
+Pod permitted to mount its own `hostPath` volume can bind-mount over
+the runtime's own per-container device-staging path and defeat the
+`volume-mounts` strategy this way, and this fix is itself what makes
+that route meaningful: before this fix,
+`accept-nvidia-visible-devices-as-volume-mounts` defaulted to `false`,
+so the toolkit did not honor a `volume-mounts`-staged device at all;
+enabling it here (required for the device plugin's own `volume-mounts`
+strategy to work) also enables the toolkit to honor a device staged by
+any other means that lands in the same path, including a Pod's own
+`hostPath` mount, through the very prestart hook this setting governs
+-- the hostPath route does not bypass that hook, it rides on what this
+fix just turned on. This is still a net improvement: the `hostPath`
+route requires an actual `hostPath` mount permission on the Pod, a
+materially higher bar than the leak this closes, which needed nothing
+beyond a container image that happened to set an environment variable.
+This platform has no admission control (Pod Security Admission,
+Kyverno, or equivalent) rejecting `hostPath` in any namespace today, and
+closing that is a separate PR, not part of this one. A `hostPath`
+volume naming a GPU device node directly (for example `/dev/nvidia0`)
+is a narrower concern than it first appears: the kernel's own device
+cgroup, not anything these settings govern, is what normally decides
+whether an unprivileged container's `hostPath` mount of a character
+device node is actually usable, independent of these settings either
+way -- that boundary is not verified here either way, only noted as a
+different mechanism than the one these settings change. This closes
+the leak a Pod's own **container image** causes by declaring
+`NVIDIA_VISIBLE_DEVICES=all`, which is the shape issue #162 itself
+reports and reproduces, not the broader, separately-tracked `hostPath`
+gap -- and it enables, as a side effect, a narrower route that needs
+its own follow-up.
 
 #### The Neuron question
 
@@ -762,10 +801,10 @@ step by hand, as with the smoke chart's `clusterQueue.resourceFlavor`.
   container at all -- the leak does not reproduce once the fix is
   active, side by side with a legitimately GPU-requesting Pod on the
   identical node.
-  - **The explicit branch, not only the default.** A second
-    device-plugin pool, separate from the one above, set
+  - **The explicit branch, not only the default.** The `dp-34-jobset-r1`
+    cell's own pool, separate from the one above, set
     `nvidiaVisibility: fixed` explicitly rather than leaving it unset.
-    Its `EC2NodeClass` resolved to the same `-nvfixed` object, its own
+    Its `EC2NodeClass` resolved to its own `-nvfixed` object, its own
     label read `whole-fixed`, and its `config.toml` read back the same
     two required keys active. A Pod correctly requesting
     `nvidia.com/gpu: "1"` got its GPU; a second Pod on the same node,
@@ -774,12 +813,20 @@ step by hand, as with the smoke chart's `clusterQueue.resourceFlavor`.
     explicit value behaves identically to the default, not merely by
     reading the template.
   - **Full two-step revert, GPU-requesting Pod proven working
-    throughout.** The already-running node's own label was re-read
-    immediately after patching the `NodePool` to the legacy values and
-    was unchanged (`whole-fixed`), with its GPU Pod still working;
-    deleting that node's own `NodeClaim` to force a replacement produced
-    a new node under the plain (no-`userData`) object, labeled `whole`
-    (no `-fixed` suffix), whose own `config.toml` read back the AMI's
+    throughout -- the replacement itself forced by hand, not observed
+    from Karpenter's own drift detection.** The already-running node's
+    own label, re-read immediately after patching the `NodePool` to the
+    legacy values, was still unchanged (`whole-fixed`), with its GPU Pod
+    still working; that only shows the node had not been replaced *yet*
+    at that one moment, not that Karpenter leaves it alone, since the
+    same patch is exactly the kind of `NodePool` spec change this PR's
+    own drift-on-merge disclosure says makes Karpenter mark a pool's
+    running nodes as drifted. The `NodeClaim` was then deleted by hand
+    to force a replacement rather than waiting for Karpenter's own
+    drift-driven disruption to act on its own schedule -- a stand-in for
+    that mechanism, not a live capture of it. The forced replacement
+    landed under the plain (no-`userData`) object, labeled `whole` (no
+    `-fixed` suffix), whose own `config.toml` read back the AMI's
     untouched, commented-out defaults, and which still ran a
     GPU-requesting Pod correctly. Removing the addon's own `-fixed`
     `config.map` entries afterward (once no node referenced them) left
