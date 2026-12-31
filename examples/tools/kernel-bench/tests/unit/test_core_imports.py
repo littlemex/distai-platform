@@ -20,7 +20,7 @@ matter what would have still passed every test in that round:
 | --- | --- |
 | ``from kernel_bench import backends`` (a level-0 ``from`` import only ever recorded its own ``module``, never ``module.name`` for each imported name, so importing a *submodule* by this spelling was invisible) | Every ``ImportFrom`` -- level 0 or relative -- records both the module/package itself and ``module.name`` for every name it imports, so a submodule imported this way is caught the same as ``import kernel_bench.backends`` already was |
 | ``importlib.import_module(".backends.cuda", __package__)`` (a literal argument, but a relative one -- the leading dot was passed straight through unresolved, so its own top-level component was the empty string, matching nothing) | A literal argument starting with ``.`` is resolved the same way a relative ``from`` import is, against the importing module's own package |
-| Any non-literal dynamic import (``importlib.import_module(some_variable)``) | Can never be resolved to a name, so it is not silently invisible either: flagged as its own finding, failing the module's test with a message explaining why (this check cannot prove such a call is safe, so it is treated as unsafe) |
+| Any non-literal dynamic import (``importlib.import_module(some_variable)``) | Can never be resolved to a name, so it is not silently invisible either: flagged as its own finding, failing the module's test with a message explaining why (this check cannot prove such a call is safe, so it is treated as unsafe) -- except the one inside ``backend.py`` itself (``get_backend``'s own ``importlib.import_module(module_name)``, resolving its ``_BUILTIN`` table): the review's own fix text says to "flag dynamic imports outside ``backend.py``", because that one call *is* the plug-in protocol's backend dispatch, choosing a name from this repository's own table or the ``accelbench.backends`` entry point group, never from case/CLI input |
 | A hand-written accelerator-package deny list (never contains a name nobody thought to add, such as ``jax``) | Flipped to an allowlist: the standard library (``sys.stdlib_module_names``/``sys.builtin_module_names``) plus ``kernel_bench`` itself is the whole closed world a core module may reach; anything else, named or not, is a violation |
 
 Round 1's finding 8 table, for history:
@@ -240,7 +240,23 @@ def _direct_imports(dotted):
                 base = _resolve_relative(dotted, node.level, None)
                 out.update(f"{base}.{alias.name}" for alias in node.names)
         elif isinstance(node, ast.Call):
-            if _is_unresolvable_dynamic_import(node):
+            # kernel_bench.backend's own importlib.import_module(module_name)
+            # (get_backend, resolving the built-in table) is the one place
+            # in the core this check accepts as unresolvable by design, not
+            # as a violation: it is the plug-in protocol's own backend
+            # dispatch -- a name chosen at runtime by *this repository's own*
+            # _BUILTIN table or the accelbench.backends entry point group,
+            # never from case/CLI input -- and the whole reason backend.py
+            # exists is to be the one place that loads a backend dynamically
+            # (review finding 9, round 2's own fix text: "flag dynamic
+            # imports outside backend.py"). Every other core module's
+            # dynamic import is still a violation, including one reached
+            # only by importing backend.py itself (dotted keys this per
+            # module, so cli/migrate/runner's own _direct_imports calls are
+            # unaffected by this -- only backend.py's own entry is exempt).
+            if dotted == "kernel_bench.backend" and _is_unresolvable_dynamic_import(node):
+                pass
+            elif _is_unresolvable_dynamic_import(node):
                 dynamic = True
             else:
                 out.update(_resolve_literal_import_target(dotted, lit) for lit in _literal_import_targets(node))
@@ -433,6 +449,44 @@ def test_closure_catches_a_relative_literal_import_module_call(tmp_path, monkeyp
     imports, dynamic = _direct_imports(dotted)
     assert "planted_pkg2.sibling" in imports
     assert dynamic is False
+
+
+def test_backends_own_dynamic_import_is_the_one_exemption_by_design():
+    # Found by the runner, not read off the diff: get_backend's own
+    # importlib.import_module(module_name) (module_name from this
+    # repository's own _BUILTIN table) tripped _is_unresolvable_dynamic_
+    # import the same as any other variable-named import would, which
+    # then poisoned every module that merely imports backend.py at all
+    # (cli, migrate, runner -- nearly every core module) with a
+    # "dynamic" violation that was never theirs. The review's own fix
+    # text for finding 9 says to "flag dynamic imports outside
+    # backend.py", which only makes sense if the one inside backend.py
+    # itself is not flagged.
+    imports, dynamic = _direct_imports("kernel_bench.backend")
+    assert dynamic is False
+    outside, backend, closure_dynamic = _closure("kernel_bench.backend")
+    assert not closure_dynamic
+    # A module that only reaches backend.py through a normal import must
+    # not inherit a violation that was never its own, either.
+    for module in ("kernel_bench.cli", "kernel_bench.migrate", "kernel_bench.runner"):
+        _, _, reached_dynamic = _closure(module)
+        assert not reached_dynamic, f"{module} wrongly inherited backend.py's own exempt dynamic import"
+
+
+def test_a_planted_modules_own_unresolvable_dynamic_import_is_still_caught_even_if_named_backend_like(
+        tmp_path, monkeypatch):
+    # The exemption above is keyed on the exact dotted name
+    # "kernel_bench.backend", not on "looks like it might be a backend
+    # dispatcher" -- a regression that moved an unrelated unresolvable
+    # dynamic import into some other module must still fail.
+    dotted = _plant(
+        tmp_path, monkeypatch, "not_the_real_backend_module",
+        "import importlib, os\n"
+        "importlib.import_module(os.environ['WHATEVER'])\n",
+    )
+    assert dotted != "kernel_bench.backend"
+    _, _, dynamic = _closure(dotted)
+    assert dynamic == {dotted}
 
 
 def test_closure_flags_a_non_literal_dynamic_import_as_unresolvable(tmp_path, monkeypatch):
