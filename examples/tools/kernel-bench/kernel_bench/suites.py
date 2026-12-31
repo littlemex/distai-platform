@@ -42,15 +42,22 @@ _SCHEMA_NAME = "suite-v1alpha1.json"
 # directory, say), same convention as PATH/PYTHONPATH.
 ENV_EXTRA_SUITES = "KERNEL_BENCH_EXTRA_SUITES"
 
-# A table name can never be "all" (kernel_bench.shapes.resolve reserves it
-# for "every table of this op"), and a row's own ID can never collide with
-# the reserved name "all" itself: shapes.resolve looks a token up as a
+# A table name can never be one of these: "all" (kernel_bench.shapes.resolve
+# reserves it for "every table of this op") or "custom" (shapes.py gives
+# every row built from an explicit --shapes MxNxK/BxHxSxD token this exact
+# table name, in _explicit() -- a suite file that also used "custom" as its
+# own table name would have its rows silently attributed to, and its
+# "source" field recorded as, whatever shape.py's own explicit-shape
+# constant says, since shape_record/provenance both key off the table name
+# alone and cannot tell "a suite file named its table custom" apart from
+# "this row came from an explicit token"). A row's own ID can never collide
+# with either reserved name either: shapes.resolve looks a token up as a
 # table name before a row ID, so a row ID matching one would be silently
 # unreachable by itself. (A row ID colliding with some other, real table
 # name is a separate check, _check_cross_file_ids below, since that can
 # only be caught once every file of the op has been loaded, not from one
 # file alone.)
-RESERVED_TABLE_NAME = "all"
+RESERVED_TABLE_NAMES = frozenset({"all", "custom"})
 
 # One row definition per op: the dimension fields each op's rows use and
 # must not mix with the other op's.
@@ -135,8 +142,8 @@ def _check_row(path, op, row):
 def _check_rows(path, op, table, rows):
     if not rows:
         raise SuiteError(f"{path}: 'rows' is empty")
-    if table == RESERVED_TABLE_NAME:
-        raise SuiteError(f"{path}: table {table!r} is reserved (selects every table of this op)")
+    if table in RESERVED_TABLE_NAMES:
+        raise SuiteError(f"{path}: table {table!r} is reserved (see RESERVED_TABLE_NAMES's own comment)")
     seen = {}
     for row in rows:
         _check_row(path, op, row)
@@ -144,8 +151,8 @@ def _check_rows(path, op, table, rows):
         if key in seen:
             raise SuiteError(f"{path}: row id {row['id']!r} is already used by {seen[key]!r} in this file "
                              "(row IDs are matched case-insensitively, kernel_bench.shapes.resolve)")
-        if key == RESERVED_TABLE_NAME:
-            raise SuiteError(f"{path}: row id {row['id']!r} collides with the reserved table name 'all'")
+        if key in RESERVED_TABLE_NAMES:
+            raise SuiteError(f"{path}: row id {row['id']!r} collides with a reserved table name {key!r}")
         seen[key] = row["id"]
 
 
