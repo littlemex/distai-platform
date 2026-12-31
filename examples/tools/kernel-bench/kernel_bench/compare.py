@@ -158,13 +158,20 @@ def accuracy_summary(rec):
     error over its outputs (None when none was computed or none was finite),
     the number of NaN or infinite elements over its outputs, and the error of
     its accuracy check -- the same single source ``comparability.accuracy_error``
-    is, not a second, separately hand-written extraction of it. ``nonfinite``
-    is always a genuine non-negative integer (``_nonfinite_count``),
+    is, not a second, separately hand-written extraction of it. ``accuracy.outputs``
+    has no declared shape at the schema level (free-form per implementation), so
+    an entry that is not itself an object (a malformed or hand-edited record) is
+    skipped here rather than crashing the moment ``.get`` is called on it, and a
+    ``mean_abs`` that is present but not a finite number is skipped the same way
+    -- never trusted as a real error magnitude without checking first.
+    ``nonfinite`` is always a genuine non-negative integer (``_nonfinite_count``),
     whatever shape the input record's own ``nonfinite`` entry actually has."""
     acc = rec.get("accuracy") or {}
     outs = acc.get("outputs") or {}
-    means = [o.get("mean_abs") for o in outs.values() if o.get("mean_abs") is not None]
-    nonfinite = sum(_nonfinite_count(o.get("nonfinite")) for o in outs.values())
+    objs = [o for o in outs.values() if isinstance(o, dict)]
+    means = [m for m in (o.get("mean_abs") for o in objs)
+             if isinstance(m, (int, float)) and not isinstance(m, bool) and math.isfinite(m)]
+    nonfinite = sum(_nonfinite_count(o.get("nonfinite")) for o in objs)
     if outs and len(means) < len(outs):
         nonfinite = max(nonfinite, 1)
     return (max(means) if means else None), nonfinite, comparability.accuracy_error(acc)
@@ -707,10 +714,12 @@ def _scan_rendered_cells_for_leaks(header, body, version_columns=frozenset(), re
     through ``export_record``'s own ``_replace_version_local_part``. A
     four-part version like "nvidia-cudnn-cu13=9.5.1.17" parses exactly
     like an IPv4 address the same way ``export.py``'s own
-    ``_VERSION_EXEMPT_LEAF_NAMES`` grants a field-name IPv4 exemption,
-    and a pre-release or dev-dated one ("triton=3.3.0rc1") parses
-    exactly like a three-label hostname the same way export's own
-    per-value exemption does for ``toolchain.versions`` -- but this
+    ``_four_part_version_exempt`` already grants that one (package, major
+    version) pair an IPv4-shape exemption inside
+    ``_replace_version_local_part``, and a pre-release or dev-dated one
+    ("triton=3.3.0rc1") parses exactly like a three-label hostname the
+    same way export's own per-value exemption does for
+    ``toolchain.versions`` -- but this
     scanner has no field name or per-value check to run, only a
     rendered cell, so the caller grants both exemptions by column
     instead, the narrowest grain this function can check (every value

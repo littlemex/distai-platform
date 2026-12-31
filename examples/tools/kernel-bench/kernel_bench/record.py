@@ -152,9 +152,14 @@ def _walk(value, schema, path, problems, root=None, reveal=True):
     error message). With ``reveal=False`` none of these print the raw
     text, since it is the one thing a caller crossing a public boundary
     (``export.py``, with ``--show-secrets`` as its own gate) must not put
-    in an error message by default. The type-mismatch and minimum-check
-    messages are not gated: a type name and a measurement number are
-    never identity-revealing the way an arbitrary string value is."""
+    in an error message by default. Only the type-mismatch message is
+    never gated: a type name is never identity-revealing the way an
+    arbitrary value is, whatever field it names. The minimum-check
+    message is gated the same way as const/enum/pattern above: a
+    measurement this schema's own minimum bounds is ordinarily not
+    identity-revealing, but a hand-edited or malformed record can put
+    any number at all in a field this check runs against, and nothing
+    here can tell that apart from one that is."""
     root = schema if root is None else root
     if "$ref" in schema:
         schema = _resolve_ref(schema["$ref"], root)
@@ -193,7 +198,11 @@ def _walk(value, schema, path, problems, root=None, reveal=True):
                             "(pass --show-secrets to see it)")
     if isinstance(value, (int, float)) and not isinstance(value, bool) and "minimum" in schema \
             and value < schema["minimum"]:
-        problems.append(f"{path}: {value!r} is below the minimum {schema['minimum']!r}")
+        if reveal:
+            problems.append(f"{path}: {value!r} is below the minimum {schema['minimum']!r}")
+        else:
+            problems.append(f"{path}: is below this field's required minimum "
+                            "(pass --show-secrets to see it)")
     if isinstance(value, dict) and schema.get("type") in ("object", ["object", "null"], ["object"]):
         for key in schema.get("required", ()):
             if key not in value:

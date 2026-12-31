@@ -572,6 +572,10 @@ review_patterns = {
     "never actually run": r"\bnever\s+actually\s+run\b",
     "the EC2 runner's own filesystem": r"\bEC2\s+runner'?s?\s+own\s+filesystem\b",
     "before <arg> exists as a recognized argument": r"\bbefore\s+\S+\s+exists\s+as\s+a\s+recognized\s+(?:argument|option|flag)\b",
+    "cannot ... any more": r"\bcan(?:not|'t)\s+[\w\s]{0,40}\bany\s+more\b",
+    "would now be <verb>": r"\bwould\s+now\s+be\b",
+    "the regression this guards against": r"\bthe\s+regression\s+(?:this|it)\s+guards?\s+against\b",
+    "a fix that only ever touched": r"\ba\s+fix\s+that\s+only\b",
 }
 review_files = [p for p in files if "/third_party/" not in p.replace(os.sep, "/")
                 and not p.replace(os.sep, "/").endswith("tests/0.static.sh")]

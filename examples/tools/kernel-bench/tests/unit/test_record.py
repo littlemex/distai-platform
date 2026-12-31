@@ -297,6 +297,56 @@ def test_undeclared_field_name_is_withheld_unless_reveal_is_true(valid_record):
     assert any("<key>" in p and "--show-secrets" in p for p in redacted)
 
 
+def test_const_mismatch_is_withheld_unless_reveal_is_true(valid_record):
+    # "record" is this schema's own const "accelbench/v1alpha1"; the
+    # chosen replacement is itself unlikely-looking enough to stand in
+    # for a value a caller has no business printing by default, the same
+    # reasoning the undeclared-key test above uses.
+    valid_record["record"] = "attacker-controlled-const-value"
+    revealed = record.validate(valid_record, reveal=True)
+    assert any("attacker-controlled-const-value" in p for p in revealed)
+    redacted = record.validate(valid_record, reveal=False)
+    assert not any("attacker-controlled-const-value" in p for p in redacted)
+    assert any("--show-secrets" in p for p in redacted)
+
+
+def test_enum_mismatch_is_withheld_unless_reveal_is_true(valid_record):
+    valid_record["mode"] = "attacker-controlled-enum-value"
+    revealed = record.validate(valid_record, reveal=True)
+    assert any("attacker-controlled-enum-value" in p for p in revealed)
+    redacted = record.validate(valid_record, reveal=False)
+    assert not any("attacker-controlled-enum-value" in p for p in redacted)
+    assert any("--show-secrets" in p for p in redacted)
+
+
+def test_pattern_mismatch_is_withheld_unless_reveal_is_true(valid_record):
+    # shape_key's own pattern is ^[0-9a-f]{64}$; any value that is not
+    # exactly that shape fails it, including one chosen to stand in for
+    # a value this message must never print by default.
+    valid_record["shape_key"] = "attacker-controlled-pattern-value"
+    revealed = record.validate(valid_record, reveal=True)
+    assert any("attacker-controlled-pattern-value" in p for p in revealed)
+    redacted = record.validate(valid_record, reveal=False)
+    assert not any("attacker-controlled-pattern-value" in p for p in redacted)
+    assert any("--show-secrets" in p for p in redacted)
+
+
+def test_minimum_violation_is_withheld_unless_reveal_is_true(valid_record):
+    # A number below a field's own "minimum" (timing.warmup_calls, the
+    # same field test_warmup_calls_below_the_minimum_is_rejected above
+    # already proves the check fires for) is just as much a value this
+    # message must not print unconditionally as any other field's own
+    # value is: a hand-edited or malformed record can put any number at
+    # all in a field this check runs against, not only an ordinary small
+    # warmup count.
+    valid_record["timing"]["warmup_calls"] = -123456789012
+    revealed = record.validate(valid_record, reveal=True)
+    assert any("-123456789012" in p for p in revealed)
+    redacted = record.validate(valid_record, reveal=False)
+    assert not any("-123456789012" in p for p in redacted)
+    assert any("--show-secrets" in p for p in redacted)
+
+
 # -- schema_warnings --
 
 def test_schema_warnings_names_an_unexpected_major_version(valid_record):

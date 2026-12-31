@@ -508,6 +508,31 @@ def test_compare_cli_exits_non_zero_when_no_records_of_any_kind_are_read(tmp_pat
         cli.main(["compare", str(src)])
 
 
+@pytest.mark.parametrize("fmt", ["md", "csv"])
+def test_compare_cli_format_md_csv_refuses_a_record_that_fails_record_check(tmp_path, capsys, fmt):
+    # --format md/csv publishes a table, so every record behind it is
+    # validated (record.check) before comparison_fn ever runs, the same
+    # way export --public validates before scrubbing -- a malformed
+    # record must get this same clean, caught refusal, never an
+    # uncaught exception from inside an aggregation step (accuracy_
+    # summary among others) that assumes record.check already accepted
+    # the shape it is walking. Writing the mutated line with plain
+    # json.dumps, not record.dumps, since record.dumps would itself
+    # raise on a record this invalid -- read_jsonl never validates on
+    # the way in, only on this path, below.
+    from conftest import make_record
+
+    rec = make_record("cublas", [1.0, 1.0, 1.0])
+    rec["mode"] = "not-a-real-mode"  # mode is a closed enum; this value fails record.check.
+    path = tmp_path / "bad.jsonl"
+    path.write_text(json.dumps(rec) + "\n", encoding="utf-8")
+    with pytest.raises(SystemExit):
+        cli.main(["compare", str(path), "--format", fmt])
+    err = capsys.readouterr().err
+    assert "must itself pass 'kernel-bench export --public'" in err
+    assert "not-a-real-mode" not in err  # redacted by default (no --show-secrets).
+
+
 # -- unified compare reporting/exit status --------------------------------
 
 def _write_jsonl(path, records):

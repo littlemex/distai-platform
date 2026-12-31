@@ -686,8 +686,8 @@ def test_toolchain_versions_entries_with_a_safe_local_part_cross_raw_unchanged(v
     ``toolchain.versions``' own entries are reached through the open-
     dictionary path (``_VERSION_DICT_PATHS``) in both ``_walk`` and the
     leak scanner, which is a separate code path with its own exemption
-    logic -- a fix that only ever touched the declared-scalar path would
-    leave this one still broken. All three of these inputs have a
+    logic -- a check that only ever ran against the declared-scalar path
+    would leave this one untested. All three of these inputs have a
     release segment ``_VERSION_RELEASE_RE`` accepts and either no local
     part or a ``_KNOWN_PUBLIC_LOCAL_PART_RE`` one (a short git hash for
     the third), so the whole string crosses unchanged and the generic
@@ -818,8 +818,8 @@ def test_compiler_version_and_driver_are_both_ipv4_checked_not_exempt():
     -- unlike ``harness.version``, whose own pattern fixes the part
     count at three and so never collides with the four-part IPv4 shape
     in the first place. ``_FAKE_PRIVATE_IP`` (a real private address,
-    every octet in range) is the exact shape of input the regression
-    this guards against would have let through silently."""
+    every octet in range) is the exact shape of input a field-name
+    exemption would let through silently."""
     assert export.find_internal_leaks(
         {"implementation": {"provenance": {"compiler_version": "12.4.1.2"}}}) != []
     assert export.find_internal_leaks(
@@ -846,9 +846,10 @@ def test_a_four_part_package_version_under_an_additional_properties_scope_is_not
     # the value and the schema together and recognises this exact path
     # ("toolchain.versions", in _VERSION_DICT_PATHS) rather than a path
     # built only from the dict's own key name, and grants the IPv4
-    # exemption only to the specific packages whose real upstream
-    # versioning genuinely uses four numeric parts
-    # (_FOUR_PART_VERSION_PACKAGE_NAMES) -- "nvidia-cudnn-cu13" is one of
+    # exemption only to the specific packages, and the specific major
+    # versions those packages have actually shipped as four parts
+    # (_FOUR_PART_VERSION_MAJOR_VERSIONS, checked by
+    # _four_part_version_exempt) -- "nvidia-cudnn-cu13" is one of
     # envinfo.PACKAGES's own 12 names and one of this module's own two,
     # which is also why export's own x-public-allow-keys enum keeps this
     # exact key.
@@ -1000,6 +1001,39 @@ def test_accuracy_outputs_known_name_crosses_raw_and_a_non_numeric_value_is_drop
     assert out["accuracy"]["outputs"]["c"]["mean_abs"] == 1.5e-4
     assert out["accuracy"]["outputs"]["c"]["elements"] == 100
     assert export.find_internal_leaks(out) == []
+
+
+@pytest.mark.parametrize("bad_value", [float("nan"), float("inf"), float("-inf")])
+def test_accuracy_outputs_drops_a_non_finite_numeric_value(bad_value):
+    # accuracy.outputs has no declared shape at the schema level, so
+    # record.check (which never parses JSON itself) accepts a Python
+    # float here even though json.loads on an operator-supplied input
+    # would only ever have produced one from the non-standard tokens
+    # NaN/Infinity/-Infinity. _export_accuracy_outputs' own
+    # _finite_numeric_or_none must drop one rather than keep it raw: the
+    # later json.dumps(..., allow_nan=False) that writes --out refuses a
+    # non-finite float outright, and that refusal must never happen
+    # mid-write with part of a batch already on disk -- the same reason
+    # cli.py's own export command now serializes every record up front,
+    # before any output file is opened, rather than mid-loop.
+    rec = _small_record("run-a", 0, "att-1")
+    rec["accuracy"]["outputs"] = {"c": {"max_abs": 1e-2, "mean_abs": bad_value, "elements": 100}}
+    record.check(rec)  # must not raise: record.check never parses the value itself.
+    out = export.export_record(rec, export.ExportState())
+    assert "mean_abs" not in out["accuracy"]["outputs"]["c"]
+    assert out["accuracy"]["outputs"]["c"]["elements"] == 100
+    json.dumps(out, allow_nan=False)  # must not raise: no non-finite float survived export.
+
+
+def test_accuracy_outputs_ref_rounding_drops_a_non_finite_numeric_value():
+    rec = _small_record("run-a", 0, "att-1")
+    rec["accuracy"]["outputs"] = {"c": {"max_abs": 1e-2, "mean_abs": 1.5e-4,
+                                        "ref_rounding": {"max_abs": float("nan"), "mean_abs": 2e-4}}}
+    record.check(rec)  # must not raise.
+    out = export.export_record(rec, export.ExportState())
+    assert "max_abs" not in out["accuracy"]["outputs"]["c"]["ref_rounding"]
+    assert out["accuracy"]["outputs"]["c"]["ref_rounding"]["mean_abs"] == 2e-4
+    json.dumps(out, allow_nan=False)  # must not raise.
 
 
 def test_timing_order_positions_and_predecessors_keys_are_also_bounded_at_export():
@@ -1264,8 +1298,8 @@ def test_source_uri_on_an_allowlisted_host_drops_everything_past_the_repo_name()
     # a separate field already, so nothing past the repo name is ever
     # needed here. "facebookexperimental/triton" is a real repository
     # this package's own third_party/sources.tsv pins -- a fictional
-    # "org/repo" path would now be refused by the org/repo allow list
-    # itself, not only by what came after it.
+    # "org/repo" path is refused by the org/repo allow list itself, not
+    # only by what comes after it.
     rec = _small_record("run-a", 0, "att-1")
     rec["implementation"] = {"provenance": {
         "source_uri": "https://raw.githubusercontent.com/facebookexperimental/triton/main/file.py"
@@ -1488,6 +1522,25 @@ def test_derived_data_is_always_dropped():
     # none of the extractor's own original content either way.
     assert out["data"] == {}
     assert out["extractor"] == "nsys-step-attribution"
+
+
+def test_derived_extractor_version_rejects_a_full_width_digit_account_id():
+    # extractor_version's own "x-public-allow" format is "number" (a bare
+    # digit-string counter, the real fixtures use "1"): before re.ASCII
+    # was added to _NUMBER_STRING_RE, Python's own Unicode-aware \d
+    # fullmatched a full-width digit string exactly as readily as an
+    # ordinary ASCII one, which bypassed the ASCII-only "12-digit account
+    # id" leak-scanner pattern entirely (that pattern never saw the value
+    # as a leak-shaped string at all, since it only looks for [0-9]).
+    # re.ASCII closes this the opposite way: the full-width string must
+    # now fail the format's own well-formedness check and degrade to the
+    # generic opaque substitute, the same as any other value this format
+    # rejects, rather than ever crossing raw as though it were a real
+    # digit-string counter.
+    out = export.export_derived(_derived("run-a/0/att-1/0", extractor_version=_CANARY_ACCOUNT_ID_FULLWIDTH),
+                                  export.ExportState(), reveal=True)
+    assert out["extractor_version"] != _CANARY_ACCOUNT_ID_FULLWIDTH
+    assert _CANARY_ACCOUNT_ID_FULLWIDTH not in json.dumps(out)
 
 
 def test_derived_record_id_matches_its_records_own_export():
@@ -1891,6 +1944,31 @@ def test_cli_refuses_to_overwrite_a_derived_file_this_export_already_wrote(tmp_p
     assert not outfile.exists()
 
 
+def test_cli_export_refuses_a_batch_with_a_non_finite_measurement_before_writing_anything(tmp_path):
+    # Finding 3 (round 8 review): every record is serialized to its own
+    # final JSON text up front, before --out or any derived file is
+    # opened at all. tflops (and ms_median/ms_min/ms_max/ms_rounds) are
+    # "keep" scalars with no "x-public-allow" of their own at all (an
+    # ordinary measurement, not a value any of this module's own format
+    # validators ever look at), so a non-finite float there crosses
+    # _walk completely unchanged -- record.check accepts it too (NaN is
+    # still a Python float, so it still satisfies this schema's own
+    # "type": "number") -- and only the up-front serialization step in
+    # cli.py catches it, before any output file is opened, rather than
+    # mid-write with an earlier, perfectly ordinary record of the same
+    # batch already flushed to --out.
+    cli = load("cli")
+    rec_a = _small_record("run-a", 0, "att-1")  # ordinary; must never reach --out either.
+    rec_b = _small_record("run-b", 0, "att-2")
+    rec_b["tflops"] = float("nan")
+    infile = tmp_path / "records.jsonl"
+    infile.write_text(json.dumps(rec_a) + "\n" + json.dumps(rec_b) + "\n", encoding="utf-8")
+    out_path = tmp_path / "out.jsonl"
+    with pytest.raises(SystemExit):
+        cli.main(["export", "--public", str(infile), "--out", str(out_path)])
+    assert not out_path.exists()
+
+
 def test_cli_refuses_a_second_export_into_a_derived_out_dir_an_earlier_export_already_populated(tmp_path):
     # Export run A (n=0), then run B (n=1), to different --out files but
     # the same --derived-out-dir: without the directory-emptiness check,
@@ -1956,7 +2034,7 @@ def test_cli_export_batch_collects_known_values_across_separate_input_files(tmp_
     # against a *different* record of the same export batch, even one
     # that is otherwise completely legitimate to publish on its own.
     #
-    # A pinned, public repository URL cannot demonstrate this any more:
+    # A pinned, public repository URL is not a usable example here:
     # an already-rebuilt, already-approved source_uri
     # (_published_source_uri_is_approved) is itself governed wherever it
     # turns up, by design, the same as a schema const/enum member or an
@@ -2106,6 +2184,22 @@ _HEX_SAFE_CANARIES = (_CANARY_ACCOUNT_ID,)
 # account-id canary.
 _NON_HEX_SHAPED_CANARIES = (_CANARY_IPV4, _CANARY_HOSTNAME, _CANARY_TEAM)
 
+# The account-id canary, re-expressed in full-width Unicode digits
+# (U+FF10-U+FF19, the CJK fullwidth forms a double-byte input method can
+# produce in place of an ordinary ASCII digit) -- built at runtime from
+# the ASCII canary, never as a literal full-width string, for the same
+# tests/0.static.sh reason as every other canary here. NFKC normalisation
+# (``_has_unbounded_digit_or_ipv4_shape``) rewrites each of these back to
+# its ordinary ASCII form before either of that check's own regexes ever
+# run, so this canary must be caught exactly as reliably as the plain
+# ASCII one -- used only at the two positions below where a record-level
+# schema pattern is known not to narrow the field to ASCII digits itself
+# (a free-form "string" field with no ``pattern`` of its own), since
+# ``record.check(rec)`` must still accept the mutated record as a valid
+# *input* to export, the same requirement every other T1 case has.
+_CANARY_ACCOUNT_ID_FULLWIDTH = "".join(chr(ord(d) + 0xFEE0) for d in _CANARY_ACCOUNT_ID)
+_FULLWIDTH_CANARIES = (_CANARY_ACCOUNT_ID_FULLWIDTH,)
+
 
 def _provenance(**over):
     base = {"source_uri": None, "commit": None, "library_sha256": None, "compiler_version": None,
@@ -2189,6 +2283,60 @@ _T1_CASES = [
      _NON_HEX_SHAPED_CANARIES,
      lambda rec, c: rec.__setitem__(
          "implementation", {"provenance": _provenance(library_sha256=c + "0" * (64 - len(c)))})),
+    # toolchain.versions is reached through _replace_version_local_part,
+    # not through "x-public-allow"/_is_safe_version_string the way every
+    # case above is -- its own release-vs-local split, its own four-part
+    # exemption, and its own known-public-local-part check are each a
+    # separate implementation of the same "version" rule, so each needs
+    # its own canary coverage rather than being assumed safe merely
+    # because the sibling fields above already are.
+    ("toolchain.versions (torch), whole value", _ALL_CANARIES,
+     lambda rec, c: rec["toolchain"].__setitem__("versions", {"torch": c})),
+    ("toolchain.versions (torch), build-metadata local part", _ALL_CANARIES,
+     lambda rec, c: rec["toolchain"].__setitem__("versions", {"torch": f"2.7.0+{c}"})),
+    ("toolchain.versions (torch), pre-release counter digit run (after rc)", _ALL_CANARIES,
+     lambda rec, c: rec["toolchain"].__setitem__("versions", {"torch": f"2.7.0rc{c}"})),
+    ("toolchain.versions (torch), post-release counter digit run (after post)", _ALL_CANARIES,
+     lambda rec, c: rec["toolchain"].__setitem__("versions", {"torch": f"2.7.0.post{c}"})),
+    # The three known-public local-part prefixes (cu/cudnn/rocm) each
+    # bound their own digit run tightly (2-3, 0-5, 1-4 digits
+    # respectively) -- only a digit-shaped canary (the account id) can
+    # test the bound meaningfully here: the others fail
+    # _KNOWN_PUBLIC_LOCAL_PART_RE outright regardless of length, which
+    # the plain "build-metadata local part" case above already covers.
+    ("toolchain.versions (torch), local part after a cu## tag, oversized digit run", _HEX_SAFE_CANARIES,
+     lambda rec, c: rec["toolchain"].__setitem__("versions", {"torch": f"2.7.0+cu{c}"})),
+    ("toolchain.versions (torch), local part after a cudnn tag, oversized digit run", _HEX_SAFE_CANARIES,
+     lambda rec, c: rec["toolchain"].__setitem__("versions", {"torch": f"2.7.0+cudnn{c}"})),
+    ("toolchain.versions (torch), local part after a rocm tag, oversized digit run", _HEX_SAFE_CANARIES,
+     lambda rec, c: rec["toolchain"].__setitem__("versions", {"torch": f"2.7.0+rocm{c}"})),
+    # A git-shaped local part made entirely of decimal digits (the
+    # account-id canary is exactly as valid a 7-12 character hex string
+    # as a real `git rev-parse --short` hash) is the one case
+    # _known_public_local_part_ok's own all-decimal check exists for.
+    ("toolchain.versions (torch), local part shaped like an all-decimal git hash", _HEX_SAFE_CANARIES,
+     lambda rec, c: rec["toolchain"].__setitem__("versions", {"torch": f"2.7.0+git{c}"})),
+    # The account-id canary re-expressed in full-width Unicode digits:
+    # _VERSION_RELEASE_RE (re.ASCII) never fullmatches a full-width
+    # digit run at all, so this is expected to be refused at the
+    # well-formedness check itself, before _has_unbounded_digit_or_ipv4_
+    # shape's own NFKC normalisation would even need to run -- still
+    # worth a dedicated case, since re.ASCII silently not being applied
+    # here any more is exactly the regression this would catch.
+    ("toolchain.versions (torch), whole value, full-width digits", _FULLWIDTH_CANARIES,
+     lambda rec, c: rec["toolchain"].__setitem__("versions", {"torch": c})),
+    ("version (harness.version), whole value, full-width digits", _FULLWIDTH_CANARIES,
+     lambda rec, c: rec["harness"].__setitem__("version", c)),
+    # A real package name paired with a major version it has never
+    # shipped as four parts (cuDNN's own _FOUR_PART_VERSION_MAJOR_VERSIONS
+    # only lists "8"/"9") is exactly as plausible a private address as any
+    # other four-part value -- the name-only check this class test would
+    # otherwise never distinguish from the legitimate T2 case
+    # ("nvidia-cudnn-cu13": "9.5.1.17") unless the major version is also
+    # checked.
+    ("toolchain.versions (nvidia-cudnn-cu13), private-IPv4-shaped version with a fabricated major",
+     (_CANARY_IPV4,),
+     lambda rec, c: rec["toolchain"].__setitem__("versions", {"nvidia-cudnn-cu13": c})),
 ]
 
 
@@ -2245,12 +2393,19 @@ def test_compiler_version_12_4_1_2_exports_without_refusal(valid_record):
     # shape as a dotted-quad IPv4 address with no package name in scope
     # to exempt it by -- this field is never refused, only ever degraded
     # to the generic opaque substitute, per _is_safe_version_string's own
-    # unconditional IPv4-shape rejection.
+    # unconditional IPv4-shape rejection. Asserting only "exported is not
+    # None" would also pass for an export that silently dropped the field
+    # or kept it raw; checking the actual published value proves this
+    # really was replaced (never the original dotted-quad text, and not
+    # merely "something, anything" in its place) rather than only "export
+    # did not raise".
     rec = copy.deepcopy(valid_record)
     rec["implementation"] = {"provenance": _provenance(compiler_version="12.4.1.2")}
     record.check(rec)
     exported = export.export_record(rec, export.ExportState(), reveal=True)  # must not raise.
-    assert exported is not None
+    published = exported["implementation"]["provenance"]["compiler_version"]
+    assert published != "12.4.1.2"
+    assert "12.4.1.2" not in json.dumps(exported)
 
 
 @pytest.mark.parametrize("instance_type", ["p5.48xlarge", "p6-b200.48xlarge", "trn2.metal-48xl", "g6e.xlarge"])
@@ -2296,6 +2451,29 @@ def test_run_id_artifact_exports_without_refusal(tmp_path):
     infile = tmp_path / "records.jsonl"
     infile.write_text(record.dumps(rec) + "\n", encoding="utf-8")
     assert cli.main(["export", "--public", str(infile), "--out", str(tmp_path / "out.jsonl")]) == 0
+
+
+def test_approved_source_uri_still_exports_when_impl_source_names_the_same_repo():
+    # impl_source is x-public: "drop" with no declared shape, so every
+    # string anywhere under it is collected into the known-sensitive-
+    # value set (_collect_all_strings' wholesale branch) -- including,
+    # here, the exact "org/repo" text an already-approved, already-
+    # rebuilt source_uri also legitimately contains. Without
+    # _governed_safe's own source_uri exemption (_published_source_uri_
+    # is_approved), this coincidence would make the known-value check
+    # abort a perfectly legitimate export merely because an unrelated,
+    # legacy field happened to name the same already-public repository.
+    rec = _small_record("run-a", 0, "att-1")
+    rec["impl_source"] = {"note": "facebookexperimental/triton"}
+    rec["implementation"] = {"provenance": {
+        "source_uri": "https://github.com/facebookexperimental/triton", "commit": None,
+        "library_sha256": None, "compiler_version": None, "compiler_flags": None,
+        "target_architecture": None}}
+    record.check(rec)  # must not raise.
+    known = export.collect_sensitive_values(rec, record.SCHEMA)
+    assert "facebookexperimental/triton" in known  # the coincidence this test is built on.
+    out = export.export_record(rec, export.ExportState(), batch_known=known, reveal=True)  # must not raise.
+    assert out["implementation"]["provenance"]["source_uri"] == "https://github.com/facebookexperimental/triton"
 
 
 # -- helper --------------------------------------------------------------

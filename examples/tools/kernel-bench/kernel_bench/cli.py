@@ -159,7 +159,7 @@ def parser():
                         "strict export mode is never reached just by omitting a flag")
     e.add_argument("--out", required=True,
                    help="scrubbed accelbench/v1alpha1 JSONL file to write the records to (created fresh; "
-                        "refuses an existing, non-empty file rather than appending to it)")
+                        "refuses any existing file, even an empty one, rather than appending to it)")
     e.add_argument("--derived-out-dir", default=None, metavar="DIR",
                    help="directory to write each scrubbed derived/ file under, at its own rebuilt "
                         "derived/<replica>-<attempt>/<n>/<extractor>-<version>.json path; required when a "
@@ -447,16 +447,18 @@ def main(argv=None):
                             f"{opts.derived_out_dir!r}; the public derived/ files and the private mapping "
                             "must never share a directory tree")
             if os.path.exists(opts.map_out):
-                if os.path.getsize(opts.map_out) > 0:
-                    # Same reasoning as --out immediately above:
-                    # --map-out's own mapping is specific to this one
-                    # ExportState's own nonce, so appending a second
-                    # export's mapping onto an existing one would mix two
-                    # unrelated nonces under one file with no way to tell
-                    # which substitute came from which.
-                    p.error(f"--map-out {opts.map_out!r} already exists and is not empty; write one "
-                            "export's mapping to one new file")
-                os.remove(opts.map_out)
+                # Refused outright, empty or not -- the same reasoning as
+                # --out immediately above: another export's own
+                # just-reserved mapping file is also empty until that
+                # export finishes and writes it, so deleting and
+                # recreating it here would let this process silently
+                # steal that reservation out from under the export that
+                # is still holding it open, and then write its own
+                # mapping to the now-unlinked file while reporting
+                # success -- losing that other export's mapping with no
+                # error from either side.
+                p.error(f"--map-out {opts.map_out!r} already exists; write one export's mapping to one "
+                        "new file")
             # Reserved exclusively, with no group/other access, before a
             # single byte of the public --out or any derived/ file is
             # written -- a bare existence check followed by a later plain
@@ -472,6 +474,30 @@ def main(argv=None):
             except FileExistsError:
                 p.error(f"--map-out {opts.map_out!r} already exists; write one export's mapping to one "
                         "new file")
+
+        def _release_reserved_map_out():
+            # Called on every failure path between the reservation above
+            # and the one successful write at the very end of this
+            # command: this process's own reserved, still-empty
+            # --map-out file must never be left behind just because
+            # something else about this export failed later -- an empty
+            # file at this path looks exactly like another concurrent
+            # export's own fresh reservation, which is the one thing the
+            # exists-and-refuse check above exists to tell apart from "no
+            # one is using this path". Safe to call more than once, or
+            # when nothing was ever reserved (map_out_fd is None) or
+            # already released by an earlier cleanup on this same path.
+            if map_out_fd is None:
+                return
+            try:
+                os.close(map_out_fd)
+            except OSError:
+                pass
+            try:
+                os.remove(opts.map_out)
+            except OSError:
+                pass
+
         state = export_mod.ExportState()
         records_in, derived_in = [], []
         for path in opts.files:
@@ -603,6 +629,7 @@ def main(argv=None):
                                 for d in derived_in]
         except (export_mod.UnknownSchemaVersion, export_mod.PublicExportLeak, export_mod.InvalidDerivedFile,
                 record.InvalidRecord, ValueError) as e:
+            _release_reserved_map_out()
             p.error(str(e))
         # Every derived file's own output path is computed and checked
         # for an in-batch collision (two derived inputs of *this*
@@ -617,9 +644,31 @@ def main(argv=None):
         seen_paths = {}
         for out_path in derived_out_paths:
             if out_path in seen_paths:
+                _release_reserved_map_out()
                 p.error(f"two derived inputs both resolve to {out_path!r} after export; "
                         "each record_id/extractor/extractor_version combination needs its own output path")
             seen_paths[out_path] = True
+        # Every record, derived file and (if requested) the mapping is
+        # serialized to its final JSON text here, before any output file
+        # is opened at all -- a non-finite float (NaN/Infinity) slipping
+        # through some other field's own validator is exactly what
+        # json.dumps(allow_nan=False) itself refuses, and refusing it
+        # here, up front, means that refusal can never happen midway
+        # through a write loop with some earlier records already
+        # flushed to --out and a derived file or two already on disk.
+        # The message below names no record content -- json.dumps' own
+        # ValueError text for this case is always the same fixed
+        # sentence regardless of which value triggered it.
+        try:
+            serialized_records = [json.dumps(rec, allow_nan=False, separators=(", ", ": "))
+                                   for rec in exported_records]
+            serialized_derived = [json.dumps(rec, allow_nan=False, separators=(", ", ": "))
+                                   for rec in exported_derived]
+            serialized_mapping = json.dumps(state.mapping(), allow_nan=False, separators=(", ", ": "),
+                                             indent=2) if opts.map_out else None
+        except ValueError as e:
+            _release_reserved_map_out()
+            p.error(f"this batch cannot be serialized: {e}")
         # --out is opened exclusively (O_CREAT | O_EXCL), not a plain
         # "a" (append) open: the same race-safety guarantee --map-out's
         # own reservation above already has. "a" never refuses an
@@ -642,19 +691,15 @@ def main(argv=None):
         try:
             out_fd = os.open(opts.out, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
         except FileExistsError:
-            if map_out_fd is not None and os.path.exists(opts.out) and os.path.samefile(opts.out, opts.map_out):
-                # The collision is with --map-out's own file, just
-                # reserved above, not an unrelated pre-existing --out:
-                # letter-case folding on a case-insensitive filesystem
-                # (the macOS/Windows default) made this exclusive create
-                # find that same reservation already there under the
-                # other case-spelling. Cleaned up before refusing, the
-                # same guarantee the later os.path.samefile check below
-                # gives after a *successful* open, so a failed export
-                # never leaves --map-out's own private file behind
-                # either way.
-                os.close(map_out_fd)
-                os.remove(opts.map_out)
+            # Whether the collision is with an unrelated pre-existing
+            # --out or with --map-out's own file just reserved above
+            # (letter-case folding on a case-insensitive filesystem, the
+            # macOS/Windows default, can make this exclusive create find
+            # that same reservation already there under the other
+            # case-spelling), this process's own reservation is released
+            # either way -- a failed export never leaves --map-out's own
+            # private file behind.
+            _release_reserved_map_out()
             p.error(f"--out {opts.out!r} already exists; write one export to one new file")
         # os.path.realpath's own string comparison, above, cannot see a
         # collision that is only a matter of letter case on a
@@ -671,15 +716,14 @@ def main(argv=None):
             if opts.map_out and os.path.exists(opts.map_out) and os.path.samefile(opts.out, opts.map_out):
                 f.close()
                 os.remove(opts.out)
-                os.close(map_out_fd)
-                os.remove(opts.map_out)
+                _release_reserved_map_out()
                 p.error(f"--out {opts.out!r} and --map-out {opts.map_out!r} resolve to the same file on "
                         "this filesystem (likely a case-only difference on a case-insensitive "
                         "filesystem); the public export and its own private mapping must never be the "
                         "same file")
-            for rec in exported_records:
-                f.write(json.dumps(rec, allow_nan=False, separators=(", ", ": ")) + "\n")
-        for rec, out_path in zip(exported_derived, derived_out_paths):
+            for line in serialized_records:
+                f.write(line + "\n")
+        for out_path, line in zip(derived_out_paths, serialized_derived):
             os.makedirs(os.path.dirname(out_path), exist_ok=True)
             try:
                 # Exclusive create, not "w": still the race-safety
@@ -688,8 +732,9 @@ def main(argv=None):
                 # in-batch and directory-emptiness checks above are what
                 # catch the ordinary case before any file is written.
                 with open(out_path, "x", encoding="utf-8") as f:
-                    json.dump(rec, f, allow_nan=False, separators=(", ", ": "))
+                    f.write(line)
             except FileExistsError:
+                _release_reserved_map_out()
                 p.error(f"{out_path} already exists; refusing to overwrite a derived file this export "
                         "already wrote")
         if opts.map_out:
@@ -702,8 +747,17 @@ def main(argv=None):
             # was written, closing the window a bare "did it exist
             # already" check followed by a later plain "w" open would
             # leave.
+            # serialized_mapping, not a fresh json.dump(state.mapping(), ...)
+            # here: state.mapping() was already serialized, and checked for
+            # a non-finite value, in the one up-front serialization step
+            # above, before --out or any derived file was even opened --
+            # calling json.dump a second time here would re-derive the same
+            # text from the same state (harmless today, since nothing
+            # mutates state.mapping() in between), but it would also quietly
+            # stop being the thing that step's own non-finite check actually
+            # covers the moment the two ever diverged.
             with os.fdopen(map_out_fd, "w", encoding="utf-8") as f:
-                json.dump(state.mapping(), f, allow_nan=False, separators=(", ", ": "), indent=2)
+                f.write(serialized_mapping)
         print(f"kernel-bench: exported {len(exported_records)} record(s) to {opts.out}"
               + (f" and {len(exported_derived)} derived file(s) to {opts.derived_out_dir}" if derived_in else "")
               + (f" (mapping: {opts.map_out})" if opts.map_out else ""),
@@ -741,6 +795,30 @@ def main(argv=None):
             reason = " (every record line found was kernel-bench/v1; migrate it first)" if legacy_total \
                 else " (no accelbench/v1alpha1 record line was found)"
             p.error(f"no record to compare in {', '.join(opts.files)}{reason}")
+        if opts.format in ("md", "csv"):
+            # Every record is validated before comparison_fn (summarize/
+            # compare_a/compare_b2, below) ever touches it, not only
+            # afterward when building the published table: that
+            # function's own aggregation (accuracy_summary among others)
+            # assumes the shape record.check already accepted -- for
+            # example, that a free-form field the schema declares an
+            # object actually is one -- and compare's own earlier read
+            # (record.read_jsonl) never runs that check at all; only
+            # export --public and this path do. Validating here, before
+            # the comparison itself runs rather than only when the
+            # md/csv branch below gets to building its table, means a
+            # malformed record gets the same clean, caught refusal every
+            # other invalid export input gets, never an uncaught
+            # exception from inside an aggregation step that runs for
+            # every format, including this one.
+            from . import export as export_mod
+
+            try:
+                for r in records:
+                    record.check(r, opts.show_secrets)
+            except (export_mod.UnknownSchemaVersion, record.InvalidRecord, ValueError) as e:
+                p.error(f"--format {opts.format} publishes a table, so every record behind it must itself "
+                        f"pass 'kernel-bench export --public': {e}")
         # (A) and (B2), reachable through this CLI as well as the Python
         # API, return the same four extra keys ``summarize`` does
         # (``errors``, ``skipped``, ``accuracy_failures``,
@@ -803,9 +881,9 @@ def main(argv=None):
             # those two formats they go to standard error (same as
             # --json) instead of after the table on standard out, where a
             # publishing pipeline would otherwise capture them as if they
-            # were part of the published artifact.
-            from . import export as export_mod
-
+            # were part of the published artifact. export_mod is already
+            # imported and bound above, in the opts.format in ("md",
+            # "csv") branch this elif can only be reached after.
             deny_known = set()
             if opts.deny_file:
                 try:
@@ -816,22 +894,12 @@ def main(argv=None):
                 except UnicodeDecodeError as e:
                     p.error(f"--deny-file {opts.deny_file!r} is not valid UTF-8 text: {e}")
             try:
-                # record.check runs first, on every record, inside this
-                # same try -- the exact ordering the export subcommand's
-                # own dispatch above already uses: collect_sensitive_
-                # values' own recursion assumes the shape it is walking
-                # already passed validation, so a malformed record (a
-                # list where this schema declares an object) reaching
-                # the collector unvalidated could raise an uncaught
-                # exception instead of the same clean, caught refusal
-                # every other invalid input gets here. compare's own
-                # earlier read (record.read_jsonl) only ever checks the
-                # schema's major version and collects unknown-field
-                # warnings -- it never runs this full check -- so
-                # nothing before this point has validated these records
-                # at all.
-                for r in records:
-                    record.check(r, opts.show_secrets)
+                # Every record already passed record.check above, before
+                # comparison_fn ever ran -- collect_sensitive_values'
+                # own recursion assumes the shape it is walking already
+                # passed validation, so nothing here needs to re-run that
+                # check; only the auto-collection and the leak scan
+                # table_fn itself runs remain.
                 # Same two-bucket split as the export subcommand above,
                 # and for the same reason: batch_known is auto-collected
                 # (and already has this schema's own vocabulary and the
