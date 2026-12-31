@@ -684,6 +684,23 @@ def _restore_required_drops(value, schema_node):
     return value
 
 
+def collect_sensitive_values(original, schema, min_len=6):
+    """``_collect_sensitive_values``'s own result for one record/derived
+    file, as a plain set a caller outside this module can use (item 4):
+    ``cli.py``'s own export subcommand calls this once per input,
+    *before* any record in the batch is scrubbed, and unions every
+    result into one combined set passed as every single export call's
+    own ``extra_known`` -- so a value that only leaks from a *different*
+    record of the same batch is caught the same way a value this record
+    's own ``"drop"``/``"replace"`` fields hold already is. ``schema`` is
+    ``record.SCHEMA`` for a record, ``export.DERIVED_SCHEMA`` for a
+    derived file -- the same one the caller is about to pass to
+    ``export_record``/``export_derived`` itself."""
+    known = set()
+    _collect_sensitive_values(original, schema, known, min_len=min_len, path="")
+    return known
+
+
 def _check_no_leaks(original, exported, schema, state, extra_known=()):
     """``exported`` passes both of this module's independent safety nets
     before ``export_record``/``export_derived`` return it: the pattern

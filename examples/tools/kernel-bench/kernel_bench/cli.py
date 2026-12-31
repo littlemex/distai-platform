@@ -163,6 +163,12 @@ def parser():
                         "one export never matches the same real value's substitute from a separate export "
                         "(a fresh, random nonce every time), so this file and the --out it maps are a pair: "
                         "neither is useful without the other")
+    e.add_argument("--deny-file", default=None, metavar="FILE",
+                   help="one team/customer name per line, added to the known-sensitive-value check (item "
+                        "4) for every record in this batch, on top of what that check already collects from "
+                        "each record's own 'drop'/'replace' fields -- for a name this schema has no field "
+                        "of its own for (a customer's name mentioned nowhere a field declares, for example) "
+                        "but the operator knows is internal regardless")
     return p
 
 
@@ -468,9 +474,21 @@ def main(argv=None):
             # instead.
             p.error(f"--derived-out-dir {opts.derived_out_dir!r} already exists and is not empty; write "
                     "one export to one new directory")
+        # item 4: collected from every input of this batch before any of
+        # them is scrubbed, so a value that leaks only from a *different*
+        # record than the one being checked is still caught, the same as
+        # one that record's own "drop"/"replace" fields hold.
+        batch_known = set()
+        for r in records_in:
+            batch_known |= export_mod.collect_sensitive_values(r, record.SCHEMA)
+        for d in derived_in:
+            batch_known |= export_mod.collect_sensitive_values(d, export_mod.DERIVED_SCHEMA)
+        if opts.deny_file:
+            with open(opts.deny_file, encoding="utf-8") as f:
+                batch_known |= {line.strip() for line in f if line.strip()}
         try:
-            exported_records = [export_mod.export_record(r, state) for r in records_in]
-            exported_derived = [export_mod.export_derived(d, state) for d in derived_in]
+            exported_records = [export_mod.export_record(r, state, batch_known) for r in records_in]
+            exported_derived = [export_mod.export_derived(d, state, batch_known) for d in derived_in]
         except (export_mod.UnknownSchemaVersion, export_mod.PublicExportLeak, export_mod.InvalidDerivedFile,
                 record.InvalidRecord) as e:
             p.error(str(e))
