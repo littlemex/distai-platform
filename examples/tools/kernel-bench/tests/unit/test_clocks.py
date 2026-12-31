@@ -140,7 +140,7 @@ def test_the_sampler_is_stopped_when_the_rounds_raise(monkeypatch):
 
 
 def _with_clock(rec, median, slowdown=(), top=1980.0):
-    rec["accelerator"]["clocks_max_sm_mhz"] = top
+    rec["accelerator"].setdefault("details", {})["clocks_max_sm_mhz"] = top
     rec["timing"]["sm_clock"] = {"source": "nvidia-smi", "sm_mhz_median": median, "slowdown": list(slowdown)}
     return rec
 

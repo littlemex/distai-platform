@@ -1,28 +1,41 @@
-"""The result record: one JSON object per line (JSON Lines).
+"""The result record: one JSON object per line (JSON Lines), schema
+``accelbench/v1alpha1`` (RFC #169 sections 2, 4, 5, 6, 7).
 
 Every mode writes the same record, one per (implementation, case), where a
 case is one shape with one dtype, layout and input distribution. Each line
-starts with ``{"record": "kernel-bench/v1"`` so that records can be picked out
-of a container log that also holds other output. The fields are accelerator
-neutral: ``accelerator.type`` says which backend wrote the record, and the
-backend-specific details sit under ``accelerator`` and ``toolchain``.
+starts with ``{"schema": "accelbench/v1alpha1"`` so that records can be
+picked out of a container log that also holds other output.
 
-Every record names its run (``run_id``), its input distribution
-(``input.distribution``) and its timing method (``timing.method``), also a
-record with ``error`` set, so that no record can be read without them. A
-record with ``error`` set has no timing result (``ms_median``, ``ms_p10``,
-``ms_p90`` and ``tflops`` are null); a record without ``error`` has one.
-``validate`` checks this and the field types; ``dumps`` refuses a record
-that ``validate`` rejects. ``has_error`` is true for a record with ``error``
-set and for one whose accuracy check failed (``accuracy.error``).
+The schema itself lives in ``schemas/accelbench-v1alpha1.json`` next to this
+package (RFC #169 section 2: "a JSON Schema file from which the Python
+validator is generated"); ``validate`` walks that file rather than keeping a
+second, hand-written description of the record's shape. ``validate`` also
+checks the handful of cross-field business rules the JSON Schema subset
+implemented here cannot express on its own (percentiles in order, a record
+is either measured, failed or skipped, and so on).
+
+``record``, ``case_id``, ``shape_key``, ``record_id``, ``attempt`` and
+``interleave_group_id`` are never absent, also on a record with ``error``
+set, so that no record can be read, grouped or compared without them.
+``has_error`` is true for a record with ``error`` set and for one whose
+accuracy check failed (``accuracy.error``).
 """
 
-import datetime
+import hashlib
 import json
-import secrets
+import os
+import re
 
-RECORD_ID = "kernel-bench/v1"
-MODES = ("bench", "tune", "profile")
+from . import ids
+
+SCHEMA_ID = "accelbench/v1alpha1"
+SCHEMA_VERSION = {"major": 1, "minor": 0}
+
+# #168's identifier (draft PR #168, RFC #169's own starting point); read only
+# through ``migrate`` (RFC #169 "Impact & Scope", breaking changes).
+LEGACY_SCHEMA_ID = "kernel-bench/v1"
+
+MODES = ("bench", "tune", "profile", "sustained")
 CONFIG_SOURCES = (
     "library",    # chosen inside a vendor library (cuBLAS, cuDNN); not visible
     "internal",   # chosen by the implementation's own dispatch code
@@ -30,113 +43,183 @@ CONFIG_SOURCES = (
     "autotune",   # the implementation's autotuner measured candidates
     "cache",      # a config loaded from a tuned-config store (--use-tuned-configs), no measurement this run
 )
+CLOCK_MODES = ("default", "locked", "unknown")
 
-# Field name -> allowed types. None means JSON null.
-_NUM = (int, float)
-FIELDS = {
-    "record": (str,),
-    "run_id": (str,),
-    "mode": (str,),
-    "replica": (int, type(None)),
-    "time_utc": (str,),
-    "accelerator": (dict,),
-    "toolchain": (dict,),
-    "impl": (str,),
-    "impl_source": (dict, type(None)),
-    "op": (str,),
-    "shape": (dict,),
-    "dtype": (str,),
-    "layout": (dict,),
-    "input": (dict,),
-    "config": (dict,),
-    "timing": (dict,),
-    "ms_median": _NUM + (type(None),),
-    "ms_p10": _NUM + (type(None),),
-    "ms_p90": _NUM + (type(None),),
-    "flops": (int, type(None)),
-    "flops_convention": (str,),
-    "tflops": _NUM + (type(None),),
-    "accuracy": (dict, type(None)),
-    "warmup": (dict, type(None)),
-    "profile": (dict, type(None)),
-    "error": (str, type(None)),
-    "skipped": (str, type(None)),
-}
+_SCHEMA_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                            "schemas", "accelbench-v1alpha1.json")
 
-ACCELERATOR_REQUIRED = ("type", "name", "driver")
-TOOLCHAIN_REQUIRED = ("name", "python", "packages")
-INPUT_REQUIRED = ("distribution", "params", "seed")
-TIMING_REQUIRED = ("method", "rounds", "launches_per_round", "ms_rounds")
-# The timing result: set in a record that was measured, null in one with an
-# error (``timing.ms_rounds`` may keep the rounds measured before the error)
-# and in one that was skipped.
+
+def _load_schema(path=_SCHEMA_PATH):
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+SCHEMA = _load_schema()
+# Top-level field names, in the schema's own order; kept as a tuple (not the
+# raw schema dict) because several call sites only need ``set(FIELDS)`` or
+# iteration, and a tuple cannot be mistaken for "the schema" itself.
+FIELDS = tuple(SCHEMA["properties"])
+
 TIMING_RESULT = ("ms_median", "ms_p10", "ms_p90", "tflops")
 
+_PY_TYPES = {
+    "null": type(None), "boolean": bool, "integer": int, "number": (int, float),
+    "string": str, "array": list, "object": dict,
+}
 
-def make_run_id(now=None, token=None):
-    """``YYYYMMDDTHHMMSSZ-xxxxxx``: the UTC start time and 6 random hex digits."""
-    now = now or datetime.datetime.now(datetime.timezone.utc)
-    token = token if token is not None else secrets.token_hex(3)
-    return now.strftime("%Y%m%dT%H%M%SZ") + "-" + token
+
+def _type_names(schema):
+    t = schema.get("type")
+    if t is None:
+        return None
+    return [t] if isinstance(t, str) else list(t)
+
+
+def _type_ok(value, schema):
+    names = _type_names(schema)
+    if names is None:
+        return True
+    # bool is an int in Python; "integer"/"number" never accept a bool,
+    # "boolean" is listed on its own when that is what is meant.
+    if isinstance(value, bool) and "boolean" not in names:
+        return False
+    for name in names:
+        py = _PY_TYPES[name]
+        if name in ("integer", "number") and isinstance(value, bool):
+            continue
+        if isinstance(value, py):
+            return True
+    return False
+
+
+def _walk(value, schema, path, problems):
+    """Generic JSON Schema conformance for the subset this schema uses:
+    ``type`` (string or list, ``null`` included), ``const``, ``enum``,
+    ``pattern``, and for objects ``required``/``properties``/
+    ``additionalProperties: false``, and for arrays ``items``. Anything the
+    schema does not constrain (no ``type``, e.g. ``config.values``) passes."""
+    if not _type_ok(value, schema):
+        problems.append(f"{path}: expected type {schema.get('type')!r}, got {type(value).__name__}")
+        return
+    if "const" in schema and value != schema["const"]:
+        problems.append(f"{path}: expected {schema['const']!r}, got {value!r}")
+    if "enum" in schema and value is not None and value not in schema["enum"]:
+        problems.append(f"{path}: {value!r} is not one of {schema['enum']}")
+    if isinstance(value, str) and "pattern" in schema and not re.match(schema["pattern"], value):
+        problems.append(f"{path}: {value!r} does not match {schema['pattern']!r}")
+    if isinstance(value, dict) and schema.get("type") in ("object", ["object", "null"], ["object"]):
+        for key in schema.get("required", ()):
+            if key not in value:
+                problems.append(f"{path}.{key}: missing")
+        props = schema.get("properties", {})
+        if schema.get("additionalProperties") is False:
+            for key in value:
+                if key not in props:
+                    problems.append(f"{path}.{key}: not a field of this schema")
+        for key, sub in props.items():
+            if key in value:
+                _walk(value[key], sub, f"{path}.{key}", problems)
+    elif isinstance(value, list) and "items" in schema:
+        for i, item in enumerate(value):
+            _walk(item, schema["items"], f"{path}[{i}]", problems)
+
+
+def validate_against_schema(rec):
+    """Problems of ``rec`` against ``SCHEMA`` alone (type, required,
+    unknown-field and enum/pattern checks); does not check the business
+    rules ``validate`` adds on top."""
+    problems = []
+    if not isinstance(rec, dict):
+        return ["record is not a JSON object"]
+    for key in SCHEMA.get("required", ()):
+        if key not in rec:
+            problems.append(f"missing field {key}")
+    for key in rec:
+        if key not in SCHEMA["properties"]:
+            problems.append(f"unknown field {key}")
+    for key, sub in SCHEMA["properties"].items():
+        if key in rec:
+            _walk(rec[key], sub, key, problems)
+    return problems
+
+
+def _canonical(obj):
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def _sha256_of(obj):
+    return hashlib.sha256(_canonical(obj).encode("utf-8")).hexdigest()
+
+
+def _layout_for_case(layout):
+    """``layout`` without the per-implementation ``outputs`` key, so that
+    every implementation of one case computes the same ``shape_key`` and
+    ``case_id`` (RFC #169 section 4) even though each writes its own output
+    tensor layout into its own record."""
+    return {k: v for k, v in (layout or {}).items() if k != "outputs"}
+
+
+def compute_shape_key(op, shape, dtype, layout):
+    """SHA-256 of a canonical JSON of {op, shape, dtype, layout}, the same
+    without the input distribution and seed (RFC #169 section 4)."""
+    return _sha256_of({"op": op, "shape": shape, "dtype": dtype, "layout": _layout_for_case(layout)})
+
+
+def compute_case_id(op, shape, dtype, layout, dist_input):
+    """SHA-256 of a canonical JSON of op, shape, dtype, layout, input
+    distribution with its parameters, and seed (RFC #169 section 4)."""
+    return _sha256_of({"op": op, "shape": shape, "dtype": dtype, "layout": _layout_for_case(layout),
+                       "input": dist_input})
 
 
 def utc_now():
+    import datetime
+
     return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+# Re-exported for callers that used to reach these through ``record``
+# (RFC #169 section 14 moved the rule itself into ``ids``).
+make_run_id = ids.make_run_id
+
+
 def new_record(**values):
-    """A record with every field present, ``record`` first, unknown keys refused."""
+    """A record with every field present, ``schema`` and ``schema_version``
+    stamped by this function itself (not something every caller should have
+    to pass), unknown keys refused."""
     unknown = set(values) - set(FIELDS)
     if unknown:
         raise KeyError(f"unknown record fields: {sorted(unknown)}")
     rec = {name: None for name in FIELDS}
-    rec["record"] = RECORD_ID
+    rec["schema"] = SCHEMA_ID
+    rec["schema_version"] = dict(SCHEMA_VERSION)
     rec.update(values)
-    rec["record"] = RECORD_ID
+    rec["schema"] = SCHEMA_ID
+    if rec["schema_version"] is None:
+        rec["schema_version"] = dict(SCHEMA_VERSION)
     return rec
 
 
 def validate(rec):
-    """Problems with a record, as a list of strings; empty when it is valid."""
-    problems = []
-    if not isinstance(rec, dict):
-        return ["record is not a JSON object"]
-    for name, types in FIELDS.items():
-        if name not in rec:
-            problems.append(f"missing field {name}")
-            continue
-        value = rec[name]
-        # bool is an int in Python; no numeric field may be a bool.
-        if isinstance(value, bool) or not isinstance(value, types):
-            problems.append(f"field {name} has type {type(value).__name__}")
-    for name in rec:
-        if name not in FIELDS:
-            problems.append(f"unknown field {name}")
+    """Problems with a record, as a list of strings; empty when it is
+    valid. First checks ``rec`` against the JSON Schema file, then the
+    business rules it cannot express (a record either has a timing result,
+    an error or a skip reason, never more than one of those; percentiles in
+    order; identity fields that are empty strings instead of missing)."""
+    problems = validate_against_schema(rec)
     if problems:
         return problems
-    if rec["record"] != RECORD_ID:
-        problems.append(f"record is {rec['record']!r}, expected {RECORD_ID!r}")
+    if rec["schema"] != SCHEMA_ID:
+        problems.append(f"schema is {rec['schema']!r}, expected {SCHEMA_ID!r}")
     for name, value in (("run_id", rec["run_id"]),
+                        ("attempt", rec["attempt"]),
+                        ("interleave_group_id", rec["interleave_group_id"]),
+                        ("case_id", rec["case_id"]),
+                        ("shape_key", rec["shape_key"]),
                         ("input.distribution", rec["input"].get("distribution")),
                         ("timing.method", rec["timing"].get("method"))):
         if not isinstance(value, str) or not value.strip():
             problems.append(f"{name} is missing or empty")
-    if rec["mode"] not in MODES:
-        problems.append(f"mode {rec['mode']!r} is not one of {MODES}")
-    for key in ACCELERATOR_REQUIRED:
-        if key not in rec["accelerator"]:
-            problems.append(f"accelerator.{key} missing")
-    for key in TOOLCHAIN_REQUIRED:
-        if key not in rec["toolchain"]:
-            problems.append(f"toolchain.{key} missing")
-    for key in INPUT_REQUIRED:
-        if key not in rec["input"]:
-            problems.append(f"input.{key} missing")
-    for key in ("id", "dims"):
-        if key not in rec["shape"]:
-            problems.append(f"shape.{key} missing")
-    if rec["config"].get("source") not in CONFIG_SOURCES:
-        problems.append(f"config.source {rec['config'].get('source')!r} is not one of {CONFIG_SOURCES}")
     if rec["error"] is not None and rec["skipped"] is not None:
         problems.append("error and skipped are both set; a record is either measured, failed or skipped")
     if rec["skipped"] is not None:
@@ -149,9 +232,6 @@ def validate(rec):
         for key in ("ms_median", "ms_p10", "ms_p90", "tflops", "flops"):
             if rec[key] is None:
                 problems.append(f"{key} is null in a record without error")
-        for key in TIMING_REQUIRED:
-            if key not in rec["timing"]:
-                problems.append(f"timing.{key} missing")
         if not problems:
             if not rec["ms_p10"] <= rec["ms_median"] <= rec["ms_p90"]:
                 problems.append("ms_p10 <= ms_median <= ms_p90 does not hold")
@@ -190,14 +270,18 @@ def check(rec):
 
 
 def dumps(rec):
-    """One line of JSON, ``record`` first, no NaN or Infinity; raises
+    """One line of JSON, ``schema`` first, no NaN or Infinity; raises
     ``InvalidRecord`` for a record that ``validate`` rejects."""
     check(rec)
     return json.dumps(rec, allow_nan=False, separators=(", ", ": "))
 
 
 def is_record_line(line):
-    return line.startswith('{"record": "' + RECORD_ID + '"')
+    return line.startswith('{"schema": "' + SCHEMA_ID + '"')
+
+
+def is_legacy_record_line(line):
+    return line.startswith('{"record": "' + LEGACY_SCHEMA_ID + '"')
 
 
 def parse_lines(lines, unreadable=None):
@@ -231,5 +315,36 @@ def read_jsonl(path, notes=None):
     if unreadable and notes is not None:
         shown = ", ".join(str(n) for n in unreadable[:10]) + (", ..." if len(unreadable) > 10 else "")
         notes.append(f"{path}: {len(unreadable)} record line(s) could not be read and were skipped "
+                     f"(line {shown})")
+    return records
+
+
+def parse_legacy_lines(lines, unreadable=None):
+    """Like ``parse_lines``, but for #168's ``kernel-bench/v1`` lines (for
+    ``migrate``)."""
+    out = []
+    for n, line in enumerate(lines, 1):
+        line = line.strip()
+        if not is_legacy_record_line(line):
+            continue
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            rec = None
+        if isinstance(rec, dict):
+            out.append(rec)
+        elif unreadable is not None:
+            unreadable.append(n)
+    return out
+
+
+def read_legacy_jsonl(path, notes=None):
+    """Like ``read_jsonl``, but for #168's ``kernel-bench/v1`` lines."""
+    unreadable = []
+    with open(path, encoding="utf-8") as f:
+        records = parse_legacy_lines(f, unreadable)
+    if unreadable and notes is not None:
+        shown = ", ".join(str(n) for n in unreadable[:10]) + (", ..." if len(unreadable) > 10 else "")
+        notes.append(f"{path}: {len(unreadable)} legacy record line(s) could not be read and were skipped "
                      f"(line {shown})")
     return records

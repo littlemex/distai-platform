@@ -10,7 +10,8 @@ from conftest import EXPECTED_FIELDS, EXPECTED_NESTED, load
 
 record = load("record")
 
-MUST_BE_SET = (("run_id",), ("input", "distribution"), ("timing", "method"))
+MUST_BE_SET = (("run_id",), ("attempt",), ("interleave_group_id",), ("case_id",), ("shape_key",),
+               ("input", "distribution"), ("timing", "method"))
 
 
 def _set(rec, path, value):
@@ -34,7 +35,7 @@ def test_dumps_is_one_jsonl_line_that_round_trips(valid_record):
     line = record.dumps(valid_record)
     assert isinstance(line, str)
     assert "\n" not in line
-    assert line.startswith('{"record": "kernel-bench/v1"')
+    assert line.startswith('{"schema": "accelbench/v1alpha1"')
     assert json.loads(line) == valid_record
     assert record.parse_lines(["other log output", line]) == [valid_record]
 
@@ -87,7 +88,7 @@ def test_percentiles_must_be_ordered(valid_record):
 def test_error_record_without_timing_result_passes(valid_record):
     valid_record.update(error="ValueError: no heuristic config", ms_median=None, ms_p10=None, ms_p90=None,
                         tflops=None)
-    valid_record["timing"] = {"method": "events", "rounds": 3, "ms_rounds": []}
+    valid_record["timing"].update(ms_rounds=[], ms_min=None, ms_max=None, rounds_completed=0)
     assert record.validate(valid_record) == []
 
 
