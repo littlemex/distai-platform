@@ -398,6 +398,27 @@ def test_migrate_cli_exits_non_zero_when_nothing_was_migrated(tmp_path):
     assert cli.main(["migrate", str(src), "--out", str(out)]) == cli.EXIT_NOTHING_RAN
 
 
+def test_migrate_cli_reports_every_dropped_line_not_only_the_ones_that_were_prefixed(tmp_path, capsys):
+    # A garbage line (no "kernel-bench/v1" prefix at all) must be
+    # reported the same way a prefixed-but-broken line already was, not
+    # dropped with a bare `continue` and no message.
+    from test_migrate import legacy_record
+
+    good = legacy_record()
+    src = tmp_path / "old.jsonl"
+    src.write_text(
+        '{"record": "accelbench/v1alpha1", "x": 1}\n'
+        "this is not valid json at all {{{\n"
+        + json.dumps(good) + "\n",
+        encoding="utf-8",
+    )
+    out = tmp_path / "new.jsonl"
+    assert cli.main(["migrate", str(src), "--out", str(out)]) == cli.EXIT_OK
+    err = capsys.readouterr().err
+    assert f"{src}:1: already in the new format" in err
+    assert f"{src}:2: not a kernel-bench record" in err
+
+
 def test_migrate_cli_error_names_the_file_line_and_run_id(tmp_path, capsys):
     from test_migrate import legacy_record
 
