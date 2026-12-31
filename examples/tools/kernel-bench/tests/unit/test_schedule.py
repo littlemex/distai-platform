@@ -44,12 +44,20 @@ def test_every_set_is_position_balanced():
     # often) holds over one whole balanced set, not over every sliding
     # window of len(impls) rounds -- that stronger property was specific
     # to the plain rotation this design replaced (RFC #169 section 6, F8).
+    # For an odd n the set (size 2n: the Williams square plus a
+    # row-reversed copy) is already position-balanced after just the
+    # first n rows -- the second half exists for carry-over (pair)
+    # balance, not position balance -- so each (impl, position) pair
+    # occurs ``size // n`` times over the whole set, not necessarily 1.
     for n in range(2, 6):
         impls = IMPLS[:n]
         size = schedule.set_size(n)
         orders = [list(o) for o in schedule.schedule(impls, size)]
         counts = positions(orders)
-        assert set(counts.values()) == {1}, f"n={n}: one set of {size} rounds is not position-balanced"
+        expected = size // n
+        assert set(counts.values()) == {expected}, (
+            f"n={n}: one set of {size} rounds is not evenly position-balanced"
+        )
 
 
 def test_order_changes_between_rounds():
