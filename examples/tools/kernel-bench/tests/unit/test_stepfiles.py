@@ -171,6 +171,24 @@ def test_a_phase_with_no_step_field_still_matches_on_time_alone():
     assert index.attribute(50) == (1, "forward")
 
 
+def test_attribute_credits_a_phase_tagged_to_an_outer_step_not_only_the_narrowest():
+    # step(0) > phase("rollout", step=0) > step(1) > a point: the same
+    # nesting attribute_many's own fix covers, but through the single-ns
+    # attribute()/phase_at() path that split() (and so attribute_pyspy)
+    # uses. Before this fix, "rollout" was dropped here because its own
+    # tag (0) did not equal the single narrowest step open at this point
+    # (1); it must instead be checked against every step open at this
+    # point, and the row returned keyed by the phase's own tag (0), not
+    # the narrowest step (1).
+    intervals = [
+        {"step": 0, "phase": None, "start_ns": 0, "end_ns": 1000},
+        {"step": 0, "phase": "rollout", "start_ns": 0, "end_ns": 1000},
+        {"step": 1, "phase": None, "start_ns": 100, "end_ns": 900},
+    ]
+    index = IntervalIndex(intervals)
+    assert index.attribute(500) == (0, "rollout")
+
+
 # ---- attribute_many: zero-length intervals, enclosing steps -------------
 
 def test_attribute_many_skips_a_zero_length_interval():

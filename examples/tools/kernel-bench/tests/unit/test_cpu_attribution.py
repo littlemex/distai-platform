@@ -524,6 +524,30 @@ def test_attribute_pyspy_splits_a_span_across_a_step_boundary():
     assert by_step[2] == pytest.approx(5.0)
 
 
+def test_attribute_pyspy_credits_a_span_in_a_nested_step_to_an_outer_tagged_phase():
+    # The same step(0) > phase("rollout") > step(1) nesting as
+    # test_attribute_perf_credits_a_sample_in_a_nested_step_to_an_outer_tagged_phase
+    # above, through attribute_pyspy's own index.split()/attribute() path
+    # instead of attribute_many: "rollout" is tagged step=0, but the
+    # narrowest step open where this span runs is step 1, nested inside
+    # it. The span must land in the same (0, "rollout") bucket perf's
+    # sample does, not a (1, None) bucket nothing else ever seeds --
+    # otherwise the two CPU derived files for one run (one per perf/
+    # py-spy source) would disagree on which row this time belongs to.
+    index = IntervalIndex([
+        {"step": 0, "phase": None, "start_ns": 0, "end_ns": 10_000_000},
+        {"step": 0, "phase": "rollout", "start_ns": 0, "end_ns": 10_000_000},
+        {"step": 1, "phase": None, "start_ns": 2_000_000, "end_ns": 8_000_000},
+    ])
+    spans = [{"frame": "f", "start_ns": 3_000_000, "end_ns": 5_000_000,
+              "self_ranges": [(3_000_000, 5_000_000)]}]
+    data = attribute_pyspy(index, spans)
+    by_bucket = {(row["step"], row["phase"]): row for row in data["per_interval"]}
+    assert (0, "rollout") in by_bucket
+    assert by_bucket[(0, "rollout")]["sampled_ms"] == pytest.approx(2.0)
+    assert (1, None) not in by_bucket
+
+
 def test_attribute_pyspy_reports_uncertain_boundary_pieces_separately():
     # A piece thinner than the sidecar's own clock
     # uncertainty is not attributed to either side of the boundary it

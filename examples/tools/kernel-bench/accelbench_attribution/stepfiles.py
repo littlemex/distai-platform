@@ -101,6 +101,13 @@ class IntervalIndex:
             bounds.add(i["end_ns"])
         self._boundaries = sorted(bounds)
 
+    def _containing_steps(self, ns):
+        """Every step interval containing ``ns``, in no particular order
+        (callers that need the narrowest one call ``step_at``; callers
+        that need every enclosing step number, the way a phase's own tag
+        must be checked, use this directly)."""
+        return [i for i in self.steps if i["start_ns"] <= ns < i["end_ns"]]
+
     def step_at(self, ns):
         """The narrowest (innermost) step interval containing ``ns``, or
         ``None`` when none does. Nested ``step()`` ranges are legal (RFC
@@ -109,39 +116,56 @@ class IntervalIndex:
         for nested phases applies here too, so a launch inside an inner
         step is attributed to that inner step, not the outer one it also
         happens to be inside."""
-        containing = [i for i in self.steps if i["start_ns"] <= ns < i["end_ns"]]
+        containing = self._containing_steps(ns)
         if not containing:
             return None
         return min(containing, key=lambda i: i["end_ns"] - i["start_ns"])
 
-    def phase_at(self, ns, step_n=None):
+    def phase_at(self, ns, step_n=None, enclosing_steps=None):
         """The narrowest (innermost) phase interval containing ``ns``, or
         ``None`` when none does. When a phase interval's own ``step`` field
-        is set (not ``None``) and ``step_n`` is given, that phase is only a
-        candidate when the two agree: a phase explicitly tagged with one
-        step is never attributed to a different step merely because their
-        time ranges happen to overlap (a phase that outlives its own
-        step, or two steps whose phase ranges physically overlap, must
-        not be matched on time alone when the phase line itself already
-        says which step it belongs to). A phase with no
-        ``step`` field (or ``None``) matches on time alone."""
+        is set (not ``None``), that phase is only a candidate when its tag
+        is one of ``enclosing_steps`` (every step number currently open at
+        ``ns``, not only the single narrowest ``step_n``) -- a phase opened
+        under an outer step still encloses a launch that happens inside a
+        narrower step nested within it (``step(0)`` > ``phase("rollout",
+        step=0)`` > ``step(1)``: at a point inside ``step(1)``, the
+        narrowest step is ``1``, but ``rollout`` -- tagged ``0`` -- is
+        still open and must still match). ``enclosing_steps`` defaults to
+        ``{step_n}`` (the pre-existing, narrowest-only behaviour) when not
+        given explicitly, and to the empty set when ``step_n`` is also
+        ``None``, in which case every phase matches on time alone
+        regardless of its own tag -- no step is open at all, so there is
+        nothing for a tag to disagree with. A phase with no ``step`` field
+        (or ``None``) always matches on time alone."""
+        if enclosing_steps is None:
+            enclosing_steps = {step_n} if step_n is not None else set()
         containing = [i for i in self.phases if i["start_ns"] <= ns < i["end_ns"]
-                      and (i.get("step") is None or step_n is None or i["step"] == step_n)]
+                      and (i.get("step") is None or not enclosing_steps or i["step"] in enclosing_steps)]
         if not containing:
             return None
         return min(containing, key=lambda i: i["end_ns"] - i["start_ns"])
 
     def attribute(self, ns):
         """``(step, phase)`` for a sample or launch at ``ns``: the
-        containing step's ``step`` number (``None`` when ``ns`` is outside
-        every step interval) and the narrowest containing phase's ``phase``
-        name (``None`` when there is none, including when ``ns`` is outside
-        every step)."""
-        step_interval = self.step_at(ns)
-        if step_interval is None:
-            return None, None
-        phase_interval = self.phase_at(ns, step_interval["step"])
-        return step_interval["step"], (phase_interval["phase"] if phase_interval else None)
+        narrowest containing phase's ``phase`` name (``None`` when there
+        is none, including when ``ns`` is outside every step), and the
+        step number that phase's row should be credited under -- that
+        phase's own tagged step when it has one (which can be an *outer*
+        step than the single narrowest one open at ``ns``, see
+        ``phase_at``), the containing step's own narrowest ``step`` number
+        when the phase has no tag of its own or there is no phase,
+        and ``None`` when ``ns`` is outside every step interval."""
+        containing_steps = self._containing_steps(ns)
+        step_interval = (min(containing_steps, key=lambda i: i["end_ns"] - i["start_ns"])
+                          if containing_steps else None)
+        step_n = step_interval["step"] if step_interval is not None else None
+        enclosing_steps = {i["step"] for i in containing_steps}
+        phase_interval = self.phase_at(ns, step_n, enclosing_steps)
+        if phase_interval is None:
+            return step_n, None
+        phase_step = phase_interval["step"] if phase_interval.get("step") is not None else step_n
+        return phase_step, phase_interval["phase"]
 
     def attribute_many(self, ns_sorted):
         """``(step, [(phase_step, phase), ...], [enclosing_step, ...])``
