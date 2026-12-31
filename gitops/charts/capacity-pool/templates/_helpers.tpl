@@ -136,11 +136,11 @@ annotations:
 {{- end -}}
 
 {{/*
-capacity-pool.nvidia162 (issue #162, third review "one field, one object
-switch"): one field, accelerator.nvidiaVisibility, drives BOTH halves of
-the NVIDIA GPU-visibility fix together -- the nvidia.com/device-plugin.config
-label value on the NodePool AND which of two differently-named
-EC2NodeClass objects that same NodePool's nodeClassRef points to. Both
+capacity-pool.nvidia162 (issue #162, "one field, one object switch"): one
+field, accelerator.nvidiaVisibility, drives BOTH halves of the NVIDIA
+GPU-visibility fix together -- the nvidia.com/device-plugin.config label
+value on the NodePool AND which of two differently-named EC2NodeClass
+objects that same NodePool's nodeClassRef points to. Both
 templates/nodepool.yaml and templates/ec2nodeclass.yaml call this helper
 and `fromJson` its output, so there is exactly one place this is derived,
 never two independently-maintained copies that could disagree.
@@ -161,10 +161,18 @@ guessing for any combination it cannot derive cleanly:
     "nvidia.com/device-plugin.config" -- the device-plugin's own label
     key is not a pool's choice; this chart sets it, a pool only ever
     supplies the base name (sharingLabel.value) this chart suffixes.
+  - accelerator.sharingLabel.value must not itself end in "-fixed" --
+    this chart derives that suffix from nvidiaVisibility; a pool that
+    spelled it in the base name would get "<base>-fixed-fixed" (resolves
+    to "fixed", a label no config.map entry carries) or "<base>-fixed"
+    paired with the plain, un-edited EC2NodeClass (resolves to "legacy",
+    a device-plugin config asking for volume-mounts on a node whose
+    toolkit was never set to honor them, so a correctly-requesting Pod
+    can get no GPU) -- both fail the render rather than render either.
 Unset ("") resolves to "fixed": issue #162's own secure-by-default,
 closing the leak for every device-plugin pool unless a pool explicitly
 opts out with nvidiaVisibility: legacy (documented in this chart's own
-README's "NVIDIA GPU visibility leak" section, "Opting out").
+README's "NVIDIA GPU visibility leak" section).
 accelerator.nvidiaVisibility: "fixed" set explicitly on a pool whose
 methodLabel is NOT device-plugin is also rejected: there is nothing for
 "fixed" to mean on a DRA/CPU/Neuron pool today (no EC2NodeClass pair, no
@@ -176,10 +184,9 @@ accelerator.sharingLabel.value, defaulting to "whole" (upstream's own
 unmodified default) when unset -- unchanged from the pre-#162 meaning of
 that field. labelValue is base, or base + "-fixed" when visibility
 resolves to "fixed" -- this chart derives the suffix; a pool's own values
-never spell "-fixed" themselves (closes the third-round finding that
-"sharingLabel: whole-fixed" and "nvidiaToolkitConfig: true" could be set
-independently and inconsistently -- there is now exactly one field to
-set, and the chart derives both halves or fails).
+never spell "-fixed" themselves (the render fails above if one tries) --
+there is exactly one field to set, and the chart derives both halves or
+fails.
 
 legacyClassName is always .Values.pool.name (identical to every pool's
 EC2NodeClass name before issue #162 existed, so a node that already
@@ -189,17 +196,19 @@ upgrade to this chart version). fixedClassName is pool.name + "-nvfixed"
 reads nodeClassRef.name and this label from the one NodePool object a
 pool's own single nvidiaVisibility edit updates together, in one API
 write, so there is no window where a NodeClaim could combine the new
-userData with the old label or vice versa (the third-round finding that
-the previous design's single shared EC2NodeClass name, varying only
-whether userData was rendered, made the pairing span two objects that
-Karpenter does not read atomically). ec2nodeclass.yaml renders BOTH
+userData with the old label or vice versa. ec2nodeclass.yaml renders BOTH
 legacyClassName and fixedClassName unconditionally for every
 device-plugin-method pool, regardless of which one is currently
 referenced: neither name ever disappears from this chart's own rendered
 manifest when a pool's nvidiaVisibility flips, so Helm never prunes
 either EC2NodeClass out from under a node that still references it --
 this is what keeps "the old class" present until its own nodes are gone,
-with no separate manual step.
+with no separate manual step. fixedClassName must also stay at or under
+63 characters -- the length Kubernetes caps a label value at, and this
+name is written as both an EC2NodeClass object name and, through
+Karpenter's own node-labeling convention, a node label value -- so the
+render fails rather than ship a pool.name that silently stops working
+only once "-nvfixed" pushes it past that limit.
 */}}
 {{- define "capacity-pool.nvidia162" -}}
 {{- $acc := default (dict) .Values.accelerator -}}
@@ -222,6 +231,9 @@ with no separate manual step.
 {{- if and $sharingLabel.value (ne (trim (toString $sharingLabel.value)) "") -}}
 {{- $base = trim (toString $sharingLabel.value) -}}
 {{- end -}}
+{{- if hasSuffix "-fixed" $base -}}
+{{- fail (printf "capacity-pool: accelerator.sharingLabel.value must not end in \"-fixed\" (got %q) -- this chart derives that suffix itself from accelerator.nvidiaVisibility; a pool's own value is always the un-suffixed base name" $base) -}}
+{{- end -}}
 {{- $visibility := "fixed" -}}
 {{- if eq $rawVisibility "legacy" -}}
 {{- $visibility = "legacy" -}}
@@ -230,13 +242,17 @@ with no separate manual step.
 {{- if eq $visibility "fixed" -}}
 {{- $labelValue = printf "%s-fixed" $base -}}
 {{- end -}}
+{{- $fixedClassName := printf "%s-nvfixed" (.Values.pool.name | toString) -}}
+{{- if gt (len $fixedClassName) 63 -}}
+{{- fail (printf "capacity-pool: pool.name %q is too long once \"-nvfixed\" is appended (%d characters, must be <= 63 -- Kubernetes caps a label value at 63 characters, and Karpenter writes this name as a node label)" (.Values.pool.name | toString) (len $fixedClassName)) -}}
+{{- end -}}
 {{- $_ := set $out "visibility" $visibility -}}
 {{- $_ := set $out "base" $base -}}
 {{- $_ := set $out "labelValue" $labelValue -}}
 {{- $_ := set $out "legacyClassName" (.Values.pool.name | toString) -}}
-{{- $_ := set $out "fixedClassName" (printf "%s-nvfixed" (.Values.pool.name | toString)) -}}
+{{- $_ := set $out "fixedClassName" $fixedClassName -}}
 {{- if eq $visibility "fixed" -}}
-{{- $_ := set $out "activeClassName" (printf "%s-nvfixed" (.Values.pool.name | toString)) -}}
+{{- $_ := set $out "activeClassName" $fixedClassName -}}
 {{- else -}}
 {{- $_ := set $out "activeClassName" (.Values.pool.name | toString) -}}
 {{- end -}}

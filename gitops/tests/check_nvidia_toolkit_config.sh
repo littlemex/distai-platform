@@ -1,31 +1,36 @@
 #!/bin/bash
 # issue #162 (see charts/capacity-pool's own README): exercises charts/capacity-pool/files/
 # nvidia-toolkit-config.sh -- the real script, not a re-implementation of
-# its logic -- against six scenarios across three fixture files: an active
-# key, a commented placeholder key (the real shape confirmed on a live
-# node), a file with neither form present but a trailing [table] header, a
-# missing config file while the node is not NVIDIA-capable (no-op), a
-# missing config file while the node IS NVIDIA-capable (must fail closed),
-# and a second run of the commented fixture (idempotency). Exits non-zero
-# if any scenario's result is wrong, run standalone via `bash
+# its logic -- against fixture files covering: an active key, a commented
+# placeholder key (the real shape confirmed on a live node), a file with
+# neither form present but a trailing [table] header, a file where the
+# key's own name appears only inside a later [table] (never at the top
+# level), a missing config file while the node is not NVIDIA-capable
+# (no-op), a missing config file while the node IS NVIDIA-capable via
+# nvidia-ctk alone, the same via a PCI device alone, three injected
+# command failures (mktemp, awk, the final mv), and a second run of the
+# commented fixture (idempotency). Exits non-zero if any scenario's
+# result is wrong, run standalone via `bash
 # gitops/tests/check_nvidia_toolkit_config.sh` (0.static.sh's own
 # run_check wraps this and only reads the exit code).
 #
-# Safety (issue #162 third review, finding "the fixture test can power off
-# the machine running it"): the real script's own nvidia_capable() can
-# return true on a genuine GPU host, and fail_closed() calls the real
-# `shutdown`/`poweroff` -- if this suite ever let that reach the real
-# binaries, a run on an actual GPU-bearing host (or any future edit
-# regression that made nvidia_capable() return a false positive on a
-# non-GPU host) would power off the machine running the test. Every
-# invocation of the real script below runs with a STUB bin directory
-# placed first on PATH, shadowing shutdown/poweroff/systemctl/nvidia-ctk;
-# the stubs only log their own invocation to STUB_LOG, never actually
-# shut anything down, mask any unit, or require a real NVIDIA device.
-# SYS_PCI_DEVICES_DIR is also always pointed at a fixture directory this
-# suite controls (never the host's own /sys/bus/pci/devices), so
-# "NVIDIA-capable or not" is decided by the scenario, not by whatever GPU
-# happens to be in the machine this suite runs on.
+# Safety: the real script's own nvidia_capable() can return true on a
+# genuine GPU host, and fail_closed() calls the real `shutdown`/
+# `poweroff` -- if this suite ever let that reach the real binaries, a
+# run on an actual GPU-bearing host (or any future edit regression that
+# made nvidia_capable() return a false positive on a non-GPU host) would
+# power off the machine running the test. Every invocation of the real
+# script below runs with a STUB bin directory placed first on PATH,
+# shadowing shutdown/poweroff/systemctl/nvidia-ctk; the stubs only log
+# their own invocation to STUB_LOG, never actually shut anything down,
+# mask any unit, or require a real NVIDIA device. SYS_PCI_DEVICES_DIR is
+# also always pointed at a fixture directory this suite controls (never
+# the host's own /sys/bus/pci/devices), and NVIDIA_TOOLKIT_CONFIG_NVIDIA_CTK_CMD
+# is always pointed at either this suite's own stub (by absolute path) or
+# a path guaranteed not to exist, never the bare name "nvidia-ctk" --
+# "NVIDIA-capable or not" is decided entirely by the scenario, not by
+# whatever GPU or nvidia-ctk install happens to be on the machine this
+# suite runs on.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -54,11 +59,22 @@ exit 0
 EOF
   chmod +x "${STUB_BIN}/${cmd}"
 done
-# nvidia-ctk is a stub too, but absent by default (removed before each
-# scenario) so "NVIDIA-capable" is decided by SYS_PCI_DEVICES_DIR unless a
-# scenario explicitly drops this stub in to force the nvidia-ctk-present
-# branch of nvidia_capable() instead.
+# nvidia-ctk stub, used only by the scenario that needs the
+# nvidia-ctk-present branch of nvidia_capable() to fire. Every
+# invocation of the real script below sets
+# NVIDIA_TOOLKIT_CONFIG_NVIDIA_CTK_CMD explicitly (never leaves it at the
+# bare-name default, which would search the real PATH and could find a
+# genuine nvidia-ctk on a host that has one installed): most scenarios
+# point it at NO_SUCH_NVIDIA_CTK below (always absent, host-independent);
+# the one scenario testing the nvidia-ctk-present branch points it at
+# this stub's own absolute path instead.
 NVIDIA_CTK_STUB="${STUB_BIN}/nvidia-ctk"
+cat >"${NVIDIA_CTK_STUB}" <<'EOF'
+#!/bin/bash
+exit 0
+EOF
+chmod +x "${NVIDIA_CTK_STUB}"
+NO_SUCH_NVIDIA_CTK="${WORK_DIR}/no-such-nvidia-ctk"
 PATH_WITH_STUBS="${STUB_BIN}:${PATH}"
 
 # Two fixed /sys/bus/pci/devices-shaped fixture directories, never the
@@ -112,9 +128,10 @@ assert_no_commented_duplicate() {
 # nvidia_capable() itself.
 run_one() {
   local label="$1" cfg="$2"
-  rm -f "${NVIDIA_CTK_STUB}"
   : >"${STUB_LOG}"
-  CFG="${cfg}" NVIDIA_TOOLKIT_CONFIG_SYS_PCI_DEVICES_DIR="${SYS_PCI_EMPTY}" PATH="${PATH_WITH_STUBS}" bash "${SCRIPT}"
+  CFG="${cfg}" NVIDIA_TOOLKIT_CONFIG_SYS_PCI_DEVICES_DIR="${SYS_PCI_EMPTY}" \
+    NVIDIA_TOOLKIT_CONFIG_NVIDIA_CTK_CMD="${NO_SUCH_NVIDIA_CTK}" \
+    PATH="${PATH_WITH_STUBS}" bash "${SCRIPT}"
   assert_key "${cfg}" "accept-nvidia-visible-devices-envvar-when-unprivileged" "false" "${label}"
   assert_key "${cfg}" "accept-nvidia-visible-devices-as-volume-mounts" "true" "${label}"
   assert_no_commented_duplicate "${cfg}" "accept-nvidia-visible-devices-envvar-when-unprivileged" "${label}"
@@ -176,11 +193,54 @@ else
   failures=$((failures + 1))
 fi
 
+# --- Scenario 3b: the target key's own name exists, but only inside a
+# later [table], never at the top level -------------------------------
+# key-inside-table.toml carries both target keys' own names once each,
+# inside [nvidia-container-runtime], and neither at the top level.
+# set_bool() must treat the top level as empty (neither active nor
+# commented form present there) and append both as new top-level keys,
+# leaving the in-table lines completely untouched -- if set_bool() ever
+# matched a key by name regardless of position, this fixture would catch
+# it by finding the table's own (wrong) values changed instead of a new
+# top-level pair inserted.
+CFG3B="${WORK_DIR}/key-inside-table.toml"
+cp "${FIXTURES}/key-inside-table.toml" "${CFG3B}"
+run_one "key-inside-table" "${CFG3B}"
+TABLE_LINE_VOLUME_MOUNTS="$(grep -n '^accept-nvidia-visible-devices-as-volume-mounts' "${CFG3B}" | tail -1 | cut -d: -f1)"
+TABLE_LINE_ENVVAR="$(grep -n '^accept-nvidia-visible-devices-envvar-when-unprivileged' "${CFG3B}" | tail -1 | cut -d: -f1)"
+FIRST_TABLE_LINE_3B="$(grep -n '^\[' "${CFG3B}" | head -1 | cut -d: -f1)"
+# Exactly two occurrences of each key's own name must exist afterward:
+# the original, untouched in-table line, and the newly inserted
+# top-level line -- never a single line that got edited in place
+# (which would mean set_bool() matched the in-table occurrence).
+VOLUME_MOUNTS_COUNT="$(grep -c '^accept-nvidia-visible-devices-as-volume-mounts' "${CFG3B}" || true)"
+ENVVAR_COUNT="$(grep -c '^accept-nvidia-visible-devices-envvar-when-unprivileged' "${CFG3B}" || true)"
+if [[ "${VOLUME_MOUNTS_COUNT}" -eq 2 && "${ENVVAR_COUNT}" -eq 2 ]]; then
+  echo "PASS key-inside-table: both keys appear exactly twice afterward (the untouched in-table line plus one new top-level line)"
+else
+  echo "FAIL key-inside-table: expected each key to appear exactly twice afterward (in-table + new top-level), got volume-mounts=${VOLUME_MOUNTS_COUNT} envvar=${ENVVAR_COUNT}"
+  failures=$((failures + 1))
+fi
+if [[ "${TABLE_LINE_VOLUME_MOUNTS}" -gt "${FIRST_TABLE_LINE_3B}" && "${TABLE_LINE_ENVVAR}" -gt "${FIRST_TABLE_LINE_3B}" ]]; then
+  echo "PASS key-inside-table: the in-table occurrence of each key is still after the first [table] header"
+else
+  echo "FAIL key-inside-table: an in-table occurrence ended up before the first [table] header -- set_bool() likely edited it in place instead of leaving it alone"
+  failures=$((failures + 1))
+fi
+if grep -qE '^accept-nvidia-visible-devices-as-volume-mounts[[:space:]]*=[[:space:]]*false[[:space:]]*$' "${CFG3B}" \
+    && [[ "$(grep -nE '^accept-nvidia-visible-devices-as-volume-mounts[[:space:]]*=[[:space:]]*false[[:space:]]*$' "${CFG3B}" | cut -d: -f1)" -gt "${FIRST_TABLE_LINE_3B}" ]]; then
+  echo "PASS key-inside-table: the original, wrong in-table value (false) survives untouched"
+else
+  echo "FAIL key-inside-table: the in-table occurrence's own original value did not survive untouched"
+  failures=$((failures + 1))
+fi
+
 # --- Scenario 4: missing file, node is NOT NVIDIA-capable (no-op) -------
 CFG4="${WORK_DIR}/does-not-exist.toml"
-rm -f "${NVIDIA_CTK_STUB}"
 : >"${STUB_LOG}"
-if CFG="${CFG4}" NVIDIA_TOOLKIT_CONFIG_SYS_PCI_DEVICES_DIR="${SYS_PCI_EMPTY}" PATH="${PATH_WITH_STUBS}" bash "${SCRIPT}"; then
+if CFG="${CFG4}" NVIDIA_TOOLKIT_CONFIG_SYS_PCI_DEVICES_DIR="${SYS_PCI_EMPTY}" \
+    NVIDIA_TOOLKIT_CONFIG_NVIDIA_CTK_CMD="${NO_SUCH_NVIDIA_CTK}" \
+    PATH="${PATH_WITH_STUBS}" bash "${SCRIPT}"; then
   if [[ ! -e "${CFG4}" ]]; then
     echo "PASS missing-file-not-capable: script exited 0 and created nothing at ${CFG4}"
   else
@@ -199,50 +259,63 @@ else
 fi
 
 # --- Scenario 5: missing file, node IS NVIDIA-capable (must fail closed) -
-# Forces the nvidia-ctk-present branch of nvidia_capable() via the stub,
-# regardless of the real host's own hardware. This is the scenario the
-# second review round never had at all: the only branch that is supposed
-# to shut the node down, and the one a no-op fail_closed() (or a
-# fail_closed() that forgot to mask kubelet first) would silently pass
-# through undetected if this suite never exercised it.
-CFG5="${WORK_DIR}/missing-but-capable.toml"
-cat >"${NVIDIA_CTK_STUB}" <<'EOF'
-#!/bin/bash
-exit 0
-EOF
-chmod +x "${NVIDIA_CTK_STUB}"
-: >"${STUB_LOG}"
-if CFG="${CFG5}" NVIDIA_TOOLKIT_CONFIG_SYS_PCI_DEVICES_DIR="${SYS_PCI_NVIDIA}" PATH="${PATH_WITH_STUBS}" bash "${SCRIPT}"; then
-  echo "FAIL missing-but-capable: script exited 0 when the config is missing on an NVIDIA-capable node -- it must fail closed (non-zero), not join the node"
-  failures=$((failures + 1))
-else
-  echo "PASS missing-but-capable: script exited non-zero (fail-closed) as required"
-fi
-if [[ -e "${CFG5}" ]]; then
-  echo "FAIL missing-but-capable: script created ${CFG5} while failing closed -- it must not fabricate a config file"
-  failures=$((failures + 1))
-fi
-if [[ "$(stub_call_count 'shutdown\|poweroff')" -ge 1 ]]; then
-  echo "PASS missing-but-capable: fail_closed invoked shutdown or poweroff"
-else
-  echo "FAIL missing-but-capable: fail_closed did not invoke shutdown or poweroff at all -- a no-op fail_closed() would look exactly like this"
-  failures=$((failures + 1))
-fi
-if [[ "$(stub_call_count 'systemctl mask kubelet')" -ge 1 ]]; then
-  echo "PASS missing-but-capable: fail_closed masked kubelet before attempting shutdown"
-else
-  echo "FAIL missing-but-capable: fail_closed did not run 'systemctl mask kubelet' -- if shutdown itself ever fails or the instance restarts instead of powering off, kubelet could still start and join unverified"
-  failures=$((failures + 1))
-fi
-rm -f "${NVIDIA_CTK_STUB}"
+# Run twice, each isolating one branch of nvidia_capable() alone: 5a
+# forces nvidia-ctk present (by pointing NVIDIA_TOOLKIT_CONFIG_NVIDIA_CTK_CMD
+# at this suite's own stub, by absolute path) while the PCI fixture is the
+# empty one, so the PCI branch cannot also be contributing; 5b forces an
+# NVIDIA PCI device present while nvidia-ctk is pointed at a path
+# guaranteed not to exist, so the nvidia-ctk branch cannot also be
+# contributing. Combining both into one scenario (as a single prior
+# version of this suite did) cannot tell which branch actually made
+# nvidia_capable() return true, since nvidia-ctk's own check always runs
+# first and short-circuits -- splitting them is the only way to prove the
+# PCI-only branch is reachable and correct at all. Each is the only
+# scenario in this suite that is supposed to shut the node down, and the
+# one a no-op fail_closed() (or a fail_closed() that forgot to mask
+# kubelet first, or masked it only after attempting shutdown) would
+# silently pass through undetected if nothing exercised it.
+run_missing_but_capable() {
+  local label="$1" ctk_cmd="$2" pci_dir="$3"
+  local cfg="${WORK_DIR}/missing-but-capable-${label}.toml"
+  : >"${STUB_LOG}"
+  if CFG="${cfg}" NVIDIA_TOOLKIT_CONFIG_SYS_PCI_DEVICES_DIR="${pci_dir}" \
+      NVIDIA_TOOLKIT_CONFIG_NVIDIA_CTK_CMD="${ctk_cmd}" \
+      PATH="${PATH_WITH_STUBS}" bash "${SCRIPT}"; then
+    echo "FAIL missing-but-capable-${label}: script exited 0 when the config is missing on an NVIDIA-capable node -- it must fail closed (non-zero), not join the node"
+    failures=$((failures + 1))
+  else
+    echo "PASS missing-but-capable-${label}: script exited non-zero (fail-closed) as required"
+  fi
+  if [[ -e "${cfg}" ]]; then
+    echo "FAIL missing-but-capable-${label}: script created ${cfg} while failing closed -- it must not fabricate a config file"
+    failures=$((failures + 1))
+  fi
+  if [[ "$(stub_call_count 'shutdown\|poweroff')" -ge 1 ]]; then
+    echo "PASS missing-but-capable-${label}: fail_closed invoked shutdown or poweroff"
+  else
+    echo "FAIL missing-but-capable-${label}: fail_closed did not invoke shutdown or poweroff at all -- a no-op fail_closed() would look exactly like this"
+    failures=$((failures + 1))
+  fi
+  local mask_line shutdown_line
+  mask_line="$(grep -n 'systemctl mask kubelet' "${STUB_LOG}" | head -1 | cut -d: -f1 || true)"
+  shutdown_line="$(grep -nE '^(shutdown|poweroff) ' "${STUB_LOG}" | head -1 | cut -d: -f1 || true)"
+  if [[ -n "${mask_line}" && -n "${shutdown_line}" && "${mask_line}" -lt "${shutdown_line}" ]]; then
+    echo "PASS missing-but-capable-${label}: fail_closed masked kubelet BEFORE attempting shutdown (log line ${mask_line} < ${shutdown_line})"
+  else
+    echo "FAIL missing-but-capable-${label}: fail_closed did not mask kubelet strictly before attempting shutdown (mask line ${mask_line:-none}, shutdown/poweroff line ${shutdown_line:-none}) -- if shutdown itself ever fails or the instance restarts instead of powering off, kubelet could still start and join unverified"
+    failures=$((failures + 1))
+  fi
+}
+run_missing_but_capable "nvidia-ctk-alone" "${NVIDIA_CTK_STUB}" "${SYS_PCI_EMPTY}"
+run_missing_but_capable "pci-alone" "${NO_SUCH_NVIDIA_CTK}" "${SYS_PCI_NVIDIA}"
 
 # --- Scenario 6: second run (idempotency) --------------------------------
 CFG6="${WORK_DIR}/second-run.toml"
 cp "${FIXTURES}/commented.toml" "${CFG6}"
 : >"${STUB_LOG}"
-CFG="${CFG6}" NVIDIA_TOOLKIT_CONFIG_SYS_PCI_DEVICES_DIR="${SYS_PCI_EMPTY}" PATH="${PATH_WITH_STUBS}" bash "${SCRIPT}"
+CFG="${CFG6}" NVIDIA_TOOLKIT_CONFIG_SYS_PCI_DEVICES_DIR="${SYS_PCI_EMPTY}" NVIDIA_TOOLKIT_CONFIG_NVIDIA_CTK_CMD="${NO_SUCH_NVIDIA_CTK}" PATH="${PATH_WITH_STUBS}" bash "${SCRIPT}"
 SUM_AFTER_FIRST="$(sha256sum "${CFG6}" | cut -d' ' -f1)"
-CFG="${CFG6}" NVIDIA_TOOLKIT_CONFIG_SYS_PCI_DEVICES_DIR="${SYS_PCI_EMPTY}" PATH="${PATH_WITH_STUBS}" bash "${SCRIPT}"
+CFG="${CFG6}" NVIDIA_TOOLKIT_CONFIG_SYS_PCI_DEVICES_DIR="${SYS_PCI_EMPTY}" NVIDIA_TOOLKIT_CONFIG_NVIDIA_CTK_CMD="${NO_SUCH_NVIDIA_CTK}" PATH="${PATH_WITH_STUBS}" bash "${SCRIPT}"
 SUM_AFTER_SECOND="$(sha256sum "${CFG6}" | cut -d' ' -f1)"
 if [[ "${SUM_AFTER_FIRST}" == "${SUM_AFTER_SECOND}" ]]; then
   echo "PASS second-run: running the script twice on the same file is a no-op the second time (identical sha256sum)"
@@ -258,6 +331,128 @@ if [[ "$(stub_call_count 'shutdown\|poweroff')" -eq 0 ]]; then
   echo "PASS second-run: shutdown/poweroff were never invoked"
 else
   echo "FAIL second-run: shutdown or poweroff was invoked on a second, idempotent run"
+  failures=$((failures + 1))
+fi
+
+# --- Scenarios 7-9: a real command the edit path depends on fails -------
+#
+# Each isolates one failing command via a one-command stub directory
+# placed BEFORE PATH_WITH_STUBS (so it shadows even the real binary, not
+# only the shutdown/poweroff/systemctl stubs), runs the real script
+# against a fresh copy of active.toml (which already has both keys
+# active, so set_bool() takes the awk+mv branch and the file-existence
+# check never triggers nvidia_capable() at all), and asserts three
+# things together: the script exits non-zero, fail_closed actually fired
+# (mask + shutdown/poweroff stub calls observed, not merely "exited
+# non-zero" from some other cause), and the original CFG is byte-for-byte
+# unchanged -- the atomic-replace guarantee (stage on a copy, single mv
+# at the end) must hold even when the edit itself cannot complete.
+run_failing_cmd_scenario() {
+  local label="$1" failing_cmd="$2" fail_bin="$3"
+  local cfg="${WORK_DIR}/${label}.toml"
+  cp "${FIXTURES}/active.toml" "${cfg}"
+  local before_sum
+  before_sum="$(sha256sum "${cfg}" | cut -d' ' -f1)"
+  : >"${STUB_LOG}"
+  if CFG="${cfg}" NVIDIA_TOOLKIT_CONFIG_SYS_PCI_DEVICES_DIR="${SYS_PCI_EMPTY}" \
+      NVIDIA_TOOLKIT_CONFIG_NVIDIA_CTK_CMD="${NO_SUCH_NVIDIA_CTK}" \
+      PATH="${fail_bin}:${PATH_WITH_STUBS}" bash "${SCRIPT}"; then
+    echo "FAIL ${label}: script exited 0 even though ${failing_cmd} was made to fail -- it must fail closed"
+    failures=$((failures + 1))
+  else
+    echo "PASS ${label}: script exited non-zero when ${failing_cmd} failed"
+  fi
+  local after_sum
+  after_sum="$(sha256sum "${cfg}" | cut -d' ' -f1)"
+  if [[ "${before_sum}" == "${after_sum}" ]]; then
+    echo "PASS ${label}: ${cfg} is byte-identical to before the run -- the atomic mv guarantee held even though ${failing_cmd} failed"
+  else
+    echo "FAIL ${label}: ${cfg} changed even though ${failing_cmd} failed -- the atomic mv guarantee did not hold"
+    failures=$((failures + 1))
+  fi
+  if [[ "$(stub_call_count 'shutdown\|poweroff')" -ge 1 ]]; then
+    echo "PASS ${label}: fail_closed invoked shutdown or poweroff"
+  else
+    echo "FAIL ${label}: fail_closed did not invoke shutdown or poweroff -- the ERR trap may not have reached fail_closed at all when ${failing_cmd} failed"
+    failures=$((failures + 1))
+  fi
+  if [[ "$(stub_call_count 'systemctl mask kubelet')" -ge 1 ]]; then
+    echo "PASS ${label}: fail_closed masked kubelet"
+  else
+    echo "FAIL ${label}: fail_closed did not mask kubelet when ${failing_cmd} failed"
+    failures=$((failures + 1))
+  fi
+}
+
+# Scenario 7: mktemp fails -- the very first step of staging, before
+# anything is copied from CFG at all.
+MKTEMP_FAIL_BIN="${WORK_DIR}/fail-mktemp-bin"
+mkdir -p "${MKTEMP_FAIL_BIN}"
+cat >"${MKTEMP_FAIL_BIN}/mktemp" <<'EOF'
+#!/bin/bash
+exit 1
+EOF
+chmod +x "${MKTEMP_FAIL_BIN}/mktemp"
+run_failing_cmd_scenario "mktemp-fails" "mktemp" "${MKTEMP_FAIL_BIN}"
+
+# Scenario 8: awk fails -- inside set_bool()'s rewrite-in-place branch
+# (active.toml's own keys are already active, so both set_bool() calls
+# take that branch).
+AWK_FAIL_BIN="${WORK_DIR}/fail-awk-bin"
+mkdir -p "${AWK_FAIL_BIN}"
+cat >"${AWK_FAIL_BIN}/awk" <<'EOF'
+#!/bin/bash
+exit 1
+EOF
+chmod +x "${AWK_FAIL_BIN}/awk"
+run_failing_cmd_scenario "awk-fails" "awk" "${AWK_FAIL_BIN}"
+
+# Scenario 9: the final mv (the one atomic rename onto the real CFG path)
+# fails. Only that one invocation fails -- every other mv (set_bool()'s
+# own HEAD_FILE.new rename) delegates to the real binary -- so this
+# isolates the specific, explicitly-guarded "final mv ... failed" path
+# from set_bool()'s own internal rename, rather than both failing
+# together the moment any mv fails.
+MV_FAIL_BIN="${WORK_DIR}/fail-mv-bin"
+mkdir -p "${MV_FAIL_BIN}"
+REAL_MV="$(command -v mv)"
+CFG9="${WORK_DIR}/mv-fails.toml"
+cat >"${MV_FAIL_BIN}/mv" <<EOF
+#!/bin/bash
+if [[ "\${@: -1}" == "${CFG9}" ]]; then
+  exit 1
+fi
+exec "${REAL_MV}" "\$@"
+EOF
+chmod +x "${MV_FAIL_BIN}/mv"
+cp "${FIXTURES}/active.toml" "${CFG9}"
+BEFORE_SUM_9="$(sha256sum "${CFG9}" | cut -d' ' -f1)"
+: >"${STUB_LOG}"
+if CFG="${CFG9}" NVIDIA_TOOLKIT_CONFIG_SYS_PCI_DEVICES_DIR="${SYS_PCI_EMPTY}" \
+    NVIDIA_TOOLKIT_CONFIG_NVIDIA_CTK_CMD="${NO_SUCH_NVIDIA_CTK}" \
+    PATH="${MV_FAIL_BIN}:${PATH_WITH_STUBS}" bash "${SCRIPT}" 2>"${WORK_DIR}/mv-fails.err"; then
+  echo "FAIL mv-fails: script exited 0 even though the final mv onto CFG was made to fail"
+  failures=$((failures + 1))
+else
+  echo "PASS mv-fails: script exited non-zero when the final mv onto CFG failed"
+fi
+if grep -q "final mv of the edited config over .* failed" "${WORK_DIR}/mv-fails.err"; then
+  echo "PASS mv-fails: fail_closed's own explicit 'final mv ... failed' message fired (the final-mv guard, not just the generic ERR trap)"
+else
+  echo "FAIL mv-fails: the explicit 'final mv ... failed' message did not appear -- got: $(cat "${WORK_DIR}/mv-fails.err")"
+  failures=$((failures + 1))
+fi
+AFTER_SUM_9="$(sha256sum "${CFG9}" | cut -d' ' -f1)"
+if [[ "${BEFORE_SUM_9}" == "${AFTER_SUM_9}" ]]; then
+  echo "PASS mv-fails: ${CFG9} is byte-identical to before the run"
+else
+  echo "FAIL mv-fails: ${CFG9} changed even though the final mv failed"
+  failures=$((failures + 1))
+fi
+if [[ "$(stub_call_count 'shutdown\|poweroff')" -ge 1 && "$(stub_call_count 'systemctl mask kubelet')" -ge 1 ]]; then
+  echo "PASS mv-fails: fail_closed masked kubelet and invoked shutdown/poweroff"
+else
+  echo "FAIL mv-fails: fail_closed did not both mask kubelet and invoke shutdown/poweroff"
   failures=$((failures + 1))
 fi
 

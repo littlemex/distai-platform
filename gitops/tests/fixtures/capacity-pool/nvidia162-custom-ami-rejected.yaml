@@ -1,6 +1,5 @@
 # Static-check input (0.static.sh), expected to FAIL `helm template`:
-# issue #162's third review, blocker 8 -- amiFamily: Custom is narrowed
-# out of the list files/nvidia-toolkit-config.sh is confirmed valid
+# amiFamily: Custom is narrowed out of the list files/nvidia-toolkit-config.sh is confirmed valid
 # userData for (AL2023 only now; Custom passes userData straight through
 # with no EKS bootstrap added at all, so a node would likely never
 # register -- Karpenter's own amiSelectorTerms shape for Custom also

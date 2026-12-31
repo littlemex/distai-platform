@@ -12,13 +12,18 @@
 # the one copy of the logic; the rendered userData is not a second, hand
 # re-typed copy.
 #
-# Rendered only into a pool's own EC2NodeClass.spec.userData when that
-# pool's own effective accelerator.nvidiaVisibility resolves to "fixed"
-# (templates/ec2nodeclass.yaml and _helpers.tpl's own
-# capacity-pool.nvidiaVisibility) -- not every pool this chart renders: a
-# CPU, Neuron, DRA-method, or opted-out device-plugin pool gets no userData
-# from this chart at all, so it cannot drift or have running jobs evicted
-# because of a later edit to this script.
+# Rendered, every full-line comment stripped, into the userData of the
+# "-nvfixed" EC2NodeClass object templates/ec2nodeclass.yaml always
+# renders for a device-plugin-method pool (templates/_helpers.tpl's own
+# capacity-pool.nvidia162) -- unconditionally, regardless of that pool's
+# own resolved accelerator.nvidiaVisibility; what the resolved value
+# actually changes is only which of the two EC2NodeClass objects the
+# pool's own NodePool.spec.template.spec.nodeClassRef points at. A CPU,
+# Neuron, or DRA-method pool gets no userData from this chart at all, so
+# it cannot drift or have running jobs evicted because of a later edit
+# to this script; a device-plugin-method pool that opts out with
+# nvidiaVisibility: legacy still has this script rendered into its own
+# "-nvfixed" object, just not referenced by its NodePool today.
 # The file-existence check below is a second, independent guard for an
 # opted-in pool whose own node turns out not to have the toolkit
 # installed; nvidia_capable() additionally fails this node's own boot
@@ -26,7 +31,7 @@
 # NVIDIA-capable, rather than quietly treating a moved or missing
 # config path as "nothing to do".
 #
-# Not applied to a DRA-method pool in this PR: DRA nodes install the same
+# Not applied to a DRA-method pool: DRA nodes install the same
 # nvidia-container-toolkit package, and that toolkit's own prestart hook
 # does not distinguish DRA-allocated devices from device-plugin-allocated
 # ones -- it only looks at whether the container itself is "privileged"
@@ -78,9 +83,19 @@ NVIDIA_PCI_VENDOR_ID="0x10de"
 # NVIDIA GPU -- never set on a real node, where the default
 # /sys/bus/pci/devices is always what is read.
 SYS_PCI_DEVICES_DIR="${NVIDIA_TOOLKIT_CONFIG_SYS_PCI_DEVICES_DIR:-/sys/bus/pci/devices}"
+# Overridable for the same reason as SYS_PCI_DEVICES_DIR above: a real
+# node always searches PATH for the literal name "nvidia-ctk" (the
+# default), but the fixture test suite needs to force this check to
+# "present" or "absent" independently of whatever the host actually
+# running the test happens to have installed -- pointing this at an
+# absolute path makes `command -v` check that exact path instead of
+# searching PATH, so the suite can point it at its own stub's absolute
+# path (present) or a path guaranteed not to exist (absent), including
+# on a host that has a real nvidia-ctk on PATH.
+NVIDIA_CTK_CMD="${NVIDIA_TOOLKIT_CONFIG_NVIDIA_CTK_CMD:-nvidia-ctk}"
 
 nvidia_capable() {
-    command -v nvidia-ctk >/dev/null 2>&1 && return 0
+    command -v "${NVIDIA_CTK_CMD}" >/dev/null 2>&1 && return 0
     local vendor_file vendor
     for vendor_file in "${SYS_PCI_DEVICES_DIR}"/*/vendor; do
         [ -e "${vendor_file}" ] || continue
@@ -99,7 +114,9 @@ fail_closed() {
     # off, kubelet still cannot start and join the cluster in an
     # unverified state. systemctl mask (not just stop) also survives any
     # later `systemctl start kubelet` that does not first unmask it.
-    systemctl mask kubelet >/dev/null 2>&1 || true
+    if ! systemctl mask kubelet >/dev/null 2>&1; then
+        echo "[nvidia-toolkit-config] WARNING: systemctl mask kubelet itself failed (exit $?) -- falling through to shutdown anyway, but kubelet is not guaranteed masked if shutdown also fails or the instance restarts" >&2
+    fi
     shutdown -h now >/dev/null 2>&1 || poweroff >/dev/null 2>&1 || true
     exit 1
 }
@@ -126,7 +143,9 @@ fi
 STAGE="$(mktemp "${CFG}.XXXXXX")" || fail_closed "mktemp failed while staging ${CFG}"
 HEAD_FILE="${STAGE}.head"
 TAIL_FILE="${STAGE}.tail"
-trap 'rm -f "${STAGE}" "${HEAD_FILE}" "${HEAD_FILE}.new" "${TAIL_FILE}"' EXIT
+MERGED_FILE="${STAGE}.merged"
+VERIFY_HEAD_FILE="${STAGE}.verify"
+trap 'rm -f "${STAGE}" "${HEAD_FILE}" "${HEAD_FILE}.new" "${TAIL_FILE}" "${MERGED_FILE}" "${VERIFY_HEAD_FILE}"' EXIT
 cp -p "${CFG}" "${STAGE}" || fail_closed "cp -p ${CFG} failed while staging the edit"
 
 # Top-level keys only, never a key that happens to also exist inside a
@@ -186,25 +205,34 @@ if ! grep -qE '^[[:space:]]*accept-nvidia-visible-devices-envvar-when-unprivileg
     fail_closed "staged edit is missing one or both required keys before it was ever written to ${CFG}"
 fi
 
-cat "${HEAD_FILE}" "${TAIL_FILE}" >"${STAGE}.merged" || fail_closed "could not reassemble the edited config"
-chmod --reference="${CFG}" "${STAGE}.merged" 2>/dev/null || chmod 0644 "${STAGE}.merged"
-mv "${STAGE}.merged" "${CFG}" || fail_closed "final mv of the edited config over ${CFG} failed"
+cat "${HEAD_FILE}" "${TAIL_FILE}" >"${MERGED_FILE}" || fail_closed "could not reassemble the edited config"
+chmod --reference="${CFG}" "${MERGED_FILE}" 2>/dev/null || chmod 0644 "${MERGED_FILE}"
+mv "${MERGED_FILE}" "${CFG}" || fail_closed "final mv of the edited config over ${CFG} failed"
 
 # Read CFG back and re-split it the same way set_bool() does, so this
 # check can only be satisfied by a top-level occurrence -- not one that
 # happens to live inside a later [table], which the pre-edit staged check
 # above already ruled out but a filesystem-level surprise during mv (for
 # example a different inode re-appearing with old content) would not.
+# Written to a real file (VERIFY_HEAD_FILE), never piped out of a shell
+# variable: `printf '%s\n' "${VAR}" | grep -q ...` is a SIGPIPE hazard
+# under `pipefail` -- grep -q can close its stdin as soon as it finds a
+# match, and a still-writing printf on the other end of that pipe can be
+# killed by the resulting SIGPIPE, which pipefail then reports as the
+# whole pipeline having failed. That would reach the ERR trap below and
+# call fail_closed on a successful edit, for no reason related to the
+# edit itself. Grepping a file directly has no pipe for that signal to
+# travel across.
 VERIFY_HEADER_LINE="$(grep -nE '^[[:space:]]*\[' "${CFG}" | head -1 | cut -d: -f1 || true)"
 if [ -n "${VERIFY_HEADER_LINE}" ]; then
-    VERIFY_HEAD="$(head -n "$((VERIFY_HEADER_LINE - 1))" "${CFG}")"
+    head -n "$((VERIFY_HEADER_LINE - 1))" "${CFG}" >"${VERIFY_HEAD_FILE}"
 else
-    VERIFY_HEAD="$(cat "${CFG}")"
+    cp "${CFG}" "${VERIFY_HEAD_FILE}"
 fi
-if ! printf '%s\n' "${VERIFY_HEAD}" | grep -qE '^[[:space:]]*accept-nvidia-visible-devices-envvar-when-unprivileged[[:space:]]*=[[:space:]]*false[[:space:]]*$' \
-        || ! printf '%s\n' "${VERIFY_HEAD}" | grep -qE '^[[:space:]]*accept-nvidia-visible-devices-as-volume-mounts[[:space:]]*=[[:space:]]*true[[:space:]]*$'; then
+if ! grep -qE '^[[:space:]]*accept-nvidia-visible-devices-envvar-when-unprivileged[[:space:]]*=[[:space:]]*false[[:space:]]*$' "${VERIFY_HEAD_FILE}" \
+        || ! grep -qE '^[[:space:]]*accept-nvidia-visible-devices-as-volume-mounts[[:space:]]*=[[:space:]]*true[[:space:]]*$' "${VERIFY_HEAD_FILE}"; then
     fail_closed "verification failed: both keys are not active with the required values in the top-level region of ${CFG} after the edit"
 fi
 
 echo "[nvidia-toolkit-config] ${CFG} now reads:"
-printf '%s\n' "${VERIFY_HEAD}" | grep -nE '^[[:space:]]*(accept-nvidia-visible-devices-envvar-when-unprivileged|accept-nvidia-visible-devices-as-volume-mounts)[[:space:]]*='
+grep -nE '^[[:space:]]*(accept-nvidia-visible-devices-envvar-when-unprivileged|accept-nvidia-visible-devices-as-volume-mounts)[[:space:]]*=' "${VERIFY_HEAD_FILE}"

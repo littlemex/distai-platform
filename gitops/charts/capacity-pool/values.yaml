@@ -209,17 +209,27 @@ placementGroup:
 #                   platform's accel-nvidia-device-plugin addon) --
 #                   sharingLabel.key = "nvidia.com/device-plugin.config",
 #                   sharingLabel.value = the chosen config name (for
-#                   example "mps-2", or, since issue #162,
-#                   "whole-fixed"/"mps-2-fixed" for the config.map
-#                   entries that pair with this chart's own
-#                   EC2NodeClass.spec.userData fix to this node's own
-#                   NVIDIA toolkit config -- this chart does not choose
-#                   the name; every device-plugin-method pool's own
-#                   values set it explicitly, the same as methodLabel
-#                   itself). A pool that never sets this gets no label
-#                   and so falls back to the device plugin's own
-#                   config.default -- unchanged behavior for every pool
-#                   that does not set it.
+#                   example "mps-2"). For a device-plugin-method pool
+#                   (accelerator.methodLabel.value == "device-plugin"),
+#                   issue #162 changes who picks the final label value
+#                   and who writes it: a pool's own sharingLabel.value is
+#                   always the un-suffixed base name (for example
+#                   "mps-2", never "mps-2-fixed" -- the chart fails the
+#                   render if a pool spells the suffix itself, see
+#                   templates/_helpers.tpl's own "capacity-pool.nvidia162");
+#                   this chart appends "-fixed" itself whenever that
+#                   pool's own accelerator.nvidiaVisibility resolves to
+#                   "fixed" (the default), and writes the resulting label
+#                   unconditionally -- every device-plugin-method pool
+#                   gets a nvidia.com/device-plugin.config label, even one
+#                   that never sets sharingLabel at all (base defaults to
+#                   "whole", so that pool's label is "whole-fixed" by
+#                   default, or plain "whole" if it sets
+#                   nvidiaVisibility: legacy). A non-device-plugin pool
+#                   (CPU, Neuron, DRA-method) is unaffected: sharingLabel
+#                   renders verbatim there, exactly as it did before
+#                   issue #162 existed, and a pool that never sets it
+#                   gets no label at all.
 #   mpsLabel      - a third, independent label on the same node
 #                   template, same shape and same reasoning as
 #                   sharingLabel (rendered only when mpsLabel.key is

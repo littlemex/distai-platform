@@ -6,8 +6,7 @@
 # the foundation README's own note that every EC2NodeClass should do this
 # rather than rely on the default staying what it is today.
 #
-# issue #162 (third review, "the pairing is not atomic, because it spans
-# two API objects"): a device-plugin-method pool (accelerator.methodLabel
+# issue #162: a device-plugin-method pool (accelerator.methodLabel
 # = device-plugin) gets TWO EC2NodeClass objects below, not one with a
 # conditional userData field -- {{ .Values.pool.name }} (no userData,
 # identical to every pool's EC2NodeClass before issue #162 existed) and
@@ -205,7 +204,7 @@ validation would reject anyway.
   {{- end }}
 {{- end -}}
 {{- $nv := include "capacity-pool.nvidia162" . | fromJson }}
-{{- include "capacity-pool.ec2nodeclassSpec" (dict "ctx" . "name" .Values.pool.name "withUserData" false) }}
+{{- include "capacity-pool.ec2nodeclassSpec" (dict "ctx" . "name" (required "pool.name is required" .Values.pool.name) "withUserData" false) }}
 {{- if $nv.isDevicePlugin }}
 ---
 {{ include "capacity-pool.ec2nodeclassSpec" (dict "ctx" . "name" $nv.fixedClassName "withUserData" true) }}

@@ -20,12 +20,39 @@ scanned as text) and checks every entry by name, individually:
     node with no nvidia.com/device-plugin.config label at all -- every
     node from before issue #162's own change -- must keep resolving to
     an unmodified, envvar config, not a "-fixed" one);
-  * at least one of each kind must exist, so a config.map emptied down
-    to only one kind still fails this script rather than vacuously
-    passing with nothing left to check.
+  * every plain entry (no "-fixed" suffix) has a same-named "<name>-fixed"
+    twin, and that twin's own parsed YAML is identical to the plain
+    entry's, with the single exception of the added
+    flags.plugin.deviceListStrategy key -- "at least one -fixed entry
+    exists somewhere" would still pass a config.map where "whole-fixed"
+    was deleted entirely while an unrelated "mps-2-fixed" survived, even
+    though every node whose rendered label resolves to "whole-fixed"
+    would then find nothing there; this check instead ties every plain
+    entry to its own twin, by name, with no entry left unpaired in
+    either direction;
+  * with --labels, every given label value (the rendered
+    nvidia.com/device-plugin.config label from a real
+    gitops/cells/*/capacity-pool/*.yaml, passed in by 0.static.sh) is a
+    key that actually exists in config.map -- catching the specific case
+    above (a real pool's resolved label naming an entry that was
+    silently removed) directly against what a real cell renders, not
+    only against addon.yaml's own internal pairing.
+
+Note for anyone reverting the NVIDIA GPU visibility fix fleet-wide (see
+gitops/charts/capacity-pool/README.md's own "NVIDIA GPU visibility leak"
+section): the plain/"-fixed" pairing rule above is deliberately strict
+while any pool might still reference a "-fixed" entry, and deliberately
+gets back in your way at exactly one point in that revert -- step 2
+(removing the "-fixed" entries from config.map once no node anywhere
+still carries a "-fixed" label) intentionally leaves plain entries with
+no "-fixed" twin, which this script's pairing rule rejects by design.
+Delete each plain entry's own check in the pairing loop below (or run
+this script only up through step 1) for that one step, rather than
+weakening the rule permanently for the case it exists to catch.
 
 Run with a pinned PyYAML, e.g.:
     uv run --no-project -q --with pyyaml==6.0.2 python3 check_device_plugin_config_map.py <addon.yaml path>
+    uv run --no-project -q --with pyyaml==6.0.2 python3 check_device_plugin_config_map.py <addon.yaml path> --labels whole-fixed mps-2-fixed
     uv run --no-project -q --with pyyaml==6.0.2 python3 check_device_plugin_config_map.py --selftest
 
 Prints one "PASS <label>" or "FAIL <label>: <reason>" line per check and
@@ -58,7 +85,27 @@ def deep_get(d: dict, *path: str):
     return cur
 
 
-def main(addon_path: str) -> int:
+def _strip_device_list_strategy(parsed: dict) -> dict:
+    """A deep copy of `parsed` with flags.plugin.deviceListStrategy removed,
+    and `plugin`/`flags` themselves removed if emptied by that removal --
+    the one, and only, difference a "-fixed" twin is allowed to have from
+    its plain entry."""
+    import copy
+
+    out = copy.deepcopy(parsed)
+    flags = out.get("flags")
+    if isinstance(flags, dict):
+        plugin = flags.get("plugin")
+        if isinstance(plugin, dict):
+            plugin.pop("deviceListStrategy", None)
+            if not plugin:
+                flags.pop("plugin", None)
+        if not flags:
+            out.pop("flags", None)
+    return out
+
+
+def main(addon_path: str, want_labels: list[str] | None = None) -> int:
     with open(addon_path, "r", encoding="utf-8") as f:
         doc = yaml.safe_load(f)
     config_map = deep_get(doc, "values", "config", "map")
@@ -71,12 +118,14 @@ def main(addon_path: str) -> int:
 
     fixed_names = []
     plain_names = []
+    parsed_by_name: dict[str, dict] = {}
     for name, raw in config_map.items():
         if not isinstance(raw, str):
             check(f"config.map[{name!r}] is an embedded YAML string", False,
                   f"got {type(raw).__name__}")
             continue
         parsed = yaml.safe_load(raw) or {}
+        parsed_by_name[name] = parsed
         strategy = deep_get(parsed, "flags", "plugin", "deviceListStrategy")
         is_fixed_name = name.endswith("-fixed")
         if is_fixed_name:
@@ -94,16 +143,41 @@ def main(addon_path: str) -> int:
     check("at least one non-\"-fixed\" entry exists in config.map", len(plain_names) >= 1,
           f"got {sorted(config_map.keys())}")
 
+    # Every plain entry has a same-named "-fixed" twin, identical except for
+    # the one key that twin is allowed to add -- and every "-fixed" entry
+    # names a plain entry that actually exists (no orphan in either
+    # direction). See this file's own module docstring for why this rule
+    # is deliberately relaxed, by hand, during step 2 of a fleet-wide
+    # revert.
+    for name in plain_names:
+        fixed_name = f"{name}-fixed"
+        check(f"config.map[{name!r}] has a matching {fixed_name!r} twin",
+              fixed_name in config_map, f"got {sorted(config_map.keys())}")
+        if fixed_name not in config_map:
+            continue
+        stripped = _strip_device_list_strategy(parsed_by_name[fixed_name])
+        check(f"config.map[{fixed_name!r}] is identical to config.map[{name!r}] "
+              f"except for flags.plugin.deviceListStrategy",
+              stripped == parsed_by_name[name],
+              f"{name}={parsed_by_name[name]!r}, {fixed_name} minus the strategy key={stripped!r}")
+    for name in fixed_names:
+        base_name = name[: -len("-fixed")]
+        check(f"config.map[{name!r}] names a plain entry {base_name!r} that exists",
+              base_name in plain_names, f"got plain entries {sorted(plain_names)}")
+
     default_name = deep_get(doc, "values", "config", "default")
     check("config.default names an entry without the \"-fixed\" suffix",
           isinstance(default_name, str) and default_name in plain_names,
           f"got {default_name!r}, non-\"-fixed\" entries are {sorted(plain_names)}")
 
-    # issue #162 third review, item 5: no existing test asserted this
-    # was actually present in the rendered manifest at all -- this chart
-    # release's own values.securityContext.capabilities.add must contain
-    # SYS_ADMIN, set explicitly rather than left to the upstream chart's
-    # own derivation (addon.yaml's own top comment explains why).
+    for label in want_labels or []:
+        check(f"rendered label {label!r} is a key in config.map",
+              label in config_map, f"got {sorted(config_map.keys())}")
+
+    # This chart release's own values.securityContext.capabilities.add
+    # must contain SYS_ADMIN, set explicitly rather than left to the
+    # upstream chart's own derivation (addon.yaml's own top comment
+    # explains why).
     caps = deep_get(doc, "values", "securityContext", "capabilities", "add") or []
     check("values.securityContext.capabilities.add contains SYS_ADMIN",
           isinstance(caps, list) and "SYS_ADMIN" in caps, f"got {caps!r}")
@@ -218,15 +292,17 @@ def selftest() -> int:
 
     case(
         # Removing every plain entry necessarily also breaks config.default
-        # (it can no longer name a plain entry, because none exist) --
-        # these two checks are not independent of each other, so this case
-        # expects both, not only one.
+        # (it can no longer name a plain entry, because none exist) and
+        # leaves both surviving "-fixed" entries with no plain entry left
+        # to pair against -- four checks fail together, not independently.
         "removing every plain entry fails the \"at least one non-fixed entry\" "
-        "rule and the config.default rule together",
+        "rule, the config.default rule, and both fixed entries' own pairing",
         _no_plain_entries,
         [
             "at least one non-\"-fixed\" entry exists in config.map",
             "config.default names an entry without the \"-fixed\" suffix",
+            "config.map['whole-fixed'] names a plain entry 'whole' that exists",
+            "config.map['mps-2-fixed'] names a plain entry 'mps-2' that exists",
         ],
     )
 
@@ -237,14 +313,65 @@ def selftest() -> int:
         _write_addon(path, cm)
 
     case(
-        "removing every \"-fixed\" entry fails the \"at least one fixed entry\" rule",
+        # Removing every "-fixed" entry fails the "at least one fixed
+        # entry" rule, and leaves both surviving plain entries with no
+        # "-fixed" twin to pair against.
+        "removing every \"-fixed\" entry fails the \"at least one fixed "
+        "entry\" rule and both plain entries' own pairing",
         _no_fixed_entries,
-        "at least one \"-fixed\" entry exists in config.map",
+        [
+            "at least one \"-fixed\" entry exists in config.map",
+            "config.map['whole'] has a matching 'whole-fixed' twin",
+            "config.map['mps-2'] has a matching 'mps-2-fixed' twin",
+        ],
+    )
+
+    def _one_fixed_entry_deleted(path: str) -> None:
+        # A different "-fixed" entry survives (mps-2-fixed), so "at
+        # least one -fixed entry exists" alone would still pass -- only
+        # the per-plain-entry pairing check catches "whole" losing its
+        # own twin.
+        cm = _baseline_config_map()
+        del cm["whole-fixed"]
+        _write_addon(path, cm)
+
+    case(
+        "deleting one plain entry's own \"-fixed\" twin fails only that pairing "
+        "(a surviving, unrelated \"-fixed\" entry does not mask it)",
+        _one_fixed_entry_deleted,
+        "config.map['whole'] has a matching 'whole-fixed' twin",
+    )
+
+    def _fixed_twin_diverges(path: str) -> None:
+        # whole-fixed sets migStrategy differently from whole -- a
+        # difference other than the one key a twin is allowed to add.
+        cm = _baseline_config_map()
+        cm["whole-fixed"]["flags"]["migStrategy"] = "single"
+        _write_addon(path, cm)
+
+    case(
+        "a \"-fixed\" twin that diverges from its plain entry by more than "
+        "deviceListStrategy fails the identical-except-for-strategy rule",
+        _fixed_twin_diverges,
+        "config.map['whole-fixed'] is identical to config.map['whole'] "
+        "except for flags.plugin.deviceListStrategy",
+    )
+
+    def _orphan_fixed_entry(path: str) -> None:
+        # mps-3-fixed has no plain "mps-3" entry at all.
+        cm = _baseline_config_map()
+        cm["mps-3-fixed"] = {"flags": {"plugin": {"deviceListStrategy": "volume-mounts"}}}
+        _write_addon(path, cm)
+
+    case(
+        "a \"-fixed\" entry with no matching plain entry fails the orphan check",
+        _orphan_fixed_entry,
+        "config.map['mps-3-fixed'] names a plain entry 'mps-3' that exists",
     )
 
     case(
-        # issue #162 third review, item 5: removing securityContext
-        # entirely must fail only the SYS_ADMIN rule, not every rule.
+        # Removing securityContext entirely must fail only the SYS_ADMIN
+        # rule, not every rule.
         "removing securityContext fails only the SYS_ADMIN rule",
         lambda path: _write_addon(path, _baseline_config_map(), with_sys_admin=False),
         "values.securityContext.capabilities.add contains SYS_ADMIN",
@@ -273,14 +400,61 @@ def selftest() -> int:
                 failures += 1
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
+
+    # --labels is exercised separately: it needs an extra constructor
+    # argument main() itself does not take for the plain cases above.
+    def _run_with_labels(path: str, labels: list[str]) -> tuple[int, list[str]]:
+        global FAILURES
+        FAILURES = []
+        import contextlib
+        import io
+
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = main(path, want_labels=labels)
+        return rc, list(FAILURES)
+
+    label_checks = [
+        ("--labels naming entries that exist passes cleanly",
+         ["whole-fixed", "mps-2-fixed"], True, None),
+        ("--labels naming a key absent from config.map fails",
+         ["whole-fixed", "mps-9-fixed"],
+         False, "rendered label 'mps-9-fixed' is a key in config.map"),
+    ]
+    tmp = tempfile.mkdtemp(prefix="check-device-plugin-config-map-selftest-labels-")
+    try:
+        addon_path = f"{tmp}/addon.yaml"
+        _write_addon(addon_path, _baseline_config_map())
+        for name, labels, want_pass, expect_substr in label_checks:
+            rc, fails = _run_with_labels(addon_path, labels)
+            if want_pass:
+                ok = rc == 0 and not fails
+                detail = f"expected a clean pass, got rc={rc} failures={fails}"
+            else:
+                ok = rc != 0 and any(expect_substr in f for f in fails)
+                detail = f"expected the {expect_substr!r} rule to fail, got rc={rc} failures={fails}"
+            check(f"selftest: {name}", ok, detail)
+            if not ok:
+                failures += 1
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
     return 1 if failures else 0
 
 
 if __name__ == "__main__":
     if len(sys.argv) == 2 and sys.argv[1] == "--selftest":
         sys.exit(selftest())
-    if len(sys.argv) != 2:
-        print("usage: check_device_plugin_config_map.py <addon.yaml path> | "
+    if len(sys.argv) < 2:
+        print("usage: check_device_plugin_config_map.py <addon.yaml path> [--labels LABEL ...] | "
               "check_device_plugin_config_map.py --selftest", file=sys.stderr)
         sys.exit(2)
-    sys.exit(main(sys.argv[1]))
+    _addon_path = sys.argv[1]
+    _labels: list[str] = []
+    if len(sys.argv) > 2:
+        if sys.argv[2] != "--labels":
+            print("usage: check_device_plugin_config_map.py <addon.yaml path> [--labels LABEL ...] | "
+                  "check_device_plugin_config_map.py --selftest", file=sys.stderr)
+            sys.exit(2)
+        _labels = sys.argv[3:]
+    sys.exit(main(_addon_path, want_labels=_labels))

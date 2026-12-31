@@ -1,7 +1,6 @@
 # Static-check input (0.static.sh), expected to FAIL `helm template`:
-# issue #162's third review, blocker "a pool can set one half without
-# the other" -- a device-plugin-method pool's own
-# accelerator.sharingLabel.key is not this pool's choice; the chart
+# a device-plugin-method pool's own accelerator.sharingLabel.key is not
+# this pool's choice; the chart
 # always sets it to "nvidia.com/device-plugin.config" itself. A
 # different key here (an MPS-style label a different vendor's scheme
 # might use) must fail the render rather than being silently rendered

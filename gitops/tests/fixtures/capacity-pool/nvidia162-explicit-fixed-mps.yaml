@@ -1,8 +1,9 @@
 # Static-check input (0.static.sh), issue #162: a device-plugin-method
-# pool that sets accelerator.sharingLabel.value (an MPS base name) AND
-# explicitly sets accelerator.nvidiaVisibility: fixed. The chart must
-# derive "mps-2-fixed" (not accept "mps-2-fixed" spelled directly, and
-# not accept it unsuffixed) as the NodePool's own
+# pool that sets accelerator.sharingLabel.value (an MPS base name, never
+# spelled with the "-fixed" suffix -- see the two
+# nvidia162-sharing-label-ends-fixed-*.yaml must-fail fixtures for that)
+# AND explicitly sets accelerator.nvidiaVisibility: fixed. The chart must
+# derive "mps-2-fixed", not leave it unsuffixed, as the NodePool's own
 # nvidia.com/device-plugin.config label value.
 clusterName: static-check-cluster
 nodeRole: static-check-node-role

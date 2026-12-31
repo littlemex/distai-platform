@@ -456,11 +456,13 @@ EXPECTED_FIXTURES = {
         "expire-after", "placement-group-name", "placement-group-id",
         "placement-group-name-and-id", "placement-group-whitespace-name",
         "invalid-expire-after", "reserved-with-placement-group",
-        # issue #162 third review: one field, one object switch.
+        # issue #162: one field, one object switch.
         "nvidia162-default-fixed", "nvidia162-legacy-optout",
         "nvidia162-explicit-fixed-mps", "nvidia162-visibility-without-device-plugin",
         "nvidia162-invalid-visibility-value", "nvidia162-wrong-sharing-label-key",
         "nvidia162-custom-ami-rejected",
+        "nvidia162-sharing-label-ends-fixed-legacy",
+        "nvidia162-sharing-label-ends-fixed-default",
     },
     "smoke": {"default", "mem-quota"},
 }
@@ -475,6 +477,8 @@ EXPECTED_MUST_FAIL = {
     "invalid-expire-after",
     "nvidia162-visibility-without-device-plugin", "nvidia162-invalid-visibility-value",
     "nvidia162-wrong-sharing-label-key", "nvidia162-custom-ami-rejected",
+    "nvidia162-sharing-label-ends-fixed-legacy",
+    "nvidia162-sharing-label-ends-fixed-default",
 }
 
 

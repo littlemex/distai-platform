@@ -405,74 +405,133 @@ has pruned. A node that already existed when a pool's own field
 changes keeps whatever `EC2NodeClass`/label it already launched with
 (Karpenter does not rewrite `userData` or a running node's own labels)
 and is simply unaffected for its remaining lifetime, the same as a pool
-that stays on `legacy`. Reverting a pool (setting `nvidiaVisibility:
-legacy` or removing the field) is the safe two-step procedure, each
-step provable independently: first the field change itself, which
-affects only nodes Karpenter launches afterward, not any node already
-running; then, once no node anywhere still carries a `-fixed`-suffixed
-`nvidia.com/device-plugin.config` label (checked with `kubectl get
-nodes -l 'nvidia.com/device-plugin.config'` across every pool, not only
-the one being reverted), the `-fixed` entries can be removed from
-`accel-nvidia-device-plugin`'s own `config.map` with nothing left that
-reads them. Real-hardware evidence for both steps, including a
+that stays on `legacy`. Reverting a pool means **setting
+`accelerator.nvidiaVisibility: legacy` explicitly** -- removing the
+field is not equivalent and does the opposite: unset resolves to
+`"fixed"`, the secure-by-default value, so deleting the field re-opts a
+pool back in rather than out. This is the safe two-step procedure, each
+step provable independently:
+
+1. **Field change.** Set `nvidiaVisibility: legacy` on the pool(s) being
+   reverted. This affects only nodes Karpenter launches afterward -- a
+   node already running keeps whatever `EC2NodeClass`/label it already
+   had, unchanged.
+2. **Config-map cleanup**, only once every one of the following is
+   clear of a `-fixed`-suffixed `nvidia.com/device-plugin.config`
+   reference, not only running `Node` objects: `kubectl get nodes -l
+   'nvidia.com/device-plugin.config'` across every pool (not only the
+   one being reverted), `kubectl get nodeclaims -l
+   'nvidia.com/device-plugin.config'` (a `NodeClaim` can be mid-launch,
+   with a label already written but no `Node` object yet), and every
+   `NodePool` template this platform's own gitops tree still renders
+   with a `-fixed`/`-nvfixed` resolution (a pool whose `NodeClaim`s have
+   all drained but whose own values still resolve to `fixed` would
+   immediately re-create one on its very next scale-up). Only once all
+   three are clear can the `-fixed` entries be removed from
+   `accel-nvidia-device-plugin`'s own `config.map` with nothing left
+   that reads them -- `gitops/tests/check_device_plugin_config_map.py`'s
+   own plain/`-fixed` pairing rule is deliberately strict up to this
+   point and deliberately gets in the way at exactly this step (see that
+   script's own module docstring): run it only through step 1, or drop
+   each plain entry's own pairing check by hand, while step 2 is in
+   progress.
+
+**Reverting this whole mechanism** (not only opting one pool out) follows
+the same two steps at platform scope, in order, never the other way:
+first set every device-plugin-method pool to `nvidiaVisibility: legacy`
+and wait for every `-fixed`-labeled node (and `NodeClaim`) anywhere to
+drain or be replaced; only once that is clear, revert the commits that
+introduced it (which removes the `-fixed` `config.map` entries and the
+`-nvfixed` EC2NodeClass template from the manifest). Reverting the
+commits first, while a node somewhere still carries a `-fixed` label or
+references the `-nvfixed` object, leaves that node's own device-plugin
+Pod pointed at a `config.map` entry and an `EC2NodeClass` that no
+longer exist. Real-hardware evidence for both steps, including a
 GPU-requesting Pod working throughout, is in "Confirmed on real
 hardware" below.
 
-This also removes the one timing question the previous two-field design
-depended on: whether `accel-nvidia-device-plugin`'s own `config.map`
-sync (wave `accelerators`) is guaranteed to land before a
-`capacity-pool` cell's own sync (wave `capacity`) can reference a new
-entry in it. That platform-level wave-ordering contract still holds
-(`gitops/README.md`'s own "wave" documentation: `accelerators` syncs
-strictly before `capacity` on every sync), but this design no longer
-needs it to hold for the *security* property itself: the toolkit edit
-that actually closes the leak lives entirely in `EC2NodeClass.spec
-.userData`, applied at node boot independently of the device plugin's
-own `ConfigMap`, so even a node that launched before `config.map`'s own
-`-fixed` entries existed still gets the toolkit fix; the only thing an
-out-of-order sync could affect is that node's device-plugin **label**
-resolving to a `config.map` key that does not exist yet, which the
-device plugin itself falls back on (`config.default`, the unsuffixed
-`whole`) until the `ConfigMap` catches up -- a transient allocation-mode
-difference, not a reopened leak, and self-healing once the wave that
-was always going to sync first actually does.
+This also changes how much the device plugin's own `config.map` sync
+order matters, verified against the pinned chart's own source
+(`cmd/config-manager/main.go`, `nvdp/nvidia-device-plugin` v0.20.2): the
+toolkit edit that actually closes the leak lives entirely in
+`EC2NodeClass.spec.userData`, applied at node boot independently of the
+device plugin's own `ConfigMap`, so even a node that launched before
+`config.map`'s own `-fixed` entries existed still gets the toolkit fix
+-- the leak stays closed regardless of sync order. What an out-of-order
+sync *can* affect is whether a correctly GPU-requesting Pod gets a GPU
+on that node at all: the chart's own `nvidia-device-plugin-init`
+container (an `initContainer`, `ONESHOT=true`) calls
+`updateConfigName()`, which returns the error `"specified config %v
+does not exist"` -- and only falls back to `config.default` when the
+node's own label is *empty*, never when it names a key that is simply
+missing from `config.map` yet. That error makes the init container
+exit non-zero and `CrashLoopBackOff`, which blocks
+`nvidia-device-plugin-ctr` (the container that actually advertises
+`nvidia.com/gpu` to kubelet) from ever starting on that node -- so
+`nvidia.com/gpu` is not advertised allocatable there at all, and a
+correctly-requesting Pod cannot be scheduled onto that node, until the
+`ConfigMap` catches up and the init container is retried. This
+platform's own existing wave contract (`gitops/README.md`'s own "wave"
+documentation: `accelerators` syncs strictly before `capacity` on every
+sync) keeps this from happening in practice; the point of the design is
+that the *security* property -- the leak staying closed -- does not
+depend on that contract holding, even though the *availability* of a
+correctly-requesting Pod's GPU still benefits from it.
 
 One real, one-time consequence of turning this on for a pool that
 already has running nodes: `accelerator.nvidiaVisibility` changes that
-pool's own rendered `NodePool`, which Karpenter's own drift detection
-reads as a spec change on every already-running node in that pool --
-expect those nodes to be replaced, subject to that pool's own
-disruption budget and any `do-not-disrupt` annotation on a Pod that
-should not be evicted, the same as any other change to that pool's own
-values would cause. A later edit to `files/nvidia-toolkit-config.sh`'s
-own comments, with no functional change, does not drift any pool's
-nodes, because the embedded copy has every full-line comment stripped
-before rendering, and both `EC2NodeClass` objects already exist
-unconditionally regardless of which one changed.
+pool's own rendered `NodePool` -- every device-plugin-method pool
+starts writing a `nvidia.com/device-plugin.config` label it either
+never wrote before, or writes with a different value, including a pool
+that opts out with `nvidiaVisibility: legacy` (that pool's own node
+template still gains a plain, un-suffixed label, for example `"whole"`,
+it did not carry before) -- and Karpenter's own drift detection reads
+that as a spec change on every already-running node in the pool, direct
+and immediate, not a separate or unrelated mechanism: expect those
+nodes to be replaced on merge, subject to that pool's own disruption
+budget and any `do-not-disrupt` annotation on a Pod that should not be
+evicted, the same as any other change to that pool's own values would
+cause. Operators rolling this out fleet-wide should set or check each
+pool's own Karpenter `disruption` budget before merging, not after
+nodes have already started cycling. A later edit to
+`files/nvidia-toolkit-config.sh`'s own comments, with no functional
+change, does not drift any pool's nodes, because the embedded copy has
+every full-line comment stripped before rendering, and both
+`EC2NodeClass` objects already exist unconditionally regardless of
+which one changed.
 
 **What this does not close.** Two residual bypasses exist, and neither
-is new to this PR. A privileged container (`CAP_SYS_ADMIN`, which is
-exactly what makes a container not "unprivileged" under the toolkit's
-own definition) can still set `NVIDIA_VISIBLE_DEVICES` and be honored
+is new here. A privileged container (`CAP_SYS_ADMIN`, which is exactly
+what makes a container not "unprivileged" under the toolkit's own
+definition) can still set `NVIDIA_VISIBLE_DEVICES` and be honored
 regardless of these settings. A Pod permitted to mount its own
 `hostPath` volume can bind-mount over the runtime's own per-container
 device-staging path and defeat the `volume-mounts` strategy this way,
-without going through the prestart hook these settings govern at all;
-this platform has no admission control (Pod Security Admission,
-Kyverno, or equivalent) rejecting `hostPath` in any namespace today,
-and closing that is a separate PR, not part of this one. A `hostPath`
-volume naming a GPU device node directly (for example `/dev/nvidia0`)
-is a narrower concern than it first appears: the kernel's own device
-cgroup, not anything this PR's settings govern, is what normally
-decides whether an unprivileged container's `hostPath` mount of a
-character device node is actually usable, independent of these
-settings either way -- this PR does not claim to have verified that
-boundary either closes or fails to close it, only that it is a
-different mechanism than the one this PR's own settings change. This
-PR closes the leak a Pod's own **container image** causes by declaring
-`NVIDIA_VISIBLE_DEVICES=all`, which is the shape issue #162 itself
-reports and reproduces, not the broader, separately-tracked `hostPath`
-gap.
+without going through the prestart hook these settings govern at all --
+and this fix is itself what makes that route meaningful: before this
+fix, `accept-nvidia-visible-devices-as-volume-mounts` defaulted to
+`false`, so the toolkit did not honor a `volume-mounts`-staged device at
+all; enabling it here (required for the device plugin's own
+`volume-mounts` strategy to work) also enables the toolkit to honor a
+device staged by any other means that lands in the same path, including
+a Pod's own `hostPath` mount. This is still a net improvement: the
+`hostPath` route requires an actual `hostPath` mount permission on the
+Pod, a materially higher bar than the leak this closes, which needed
+nothing beyond a container image that happened to set an environment
+variable. This platform has no admission control (Pod Security
+Admission, Kyverno, or equivalent) rejecting `hostPath` in any
+namespace today, and closing that is a separate PR, not part of this
+one. A `hostPath` volume naming a GPU device node directly (for example
+`/dev/nvidia0`) is a narrower concern than it first appears: the
+kernel's own device cgroup, not anything these settings govern, is what
+normally decides whether an unprivileged container's `hostPath` mount
+of a character device node is actually usable, independent of these
+settings either way -- that boundary is not verified here either way,
+only noted as a different mechanism than the one these settings change.
+This closes the leak a Pod's own **container image** causes by
+declaring `NVIDIA_VISIBLE_DEVICES=all`, which is the shape issue #162
+itself reports and reproduces, not the broader, separately-tracked
+`hostPath` gap.
 
 #### The Neuron question
 
@@ -694,12 +753,15 @@ step by hand, as with the smoke chart's `clusterQueue.resourceFlavor`.
   `EC2NodeClass` resolved to the `-nvfixed` object as designed, and
   whose on-disk `config.toml` read back both required keys active, not
   commented out. A Pod correctly requesting `nvidia.com/gpu: "1"` got
-  its GPU; a second Pod on the *same* node, requesting zero
-  `nvidia.com/gpu` and setting `NVIDIA_VISIBLE_DEVICES=all` (the Issue's
-  own exact reproduction), had no `nvidia-smi` binary and no
-  `/dev/nvidia*` device node inside its container at all -- the leak
-  does not reproduce once the fix is active, side by side with a
-  legitimately GPU-requesting Pod on the identical node.
+  its GPU; a second Pod on the *same* node, image
+  `nvidia/cuda:12.6.3-base-ubuntu22.04`, requesting zero
+  `nvidia.com/gpu` and setting `NVIDIA_VISIBLE_DEVICES=all` explicitly
+  (equivalent to the Issue's own reproduction, whose image sets the same
+  variable through its own base image rather than this Pod's own spec),
+  had no `nvidia-smi` binary and no `/dev/nvidia*` device node inside its
+  container at all -- the leak does not reproduce once the fix is
+  active, side by side with a legitimately GPU-requesting Pod on the
+  identical node.
   - **Full two-step revert, GPU-requesting Pod proven working
     throughout.** The already-running node's own label was re-read
     immediately after patching the `NodePool` to the legacy values and
@@ -711,16 +773,13 @@ step by hand, as with the smoke chart's `clusterQueue.resourceFlavor`.
     GPU-requesting Pod correctly. Removing the addon's own `-fixed`
     `config.map` entries afterward (once no node referenced them) left
     that Pod's GPU access working, unchanged.
-  - **Injected real edit failure, replacement loop.** The first
-    injection attempt (`chmod` making `/etc/nvidia-container-runtime`
-    read-only before the real, otherwise-unmodified script ran) did
-    *not* trigger the failure: `cloud-init` userData runs as root, and
-    root bypasses directory permission bits via `CAP_DAC_OVERRIDE` --
-    an instructive negative result, not discarded. A read-only bind
-    mount of the same directory onto itself (enforced by the kernel's
-    own mount flags, which root cannot bypass) did trigger it: every
-    launched `NodeClaim` stayed `Unknown`/never-`Ready` and was replaced
-    by Karpenter, observed directly as four short-lived `NodeClaim`s in
+  - **Injected real edit failure, replacement loop.** A read-only bind
+    mount of `/etc/nvidia-container-runtime` onto itself (enforced by
+    the kernel's own mount flags, which root cannot bypass -- the real,
+    otherwise-unmodified script still ran as root under `cloud-init`)
+    made the edit fail on every launch attempt: every launched
+    `NodeClaim` stayed `Unknown`/never-`Ready` and was replaced by
+    Karpenter, observed directly as four short-lived `NodeClaim`s in
     quick succession, none ever becoming a real `Node`, before the pool
     was deleted to stop the loop.
   - Every EC2 instance, `NodePool`, `EC2NodeClass`, `ResourceFlavor`,
