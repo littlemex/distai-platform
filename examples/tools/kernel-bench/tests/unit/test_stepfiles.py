@@ -87,7 +87,7 @@ def test_read_step_file_rejects_a_second_replica_attempt_or_rank():
             read_step_file(lines)
 
 
-# ---- pid joins the compared fields -----------------------------------------
+# ---- pid is one of the compared fields --------------------------------------
 
 def test_read_step_file_rejects_a_second_pid():
     # A process that forks after its first `step`/`phase` write shares its

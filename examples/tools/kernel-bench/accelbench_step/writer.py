@@ -18,7 +18,7 @@ def _existing_identity(path):
     empty, or has no interval line yet (only a ``clock_pair`` line). Used
     by ``StepFileWriter.__init__`` to refuse silently appending under a
     *different* identity than whatever is already in the file. ``pid``
-    joins the compared fields: checking only the four fields
+    is one of the compared fields: checking only the four fields
     ``stepfiles.read_step_file`` also checks on every *later* line (the
     reader checks five, including ``pid``) would let a second,
     unrelated process that happens to share this run's ``(run_id,

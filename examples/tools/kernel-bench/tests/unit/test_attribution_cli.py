@@ -212,6 +212,21 @@ def test_cli_cpu_rejects_an_attempt_that_disagrees_with_the_step_file(tmp_path):
               "--out-dir", str(tmp_path / "run"), "--steps", str(steps_path), "--perf", str(perf_path)])
 
 
+def test_cli_cpu_rejects_a_run_id_that_disagrees_with_the_step_file(tmp_path):
+    # Unlike --replica/--attempt, --run-id has no "read it from the step
+    # file when not given" branch at all -- it is always required and
+    # always checked (_reconcile_cpu_identity's own unconditional
+    # `if opts.run_id != recorded_run_id`), not only when explicitly
+    # disagreeing values are compared for replica/attempt.
+    steps_path = tmp_path / "steps-rank0.jsonl"
+    _steps_file(steps_path, pid=1)  # writes run_id "run-1"
+    perf_path = tmp_path / "perf.script.txt"
+    perf_path.write_text("python 1/2 [000]  0.500000000:  1 cycles:  7f00 mine (/bin/x)\n\n")
+    with pytest.raises(SystemExit):
+        main(["attribute", "--extractor", "cpu", "--run-id", "run-2",
+              "--out-dir", str(tmp_path / "run"), "--steps", str(steps_path), "--perf", str(perf_path)])
+
+
 def test_cli_cpu_takes_replica_from_the_step_file_when_not_given(tmp_path):
     # A CLI default of the
     # literal "0", filled in by `argparse` on its own, would be indistinguishable

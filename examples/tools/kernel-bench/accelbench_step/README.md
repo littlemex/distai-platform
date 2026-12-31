@@ -74,7 +74,15 @@ with step(global_step):
 ```
 
 `phase` picks up the number of its enclosing `step` automatically; nothing
-else needs to know the step number. Both also work as decorators, for a
+else needs to know the step number. Pass `step_n=` to `phase(...)` to
+override that instead -- useful when a phase is written outside any
+enclosing `with step(...):` block, for example from a callback that only
+knows the step number by another route. A phase's own `name` must match
+`[a-z][a-z0-9_]*`; a name that does not is rejected eagerly, at
+construction, with `ValueError`, rather than only once the range is
+opened. A malformed `ACCELBENCH_RUN_ID` or `ACCELBENCH_ATTEMPT` is
+rejected the same way, with `RunIdentityError`, the first time either is
+read. Both also work as decorators, for a
 function that runs once per step or phase and reads its own number or name
 from somewhere else at call time (give a zero-argument callable instead of
 a plain value):
@@ -124,7 +132,7 @@ offline/online `EngineCore.step()` loop:
 ```python
 import accelbench_step.vllm_hook as vllm_hook
 
-vllm_hook.install()   # call once, before the engine's first step()
+vllm_hook.install()   # call once, any time before the engine is constructed
 ```
 
 ```python

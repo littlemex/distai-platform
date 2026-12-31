@@ -223,7 +223,8 @@ def load_step_phase_intervals(conn):
     from the wrong process). Each phase interval's own ``step`` field is
     set from its NVTX payload when the range carries one;
     ``None`` when it does not (an older capture, or a binding with
-    no ``payload=`` support whose fallback text could not be parsed).
+    no ``payload=`` support -- see ``_step_number``, which does not fall
+    back to parsing the range's own message text for that case).
     Raises ``NsysAttributionError`` when the capture has no NVTX tracing
     at all, or no accelbench ranges in it."""
     if not _table_exists(conn, "NVTX_EVENTS"):

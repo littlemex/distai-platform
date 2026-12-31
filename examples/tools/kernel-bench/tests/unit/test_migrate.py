@@ -19,7 +19,7 @@ def legacy_record(impl="cublas", run_id="run-1", replica=0, uuid="GPU-a", toolch
     now builds the new format).
 
     ``visible_devices``, when given, is the *raw* value #168's own
-    (unfixed) envinfo.py wrote -- a string such as ``"void"``, not the
+    envinfo.py wrote -- a string such as ``"void"``, not the
     array migrate must produce (see
     test_migrate_converts_a_raw_visible_devices_string_from_a_real_main_record)."""
     rounds = [1.0, 1.0, 1.0] if error is None and skipped is None else []
@@ -207,7 +207,7 @@ def test_migrate_treats_a_null_replica_as_zero():
 # -- visible_devices: converted, not passed through raw -------------------
 
 def test_migrate_converts_a_raw_visible_devices_string_from_a_real_main_record():
-    # origin/main's own (unfixed) envinfo.py writes
+    # origin/main's own envinfo.py writes
     # accelerator.visible_devices as a raw string -- "void" on a real,
     # unmodified Kubernetes GPU Pod (the NVIDIA device plugin sets
     # NVIDIA_VISIBLE_DEVICES=void). migrate must not pass that string

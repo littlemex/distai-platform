@@ -32,7 +32,7 @@ def read_step_file(path_or_lines):
     section 7: "no two writers append to one file" -- a mix of identities
     in one file means that invariant was violated upstream, and reading
     the file as if it were one rank's own history would silently merge two
-    different runs). ``pid`` joins the compared fields because a process
+    different runs). ``pid`` is one of the compared fields because a process
     that forks *after* writing its first interval line shares its parent's cached
     ``accelbench_step`` writer, including that writer's own ``self.pid``
     (set once, at construction, in the parent), so a child-written line

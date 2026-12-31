@@ -387,8 +387,8 @@ def test_an_untagged_phase_opened_before_its_overlapping_step_gets_a_zero_execut
     # module's code, not a schema -- derived-v1alpha1.json's own
     # description); None becomes JSON null, not a write-time failure.
     json.dumps(rollout)
-    # Reproduces the bug: before the fix, formatting a None gap with
-    # ":.3f" raises TypeError here.
+    # A None gap formatted with ":.3f" raises TypeError; this call must
+    # not raise.
     text = render_nsys_summary(data)
     assert "n/a" in text
 

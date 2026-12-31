@@ -76,6 +76,15 @@ be on: without it, the capture has no `accelbench.step`/
 `accelbench.phase.*` ranges, and this extractor refuses with a specific
 error instead of reporting every kernel as unattributed.
 
+A phase's own explicit step number (set by `phase(step_n=...)`, or read
+from its enclosing `with step(...):`, on the `accelbench_step` side)
+takes precedence over time overlap when the two disagree: a phase
+tagged with step 5 is still attributed to step 5 even once that phase
+outlives step 5's own NVTX range, and still gets its own `per_interval`
+row with zero `wall_time_ms` if it never overlaps step 5's range at all,
+rather than being matched to whichever different step happens to be
+open at the time.
+
 ### Scoping one `nsys` capture shared by several processes to one of them
 
 One `nsys profile` session can wrap several independent,
@@ -252,6 +261,18 @@ none, has no gap to measure a rate from. `py-spy`'s own rows report
 field name is the same across both sources so a caller does not need to
 branch on `source` just to read "how much CPU time landed here".
 
+`py-spy` attribution merges a frame that recurses on its own call stack
+into one span per thread instead of double-counting each level of
+recursion, and qualifies a frame's name with its own file when the
+capture reports one (two different functions named, say, `forward` in
+two different modules are not merged into one row just because they
+share a name). Time is summed across every thread an interval's own
+samples came from, so `sampled_ms` on a row can exceed that interval's
+own `wall_time_ms` when more than one thread was active inside it at
+once. Each `per_interval` row (`perf` or `py-spy` alike) keeps its 20
+highest-time/highest-count frames; the printed summary shows the top 5
+of those per step/phase.
+
 ```bash
 cd examples/tools/kernel-bench
 export PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}"
@@ -280,7 +301,11 @@ default to whatever the step file's own first line says, and the CLI
 refuses with a specific error if a value you *did* pass disagrees with it
 -- pass them explicitly only when you want that check (for example
 `--attempt "$ACCELBENCH_ATTEMPT"` above, to fail loudly on a stale step
-file from a previous run rather than silently reading it).
+file from a previous run rather than silently reading it). Reading the
+step file itself applies the same check to every line, not only the
+first: a file whose interval lines disagree on `run_id`, `replica`,
+`attempt`, `rank` or `pid` is rejected outright, rather than read as if
+it were one rank's own, uninterrupted history.
 
 Only formats that keep per-sample times are accepted. An aggregated `perf
 report` summary, a folded/flamegraph stack text, or a non-chrometrace
@@ -290,16 +315,17 @@ split by step" (RFC #169 section 14).
 
 ### Known limitation: `perf`'s own samples can land entirely in `unattributed` on a very short step
 
-`perf`'s own sampling period can be coarser than a very short step's duration, so every sample it
-captured can land in `unattributed` by chance even though every sample was real and
-symbol-resolved: this extractor's own time-window join is exact (a sample's timestamp either falls
-inside a step/phase interval or it does not), so a sampling period coarser than the step is a
-sampling-granularity effect, not a parsing or join defect. A 180-step, sub-millisecond-per-step
-training loop capture showed this: all 3,151 `perf` samples landed in `unattributed`, while the
-same run's `py-spy` samples attributed normally (138/138 `per_interval` rows non-empty). On a
-capture where this happens, check `perf record`'s own sampling period (`-F`/`-c`) against the
-step's duration, and prefer `py-spy` for a step this short; a capture with the same symptom at a
-production-length step duration is a real defect, not this cause.
+A 180-step, sub-millisecond-per-step training loop capture had all 3,151 `perf` samples land in
+`unattributed`, even though every sample was real and symbol-resolved, while the same run's
+`py-spy` samples attributed normally (138/138 `per_interval` rows non-empty). This extractor's own
+time-window join is exact (a sample's timestamp either falls inside a step/phase interval or it
+does not), so the join itself is not the cause. One candidate explanation is `perf`'s own sampling
+period being coarser than this particular step's duration -- but that has not been confirmed on
+this capture, and a coarse period alone would not obviously explain *every* sample landing outside
+every step rather than some of them. On a capture with the same symptom, check `perf record`'s own
+sampling period (`-F`/`-c`) against the step's duration; treat the symptom as unexplained, not as
+this benign cause, until that check (or another) actually accounts for it, and prefer `py-spy` for
+a step this short in the meantime.
 
 ### The `--pyspy-sidecar` file
 
@@ -336,6 +362,16 @@ unused `<n>` unless `--n` is given. stdout prints exactly one line per
 derived file written: the path -- this is the stable, scriptable part of
 the contract. Everything described below goes to stderr instead, so a
 script that only wants the path can still pipe stdout without filtering.
+Exit status is `0` on success, `1` when a required input could not be
+read or parsed (a refused aggregated CPU format, an unreadable SQLite
+database, ...), or `2` for invalid arguments (the same convention
+`argparse`'s own `error()` already uses). `python -m accelbench_step
+pyspy-sidecar` (the separate, `accelbench_step`-side command that wraps
+`py-spy record` -- see its own README) instead forwards `py-spy`'s own
+exit code as its own, and always writes the sidecar file once `py-spy`
+exits, even when that exit was non-zero, so a later `cpu-step-attribution`
+run has the capture-start timestamp to read regardless of whether the
+capture itself failed partway through.
 
 ### How to read the derived file
 
