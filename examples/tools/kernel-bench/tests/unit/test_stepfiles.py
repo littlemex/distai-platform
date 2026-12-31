@@ -39,7 +39,7 @@ def test_monotonic_to_realtime_ns_hand_computed():
     offset = 1_700_000_000_000_000_000 - 1_000_000_000
     assert monotonic_to_realtime_ns(clock_pair, 1_000_000_000) == 1_700_000_000_000_000_000
     assert monotonic_to_realtime_ns(clock_pair, 1_000_000_500) == 1_700_000_000_000_000_000 + 500
-    assert monotonic_to_realtime_ns(clock_pair, 2_000_000_000) == 1_000_000_000 + offset
+    assert monotonic_to_realtime_ns(clock_pair, 2_000_000_000) == 2_000_000_000 + offset
 
 
 # ---- read_step_file -----------------------------------------------------
