@@ -52,6 +52,29 @@ What the checker currently does, and why each piece exists:
   one module's own direct imports, so a core module that imports another
   core module which itself reaches an accelerator package is still
   caught.
+- ``import_module``/``__import__`` are recognized however they are
+  spelled: ``importlib.import_module(...)``, a plain or aliased
+  ``from importlib import import_module [as X]; X(...)``, the bare
+  ``__import__(...)``, and ``builtins.__import__(...)``. ``import_module``'s
+  own explicit ``package`` argument (its second positional argument, or
+  ``package=``) is read and honored -- a relative literal resolves
+  against that package when one is given, not blindly against the call
+  site's own module, or ``import_module(".cuda", "kernel_bench.backends")``
+  would resolve against the wrong package and pass. A ``package``
+  argument this check cannot read (anything but a literal string or the
+  bare name ``__package__``) is its own violation, the same as a
+  non-literal name argument is.
+- ``importlib.util.spec_from_file_location`` loads a file by path, which
+  importlib's own machinery never resolves through a dotted name at all
+  -- this check can never prove such a call does or does not reach an
+  accelerator package, so any call to it is itself flagged, except the
+  one, named exemption: ``third_party.py``'s own use of it to load a
+  pinned, hash-checked third-party kernel file by path.
+- The one exemption inside ``backend.py`` (``get_backend``'s own
+  dynamic dispatch) is narrowed to backend.py having *exactly one*
+  unresolvable dynamic import in the whole file -- a second one, even
+  one that looks just as legitimate as the first, is not silently
+  exempt merely by living in backend.py too.
 
 Discovering core modules this way is also what proves a second backend
 needs no change to the engine's files: a reader can see the split by
@@ -173,56 +196,161 @@ def _resolve_relative(importing_module, level, module):
     return f"{base}.{module}" if module else base
 
 
-def _literal_import_targets(call_node):
-    """The string-literal first argument of ``importlib.import_module(...)``
-    or ``__import__(...)`` (neither ever shows
-    up as ``ast.Import``/``ast.ImportFrom``, since both are ordinary
-    function calls as far as the AST is concerned). Returned exactly as
-    written -- a relative literal (leading ``.``) is resolved by the
-    caller, in ``_direct_imports``, which alone knows which module's
-    package it is relative *to*."""
+def _import_module_aliases(tree):
+    """Every local name this file's own top-level ``from importlib import
+    import_module`` binds, aliased or not -- so ``im("torch")`` after
+    ``from importlib import import_module as im`` is recognized the same
+    as the unaliased ``import_module("torch")`` is, not silently missed
+    because the call site spells the name differently."""
+    aliases = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module == "importlib":
+            for alias in node.names:
+                if alias.name == "import_module":
+                    aliases.add(alias.asname or alias.name)
+    return aliases
+
+
+def _is_dunder_import_call(call_node):
+    """``__import__(...)`` or ``builtins.__import__(...)`` -- the same
+    builtin, spelled either as the bare name or explicitly through the
+    ``builtins`` module (which needs its own ``import builtins`` first,
+    but this check does not need to see that import to recognize the
+    call -- the attribute name alone is enough)."""
     func = call_node.func
-    is_dunder_import = isinstance(func, ast.Name) and func.id == "__import__"
-    is_import_module = (isinstance(func, ast.Attribute) and func.attr == "import_module") or \
-        (isinstance(func, ast.Name) and func.id == "import_module")
+    if isinstance(func, ast.Name) and func.id == "__import__":
+        return True
+    return isinstance(func, ast.Attribute) and func.attr == "__import__"
+
+
+def _is_import_module_call(call_node, aliases):
+    """``importlib.import_module(...)``, ``import_module(...)`` after a
+    plain ``from importlib import import_module``, or a call through any
+    local name ``aliases`` (``_import_module_aliases``) says is bound to
+    it -- including ``from importlib import import_module as im;
+    im(...)``."""
+    func = call_node.func
+    if isinstance(func, ast.Attribute) and func.attr == "import_module":
+        return True
+    return isinstance(func, ast.Name) and func.id in aliases
+
+
+def _is_spec_from_file_location_call(call_node):
+    """``importlib.util.spec_from_file_location(...)``: loads a file by
+    path, which importlib's own machinery never resolves through
+    sys.path or a dotted name at all -- so, unlike
+    ``import_module``/``__import__``, this check can never prove such a
+    call does or does not reach an accelerator package by resolving a
+    name; any call to it is itself the thing this check flags, the same
+    as an unresolvable dynamic import, except for the one place
+    (``third_party.py``) that uses it by design to load a pinned
+    third-party kernel file by its own checked path, never an
+    accelerator package by name."""
+    func = call_node.func
+    return isinstance(func, ast.Attribute) and func.attr == "spec_from_file_location"
+
+
+# A package argument accepted by import_module but not read by this
+# check (see _literal_import_targets) would let
+# import_module(".cuda", "kernel_bench.backends") resolve against the
+# wrong package and pass; _UNRESOLVABLE_PACKAGE marks a package argument
+# this check was given but cannot read without running the code (a
+# variable, an expression, ...), so the call is treated as unresolvable
+# rather than silently resolved against the wrong thing.
+_UNRESOLVABLE_PACKAGE = object()
+
+
+def _literal_import_targets(call_node, aliases=frozenset()):
+    """The string-literal first argument of a recognized
+    ``import_module``/``__import__`` call (``_is_import_module_call``/
+    ``_is_dunder_import_call``; neither ever shows up as
+    ``ast.Import``/``ast.ImportFrom``, since both are ordinary function
+    calls as far as the AST is concerned), as ``(literal, package)``
+    pairs. ``literal`` is exactly as written -- a relative literal
+    (leading ``.``) is resolved by the caller, in ``_direct_imports``,
+    which alone knows which module's package it is relative *to* when
+    ``package`` is ``None``. ``package`` is ``import_module``'s own
+    optional explicit ``package`` argument (its second positional
+    argument, or its ``package=`` keyword; never read at all for
+    ``__import__``, which has no equivalent): ``None`` when none is
+    given, the sentinel string ``"__package__"`` when given as the bare
+    name ``__package__`` (resolves the same way as ``None``, since that
+    is what ``__package__`` equals at runtime), the literal package name
+    when given as a string constant, or ``_UNRESOLVABLE_PACKAGE`` when
+    given as anything else this check cannot read without running the
+    code."""
+    is_dunder_import = _is_dunder_import_call(call_node)
+    is_import_module = _is_import_module_call(call_node, aliases)
     if not (is_dunder_import or is_import_module):
         return ()
-    if call_node.args and isinstance(call_node.args[0], ast.Constant) and isinstance(call_node.args[0].value, str):
-        return (call_node.args[0].value,)
-    return ()
+    if not (call_node.args and isinstance(call_node.args[0], ast.Constant)
+            and isinstance(call_node.args[0].value, str)):
+        return ()
+    literal = call_node.args[0].value
+    if is_dunder_import:
+        return ((literal, None),)
+    package_node = call_node.args[1] if len(call_node.args) > 1 else None
+    if package_node is None:
+        for kw in call_node.keywords:
+            if kw.arg == "package":
+                package_node = kw.value
+    if package_node is None:
+        package = None
+    elif isinstance(package_node, ast.Constant) and isinstance(package_node.value, str):
+        package = package_node.value
+    elif isinstance(package_node, ast.Name) and package_node.id == "__package__":
+        package = "__package__"
+    else:
+        package = _UNRESOLVABLE_PACKAGE
+    return ((literal, package),)
 
 
-def _is_unresolvable_dynamic_import(call_node):
-    """True for an ``importlib.import_module(...)``/``__import__(...)``
-    call whose first argument is not a string literal at all -- a name
-    built at runtime from a variable, a function result, string
-    concatenation, anything: this check cannot prove such a call does or
-    does not reach an accelerator package, so, unlike a resolvable
-    literal, it must not be silently invisible either -- it is its own
-    kind of violation."""
-    func = call_node.func
-    is_dunder_import = isinstance(func, ast.Name) and func.id == "__import__"
-    is_import_module = (isinstance(func, ast.Attribute) and func.attr == "import_module") or \
-        (isinstance(func, ast.Name) and func.id == "import_module")
-    if not (is_dunder_import or is_import_module):
+def _is_unresolvable_dynamic_import(call_node, aliases=frozenset()):
+    """True for a recognized ``import_module``/``__import__`` call whose
+    first argument is not a string literal at all -- a name built at
+    runtime from a variable, a function result, string concatenation,
+    anything -- or (``import_module`` only) whose explicit ``package``
+    argument is given but is not something ``_literal_import_targets``
+    can read either: this check cannot prove such a call does or does
+    not reach an accelerator package, so, unlike a fully resolvable
+    call, it must not be silently invisible -- it is its own kind of
+    violation."""
+    if not (_is_dunder_import_call(call_node) or _is_import_module_call(call_node, aliases)):
         return False
-    return not (call_node.args and isinstance(call_node.args[0], ast.Constant)
-                and isinstance(call_node.args[0].value, str))
+    if not (call_node.args and isinstance(call_node.args[0], ast.Constant)
+            and isinstance(call_node.args[0].value, str)):
+        return True
+    return any(package is _UNRESOLVABLE_PACKAGE for _, package in _literal_import_targets(call_node, aliases))
 
 
-def _resolve_literal_import_target(dotted, literal):
+def _resolve_literal_import_target(dotted, literal, package=None):
     """``literal`` (an ``importlib.import_module``/``__import__`` string
     argument) as an absolute dotted name: unchanged when it does not start
     with ``.``, or resolved the same way a relative ``from`` import is
     (a relative ``importlib.import_module(".backends.cuda", __package__)``
     argument must not be passed through with its leading dot intact, or
     its own first component is the empty string, matching nothing at
-    all)."""
+    all). ``package`` is ``_literal_import_targets``'s own explicit
+    ``package`` result: ``None`` or ``"__package__"`` resolve against
+    ``dotted``'s own package, same as before; any other string is an
+    explicit anchor package, already an absolute dotted name in its own
+    right, resolved the same way ``importlib._bootstrap._resolve_name``
+    resolves a real ``import_module(name, package)`` call at runtime --
+    *not* against ``dotted``, so
+    ``import_module(".cuda", "kernel_bench.backends")`` resolves to
+    ``kernel_bench.backends.cuda`` even when called from a module whose
+    own package is something else entirely."""
     if not literal.startswith("."):
         return literal
     level = len(literal) - len(literal.lstrip("."))
     rest = literal[level:] or None
-    return _resolve_relative(dotted, level, rest)
+    if package is None or package == "__package__":
+        return _resolve_relative(dotted, level, rest)
+    parts = package.split(".")
+    if level > 1:
+        parts = parts[: len(parts) - (level - 1)]
+    base = ".".join(parts)
+    return f"{base}.{rest}" if rest else base
 
 
 def _direct_imports(dotted):
@@ -251,6 +379,21 @@ def _direct_imports(dotted):
         return set(), False
     with open(path, encoding="utf-8") as f:
         tree = ast.parse(f.read(), filename=path)
+    aliases = _import_module_aliases(tree)
+    # kernel_bench.backend's own importlib.import_module(module_name)
+    # (get_backend, resolving the built-in table) is the one place in the
+    # core this check accepts as unresolvable by design, not as a
+    # violation: it is the plug-in protocol's own backend dispatch -- a
+    # name chosen at runtime by *this repository's own* _BUILTIN table or
+    # the accelbench.backends entry point group, never from case/CLI
+    # input. Narrowed to backend.py having *exactly one* such call in the
+    # whole file, not merely to the whole file: a second one (a planted
+    # regression, or anybody else's own dynamic import added to the same
+    # file) is not silently exempt just by being in backend.py too -- both
+    # become violations instead, since this check can no longer tell
+    # which of the two is the protocol's own dispatch and which is not.
+    backend_exemptible = dotted == "kernel_bench.backend" and sum(
+        1 for n in ast.walk(tree) if isinstance(n, ast.Call) and _is_unresolvable_dynamic_import(n, aliases)) == 1
     out = set()
     dynamic = False
     for node in ast.walk(tree):
@@ -269,26 +412,25 @@ def _direct_imports(dotted):
                 base = _resolve_relative(dotted, node.level, None)
                 out.update(f"{base}.{alias.name}" for alias in node.names)
         elif isinstance(node, ast.Call):
-            # kernel_bench.backend's own importlib.import_module(module_name)
-            # (get_backend, resolving the built-in table) is the one place
-            # in the core this check accepts as unresolvable by design, not
-            # as a violation: it is the plug-in protocol's own backend
-            # dispatch -- a name chosen at runtime by *this repository's own*
-            # _BUILTIN table or the accelbench.backends entry point group,
-            # never from case/CLI input -- and the whole reason backend.py
-            # exists is to be the one place that loads a backend dynamically,
-            # so dynamic imports must be flagged outside backend.py but not
-            # inside it. Every other core module's
-            # dynamic import is still a violation, including one reached
-            # only by importing backend.py itself (dotted keys this per
-            # module, so cli/migrate/runner's own _direct_imports calls are
-            # unaffected by this -- only backend.py's own entry is exempt).
-            if dotted == "kernel_bench.backend" and _is_unresolvable_dynamic_import(node):
+            if _is_spec_from_file_location_call(node):
+                # third_party.py's own, one, named exemption: it loads a
+                # pinned third-party *file*, by path, already hash-checked
+                # -- never an accelerator package by name -- and no dotted
+                # name importlib itself would resolve exists to check here
+                # at all. Anywhere else in the core, this is itself the
+                # violation (every other spelling of a dynamic import this
+                # check catches is at least an attempt to resolve a name;
+                # this one cannot even be attempted).
+                if dotted != "kernel_bench.third_party":
+                    dynamic = True
+            elif dotted == "kernel_bench.backend" and backend_exemptible and _is_unresolvable_dynamic_import(
+                    node, aliases):
                 pass
-            elif _is_unresolvable_dynamic_import(node):
+            elif _is_unresolvable_dynamic_import(node, aliases):
                 dynamic = True
             else:
-                out.update(_resolve_literal_import_target(dotted, lit) for lit in _literal_import_targets(node))
+                out.update(_resolve_literal_import_target(dotted, lit, package)
+                           for lit, package in _literal_import_targets(node, aliases))
     return out, dynamic
 
 
@@ -361,8 +503,8 @@ def test_a_planted_lazy_accelerator_import_is_caught(tmp_path):
     )
     with open(planted, encoding="utf-8") as f:
         tree = ast.parse(f.read(), filename=str(planted))
-    found = {name for node in ast.walk(tree) if isinstance(node, ast.Call)
-             for name in _literal_import_targets(node)}
+    found = {literal for node in ast.walk(tree) if isinstance(node, ast.Call)
+             for literal, _ in _literal_import_targets(node)}
     assert found == {"torch"}
 
 
@@ -458,7 +600,12 @@ def test_closure_itself_catches_a_planted_accelerator_import_not_only_the_helper
     # Exercises _closure itself, not just _literal_import_targets
     # or _direct_imports in isolation -- a _closure that returned three
     # empty collections no matter what would still pass
-    # every test that stops at the smaller helpers.
+    # every test that stops at the smaller helpers. torch is one of
+    # ACCELERATOR_PACKAGES's own named examples -- the "known name" half
+    # of the pair ACCELERATOR_PACKAGES's own comment promises (see
+    # ACCELERATOR_PACKAGES above); this test and the next actually read
+    # it, rather than leaving it an unused, documentation-only tuple.
+    assert "torch" in ACCELERATOR_PACKAGES
     dotted = _plant(tmp_path, monkeypatch, "regressed", "import torch\n")
     outside, backend, dynamic = _closure(dotted)
     assert outside == {"torch"}
@@ -466,12 +613,17 @@ def test_closure_itself_catches_a_planted_accelerator_import_not_only_the_helper
 
 
 def test_closure_catches_an_accelerator_package_not_on_the_old_deny_list(tmp_path, monkeypatch):
-    # An accelerator package not on any hand-kept list, for example jax,
-    # must still be caught: the allowlist (stdlib + kernel_bench) catches
-    # it the same as torch, with no list of names to have forgotten one.
-    dotted = _plant(tmp_path, monkeypatch, "regressed", "import jax\n")
+    # An accelerator package not on ACCELERATOR_PACKAGES at all -- the
+    # "unlisted name" half of the same pair -- must still be caught: the
+    # allowlist (stdlib + kernel_bench) catches it the same as torch,
+    # with no list of names to have forgotten one. (jax itself is one of
+    # ACCELERATOR_PACKAGES's own named examples, so it would not actually
+    # exercise this; mlx is not named anywhere in this file.)
+    package = "mlx"
+    assert package not in ACCELERATOR_PACKAGES
+    dotted = _plant(tmp_path, monkeypatch, "regressed", f"import {package}\n")
     outside, _, _ = _closure(dotted)
-    assert outside == {"jax"}
+    assert outside == {package}
 
 
 def test_closure_catches_from_kernel_bench_import_backends(tmp_path, monkeypatch):
@@ -491,10 +643,21 @@ def test_resolve_literal_import_target_handles_a_relative_import_module_call():
     # leading dot), matching nothing in _closure at all.
     assert _resolve_literal_import_target("kernel_bench.runner", ".backends.cuda") == "kernel_bench.backends.cuda"
     assert _resolve_literal_import_target("kernel_bench.runner", "os") == "os"  # absolute literal: unchanged
+    # __package__ resolves exactly the same way as no package argument at
+    # all -- that is what __package__ equals at runtime.
+    assert _resolve_literal_import_target(
+        "kernel_bench.runner", ".backends.cuda", package="__package__") == "kernel_bench.backends.cuda"
+    # An explicit literal package overrides the call site's own module,
+    # the same way a real import_module(name, package) call would at
+    # runtime -- not the call site's own package, which may be something
+    # else entirely.
+    assert _resolve_literal_import_target(
+        "kernel_bench.runner", ".cuda", package="kernel_bench.backends") == "kernel_bench.backends.cuda"
 
 
 def test_closure_catches_a_relative_literal_import_module_call(tmp_path, monkeypatch):
-    # The same gap, end to end: a planted module calling
+    # The same gap, end to end through _closure itself (not only
+    # _direct_imports, the smaller helper): a planted module calling
     # importlib.import_module(".sibling", __package__) the way
     # backends/cuda/__init__.py's own siblings are imported, just
     # through import_module instead of a "from . import" statement.
@@ -506,6 +669,160 @@ def test_closure_catches_a_relative_literal_import_module_call(tmp_path, monkeyp
     imports, dynamic = _direct_imports(dotted)
     assert "planted_pkg2.sibling" in imports
     assert dynamic is False
+    outside, backend, closure_dynamic = _closure(dotted)
+    # "planted_pkg2.sibling" does not resolve to a real file (there is no
+    # sibling.py planted here), so _closure cannot walk further into it,
+    # but it must still show up -- as its own top-level package, "outside"
+    # kernel_bench -- rather than being silently dropped by the relative
+    # import_module resolution never happening at all.
+    assert outside == {"planted_pkg2"}
+    assert not backend and not closure_dynamic
+
+
+def test_import_module_honors_an_explicit_literal_package_argument_over_the_call_sites_own_package(
+        tmp_path, monkeypatch):
+    # A level-1 relative literal with an *explicit* package argument must
+    # resolve against that package, not against the call site's own one:
+    # importlib.import_module(".cuda", "kernel_bench.backends") must
+    # resolve to "kernel_bench.backends.cuda" even when called from a
+    # module whose own package is something else entirely (here,
+    # "planted_root.sub", one level deeper than "planted_root" itself) --
+    # a package argument accepted by import_module but ignored by this
+    # check would let this exact call resolve against the wrong package
+    # and pass uncaught.
+    root = tmp_path / "planted_root"
+    sub = root / "sub"
+    sub.mkdir(parents=True)
+    (root / "__init__.py").write_text("")
+    (sub / "__init__.py").write_text("")
+    (sub / "caller.py").write_text(
+        "import importlib\n"
+        "importlib.import_module('.sibling', 'planted_root')\n"
+    )
+    (root / "sibling.py").write_text("")
+
+    def fake_module_path(dotted):
+        parts = dotted.split(".")
+        cand = os.path.join(str(tmp_path), *parts) + ".py"
+        if os.path.isfile(cand):
+            return cand
+        init = os.path.join(str(tmp_path), *parts, "__init__.py")
+        return init if os.path.isfile(init) else None
+
+    monkeypatch.setattr(sys.modules[__name__], "_module_path", fake_module_path)
+    imports, dynamic = _direct_imports("planted_root.sub.caller")
+    assert imports == {"planted_root.sibling"}
+    assert dynamic is False
+
+
+def test_import_module_with_a_non_literal_package_argument_is_flagged_as_unresolvable(tmp_path, monkeypatch):
+    # A package argument this check cannot read (a variable, here) must
+    # not be silently resolved against the call site's own package
+    # either -- it cannot be proven safe, so it is its own violation, the
+    # same as a non-literal name argument is.
+    dotted = _plant(
+        tmp_path, monkeypatch, "regressed",
+        "import importlib, os\n"
+        "importlib.import_module('.sibling', os.environ['PKG'])\n",
+    )
+    _, dynamic = _direct_imports(dotted)
+    assert dynamic is True
+
+
+def test_an_aliased_import_module_call_is_still_caught(tmp_path, monkeypatch):
+    # "from importlib import import_module as im; im('torch')" must not
+    # be invisible just because the call site does not spell out
+    # "import_module" or "importlib.import_module" literally.
+    dotted = _plant(
+        tmp_path, monkeypatch, "regressed",
+        "from importlib import import_module as im\n"
+        "im('torch')\n",
+    )
+    imports, dynamic = _direct_imports(dotted)
+    assert imports == {"torch"}
+    assert dynamic is False
+
+
+def test_builtins_dunder_import_is_caught_the_same_as_the_bare_name(tmp_path, monkeypatch):
+    # builtins.__import__("torch") is the same call as __import__("torch")
+    # with no bare name in sight for this check to match against.
+    dotted = _plant(
+        tmp_path, monkeypatch, "regressed",
+        "import builtins\n"
+        "builtins.__import__('torch')\n",
+    )
+    imports, dynamic = _direct_imports(dotted)
+    assert imports == {"torch"}
+    assert dynamic is False
+
+
+def test_spec_from_file_location_is_flagged_outside_third_party(tmp_path, monkeypatch):
+    # importlib.util.spec_from_file_location loads a file by path, which
+    # this check can never resolve to a dotted name at all -- so, unlike
+    # import_module/__import__, any call to it outside the one named
+    # exemption (third_party.py) is itself the violation.
+    dotted = _plant(
+        tmp_path, monkeypatch, "regressed",
+        "import importlib.util\n"
+        "importlib.util.spec_from_file_location('x', '/tmp/x.py')\n",
+    )
+    _, dynamic = _direct_imports(dotted)
+    assert dynamic is True
+
+
+def test_third_partys_own_spec_from_file_location_is_the_one_named_exemption():
+    # The real kernel_bench/third_party.py: its own spec_from_file_location
+    # call (loading a pinned, hash-checked third-party file by path, never
+    # an accelerator package by name) must not be flagged, or the one core
+    # module that implements "load a pinned file" could never pass this
+    # check at all.
+    _, dynamic = _direct_imports("kernel_bench.third_party")
+    assert dynamic is False
+
+
+def test_a_second_unresolvable_dynamic_import_in_backend_py_is_no_longer_silently_exempt(tmp_path, monkeypatch):
+    # The exemption is narrowed to "exactly one such call in the whole
+    # file" -- a second one (even one that looks just as legitimate as
+    # the first) must not ride along silently exempt just by living in
+    # backend.py too, or a planted "import_module(os.environ['X'])"
+    # added anywhere else in that file would pass uncaught.
+    planted = tmp_path / "backend_regressed.py"
+    planted.write_text(
+        "import importlib, os\n"
+        "def get_backend(name):\n"
+        "    return importlib.import_module(os.environ['A'])\n"
+        "def another_dynamic_loader(name):\n"
+        "    return importlib.import_module(os.environ['B'])\n"
+    )
+
+    def fake_module_path(dotted):
+        return str(planted) if dotted == "kernel_bench.backend" else None
+
+    monkeypatch.setattr(sys.modules[__name__], "_module_path", fake_module_path)
+    _, dynamic = _direct_imports("kernel_bench.backend")
+    assert dynamic is True
+
+
+def test_closure_follows_a_transitive_core_import_not_only_the_starting_modules_own(tmp_path, monkeypatch):
+    # _closure's own BFS ("frontier.append(name)") must actually walk
+    # into a second kernel_bench.* module reached only indirectly, not
+    # only read the starting module's own direct imports -- deleting that
+    # one line would still pass every test that only checks a module's
+    # own, single-hop _direct_imports.
+    (tmp_path / "planted_a.py").write_text("import kernel_bench.planted_b\n")
+    (tmp_path / "planted_b.py").write_text("import torch\n")
+
+    def fake_module_path(dotted):
+        mapping = {
+            "kernel_bench.planted_a": str(tmp_path / "planted_a.py"),
+            "kernel_bench.planted_b": str(tmp_path / "planted_b.py"),
+        }
+        return mapping.get(dotted)
+
+    monkeypatch.setattr(sys.modules[__name__], "_module_path", fake_module_path)
+    outside, backend, dynamic = _closure("kernel_bench.planted_a")
+    assert outside == {"torch"}
+    assert not backend and not dynamic
 
 
 def test_backends_own_dynamic_import_is_the_one_exemption_by_design():
