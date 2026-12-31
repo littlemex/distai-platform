@@ -233,7 +233,11 @@ def _row(key, base, name, units, warnings):
         if rec is None:
             continue
         n_units += 1
-        medians_by_device.setdefault(ukey[2], []).append(rec["ms_median"])
+        # ``ukey`` (``unit_key(rec)``) is an opaque interleave_group_id
+        # string for a new-format record, not the pre-RFC #169 tuple it used
+        # to be; the run, replica and device this unit belongs to are read
+        # from ``rec`` itself instead of unpacked from ``ukey``.
+        medians_by_device.setdefault(device_key(rec), []).append(rec["ms_median"])
         tflops.append(rec["tflops"])
         p10s.append(rec["ms_p10"])
         p90s.append(rec["ms_p90"])
@@ -246,8 +250,9 @@ def _row(key, base, name, units, warnings):
         if base in unit and name != base:
             ratios = paired_ratios(unit[base], rec)
             if ratios is None:
-                warnings.append(f"{name} and {base} on {key[1]} in run {ukey[0]} replica {ukey[1]} completed "
-                                "different numbers of rounds; no ratio for that unit")
+                warnings.append(f"{name} and {base} on {key[1]} in run {rec.get('run_id')} "
+                                f"replica {rec.get('replica')} completed different numbers of rounds; "
+                                "no ratio for that unit")
             elif ratios:
                 pooled.extend(ratios)
                 unit_ratios.append(percentile(ratios, 50))

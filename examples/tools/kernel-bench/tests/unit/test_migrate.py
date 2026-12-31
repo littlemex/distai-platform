@@ -26,7 +26,7 @@ def legacy_record(impl="cublas", run_id="run-1", replica=0, uuid="GPU-a", toolch
         "input": {"distribution": "normal", "params": {"mean": 0.0, "std": 1.0}, "seed": 0},
         "config": {"source": "library", "values": None},
         "timing": {"method": "events", "rounds": len(rounds) or 3, "launches_per_round": 10,
-                  "ms_rounds": rounds},
+                  "warmup_calls": 10, "ms_rounds": rounds},
         "ms_median": 1.0 if rounds else None, "ms_p10": 1.0 if rounds else None,
         "ms_p90": 1.0 if rounds else None, "flops": 2 * 1024 ** 3, "flops_convention": "2*M*N*K",
         "tflops": 2.0 if rounds else None, "accuracy": None, "warmup": None, "profile": None,
