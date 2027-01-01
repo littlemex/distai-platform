@@ -12,21 +12,15 @@ import shutil
 import subprocess
 import sys
 
-# Distributions whose versions are recorded when installed.
-PACKAGES = (
-    "torch",
-    "triton",
-    "flash-attn-4",
-    "nvidia-cutlass-dsl",
-    "nvidia-cutlass-dsl-libs-base",
-    "quack-kernels",
-    "apache-tvm-ffi",
-    "cuda-bindings",
-    "cuda-toolkit",
-    "nvidia-cublas",
-    "nvidia-cudnn-cu13",
-    "numpy",
-)
+from kernel_bench.known_packages import PACKAGES
+
+# Distributions whose versions are recorded when installed: the engine's own
+# ``known_packages.PACKAGES`` (re-exported under this module's familiar name
+# so existing callers of ``envinfo.PACKAGES`` keep working), not a second
+# copy -- ``export.py`` needs the identical list for its
+# pypi.org/files.pythonhosted.org allow list, and an engine module may never
+# import this backend, so the one definition lives in ``known_packages.py``
+# and both this module and ``export.py`` import it from there.
 
 
 def _version(dist):

@@ -10,12 +10,12 @@ compare = load("compare")
 
 
 def test_default_baseline_is_still_nvidia_gpu_only_as_the_readme_claims(tmp_path):
-    # round-3 item 6: the README states this as one of engine/compare's
-    # three known CUDA/Triton-specific exceptions (no change needed for a
-    # second backend, except for these) -- a run on any other
-    # accelerator type must always pass --baseline explicitly. If a
-    # second backend's own entry were ever added here silently, this
-    # test (not only a reader of the README) would notice.
+    # The README states this as one of engine/compare's three known
+    # CUDA/Triton-specific exceptions (no change needed for a second
+    # backend, except for these) -- a run on any other accelerator type
+    # must always pass --baseline explicitly. If a second backend's own
+    # entry were ever added here silently, this test (not only a reader
+    # of the README) would notice.
     assert set(compare.DEFAULT_BASELINE) == {("nvidia-gpu", "gemm"), ("nvidia-gpu", "attention")}
 
 

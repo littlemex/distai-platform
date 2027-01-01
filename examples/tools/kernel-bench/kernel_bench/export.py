@@ -124,17 +124,23 @@ module knows -- never a best-effort scrub of a shape it has not seen (RFC
 #169 section 9).
 
 Imports nothing beyond the standard library and this package's own
-``ids``/``record``/``shapes``/``third_party``/``envinfo``: ``shapes`` only
-for ``shapes.OPS``/``shapes.PHASES``, two small closed vocabularies the
+``ids``/``record``/``shapes``/``third_party``/``known_packages``: ``shapes``
+only for ``shapes.OPS``/``shapes.PHASES``, two small closed vocabularies the
 known-value check exempts (see ``_PUBLIC_TAXONOMY_WORDS``); ``third_party``
 only to read ``third_party/sources.tsv``'s own ``repository`` column, the
 closed list of organisation/repository prefixes a kept
 ``implementation.provenance.source_uri`` must itself start with on an
-allow-listed host (see ``_replace_source_uri``); ``envinfo`` only for
-``envinfo.PACKAGES``, the closed set of distribution names a kept
+allow-listed host (see ``_replace_source_uri``); ``known_packages`` only for
+``known_packages.PACKAGES``, the closed set of distribution names a kept
 ``source_uri`` on pypi.org/files.pythonhosted.org is ever allowed to name
 (see ``_pypi_allowed_package_names``) -- none of these four imports, nor
-anything else in this file, touches ``torch`` or CUDA.
+anything else in this file, touches ``torch`` or CUDA. ``PACKAGES`` lives in
+this engine-owned module, not in a backend's own ``envinfo.py``, because an
+engine module may never import ``kernel_bench.backends.*`` (``backend.py``'s
+module docstring; enforced by ``tests/unit/test_core_imports.py``): the cuda
+backend's ``envinfo.py`` imports the same tuple from here instead of
+defining a second copy, so the list can be shared without inverting that
+boundary.
 """
 
 import builtins
@@ -146,8 +152,8 @@ import re
 import unicodedata
 import urllib.parse
 
-from . import envinfo
 from . import ids
+from . import known_packages
 from . import record as record_mod
 from . import shapes
 from . import third_party
@@ -2065,11 +2071,10 @@ def _pypi_allowed_package_names():
     """The closed set of normalised (lowercase, every ``_`` collapsed to
     ``-``) distribution names a kept ``source_uri`` on pypi.org/
     files.pythonhosted.org is ever allowed to name:
-    ``envinfo.PACKAGES`` -- the one already-existing list of every
-    distribution this package's own toolchain collection records a
-    version for -- never a second, hand-maintained copy of the same
-    vocabulary."""
-    return frozenset(name.lower().replace("_", "-") for name in envinfo.PACKAGES)
+    ``known_packages.PACKAGES`` -- the one already-existing list of every
+    distribution a backend's own toolchain collection records a version
+    for -- never a second, hand-maintained copy of the same vocabulary."""
+    return frozenset(name.lower().replace("_", "-") for name in known_packages.PACKAGES)
 
 
 def _pypi_path_package_name(path):

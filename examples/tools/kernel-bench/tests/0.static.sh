@@ -551,7 +551,23 @@ review_patterns = {
     "adversarial review": r"\badversarial\s+review\b",
     "schema/workload worker": r"\b(?:schema|workload)\s+worker\b",
     "task's own words": r"\btask'?s\s+own\s+words\b",
-    "REPORT.md/CONTRACT.md/RESULTSn/worker": r"REPORT\.md|CONTRACT\.md|RESULTS[0-9]|(?<!oci-)\bworker\b",
+    "REPORT.md/CONTRACT.md/RESULTSn": r"REPORT\.md|CONTRACT\.md|RESULTS[0-9]",
+    # A bare "worker" is this project's own internal-process jargon (a
+    # devbox/nocti-team Claude session, never a term this project's own
+    # shipped code or docs needs on its own) -- except inside
+    # tests/unit/fixtures/, whose real-vllm-pyspy.sample.json and its
+    # own README.md hold an unedited, real py-spy capture of a real
+    # vLLM process: vLLM's own source tree has a "worker" package
+    # (vllm/v1/worker/gpu_worker.py and its siblings), so a genuine
+    # stack-trace sample walks file paths naming it, often many times in
+    # one capture, and fixtures/README.md's own description of that
+    # file says so too. None of that is this project's own
+    # process-history language, so this one pattern is skipped for
+    # tests/unit/fixtures/ below (FIXTURE_EXEMPT_PATTERNS), the same way
+    # third_party/ is already excluded from every pattern -- it still
+    # runs on every file this project actually writes, including every
+    # other pattern checked against that same fixtures directory.
+    "worker (internal jargon)": r"(?<!oci-)\bworker\b",
     "a home directory path": r"/Users/[a-z0-9_-]+/",
     # A reviewer's own line-item numbering is never a stable name for a
     # rule: the word "item" or "finding" directly followed by a plain

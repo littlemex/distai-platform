@@ -1,9 +1,9 @@
 """The ``cuda`` backend's own small pieces that need no GPU: resolving a
-timer method name to a callable, and rejecting one it does not know
-(a comment in ``test_measurement.py`` already
-pointed here -- "the equivalent check lives with the cuda backend's own
-tests (test_cuda_backend.py's test_an_unknown_timer_method_is_rejected)"
--- before this file existed, so the comment was false until now)."""
+timer method name to a callable, and rejecting one it does not know.
+``test_measurement.py``'s own comment points here: "the equivalent check
+lives with the cuda backend's own tests (test_cuda_backend.py's
+test_an_unknown_timer_method_is_rejected)" -- the test that comment names
+is exactly the one below."""
 
 import pytest
 
