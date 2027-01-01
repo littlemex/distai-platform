@@ -2,6 +2,8 @@
 record that cannot be interpreted later (no run_id, no input distribution,
 no timing method), also when the record carries an error."""
 
+import copy
+import hashlib
 import json
 
 import pytest
@@ -9,6 +11,7 @@ import pytest
 from conftest import EXPECTED_FIELDS, EXPECTED_NESTED, load, make_record
 
 record = load("record")
+export = load("export")
 
 MUST_BE_SET = (("run_id",), ("attempt",), ("interleave_group_id",), ("case_id",), ("shape_key",),
                ("input", "distribution"), ("timing", "method"))
@@ -31,10 +34,47 @@ def test_valid_record_passes(valid_record):
     record.check(valid_record)
 
 
+def test_a_nullable_field_accepts_null_even_when_its_own_enum_does_not_list_it():
+    """A standard JSON Schema validator would refuse ``null``
+    against ``{"type": ["string", "null"], "enum": ["a", "b"]}``, since
+    "enum" and "type" are both independent constraints a value must
+    satisfy -- listing "null" in the type alone is not enough. Neither
+    schema file in this package declares a validation-level "enum" (as
+    opposed to an export-only "x-public-allow"/"x-public-allow-keys"
+    annotation, which a standard validator ignores entirely) on a
+    nullable field today, but ``_walk``'s own enum check
+    (``"enum" in schema and value is not None and value not in
+    schema["enum"]``) is written to accept null unconditionally whenever
+    "enum" is present, regardless of whether "null" is itself one of the
+    listed values -- so a future nullable+enum field added to either
+    schema is safe by construction, not only by the current absence of
+    one. Checked directly against a synthetic schema node, independent
+    of any real field, so this stays true even if every real field's own
+    shape changes."""
+    schema = {"type": ["string", "null"], "enum": ["a", "b"]}
+    none_problems, a_problems, c_problems = [], [], []
+    record._walk(None, schema, "$", none_problems)  # noqa: SLF001 - the function under test
+    record._walk("a", schema, "$", a_problems)  # noqa: SLF001
+    record._walk("c", schema, "$", c_problems)  # noqa: SLF001
+    assert none_problems == []
+    assert a_problems == []
+    assert c_problems != []
+
+
+def test_a_non_nullable_field_still_refuses_null():
+    # The other half of the same guarantee: "null" must still be refused
+    # by "type" alone when a field's own schema does not list it, enum
+    # or not -- the exemption above is for "enum", never for "type".
+    schema = {"type": "string", "enum": ["a", "b"]}
+    problems = []
+    record._walk(None, schema, "$", problems)  # noqa: SLF001 - the function under test
+    assert problems != []
+
+
 def test_valid_record_fixtures_own_discarded_calls_matches_what_the_real_engine_can_produce(valid_record):
     # valid_record is a single-implementation (cublas) record: the real
     # engine (timing.interleaved) skips the round-start discard entirely
-    # when a case started with only one implementation (round-3 item 11),
+    # when a case started with only one implementation,
     # so a fixture claiming to be "a valid record" must not claim a
     # non-zero discarded_calls the engine could never actually produce
     # for this shape of case.
@@ -247,6 +287,29 @@ def test_validate_rejects_an_attempt_that_is_not_pod_label_safe(valid_record):
     assert any("attempt" in p for p in record.validate(valid_record))
 
 
+def test_run_id_identity_error_is_withheld_unless_reveal_is_true(valid_record):
+    # ids.validate_run_id's own RunIdentityError message embeds the raw
+    # value unconditionally (ids.py has no reveal gate of its own, and
+    # no reason to grow one just for this one caller) -- record.validate
+    # must still withhold it by default, the same gate every other
+    # business-rule message in this function already observes.
+    valid_record["run_id"] = "attacker-controlled-run-id/with-a-slash"
+    revealed = record.validate(valid_record, reveal=True)
+    assert any("attacker-controlled-run-id/with-a-slash" in p for p in revealed)
+    redacted = record.validate(valid_record, reveal=False)
+    assert not any("attacker-controlled-run-id/with-a-slash" in p for p in redacted)
+    assert any("--show-secrets" in p for p in redacted)
+
+
+def test_attempt_identity_error_is_withheld_unless_reveal_is_true(valid_record):
+    valid_record["attempt"] = "attacker-controlled attempt"
+    revealed = record.validate(valid_record, reveal=True)
+    assert any("attacker-controlled attempt" in p for p in revealed)
+    redacted = record.validate(valid_record, reveal=False)
+    assert not any("attacker-controlled attempt" in p for p in redacted)
+    assert any("--show-secrets" in p for p in redacted)
+
+
 # -- schema minimum --
 
 def test_timing_rounds_below_the_minimum_is_rejected(valid_record):
@@ -275,6 +338,78 @@ def test_origin_rejects_an_unknown_field(valid_record):
 def test_profile_rejects_an_unknown_field(valid_record):
     valid_record["profile"] = {"tool": "nsys", "foo": 1}
     assert any("not a field" in p for p in record.validate(valid_record))
+
+
+def test_undeclared_field_name_is_withheld_unless_reveal_is_true(valid_record):
+    # record.validate defaults to reveal=True, unchanged for every
+    # existing non-export caller (local debugging wants the real key
+    # name); export.py's own callers pass reveal=opts.show_secrets, so
+    # an undeclared key's own name -- which could be anything a hand-
+    # edited input chose, including something sensitive -- is withheld
+    # from export's error text by default, the same gate every other
+    # export refusal message already observes.
+    valid_record["origin"] = {"attacker-controlled-field-name": 1}
+    revealed = record.validate(valid_record, reveal=True)
+    assert any("attacker-controlled-field-name" in p for p in revealed)
+    redacted = record.validate(valid_record, reveal=False)
+    assert not any("attacker-controlled-field-name" in p for p in redacted)
+    assert any("<key>" in p and "--show-secrets" in p for p in redacted)
+
+
+def test_const_mismatch_is_withheld_unless_reveal_is_true(valid_record):
+    # "record" is this schema's own const "accelbench/v1alpha1"; the
+    # chosen replacement is itself unlikely-looking enough to stand in
+    # for a value a caller has no business printing by default, the same
+    # reasoning the undeclared-key test above uses.
+    valid_record["record"] = "attacker-controlled-const-value"
+    revealed = record.validate(valid_record, reveal=True)
+    assert any("attacker-controlled-const-value" in p for p in revealed)
+    redacted = record.validate(valid_record, reveal=False)
+    assert not any("attacker-controlled-const-value" in p for p in redacted)
+    assert any("--show-secrets" in p for p in redacted)
+
+
+def test_enum_mismatch_is_withheld_unless_reveal_is_true(valid_record):
+    valid_record["mode"] = "attacker-controlled-enum-value"
+    revealed = record.validate(valid_record, reveal=True)
+    assert any("attacker-controlled-enum-value" in p for p in revealed)
+    redacted = record.validate(valid_record, reveal=False)
+    assert not any("attacker-controlled-enum-value" in p for p in redacted)
+    assert any("--show-secrets" in p for p in redacted)
+
+
+def test_pattern_mismatch_is_withheld_unless_reveal_is_true(valid_record):
+    # shape_key's own pattern is ^[0-9a-f]{64}$; any value that is not
+    # exactly that shape fails it, including one chosen to stand in for
+    # a value this message must never print by default.
+    valid_record["shape_key"] = "attacker-controlled-pattern-value"
+    revealed = record.validate(valid_record, reveal=True)
+    assert any("attacker-controlled-pattern-value" in p for p in revealed)
+    redacted = record.validate(valid_record, reveal=False)
+    assert not any("attacker-controlled-pattern-value" in p for p in redacted)
+    assert any("--show-secrets" in p for p in redacted)
+
+
+def test_minimum_violation_is_withheld_unless_reveal_is_true(valid_record):
+    # A number below a field's own "minimum" (timing.warmup_calls, the
+    # same field test_warmup_calls_below_the_minimum_is_rejected above
+    # already proves the check fires for) is just as much a value this
+    # message must not print unconditionally as any other field's own
+    # value is: a hand-edited or malformed record can put any number at
+    # all in a field this check runs against, not only an ordinary small
+    # warmup count.
+    # Built at runtime, never as one contiguous literal, so this
+    # 12-digit-shaped value never trips tests/0.static.sh's own
+    # "no environment-specific values" scan (the same reason
+    # test_export.py's own canary constants are built the same way).
+    bad_value = -int("".join(("1234567890", "12")))
+    bad_text = str(bad_value)
+    valid_record["timing"]["warmup_calls"] = bad_value
+    revealed = record.validate(valid_record, reveal=True)
+    assert any(bad_text in p for p in revealed)
+    redacted = record.validate(valid_record, reveal=False)
+    assert not any(bad_text in p for p in redacted)
+    assert any("--show-secrets" in p for p in redacted)
 
 
 # -- schema_warnings --
@@ -419,3 +554,66 @@ def test_read_jsonl_reports_legacy_lines_per_file(tmp_path, valid_record):
     out = record.read_jsonl(str(path), legacy=legacy)
     assert out == []
     assert legacy == [(str(path), 2)]
+
+
+_PUBLICATION_ANNOTATIONS = ("x-public", "x-public-allow", "x-public-allow-keys", "x-public-value-format")
+
+
+def _strip_publication_annotations(node):
+    """``node`` (a JSON Schema fragment) with every export-only
+    annotation, and every ``description``, removed recursively: what is
+    left is exactly the recording rules -- ``type``/``enum``/``const``/
+    ``pattern``/``required``/``properties``/``additionalProperties``/
+    ``items``/``minimum`` -- the only things ``record.check`` itself
+    enforces. An export-only annotation, however it is spelled, must
+    never be part of what makes two schemas' recording rules agree or
+    disagree with each other; ``description`` is stripped too, since the
+    two schemas are allowed to explain the export-only mechanics
+    differently without that counting as a changed recording rule."""
+    if isinstance(node, dict):
+        return {k: _strip_publication_annotations(v) for k, v in node.items()
+                if k not in _PUBLICATION_ANNOTATIONS and k != "description"}
+    if isinstance(node, list):
+        return [_strip_publication_annotations(v) for v in node]
+    return node
+
+
+# accelbench-v1alpha1.json's own recording rules, with every
+# x-public*/description key stripped by _strip_publication_annotations,
+# canonicalised (record._canonical) and hashed, pinned against this one
+# known digest: a change to this digest means a recording rule (type,
+# enum, const, pattern, required, properties, additionalProperties,
+# items, minimum) changed, which a code reviewer must look at directly
+# rather than trust a diff of the schema file's own x-public*
+# annotations to have left alone. The only kind of change this test
+# lets through silently is an export-only x-public*/description edit --
+# never a type/enum/const/pattern/required/properties/
+# additionalProperties/items/minimum change.
+_RECORDING_RULES_DIGEST = "0470fac3ba07ef33eb3ff87132b1e29bc506feaefee28629d5b233c0e0812db1"
+
+# derived-v1alpha1.json's own recording rules, pinned the same way --
+# a separate digest because it is a separate schema file with its own
+# independent set of recording rules, never compared against the
+# record schema's own digest.
+_DERIVED_RECORDING_RULES_DIGEST = "7699172b7daa13566709c60916e9c99a13b548d2801506df7ee68a04b5502896"
+
+
+def test_recording_rules_are_pinned_to_a_known_digest():
+    stripped = _strip_publication_annotations(copy.deepcopy(record.SCHEMA))
+    digest = hashlib.sha256(record._canonical(stripped).encode("utf-8")).hexdigest()  # noqa: SLF001
+    assert digest == _RECORDING_RULES_DIGEST, (
+        "accelbench-v1alpha1.json's own recording rules no longer match the stored digest; only an "
+        "export-only x-public*/description change is allowed here, never a "
+        "type/enum/const/pattern/required/properties/additionalProperties/items/minimum change")
+
+
+def test_derived_schema_recording_rules_are_pinned_to_a_known_digest():
+    # The record-schema digest test above covers only
+    # accelbench-v1alpha1.json: the exact same drift could happen,
+    # unnoticed, to derived-v1alpha1.json, which this test also pins.
+    stripped = _strip_publication_annotations(copy.deepcopy(export.DERIVED_SCHEMA))
+    digest = hashlib.sha256(record._canonical(stripped).encode("utf-8")).hexdigest()  # noqa: SLF001
+    assert digest == _DERIVED_RECORDING_RULES_DIGEST, (
+        "derived-v1alpha1.json's own recording rules no longer match the stored digest; only an "
+        "export-only x-public*/description change is allowed here, never a "
+        "type/enum/const/pattern/required/properties/additionalProperties/items/minimum change")

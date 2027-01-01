@@ -61,10 +61,10 @@ for p in reversed(SEARCH_PATH):
 # move -- only the files that were always lazy about the device are here.
 CPU_MODULES = ("record", "schedule", "shapes", "stats", "inputs", "compare", "third_party",
                "timing", "runner", "cli", "tuned_store",
-               "ids", "migrate", "implementation", "backend", "sink", "suites",
+               "ids", "migrate", "implementation", "backend", "sink", "suites", "known_packages",
                "backends", "backends.cuda", "backends.cuda.accuracy", "backends.cuda.impls",
                "backends.cuda.envinfo", "backends.cuda.profile",
-               "backends.cuda.clocks", "backends.cuda.inputs")
+               "backends.cuda.clocks", "backends.cuda.inputs", "export")
 
 # The record fields RFC #169 (accelbench/v1alpha1) requires for every
 # result, by their names in the record: top-level fields, and (field, key)
@@ -157,10 +157,10 @@ def valid_record():
             "rounds_completed": 3, "launches_per_round": 10, "warmup_calls": 10,
             # 0, not one per round: this case has only one implementation
             # (cublas) to begin with, and timing.interleaved skips the
-            # round-start discard entirely in that case (round-3 item 11;
-            # there is no *other* implementation's residual state to guard
-            # against) -- it cannot be a non-zero count the engine would
-            # never actually produce for a single-implementation run.
+            # round-start discard entirely in that case (there is no
+            # *other* implementation's residual state to guard against)
+            # -- it cannot be a non-zero count, which the engine never
+            # actually produces for a single-implementation run.
             "discarded_calls": 0,
             "l2": "warm: the same inputs back to back, L2 not cleared",
             "order": _order(["cublas"], 3),
@@ -232,11 +232,10 @@ def make_record(impl, rounds, run_id="run-1", replica=0, uuid="GPU-a", toolchain
             # 0, not len(rounds): this fixture always builds a single-
             # implementation record (_order([impl], ...) above takes one
             # name), and timing.interleaved skips the round-start discard
-            # entirely in that case (round-3 item 11) -- len(rounds) was
-            # never what the real engine would have produced here, only
-            # what an older version of timing.interleaved (one discard
-            # per round, with no single-implementation exception) would
-            # have.
+            # entirely in that case -- there is no *other* implementation's
+            # residual state to guard against, so the real engine never
+            # produces a non-zero count (let alone one discard per round)
+            # for a single-implementation run.
             "discarded_calls": 0,
             "l2": "warm: the same inputs back to back, L2 not cleared",
             "order": _order([impl], len(rounds)),

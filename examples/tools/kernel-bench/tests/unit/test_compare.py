@@ -10,12 +10,12 @@ compare = load("compare")
 
 
 def test_default_baseline_is_still_nvidia_gpu_only_as_the_readme_claims(tmp_path):
-    # round-3 item 6: the README states this as one of engine/compare's
-    # three known CUDA/Triton-specific exceptions (no change needed for a
-    # second backend, except for these) -- a run on any other
-    # accelerator type must always pass --baseline explicitly. If a
-    # second backend's own entry were ever added here silently, this
-    # test (not only a reader of the README) would notice.
+    # The README states this as one of engine/compare's three known
+    # CUDA/Triton-specific exceptions (no change needed for a second
+    # backend, except for these) -- a run on any other accelerator type
+    # must always pass --baseline explicitly. If a second backend's own
+    # entry were ever added here silently, this test (not only a reader
+    # of the README) would notice.
     assert set(compare.DEFAULT_BASELINE) == {("nvidia-gpu", "gemm"), ("nvidia-gpu", "attention")}
 
 
@@ -203,6 +203,48 @@ def test_nonfinite_output_is_marked_not_reported_as_exact():
     assert row["mean_abs_error"] is None
     assert row["nonfinite"] == 100
     assert "nonfinite=100" in compare.format_table(s["rows"])
+
+
+def test_a_mean_abs_integer_too_large_for_a_float_degrades_to_no_mean_not_a_crash():
+    # accuracy.outputs[*].mean_abs is read from an unvalidated record (a
+    # hand-edited or legacy-migrated one, not something accuracy_summary
+    # itself ever produces); a Python int can be arbitrarily large, and
+    # math.isfinite converts its argument through a C double internally
+    # -- an int too big for that conversion raises OverflowError rather
+    # than returning False; this function catches it and gives
+    # the same "no mean could be computed" outcome a non-numeric
+    # mean_abs already gets. A ~400-digit integer is nowhere near a real
+    # accuracy error, but a malformed record's own mean_abs can hold any
+    # integer at all.
+    broken = {"reference": "float64",
+              "outputs": {"c": {"max_abs": 0.0, "mean_abs": 10 ** 400, "nonfinite": 0}}}
+    s = compare.summarize([rec("cublas", [1.0, 1.0, 1.0]), rec("triton", [1.0, 1.0, 1.0], accuracy=broken)])
+    row = one(s, impl="triton")
+    assert row["mean_abs_error"] is None
+    assert row["nonfinite"] == 1  # the "a mean could not be computed at all" rule still applies
+
+
+@pytest.mark.parametrize("bad_nonfinite", ["not-a-number", [1, 2], {"n": 1}, -3, 1.5, float("nan"), None])
+def test_a_non_numeric_nonfinite_value_degrades_to_zero_not_a_crash(bad_nonfinite):
+    # accuracy.outputs[*].nonfinite is read from an unvalidated record (a
+    # hand-edited or legacy-migrated one, not something accuracy_summary
+    # itself ever produces) -- int(o.get("nonfinite") or 0) raises on a
+    # non-numeric string, silently miscounts a list/dict as truthy
+    # garbage, and a negative or fractional count is not a real count of
+    # anything either. None of these may ever crash compare; each one
+    # degrades to a plain 0, the same as a record with no accuracy
+    # problem at all. mean_abs is a real, present number here (unlike
+    # test_nonfinite_output_is_marked_not_reported_as_exact's own None):
+    # accuracy_summary's own separate "a mean could not be computed at
+    # all" rule (outs and len(means) < len(outs)) forces nonfinite to at
+    # least 1 whenever mean_abs is missing, which would mask the exact
+    # thing this test checks -- that a malformed nonfinite entry on its
+    # own, with every mean actually present, degrades to 0.
+    broken = {"reference": "float64", "outputs": {"c": {"max_abs": 0.0, "mean_abs": 0.0,
+                                                          "nonfinite": bad_nonfinite}}}
+    s = compare.summarize([rec("cublas", [1.0, 1.0, 1.0]), rec("triton", [1.0, 1.0, 1.0], accuracy=broken)])
+    row = one(s, impl="triton")
+    assert row["nonfinite"] == 0
 
 
 def test_failed_accuracy_check_is_listed():

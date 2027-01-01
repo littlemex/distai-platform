@@ -333,8 +333,8 @@ frequency and no period field at all) is refused with
 estimating a wrong number this way again, unless `--perf-frequency <hz>`
 is given to derive a fixed period (`1 / frequency` seconds) to use for
 every sample instead. `mean_sample_interval_ms` is still reported, for
-visibility into the capture's own sampling density, but is not used to
-compute `sampled_ms` and is not `perf record`'s configured sampling rate
+visibility into the capture's own sampling density, but plays no part in
+computing `sampled_ms` and is not `perf record`'s configured sampling rate
 either, which `perf script` output never states on its own; it is `null`
 when fewer than two samples survive filtering, since a single point, or
 none, has no gap to measure any rate from (`sampled_ms` itself does not

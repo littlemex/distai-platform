@@ -539,28 +539,90 @@ for path in files:
             fail(f"{rel}: {label}: {m.group(0)}")
 ok(f"scanned {len(files)} files for environment-specific values")
 
-# 7. No process-history language (which review round or finding something came
-#    from, what a file "used to" say) anywhere outside third_party/, which
-#    this project does not control. A description belongs in the PR body as
-#    the technical reason alone, not as a citation of how it was found.
-history_patterns = {
-    "REPORT.md/CONTRACT.md/RESULTSn/worker": r"REPORT\.md|CONTRACT\.md|RESULTS[0-9]|(?<!oci-)\bworker\b",
-    "finding N": r"finding [0-9]+",
-    "round N's / round N of|review": r"round [0-9]+'s|round [0-9]+ (?:of|review)",
+# 7. No review-history or process-history language anywhere this project
+#    controls: not which review round or finding something came from, not
+#    a reviewer's own line-item numbering, not what a file "used to" say.
+#    A description states the current rule and its reason alone, never
+#    how or when it was found. third_party/ (code this project does not
+#    control) and this script itself (whose own comments describing these
+#    patterns would otherwise match them) are excluded from the scan.
+review_patterns = {
+    "review round/finding": r"\breview\s+(?:round|finding)s?\b",
+    "adversarial review": r"\badversarial\s+review\b",
+    "schema/workload worker": r"\b(?:schema|workload)\s+worker\b",
+    "task's own words": r"\btask'?s\s+own\s+words\b",
+    "REPORT.md/CONTRACT.md/RESULTSn": r"REPORT\.md|CONTRACT\.md|RESULTS[0-9]",
+    # A bare "worker" is this project's own internal-process jargon (a
+    # devbox/nocti-team Claude session, never a term this project's own
+    # shipped code or docs needs on its own) -- except inside
+    # tests/unit/fixtures/, whose real-vllm-pyspy.sample.json and its
+    # own README.md hold an unedited, real py-spy capture of a real
+    # vLLM process: vLLM's own source tree has a "worker" package
+    # (vllm/v1/worker/gpu_worker.py and its siblings), so a genuine
+    # stack-trace sample walks file paths naming it, often many times in
+    # one capture, and fixtures/README.md's own description of that
+    # file says so too. None of that is this project's own
+    # process-history language, so this one pattern is skipped for
+    # tests/unit/fixtures/ below (FIXTURE_EXEMPT_PATTERNS), the same way
+    # third_party/ is already excluded from every pattern -- it still
+    # runs on every file this project actually writes, including every
+    # other pattern checked against that same fixtures directory.
+    "worker (internal jargon)": r"(?<!oci-)\bworker\b",
+    "a home directory path": r"/Users/[a-z0-9_-]+/",
+    # A reviewer's own line-item numbering is never a stable name for a
+    # rule: the word "item" or "finding" directly followed by a plain
+    # number. Digits only, so an RFC's own lettered findings stay
+    # untouched.
+    "item N/finding N": r"\b(?:item|finding)\s+[0-9]+\b",
+    "round N's / round N of/review": r"\bround\s+[0-9]+'s\b|\bround\s+[0-9]+\s+(?:of|review)\b",
+    # The same round-numbering language, spelled out instead of digits
+    # ("the ninth round's own ..."), which the digit-only pattern above
+    # never matches.
+    "spelled-out ordinal round": r"\b(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|"
+                                  r"tenth|eleventh|twelfth)\s+round\b",
+    "review's/(review)": r"review['\u2019]s\b|\(review\)",
+    "previous version/used to": r"\bprevious\s+version\b|\bused to\b",
+    "was removed/that removal": r"\bwas\s+removed\b|\bthat\s+removal\b",
+    "Before <clause>, <past-tense history>": r"\bBefore\s+[\w\s]{1,60},\s*(?:[\w']+\s+){0,4}(?:was|were|had\s+been|used\s+to)\b",
+    "the fix above/this fix": r"\bthe\s+fix\s+above\b|\bthis\s+fix\s+(?:must|above)\b",
+    "the gap that let": r"\bthe\s+gap\s+that\s+let\b",
+    "only ever saw/handled ... before": r"\bonly\s+ever\s+(?:saw|handled|accepted|supported)\b[\w\s]{0,60}\bbefore\b",
+    "the exact gap ... opened": r"\bthe\s+exact\s+gap\b",
+    "this list/regex/check replaced": r"\bthis\s+(?:list|regex|pattern|check|function)\s+replaced\b",
+    "no longer demonstrates": r"\bno\s+longer\s+demonstrates?\b",
+    "never actually run": r"\bnever\s+actually\s+run\b",
+    "the EC2 runner's own filesystem": r"\bEC2\s+runner'?s?\s+own\s+filesystem\b",
+    "before <arg> exists as a recognized argument": r"\bbefore\s+\S+\s+exists\s+as\s+a\s+recognized\s+(?:argument|option|flag)\b",
+    "cannot ... any more": r"\bcan(?:not|'t)\s+[\w\s]{0,40}\bany\s+more\b",
+    "would now be <verb>": r"\bwould\s+now\s+be\b",
+    "the regression this guards against/would catch": r"\bthe\s+regression\s+(?:this|it)\s+(?:guards?\s+against|would\s+catch)\b",
+    "a fix that only/stopped <verb>ing>": r"\ba\s+fix\s+that\s+(?:only\b|stopped\s+\w+ing\b)",
+    "<subject> now <verb>s, describing a behaviour change": r"\b\w+\s+now\s+(?:serializes|validates|collects|reduces?|parses)\b",
+    "are/is now both/also reduced": r"\b(?:are|is)\s+now\s+(?:both\s+|also\s+)?reduced\b",
+    "not a new behaviour this round changes": r"\bnot\s+a\s+new\s+behaviou?r\b|\bthis\s+round\s+changes\b",
+    "<thing> added for exactly this <noun>": r"\badded\s+for\s+exactly\s+this\b",
+    "moved out of the early <block>": r"\bmoved\s+out\s+of\s+the\s+early\b",
+    "reveal gate added for <format>": r"\breveal\s+gate\s+added\s+for\b",
     "review round|finding": r"review (?:round|finding)",
-    "previous version / used to": r"previous version|used to ",
     "strict round": r"strict round",
 }
-history_files = [p for p in files if "/third_party/" not in p.replace(os.sep, "/")
-                  and not p.replace(os.sep, "/").endswith("tests/0.static.sh")]
-for path in sorted(history_files):
+review_files = [p for p in files if "/third_party/" not in p.replace(os.sep, "/")
+                and not p.replace(os.sep, "/").endswith("tests/0.static.sh")]
+# The one pattern named above (see its own comment) that must not run
+# against a real, unedited external capture under tests/unit/fixtures/.
+FIXTURE_DATA_DIR = "tests/unit/fixtures/"
+FIXTURE_EXEMPT_PATTERNS = {"worker (internal jargon)"}
+for path in sorted(review_files):
     text = open(path, encoding="utf-8", errors="replace").read()
     rel = os.path.relpath(path, base)
-    for label, pat in history_patterns.items():
-        for m in re.finditer(pat, text):
+    is_fixture_data = rel.replace(os.sep, "/").startswith(FIXTURE_DATA_DIR)
+    for label, pat in review_patterns.items():
+        if is_fixture_data and label in FIXTURE_EXEMPT_PATTERNS:
+            continue
+        for m in re.finditer(pat, text, re.I):
             line_no = text.count("\n", 0, m.start()) + 1
-            fail(f"{rel}:{line_no}: process-history language ({label}): {m.group(0)!r}")
-ok(f"scanned {len(history_files)} files (excluding third_party/) for process-history language")
+            fail(f"{rel}:{line_no}: review-history/process language ({label}): {m.group(0)!r}")
+ok(f"scanned {len(review_files)} files (excluding third_party/ and this script) for review-history/process language")
 
 sys.exit(1 if failures else 0)
 PYEOF

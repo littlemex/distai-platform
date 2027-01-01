@@ -81,16 +81,15 @@ def test_the_tunable_implementation_actually_tunes(tmp_path):
 
 
 def test_tune_with_save_tuned_configs_actually_writes_a_usable_store_entry(tmp_path):
-    """round-3 item 12: a previous response claimed an end-to-end test
-    showed "a tuned config still saved" -- citing a
-    ``bench`` run of ``fake-plain``, which is not tunable at all, and
-    touches no store whatsoever. This is the real thing: ``tune``, with
-    ``--save-tuned-configs``, against ``fake-tunable`` (the one
-    implementation here with an autotuner), and no accuracy check
-    (tuning never needs one) -- then the store file itself, read back
-    directly from disk (``tuned_store.path_for``), proves the entry
-    ``runner.py``'s own ``_save_tuned_config`` wrote is the exact config
-    ``fake-tunable`` picked, not merely that the CLI exited clean."""
+    """Proves a tuned config is actually saved, not merely that the CLI
+    exits clean: ``tune``, with ``--save-tuned-configs``, against
+    ``fake-tunable`` (the one implementation here with an autotuner), and
+    no accuracy check (tuning never needs one) -- then the store file
+    itself, read back directly from disk (``tuned_store.path_for``),
+    proves the entry ``runner.py``'s own ``_save_tuned_config`` wrote is
+    the exact config ``fake-tunable`` picked. A ``bench`` run of
+    ``fake-plain``, which is not tunable at all, touches no store
+    whatsoever, and so would not prove this."""
     tuned_store = load("tuned_store")
     store_dir = tmp_path / "store"
     out = tmp_path / "records.jsonl"
@@ -195,7 +194,7 @@ def _write_extra_suite(tmp_path, monkeypatch, op, table, rows, source=None):
     pass every test below even if ``suites.gemm_tables``/
     ``attention_tables`` dropped ``origin=row.get("origin")`` entirely, or
     ``shapes.resolve`` dropped ``row.origin`` when it rebuilds an
-    attention row (round-3 item 9)."""
+    attention row."""
     suites = load("suites")
     shapes = load("shapes")
     extra_dir = tmp_path / "extra_suites"
@@ -255,10 +254,10 @@ def test_the_origin_flag_overrides_a_suite_files_own_origin(tmp_path, monkeypatc
 
 
 def test_a_suite_files_own_origin_outranks_an_inherited_environment_origin(tmp_path, monkeypatch):
-    """The precedence the response claimed was covered but no test ever
-    set the environment for (round-3 item 9): with no ``--origin`` flag,
-    an inherited ``ACCELBENCH_ORIGIN_RUN_ID`` must not outrank the suite
-    row's own origin -- ``ids.resolve_origin``'s own docstring orders
+    """This precedence needs the environment actually set, not only
+    ``--origin`` left unset: with no ``--origin`` flag, an inherited
+    ``ACCELBENCH_ORIGIN_RUN_ID`` must not outrank the suite row's own
+    origin -- ``ids.resolve_origin``'s own docstring orders
     "--origin, then a suite entry's own origin, then
     ACCELBENCH_ORIGIN_RUN_ID", and ``runner.Context._origin_for`` is what
     actually applies that order once a shape is in hand."""

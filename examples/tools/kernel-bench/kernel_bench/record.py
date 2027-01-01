@@ -112,7 +112,7 @@ def _resolve_ref(ref, root):
     return node
 
 
-def _walk(value, schema, path, problems, root=None):
+def _walk(value, schema, path, problems, root=None, reveal=True):
     """Generic JSON Schema conformance for the subset this schema uses:
     ``type`` (string or list, ``null`` included), ``const``, ``enum``,
     ``pattern``, ``$ref``/``$defs`` and ``oneOf``: without handling these
@@ -120,19 +120,53 @@ def _walk(value, schema, path, problems, root=None):
     steps-v1alpha1.json, which is nothing but a ``oneOf`` of two
     ``$ref``s -- would report no problems at all, valid or not. For
     objects, this also handles ``required``/``properties``/
-    ``additionalProperties: false``, and for arrays ``items``. Anything the
-    schema does not constrain (no ``type``, e.g. ``config.values``) passes.
-    ``root`` is the document a ``$ref`` here resolves against; it defaults
-    to ``schema`` itself, which is correct for every call site in this
+    ``additionalProperties`` (only ever ``true`` or ``false`` in any
+    schema file this package ships -- ``false`` meaning no undeclared key
+    at all, ``true`` meaning any undeclared key's value passes
+    unchecked), and for arrays ``items``. Anything the schema does not
+    constrain (no ``type``, e.g. ``config.values``) passes. This
+    recording-side validator supports neither ``additionalProperties``
+    as a sub-schema nor ``propertyNames``: no schema file this package
+    ships (``accelbench-v1alpha1.json``, ``derived-v1alpha1.json``,
+    ``steps-v1alpha1.json``) needs either one, and publication limits
+    live only in export's own ``x-public``/``x-public-allow``/
+    ``x-public-allow-keys`` annotations, read by ``export.py``, never in
+    ``record.SCHEMA`` itself. Adding either feature here would let a
+    future schema edit bound a field's *recording* shape instead of its
+    *publication* shape -- the one mistake this module must never make,
+    since ``export.py``'s own annotations exist precisely so publication
+    limits never need to live here.
+    ``root`` is the document a ``$ref`` here resolves against; it defaults to
+    ``schema`` itself, which is correct for every call site in this
     package (no schema file this subset reads splits ``$ref`` and the
-    ``$defs`` it points into across two different root documents)."""
+    ``$defs`` it points into across two different root documents).
+    ``reveal`` (default ``True``, the right default for every one of
+    this module's own callers, which validate the caller's *own* local
+    record and want to see exactly what is wrong) gates every message
+    below that would otherwise print a real, operator-controlled value:
+    the undeclared-key message (the key itself, not a value this schema
+    declared or governed in any way, so there is nothing else about it
+    to check), and the ``const``/``enum``/``pattern`` mismatch messages
+    (the value itself, which can be anything from a malformed
+    ``run_id`` to a value an attacker chose specifically to appear in an
+    error message). With ``reveal=False`` none of these print the raw
+    text, since it is the one thing a caller crossing a public boundary
+    (``export.py``, with ``--show-secrets`` as its own gate) must not put
+    in an error message by default. Only the type-mismatch message is
+    never gated: a type name is never identity-revealing the way an
+    arbitrary value is, whatever field it names. The minimum-check
+    message is gated the same way as const/enum/pattern above: a
+    measurement this schema's own minimum bounds is ordinarily not
+    identity-revealing, but a hand-edited or malformed record can put
+    any number at all in a field this check runs against, and nothing
+    here can tell that apart from one that is."""
     root = schema if root is None else root
     if "$ref" in schema:
         schema = _resolve_ref(schema["$ref"], root)
     if "oneOf" in schema:
         branches = [[] for _ in schema["oneOf"]]
         for branch, branch_problems in zip(schema["oneOf"], branches):
-            _walk(value, branch, path, branch_problems, root)
+            _walk(value, branch, path, branch_problems, root, reveal)
         if not any(not bp for bp in branches):
             problems.append(f"{path}: matches none of the {len(branches)} oneOf alternatives; "
                             + "; or ".join(f"as alternative {i}: {', '.join(bp)}"
@@ -142,43 +176,65 @@ def _walk(value, schema, path, problems, root=None):
         problems.append(f"{path}: expected type {schema.get('type')!r}, got {type(value).__name__}")
         return
     if "const" in schema and value != schema["const"]:
-        problems.append(f"{path}: expected {schema['const']!r}, got {value!r}")
+        if reveal:
+            problems.append(f"{path}: expected {schema['const']!r}, got {value!r}")
+        else:
+            problems.append(f"{path}: does not match the expected constant "
+                            "(pass --show-secrets to see it)")
     if "enum" in schema and value is not None and value not in schema["enum"]:
-        problems.append(f"{path}: {value!r} is not one of {schema['enum']}")
+        if reveal:
+            problems.append(f"{path}: {value!r} is not one of {schema['enum']}")
+        else:
+            problems.append(f"{path}: is not one of this field's allowed values "
+                            "(pass --show-secrets to see it)")
     if isinstance(value, str) and "pattern" in schema and not re.fullmatch(schema["pattern"], value):
         # fullmatch, not match: match only anchors the start, so "$" in a
         # pattern would match right before a trailing newline and a
         # value like "<64 hex chars>\n" would pass.
-        problems.append(f"{path}: {value!r} does not match {schema['pattern']!r}")
+        if reveal:
+            problems.append(f"{path}: {value!r} does not match {schema['pattern']!r}")
+        else:
+            problems.append(f"{path}: does not match this field's required pattern "
+                            "(pass --show-secrets to see it)")
     if isinstance(value, (int, float)) and not isinstance(value, bool) and "minimum" in schema \
             and value < schema["minimum"]:
-        problems.append(f"{path}: {value!r} is below the minimum {schema['minimum']!r}")
+        if reveal:
+            problems.append(f"{path}: {value!r} is below the minimum {schema['minimum']!r}")
+        else:
+            problems.append(f"{path}: is below this field's required minimum "
+                            "(pass --show-secrets to see it)")
     if isinstance(value, dict) and schema.get("type") in ("object", ["object", "null"], ["object"]):
         for key in schema.get("required", ()):
             if key not in value:
                 problems.append(f"{path}.{key}: missing")
         props = schema.get("properties", {})
-        if schema.get("additionalProperties") is False:
+        addl = schema.get("additionalProperties")
+        if addl is False:
             for key in value:
                 if key not in props:
-                    problems.append(f"{path}.{key}: not a field of this schema")
+                    if reveal:
+                        problems.append(f"{path}.{key}: not a field of this schema")
+                    else:
+                        problems.append(f"{path}.<key>: not a field of this schema "
+                                        "(pass --show-secrets to see it)")
         for key, sub in props.items():
             if key in value:
-                _walk(value[key], sub, f"{path}.{key}", problems, root)
+                _walk(value[key], sub, f"{path}.{key}", problems, root, reveal)
     elif isinstance(value, list) and "items" in schema:
         for i, item in enumerate(value):
-            _walk(item, schema["items"], f"{path}[{i}]", problems, root)
+            _walk(item, schema["items"], f"{path}[{i}]", problems, root, reveal)
 
 
-def validate_against_schema(rec):
+def validate_against_schema(rec, reveal=True):
     """Problems of ``rec`` against ``SCHEMA`` alone (type, required,
     unknown-field and enum/pattern checks); does not check the business
     rules ``validate`` adds on top. ``_walk`` already handles an object's
     own ``required``/``properties``/``additionalProperties`` generically,
     including at this top level, so this is the one call that needed --
-    no separate hand-written required/unknown-field loop duplicating it."""
+    no separate hand-written required/unknown-field loop duplicating it.
+    ``reveal`` is ``_walk``'s own -- see its docstring."""
     problems = []
-    _walk(rec, SCHEMA, "$", problems)
+    _walk(rec, SCHEMA, "$", problems, reveal=reveal)
     return problems
 
 
@@ -263,17 +319,22 @@ def new_record(**values):
     return rec
 
 
-def validate(rec):
+def validate(rec, reveal=True):
     """Problems with a record, as a list of strings; empty when it is
     valid. First checks ``rec`` against the JSON Schema file, then the
     business rules it cannot express (a record either has a timing result,
     an error or a skip reason, never more than one of those; percentiles in
-    order; identity fields that are empty strings instead of missing)."""
-    problems = validate_against_schema(rec)
+    order; identity fields that are empty strings instead of missing).
+    ``reveal`` is ``_walk``'s own -- see its docstring."""
+    problems = validate_against_schema(rec, reveal)
     if problems:
         return problems
     if rec["record"] != SCHEMA_ID:
-        problems.append(f"record is {rec['record']!r}, expected {SCHEMA_ID!r}")
+        if reveal:
+            problems.append(f"record is {rec['record']!r}, expected {SCHEMA_ID!r}")
+        else:
+            problems.append("record does not match the expected schema identifier "
+                            "(pass --show-secrets to see it)")
     for name in ("run_id", "attempt"):
         try:
             ids.validate_run_id(rec[name])
@@ -281,8 +342,18 @@ def validate(rec):
             # run_id and attempt being non-empty strings is not enough:
             # they must also be Pod-label-safe (section 9), the way
             # ids.validate_run_id itself requires of every CLI- or
-            # environment-supplied value.
-            problems.append(f"{name}: {e}")
+            # environment-supplied value. ids.RunIdentityError's own
+            # message embeds the raw value unconditionally (ids.py has
+            # no reveal gate of its own); every other business-rule
+            # message below that could otherwise print a real value is
+            # gated by reveal the same way validate_against_schema's
+            # own const/enum/pattern/minimum messages already are, so
+            # this one -- coming from a different module -- must not
+            # quietly bypass that gate.
+            if reveal:
+                problems.append(f"{name}: {e}")
+            else:
+                problems.append(f"{name} is not a valid accelbench id (pass --show-secrets to see it)")
     for name, value in (("run_id", rec["run_id"]),
                         ("attempt", rec["attempt"]),
                         ("interleave_group_id", rec["interleave_group_id"]),
@@ -334,9 +405,10 @@ class InvalidRecord(ValueError):
     """A record that ``validate`` rejects."""
 
 
-def check(rec):
-    """Raise ``InvalidRecord`` (a ``ValueError``) when ``validate`` finds problems."""
-    problems = validate(rec)
+def check(rec, reveal=True):
+    """Raise ``InvalidRecord`` (a ``ValueError``) when ``validate`` finds
+    problems. ``reveal`` is ``_walk``'s own -- see its docstring."""
+    problems = validate(rec, reveal)
     if problems:
         raise InvalidRecord("; ".join(problems))
 
