@@ -20,7 +20,23 @@ spec:
 {{- $sharingLabel := (default (dict) .Values.accelerator).sharingLabel }}
 {{- $mpsLabel := (default (dict) .Values.accelerator).mpsLabel }}
 {{- $hasMethodLabel := and $methodLabel $methodLabel.key }}
-{{- $hasSharingLabel := and $sharingLabel $sharingLabel.key }}
+{{- /*
+issue #162: capacity-pool.nvidia162 (templates/_helpers.tpl) is the one
+place accelerator.nvidiaVisibility is derived into the actual
+nvidia.com/device-plugin.config label value and the EC2NodeClass name
+this pool's nodeClassRef uses -- see that helper's own comment. For a
+device-plugin-method pool ($nv.isDevicePlugin), this label is ALWAYS
+rendered with the chart-owned key and the derived value, replacing the
+verbatim accelerator.sharingLabel rendering below -- a device-plugin pool
+with no label at all would silently select the device-plugin add-on's
+own config.default ("whole", unsuffixed/legacy), which is exactly the
+leak issue #162 closes by default. Every other pool keeps rendering
+accelerator.sharingLabel verbatim, unchanged from before issue #162
+existed (a non-device-plugin use of this generic field is not something
+this chart derives or suffixes).
+*/}}
+{{- $nv := include "capacity-pool.nvidia162" . | fromJson }}
+{{- $hasSharingLabel := or (and $sharingLabel $sharingLabel.key) $nv.isDevicePlugin }}
 {{- $hasMpsLabel := and $mpsLabel $mpsLabel.key }}
 {{- /*
 distai.dev/efa-attached must mean an EFA device is actually attached, not
@@ -45,7 +61,11 @@ least one efa-only entry is the actual signal.
         {{ $methodLabel.key | quote }}: {{ $methodLabel.value | toString | quote }}
 {{- end }}
 {{- if $hasSharingLabel }}
+{{- if $nv.isDevicePlugin }}
+        "nvidia.com/device-plugin.config": {{ $nv.labelValue | quote }}
+{{- else }}
         {{ $sharingLabel.key | quote }}: {{ $sharingLabel.value | toString | quote }}
+{{- end }}
 {{- end }}
 {{- if $hasMpsLabel }}
         {{ $mpsLabel.key | quote }}: {{ $mpsLabel.value | toString | quote }}
@@ -72,7 +92,22 @@ least one efa-only entry is the actual signal.
       nodeClassRef:
         group: karpenter.k8s.aws
         kind: EC2NodeClass
-        name: {{ .Values.pool.name | quote }}
+        # issue #162: for a device-plugin-method pool, this is the ONE
+        # field write (together with the nvidia.com/device-plugin.config
+        # label above, in this same NodePool object) that
+        # accelerator.nvidiaVisibility controls -- $nv.activeClassName is
+        # either {{ .Values.pool.name | quote }} (legacy, no userData) or
+        # its own "-nvfixed" name (userData present), never a third value;
+        # ec2nodeclass.yaml's own $amiFamilySupported check (the same
+        # condition check_chart_renders.py calls want_fixed_nc_rendered)
+        # decides whether the "-nvfixed" object exists at all -- on a
+        # supported amiFamily it always does, regardless of
+        # nvidiaVisibility; on an unsupported one, a "legacy" pool gets
+        # only the plain object and a "fixed" pool fails the render
+        # outright, so activeClassName never resolves to "-nvfixed" on an
+        # amiFamily where that object does not exist, and this name
+        # never points at an object Helm has pruned.
+        name: {{ (default .Values.pool.name $nv.activeClassName) | quote }}
       requirements:
 {{ include "capacity-pool.requirements" . | fromJsonArray | toYaml | indent 8 }}
 {{- with include "capacity-pool.taints" . | fromJsonArray }}

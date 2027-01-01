@@ -1,0 +1,20 @@
+# Static-check input (0.static.sh), issue #162: a device-plugin-method
+# pool that sets accelerator.sharingLabel.value (an MPS base name, never
+# spelled with the "-fixed" suffix -- see the two
+# nvidia162-sharing-label-ends-fixed-*.yaml must-fail fixtures for that)
+# AND explicitly sets accelerator.nvidiaVisibility: fixed. The chart must
+# derive "mps-2-fixed", not leave it unsuffixed, as the NodePool's own
+# nvidia.com/device-plugin.config label value.
+clusterName: static-check-cluster
+nodeRole: static-check-node-role
+pool:
+  name: accel-team-c
+accelerator:
+  resourceName: nvidia.com/gpu
+  methodLabel:
+    key: distai.dev/nvidia-gpu-method
+    value: device-plugin
+  sharingLabel:
+    key: nvidia.com/device-plugin.config
+    value: mps-2
+  nvidiaVisibility: fixed

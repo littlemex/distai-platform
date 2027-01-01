@@ -1,0 +1,53 @@
+{
+  "_source": {
+    "instanceType": "p5.4xlarge",
+    "region": "ap-northeast-1",
+    "capturedUtc": "2026-12-31",
+    "command": "aws ec2 describe-instance-types --instance-types p5.4xlarge --query 'InstanceTypes[0].{GpuInfo:GpuInfo,NetworkInfo:NetworkInfo}' --output json"
+  },
+  "GpuInfo": {
+    "Gpus": [
+      {
+        "Name": "H100",
+        "Manufacturer": "NVIDIA",
+        "Count": 1,
+        "LogicalGpuCount": 1,
+        "GpuPartitionSize": 1.0,
+        "Workloads": ["ml-ai"],
+        "MemoryInfo": {
+          "SizeInMiB": 81920
+        }
+      }
+    ],
+    "TotalGpuMemoryInMiB": 81920
+  },
+  "NetworkInfo": {
+    "NetworkPerformance": "100 Gigabit",
+    "MaximumNetworkInterfaces": 4,
+    "MaximumNetworkCards": 1,
+    "DefaultNetworkCardIndex": 0,
+    "NetworkCards": [
+      {
+        "NetworkCardIndex": 0,
+        "NetworkPerformance": "100 Gigabit",
+        "MaximumNetworkInterfaces": 4,
+        "BaselineBandwidthInGbps": 100.0,
+        "PeakBandwidthInGbps": 100.0,
+        "DefaultEnaQueueCountPerInterface": 16
+      }
+    ],
+    "Ipv4AddressesPerInterface": 30,
+    "Ipv6AddressesPerInterface": 30,
+    "Ipv6Supported": true,
+    "EnaSupport": "required",
+    "EfaSupported": true,
+    "EfaInfo": {
+      "MaximumEfaInterfaces": 1
+    },
+    "EncryptionInTransitSupported": true,
+    "EnaSrdSupported": true,
+    "FlexibleEnaQueuesSupport": "unsupported",
+    "SecondaryNetworkSupported": false,
+    "Ipv4AddressesPerSecondaryInterface": 0
+  }
+}

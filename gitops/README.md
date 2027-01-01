@@ -487,6 +487,25 @@ use it. `cells/dp-a19-gpu-r3/capacity-pool/gpu.yaml` and
 `cells/dp-a19-trn-r3/capacity-pool/trn.yaml` are the device-plugin-method
 pools the light-tier e2e launches nodes from.
 
+Issue [#162](https://github.com/littlemex/distai-platform/issues/162)
+(a Pod requesting zero `nvidia.com/gpu` must not be able to see every
+GPU on the node regardless) is **not** closed by this advertiser's own
+`deviceListStrategy` setting alone: it needs `capacity-pool`'s own
+`EC2NodeClass.spec.userData` (`charts/capacity-pool/files/
+nvidia-toolkit-config.sh`) as well, which this chart renders for every
+*NVIDIA* device-plugin-method pool by default (`accelerator.nvidiaVisibility`,
+secure unless a pool explicitly opts out) -- today
+`cells/dp-a19-gpu-r3/capacity-pool/gpu.yaml` and
+`cells/dp-34-jobset-r1/capacity-pool/gpu.yaml`, not
+`cells/dp-a19-trn-r3/capacity-pool/trn.yaml` (Neuron, not NVIDIA) and not
+a `dra`-method pool. A DRA node installs the same
+`nvidia-container-toolkit`, and that toolkit's own prestart hook does
+not care which allocation mechanism assigned the device, so a DRA node
+is likely still exposed to the same leak; this has not been tested, and
+is not claimed either way here (tracked in #188). See `charts/capacity-pool`'s own README
+for the full mechanism and why a boot-time file edit was chosen over a
+DaemonSet.
+
 EFA has no vendor of its own (#19 Decision 4: "EFA | Same as the GPU on
 the node"), so it does not add a sixth row to the table above:
 `accel-efa-device-plugin-nvidia` selects

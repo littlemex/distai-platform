@@ -90,9 +90,17 @@ records the digest this PR's real run actually used.
 
 ## Instance profiles: extended, not re-derived
 
-`profiles/g6e-overlay.conf` adds `g6e.12xlarge`/`g6e.48xlarge` rows upstream
-does not have. The EFA and ENA device counts trace to this repository's own
-measured source — issue [#50](https://github.com/littlemex/distai-platform/issues/50)'s
+`profiles/overlay.conf` adds `g6e.12xlarge`/`g6e.48xlarge`/`p5.4xlarge` rows
+upstream does not have (the last one from issue
+[#179](https://github.com/littlemex/distai-platform/issues/179): the
+vendored file covers only the 8-GPU P5 sizes, not the single-GPU
+`p5.4xlarge`, the single-GPU H100 size and the size a single-GPU tool such
+as `kernel-bench` runs on). The file is named
+`overlay.conf`, not `g6e-overlay.conf`: it is the one place this platform
+adds any instance type the vendored file does not already cover, not a
+g6e-specific extension. The EFA and ENA device counts trace to this
+repository's own measured source: for the g6e rows, issue
+[#50](https://github.com/littlemex/distai-platform/issues/50)'s
 `gitops/charts/capacity-pool/tools/` generator and its committed
 `fixtures/*.describe.json` (a real `aws ec2 describe-instance-types`
 response, captured once, by hand): EFA count is the fixture's own
@@ -100,16 +108,29 @@ response, captured once, by hand): EFA count is the fixture's own
 `gitops/tests/check_nic_layout.py`'s own `GROUND_TRUTH` table by
 `tests/0.static.sh`; ENA count is inferred from the same fixture (only
 network card 0 carries the primary `interface` entry in both types'
-`*.networkInterfaces.yaml`), not a separately measured field. GPU count and
-the absence of NVLink are AWS's own published instance-type specification
-(a doc page), not re-derived from the fixture, which carries no GPU
-information at all. See the comment header in `profiles/g6e-overlay.conf`
-for exactly which source backs which field.
+`*.networkInterfaces.yaml`), not a separately measured field. For
+`p5.4xlarge`, which no capacity-pool NodePool targets and so was never
+captured by #50's generator, a dedicated `aws ec2 describe-instance-types`
+call was run and committed instead, as its own fixture
+(`tests/fixtures/p5.4xlarge.describe.json`, cross-checked against this row
+by `tests/0.static.sh` the same way the g6e rows are cross-checked against
+their own fixtures -- not cross-checked against `check_nic_layout.py`,
+which has no entry for `p5.4xlarge`). The committed g6e fixtures contain no
+GPU information, so GPU count and NVLink for the g6e rows come from AWS's
+own published instance-type specification (a doc page) instead. **This does
+not generalize to `p5.4xlarge`**: its GPU count is read directly from its
+own fixture's `GpuInfo.Gpus[0].Count` field, not a doc page (the two happen
+to agree, but the source is the API response); NVLink is `false` simply
+because `GpuInfo.Gpus[0].Count == 1` leaves no second GPU on the host to
+link to, which is also not a doc-page fact. See the comment header in
+`profiles/overlay.conf` for exactly which source backs which field, row by
+row.
 
 | Instance type | GPUs (source) | EFA devices (source) | ENA devices (source) | NVLink (source) |
 | --- | --- | --- | --- | --- |
 | `g6e.12xlarge` | 4x L40S (official spec) | 1 (measured, #50 fixture) | 1 (inferred, #50 fixture) | No (official spec) |
 | `g6e.48xlarge` | 8x L40S (official spec) | 4 (measured, #50 fixture) | 1 (inferred, #50 fixture) | No (official spec) |
+| `p5.4xlarge` | 1x H100 (measured, own fixture's `GpuInfo.Gpus[0].Count`) | 1 (measured, own fixture's `EfaInfo.MaximumEfaInterfaces`) | 1 (inferred: the only network card carries the primary interface) | No (one GPU, nothing to link to) |
 | `p4d.24xlarge` (reference) | 8x A100 (upstream's own table) | 4 (upstream's own table, cross-checked against #50's `GROUND_TRUTH`) | 1 | Yes |
 
 The expected EFA count above is the instance type's maximum
@@ -118,7 +139,9 @@ interfaces than the type supports will always report a mismatch here by
 design — this tool has no way to distinguish "attached fewer on purpose"
 from "attached the wrong number by mistake," the exact ambiguity issue #30
 opens with, so it always expects the maximum and treats anything else as a
-defect to confirm by hand.
+defect to confirm by hand. A `p5.4xlarge` with no EFA interface fails check
+2 (`expected=1, detected=0`). Attach one EFA interface to the node before
+running this check.
 
 ### NCCL bandwidth is out of scope for this pre-flight
 

@@ -73,6 +73,13 @@ values:
     methodLabel:
       key: distai.dev/nvidia-gpu-method
       value: device-plugin
+# issue #162: this pool sets neither sharingLabel nor nvidiaVisibility --
+# a device-plugin-method pool is secure by default
+# (templates/_helpers.tpl's own "capacity-pool.nvidia162"): the chart
+# derives the "whole-fixed" config.map entry and the "-nvfixed"
+# EC2NodeClass on its own. See this chart's own README "NVIDIA GPU
+# visibility leak" section for what that default means and how to opt
+# out of it.
 valuesFrom:
   # The Cluster generator's own "name" field: this cell's cluster_name.
   - helmKey: clusterName

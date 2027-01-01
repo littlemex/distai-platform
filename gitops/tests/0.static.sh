@@ -121,6 +121,12 @@ WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "${WORK_DIR}"' EXIT
 
 failures=0
+# Populated by the capacity-pool render loop below (issue #162) with
+# every device-plugin cell's own rendered nvidia.com/device-plugin.config
+# label value; declared here (not only inside that loop's own `if`) so
+# `set -u` does not fail when no cells/*/capacity-pool/*.yaml exists at
+# all and the loop below never runs.
+cp_device_plugin_labels=()
 # Accumulates every failure and keeps going -- right for independent,
 # stateless static checks, where one bad chart should not hide a problem
 # in an unrelated one (#63, filed as #61 item 4; see 1.e2e.sh's own
@@ -168,6 +174,10 @@ required_files=(
   "addons/accel-device-classes/addon.yaml"
   "addons/accel-efa-device-plugin-nvidia/addon.yaml"
   "addons/accel-efa-device-plugin-neuron/addon.yaml"
+  # Issue #162: closes the GPU-visibility leak at node boot, via
+  # charts/capacity-pool's own EC2NodeClass.spec.userData (see that chart's own README) --
+  # not a separate add-on or chart.
+  "charts/capacity-pool/files/nvidia-toolkit-config.sh"
   "charts/capacity-pool/Chart.yaml"
   "charts/accel-device-classes/Chart.yaml"
   "charts/smoke/Chart.yaml"
@@ -507,6 +517,205 @@ if [[ "${#cell_capacity_pool_files[@]}" -ge 1 ]]; then
     run_check "helm template charts/capacity-pool (values from ${cp_label}/$(basename "${cp_file}"))" \
       bash -c "'${HELM}' template capacity-pool-e2e '${GITOPS_ROOT}/charts/capacity-pool' -f '${CP_VALUES}' > '${RENDERED_DIR}/capacity-pool-${cp_label}.yaml'"
   done
+  # A cell's own accelerator.methodLabel.key == "distai.dev/nvidia-gpu-method"
+  # and .value == "device-plugin" together are the ONLY trigger (secure by
+  # default, templates/_helpers.tpl's own "capacity-pool.nvidia162") -- a
+  # Neuron-method cell carries the same value under a different key and
+  # must not trigger it; there is no separate opt-in field a
+  # real NVIDIA cell can lose while still being a device-plugin pool, so this
+  # check cannot pass vacuously just because both real cells stopped
+  # setting some flag: it demands the "-fixed"/"-nvfixed" resolution for
+  # EVERY device-plugin cell unless that cell explicitly spells
+  # nvidiaVisibility: legacy, checked per cell, not only "at least one
+  # cell still opts in". One rule covers every device-plugin cell, the
+  # same one templates/ec2nodeclass.yaml and check_chart_renders.py's own
+  # want_fixed_nc_rendered apply, computed below by cp_want_two_nc():
+  # on a supported amiFamily, both EC2NodeClass documents (the
+  # "-nvfixed" one included, with its own set_bool lines) render
+  # regardless of the pool's own resolved visibility; on an amiFamily the
+  # toolkit script is not verified for, a legacy pool renders only the
+  # plain object with no userData at all, and a fixed pool fails the
+  # render outright -- never reaching this per-cell loop at all, since a
+  # failed `helm template` leaves no ${cp_rendered} file for that cell
+  # (no real committed cell is in this combination; the dedicated
+  # must-fail fixture nvidia162-custom-ami-rejected.yaml pins it
+  # separately, in section 5b below, not here). When two documents are wanted,
+  # the NodePool's nodeClassRef must end in "-nvfixed" unless that cell
+  # explicitly opted out. A non-device-plugin cell is unaffected, exactly
+  # as before issue #162 existed: one EC2NodeClass, no userData.
+  #
+  # cp_want_two_nc is exercised directly below, against all eight
+  # combinations of its three boolean-ish inputs, compared with a
+  # hand-written table of what templates/ec2nodeclass.yaml's own
+  # condition should produce for each -- not against the template
+  # itself, before the real per-cell loop ever calls it: no committed
+  # cell today is both legacy and on an unsupported amiFamily, so that
+  # combination would otherwise go untested by this loop.
+  cp_want_two_nc() {
+    local dp="$1" ami_supported="$2" vis="$3"
+    if [[ "${dp}" -eq 1 ]] && { [[ "${ami_supported}" -eq 1 ]] || [[ "${vis}" == "fixed" ]]; }; then
+      echo 1
+    else
+      echo 0
+    fi
+  }
+  cp_want_two_nc_failures=0
+  while read -r cp_case_dp cp_case_ami cp_case_vis cp_case_want; do
+    cp_case_got="$(cp_want_two_nc "${cp_case_dp}" "${cp_case_ami}" "${cp_case_vis}")"
+    if [[ "${cp_case_got}" == "${cp_case_want}" ]]; then
+      echo "PASS cp_want_two_nc(is_device_plugin=${cp_case_dp}, ami_family_supported=${cp_case_ami}, resolved_visibility=${cp_case_vis}) == ${cp_case_want}"
+    else
+      echo "FAIL cp_want_two_nc(is_device_plugin=${cp_case_dp}, ami_family_supported=${cp_case_ami}, resolved_visibility=${cp_case_vis}): want ${cp_case_want}, got ${cp_case_got}"
+      cp_want_two_nc_failures=$((cp_want_two_nc_failures + 1))
+    fi
+  done <<'CP_WANT_TWO_NC_CASES'
+1 1 fixed 1
+1 1 legacy 1
+1 0 fixed 1
+1 0 legacy 0
+0 1 fixed 0
+0 1 legacy 0
+0 0 fixed 0
+0 0 legacy 0
+CP_WANT_TWO_NC_CASES
+  if [[ "${cp_want_two_nc_failures}" -eq 0 ]]; then
+    echo "PASS cp_want_two_nc() matches the hand-written table above, on all 8 combinations of its 3 inputs"
+  else
+    echo "FAIL cp_want_two_nc() diverges from the hand-written table above on ${cp_want_two_nc_failures} input combination(s)"
+    failures=$((failures + cp_want_two_nc_failures))
+  fi
+  #
+  # cp_device_plugin_labels collects every device-plugin cell's own
+  # rendered nvidia.com/device-plugin.config label value, so it can be
+  # checked below (Half 2) against the actual keys in
+  # accel-nvidia-device-plugin's own config.map -- a cell
+  # whose label resolves to a name config.map no longer has must fail
+  # there, not only pass this per-cell structural check.
+  cp_userdata_mismatch=0
+  cp_device_plugin_labels=()
+  for cp_file in "${cell_capacity_pool_files[@]}"; do
+    cp_label="$(basename "$(dirname "$(dirname "${cp_file}")")")-$(basename "${cp_file}" .yaml)"
+    cp_rendered="${RENDERED_DIR}/capacity-pool-${cp_label}.yaml"
+    # Both the key and the value, never the value alone: a Neuron-method
+    # pool's own methodLabel also carries value: device-plugin (#19
+    # Decision 2's own shared opt-in value), so matching value alone
+    # would wrongly scope a Neuron cell like dp-a19-trn-r3 into this
+    # NVIDIA-only check.
+    if grep -qE '^\s*key:\s*distai\.dev/nvidia-gpu-method\s*$' "${cp_file}" \
+        && grep -qE '^\s*value:\s*device-plugin\s*$' "${cp_file}"; then
+      cp_is_device_plugin=1
+    else
+      cp_is_device_plugin=0
+    fi
+    if [[ "${cp_is_device_plugin}" -eq 1 ]]; then
+      # Mirrors check_chart_renders.py's own ami_family_supported: the
+      # chart's values.yaml defaults amiFamily to AL2023, so a cell that
+      # omits the field entirely still renders against that default, not
+      # against an empty string that would never match.
+      cp_ami_family="$(grep -E '^\s*amiFamily:' "${cp_file}" | head -1 | sed -E 's/^[[:space:]]*amiFamily:[[:space:]]*//; s/[[:space:]]*$//; s/^"//; s/"$//' || true)"
+      if [[ -z "${cp_ami_family}" || "${cp_ami_family}" == "AL2023" ]]; then
+        cp_ami_supported=1
+      else
+        cp_ami_supported=0
+      fi
+      if grep -qE '^\s*nvidiaVisibility:\s*legacy\s*$' "${cp_file}"; then
+        cp_resolved_visibility="legacy"
+        cp_want_suffix=""
+      else
+        cp_resolved_visibility="fixed"
+        cp_want_suffix="-nvfixed"
+      fi
+      if [[ "$(cp_want_two_nc "${cp_is_device_plugin}" "${cp_ami_supported}" "${cp_resolved_visibility}")" -eq 1 ]]; then
+        cp_want_nc_count=2
+      else
+        cp_want_nc_count=1
+      fi
+      if [[ -f "${cp_rendered}" ]]; then
+        cp_nc_count="$(grep -c '^kind: EC2NodeClass' "${cp_rendered}" || true)"
+      else
+        cp_nc_count=0
+      fi
+      if [[ "${cp_nc_count}" -ne "${cp_want_nc_count}" ]]; then
+        echo "FAIL ${cp_label} is a device-plugin pool but its render has ${cp_nc_count} EC2NodeClass document(s), want ${cp_want_nc_count} (is_device_plugin=1, ami_family_supported=${cp_ami_supported}, resolved_visibility=${cp_resolved_visibility})"
+        cp_userdata_mismatch=$((cp_userdata_mismatch + 1))
+      fi
+      if [[ "${cp_want_nc_count}" -eq 2 ]]; then
+        if [[ -f "${cp_rendered}" ]] && grep -q 'set_bool accept-nvidia-visible-devices-envvar-when-unprivileged false' "${cp_rendered}" \
+            && grep -q 'set_bool accept-nvidia-visible-devices-as-volume-mounts true' "${cp_rendered}"; then
+          :
+        else
+          echo "FAIL ${cp_label} is a device-plugin pool but its render is missing issue #162's config.toml edits"
+          cp_userdata_mismatch=$((cp_userdata_mismatch + 1))
+        fi
+      else
+        if [[ -f "${cp_rendered}" ]] && grep -q '^\s*userData:' "${cp_rendered}"; then
+          echo "FAIL ${cp_label} is a legacy pool on an amiFamily the toolkit script is not verified for, but its render still has a spec.userData"
+          cp_userdata_mismatch=$((cp_userdata_mismatch + 1))
+        fi
+      fi
+      cp_nodeclassref_name="$( [[ -f "${cp_rendered}" ]] && awk '
+        /nodeClassRef:/ { f=1; next }
+        f && /^[[:space:]]*#/ { next }
+        f && /^[[:space:]]*name:/ { sub(/^[[:space:]]*name:[[:space:]]*/, ""); print; exit }
+        f && /^[[:space:]]*requirements:/ { exit }
+      ' "${cp_rendered}" || true)"
+      if [[ -n "${cp_want_suffix}" ]]; then
+        if [[ "${cp_nodeclassref_name}" == *"-nvfixed"* ]]; then
+          :
+        else
+          echo "FAIL ${cp_label} is a device-plugin pool not opted out, but its NodePool's nodeClassRef (${cp_nodeclassref_name}) does not reference the -nvfixed EC2NodeClass"
+          cp_userdata_mismatch=$((cp_userdata_mismatch + 1))
+        fi
+      else
+        if [[ "${cp_nodeclassref_name}" == *"-nvfixed"* ]]; then
+          echo "FAIL ${cp_label} sets nvidiaVisibility: legacy, but its NodePool's nodeClassRef (${cp_nodeclassref_name}) still references the -nvfixed EC2NodeClass"
+          cp_userdata_mismatch=$((cp_userdata_mismatch + 1))
+        fi
+      fi
+      # Collect this cell's own rendered nvidia.com/device-plugin.config
+      # label value: checked below, after the device-plugin addon's own
+      # config.map is parsed, to confirm every real cell's resolved
+      # label actually names a key that exists there -- not only that
+      # this cell's own render is internally consistent.
+      # templates/nodepool.yaml renders this key itself quoted
+      # ("nvidia.com/device-plugin.config": "whole-fixed"), so the match
+      # and strip below both account for the quote landing between the
+      # key and the colon, not only around the value.
+      cp_dp_label_value="$( [[ -f "${cp_rendered}" ]] && awk '
+        /"nvidia\.com\/device-plugin\.config"[[:space:]]*:/ {
+          sub(/^.*"nvidia\.com\/device-plugin\.config"[[:space:]]*:[[:space:]]*/, "")
+          gsub(/"/, "")
+          print
+          exit
+        }
+      ' "${cp_rendered}" || true)"
+      if [[ -n "${cp_dp_label_value}" ]]; then
+        cp_device_plugin_labels+=("${cp_dp_label_value}")
+      else
+        echo "FAIL ${cp_label} is a device-plugin pool but no nvidia.com/device-plugin.config label value could be read from its render"
+        cp_userdata_mismatch=$((cp_userdata_mismatch + 1))
+      fi
+    else
+      if [[ -f "${cp_rendered}" ]]; then
+        cp_nc_count="$(grep -c '^kind: EC2NodeClass' "${cp_rendered}" || true)"
+      else
+        cp_nc_count=0
+      fi
+      if [[ "${cp_nc_count}" -ne 1 ]]; then
+        echo "FAIL ${cp_label} is not a device-plugin pool but its render has ${cp_nc_count} EC2NodeClass document(s), want 1"
+        cp_userdata_mismatch=$((cp_userdata_mismatch + 1))
+      fi
+      if [[ -f "${cp_rendered}" ]] && grep -q '^\s*userData:' "${cp_rendered}"; then
+        echo "FAIL ${cp_label} is not a device-plugin pool but its rendered EC2NodeClass still has a spec.userData"
+        cp_userdata_mismatch=$((cp_userdata_mismatch + 1))
+      fi
+    fi
+  done
+  if [[ "${cp_userdata_mismatch}" -eq 0 ]]; then
+    echo "PASS every cells/*/capacity-pool/*.yaml's rendered EC2NodeClass pairing matches its own resolved accelerator.nvidiaVisibility (issue #162, ${#cell_capacity_pool_files[@]} file(s))"
+  else
+    failures=$((failures + cp_userdata_mismatch))
+  fi
 fi
 if [[ "${#cell_smoke_files[@]}" -ge 1 ]]; then
   run_check "helm lint charts/smoke" "${HELM}" lint "${GITOPS_ROOT}/charts/smoke"
@@ -594,6 +803,120 @@ if [[ -f "${OPTIONAL_POOL_ADDON}" ]]; then
   fi
 fi
 
+# issue #162 (see charts/capacity-pool's own README): the fix is two coupled halves, and this
+# block must fail if either one is missing from the tree, not merely
+# "render successfully when present" -- removing one half by accident
+# (or a future edit silently dropping it) must turn this test red.
+#
+# Half 1: charts/capacity-pool's EC2NodeClass.spec.userData embeds
+# files/nvidia-toolkit-config.sh (with every full-line comment stripped
+# at render time, not a second, hand re-typed copy of the edit logic),
+# rendered for the "-nvfixed" EC2NodeClass of a device-plugin pool on a
+# supported amiFamily (AL2023 today), regardless of that pool's own
+# resolved accelerator.nvidiaVisibility -- on an unsupported amiFamily,
+# a "legacy" pool never gets a "-nvfixed" object at all, and a "fixed"
+# pool fails the render outright instead of getting one. The script's
+# own two set_bool calls are checked here; every real cell's
+# actual rendered output, checked against that same cell's own resolved
+# visibility, is checked above, immediately after the existing per-cell
+# capacity-pool render loop (not duplicated here against a synthetic
+# minimal-values render).
+TOOLKIT_SCRIPT="${GITOPS_ROOT}/charts/capacity-pool/files/nvidia-toolkit-config.sh"
+if [[ -f "${TOOLKIT_SCRIPT}" ]]; then
+  if grep -q 'set_bool accept-nvidia-visible-devices-envvar-when-unprivileged false' "${TOOLKIT_SCRIPT}" \
+      && grep -q 'set_bool accept-nvidia-visible-devices-as-volume-mounts true' "${TOOLKIT_SCRIPT}"; then
+    echo "PASS charts/capacity-pool/files/nvidia-toolkit-config.sh sets both config.toml keys issue #162 requires"
+  else
+    echo "FAIL charts/capacity-pool/files/nvidia-toolkit-config.sh is missing one or both of the two config.toml key edits issue #162 requires"
+    failures=$((failures + 1))
+  fi
+  # A plain `set -euo pipefail` does not propagate the ERR trap into a
+  # function (set_bool, nvidia_capable) -- `set -E` (errtrace) is
+  # required for fail_closed to actually fire on a failure inside one of
+  # those functions. Checked statically here so deleting -E regresses
+  # this even if nobody runs check_nvidia_toolkit_config.sh's own
+  # mktemp/mv-failure-style scenarios by hand.
+  if grep -qE '^set -Eeuo pipefail' "${TOOLKIT_SCRIPT}"; then
+    echo "PASS charts/capacity-pool/files/nvidia-toolkit-config.sh sets -E (errtrace) so its ERR trap reaches failures inside a function"
+  else
+    echo "FAIL charts/capacity-pool/files/nvidia-toolkit-config.sh does not set -E (errtrace) -- a failure inside set_bool() or nvidia_capable() would not reach fail_closed"
+    failures=$((failures + 1))
+  fi
+  # Whether fail_closed actually masks kubelet before attempting
+  # shutdown, in the order that matters, is exercised on a real run by
+  # check_nvidia_toolkit_config.sh's own scenarios (stub call order,
+  # not a grep against this file, which would also match a comment that
+  # merely mentions the command without the code actually calling it);
+  # not repeated here.
+  # nvidia_capable() must not shell out to lspci through a pipe into
+  # grep -q: that pipeline is a SIGPIPE/pipefail false-negative hazard
+  # (see the script's own comment); it reads /sys/bus/pci/devices
+  # directly instead.
+  if grep -vE '^[[:space:]]*#' "${TOOLKIT_SCRIPT}" | grep -q 'lspci'; then
+    echo "FAIL charts/capacity-pool/files/nvidia-toolkit-config.sh shells out to lspci -- nvidia_capable() must read /sys/bus/pci/devices/*/vendor directly instead"
+    failures=$((failures + 1))
+  else
+    echo "PASS charts/capacity-pool/files/nvidia-toolkit-config.sh does not depend on lspci"
+  fi
+else
+  echo "FAIL charts/capacity-pool/files/nvidia-toolkit-config.sh does not exist (issue #162's userData half is missing)"
+  failures=$((failures + 1))
+fi
+
+# Half 1b: the edit logic itself is exercised against four fixture FILES
+# (active key, commented key, missing key with a trailing table, key
+# present only inside a later table), reused and combined across this
+# script's own SCENARIOS -- key already set, key commented out, key
+# absent with a trailing table, key hidden inside a later table, a
+# missing config file both while NVIDIA-capable (must fail closed) and
+# while not (a no-op), the mask-escalation path on a kubelet.service
+# that cannot be masked, second-run idempotency, and an injected
+# failure of each of mktemp/awk/the final mv/set_bool's own internal
+# rename -- see tests/fixtures/capacity-pool/nvidia-toolkit-config/ and
+# tests/check_nvidia_toolkit_config.sh for the exact, current list.
+TOOLKIT_CONFIG_FIXTURE_TEST="${GITOPS_ROOT}/tests/check_nvidia_toolkit_config.sh"
+if [[ -f "${TOOLKIT_CONFIG_FIXTURE_TEST}" ]]; then
+  run_check "tests/check_nvidia_toolkit_config.sh (issue #162 fixtures)" bash "${TOOLKIT_CONFIG_FIXTURE_TEST}"
+else
+  echo "FAIL gitops/tests/check_nvidia_toolkit_config.sh does not exist (issue #162's fixture-based edit-logic test is missing)"
+  failures=$((failures + 1))
+fi
+
+# Half 2: addons/accel-nvidia-device-plugin/addon.yaml's own
+# values.config.map sets flags.plugin.deviceListStrategy: volume-mounts
+# on every "-fixed" named config and not on any other -- the device
+# plugin's own half of issue #162, independent of half 1 above.
+# check_device_plugin_config_map.py parses values.config.map (and each
+# entry's own embedded YAML document) for real, by name, rather than
+# grepping the raw file text for the setting string anywhere at all: a
+# grep that only counts occurrences stays green after deleting the
+# setting from one real entry as long as a sibling entry (or a comment)
+# still mentions the same string.
+DEVICE_PLUGIN_ADDON="${GITOPS_ROOT}/addons/accel-nvidia-device-plugin/addon.yaml"
+if [[ -f "${DEVICE_PLUGIN_ADDON}" ]]; then
+  run_check "device-plugin config.map self-test (check_device_plugin_config_map.py --selftest)" \
+    "${UV}" run --no-project -q --with "pyyaml==${PYTHON_YAML_VERSION}" \
+    python3 "${SCRIPT_DIR}/check_device_plugin_config_map.py" --selftest
+  run_check "device-plugin config.map (check_device_plugin_config_map.py)" \
+    "${UV}" run --no-project -q --with "pyyaml==${PYTHON_YAML_VERSION}" \
+    python3 "${SCRIPT_DIR}/check_device_plugin_config_map.py" "${DEVICE_PLUGIN_ADDON}"
+  # Cross-check every real device-plugin cell's own rendered label
+  # (collected above, in the capacity-pool render loop) against the
+  # config.map keys that actually exist -- a label resolving to a name
+  # that was deleted from config.map must fail here, not only pass the
+  # per-cell structural check above.
+  if [[ "${#cp_device_plugin_labels[@]}" -ge 1 ]]; then
+    run_check "device-plugin config.map covers every real cell's rendered label (check_device_plugin_config_map.py --labels)" \
+      "${UV}" run --no-project -q --with "pyyaml==${PYTHON_YAML_VERSION}" \
+      python3 "${SCRIPT_DIR}/check_device_plugin_config_map.py" "${DEVICE_PLUGIN_ADDON}" --labels "${cp_device_plugin_labels[@]}"
+  else
+    echo "INFO no device-plugin cell labels were collected above (no cells/*/capacity-pool/*.yaml is a device-plugin pool) -- skipping the label cross-check"
+  fi
+else
+  echo "FAIL addons/accel-nvidia-device-plugin/addon.yaml does not exist"
+  failures=$((failures + 1))
+fi
+
 # Every gitops/addon-catalog/<name>/addon.yaml's own dir chart is linted
 # and rendered the same way, by name derived from the catalog entry
 # itself -- not a per-component copied block (AGENTS.md section 0/5). A
@@ -661,6 +984,17 @@ expect_render_failure=(
   "capacity-pool/placement-group-name-and-id"
   "capacity-pool/placement-group-whitespace-name"
   "capacity-pool/invalid-expire-after"
+  # The chart fails the render, rather than guessing, for every
+  # nvidiaVisibility/sharingLabel combination it cannot derive.
+  "capacity-pool/nvidia162-visibility-without-device-plugin"
+  "capacity-pool/nvidia162-invalid-visibility-value"
+  "capacity-pool/nvidia162-wrong-sharing-label-key"
+  "capacity-pool/nvidia162-custom-ami-rejected"
+  "capacity-pool/nvidia162-sharing-label-ends-fixed-legacy"
+  "capacity-pool/nvidia162-sharing-label-ends-fixed-default"
+  # The 63-character label-value cap: fails strictly above it, not at it
+  # (paired with the passing nvidia162-fixed-name-exactly-63 fixture).
+  "capacity-pool/nvidia162-fixed-name-over-63"
 )
 must_fail() {
   local key="$1" f

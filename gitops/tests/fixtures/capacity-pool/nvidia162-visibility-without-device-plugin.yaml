@@ -1,0 +1,16 @@
+# Static-check input (0.static.sh), expected to FAIL `helm template`:
+# issue #162's accelerator.nvidiaVisibility only has meaning for a
+# device-plugin-method pool -- setting it on a pool whose methodLabel is
+# NOT "device-plugin" (here, the DRA-style method a real DRA pool would
+# use) must fail the render rather than silently doing nothing, which
+# would look like an opt-in that never took effect.
+clusterName: static-check-cluster
+nodeRole: static-check-node-role
+pool:
+  name: accel-team-dra
+accelerator:
+  resourceName: nvidia.com/gpu
+  methodLabel:
+    key: distai.dev/nvidia-gpu-method
+    value: dra
+  nvidiaVisibility: fixed

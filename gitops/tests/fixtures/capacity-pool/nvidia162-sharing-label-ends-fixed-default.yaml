@@ -1,0 +1,22 @@
+# Static-check input (0.static.sh), expected to FAIL `helm template`:
+# a device-plugin-method pool spells the "-fixed" suffix itself in
+# accelerator.sharingLabel.value ("whole-fixed") and leaves
+# nvidiaVisibility unset (resolves to "fixed", the default). If this
+# rendered, the NodePool's own nvidia.com/device-plugin.config label
+# would read "whole-fixed-fixed" (base + the suffix the pool wrote by
+# hand + the suffix this chart appends again) -- a name no entry in
+# accel-nvidia-device-plugin's own config.map carries, "fixed" or
+# otherwise. The chart fails the render instead of producing a label
+# nothing resolves.
+clusterName: static-check-cluster
+nodeRole: static-check-node-role
+pool:
+  name: accel-team-h
+accelerator:
+  resourceName: nvidia.com/gpu
+  methodLabel:
+    key: distai.dev/nvidia-gpu-method
+    value: device-plugin
+  sharingLabel:
+    key: nvidia.com/device-plugin.config
+    value: whole-fixed
