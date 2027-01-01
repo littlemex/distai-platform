@@ -1,0 +1,23 @@
+{
+  "schema": "accelbench/suite/v1alpha1",
+  "op": "attention",
+  "table": "paper",
+  "source": "arXiv:2605.10905",
+  "rows": [
+    {"id": "AFC1", "B": 4, "H": 48, "S_q": 1024, "S_kv": 1024, "D": 128, "phase": "fwd", "causal": true},
+    {"id": "AFC2", "B": 4, "H": 48, "S_q": 2048, "S_kv": 2048, "D": 128, "phase": "fwd", "causal": true},
+    {"id": "AFC3", "B": 4, "H": 48, "S_q": 4096, "S_kv": 4096, "D": 128, "phase": "fwd", "causal": true},
+    {"id": "AFC4", "B": 4, "H": 48, "S_q": 8192, "S_kv": 8192, "D": 128, "phase": "fwd", "causal": true},
+    {"id": "AFC5", "B": 4, "H": 48, "S_q": 16384, "S_kv": 16384, "D": 128, "phase": "fwd", "causal": true},
+    {"id": "AFN1", "B": 4, "H": 48, "S_q": 1024, "S_kv": 1024, "D": 128, "phase": "fwd", "causal": false},
+    {"id": "AFN2", "B": 4, "H": 48, "S_q": 2048, "S_kv": 2048, "D": 128, "phase": "fwd", "causal": false},
+    {"id": "AFN3", "B": 4, "H": 48, "S_q": 4096, "S_kv": 4096, "D": 128, "phase": "fwd", "causal": false},
+    {"id": "AFN4", "B": 4, "H": 48, "S_q": 8192, "S_kv": 8192, "D": 128, "phase": "fwd", "causal": false},
+    {"id": "AFN5", "B": 4, "H": 48, "S_q": 16384, "S_kv": 16384, "D": 128, "phase": "fwd", "causal": false},
+    {"id": "ABC1", "B": 4, "H": 48, "S_q": 1024, "S_kv": 1024, "D": 128, "phase": "bwd", "causal": false},
+    {"id": "ABC2", "B": 4, "H": 48, "S_q": 2048, "S_kv": 2048, "D": 128, "phase": "bwd", "causal": false},
+    {"id": "ABC3", "B": 4, "H": 48, "S_q": 4096, "S_kv": 4096, "D": 128, "phase": "bwd", "causal": false},
+    {"id": "ABC4", "B": 4, "H": 48, "S_q": 8192, "S_kv": 8192, "D": 128, "phase": "bwd", "causal": false},
+    {"id": "ABC5", "B": 4, "H": 48, "S_q": 16384, "S_kv": 16384, "D": 128, "phase": "bwd", "causal": false}
+  ]
+}

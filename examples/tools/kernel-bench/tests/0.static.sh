@@ -549,6 +549,7 @@ history_patterns = {
     "round N's / round N of|review": r"round [0-9]+'s|round [0-9]+ (?:of|review)",
     "review round|finding": r"review (?:round|finding)",
     "previous version / used to": r"previous version|used to ",
+    "strict round": r"strict round",
 }
 history_files = [p for p in files if "/third_party/" not in p.replace(os.sep, "/")
                   and not p.replace(os.sep, "/").endswith("tests/0.static.sh")]

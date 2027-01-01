@@ -38,8 +38,46 @@ import os
 import re
 import tempfile
 
+from . import backend as backend_mod
 from . import ids, record
-from .runner import to_record_accelerator, to_record_toolchain
+
+# kernel-bench/v1 (#168) predates both the backend concept and this
+# module's replacement for its own reshaping (``backend.shape_
+# accelerator``/``shape_toolchain``: every backend shapes
+# its own accelerator/toolchain record and names its own schema tag, with
+# no core-side default for any of them). #168 was always, and only, CUDA
+# (there was no other backend to
+# be), so every record it ever wrote carries CUDA's own schema tag --
+# hardcoded here as the fixed fact of what that old data actually is, not
+# imported from ``backends.cuda`` (migrate.py stays a core module; it
+# does not come to depend on today's CUDA backend's code to describe
+# yesterday's CUDA-only data).
+_LEGACY_ACCELERATOR_DETAILS_SCHEMA = "cuda-accelerator/1"
+_LEGACY_TOOLCHAIN_DETAILS_SCHEMA = "cuda-toolchain/1"
+
+
+def _normalize_legacy_visible_devices(accelerator):
+    """``accelerator`` (#168's own flat dict) with its ``visible_devices``
+    key, if present, turned from the raw ``CUDA_VISIBLE_DEVICES``/
+    ``NVIDIA_VISIBLE_DEVICES`` string #168's own, unfixed envinfo.py wrote
+    into an array or null (same representation and splitting rule as
+    today's ``backends.cuda.envinfo.normalize_visible_devices`` -- kept as
+    its own copy here, not imported, for the same reason this module
+    hardcodes ``_LEGACY_ACCELERATOR_DETAILS_SCHEMA`` instead of asking
+    ``backends.cuda`` what CUDA's schema tag is today: #168's data is a
+    fixed historical fact, not something that should drift if the CUDA
+    backend's own representation ever changes). A value that is already
+    ``None`` or a list (a record already migrated once) is returned
+    unchanged."""
+    if "visible_devices" not in accelerator:
+        return accelerator
+    raw = accelerator["visible_devices"]
+    if raw is None or isinstance(raw, list):
+        return accelerator
+    out = dict(accelerator)
+    out["visible_devices"] = raw.split(",") if raw else []
+    return out
+_LEGACY_TOOLCHAIN_VERSION_KEYS = ("python", "torch_cuda", "cudnn", "triton_module_version")
 
 
 class MigrationError(ValueError):
@@ -152,6 +190,12 @@ def migrate_one(old, run_id, attempt, interleave_group_id, n):
         "method": old_timing.get("method"),
         "method_version": "0",
         "interleaved": True,
+        # kernel-bench/v1 kept one rounds field, already the rounded-up
+        # count it actually ran (its own rotate-one order had no separate
+        # notion of "requested before rounding"; accelbench/v1alpha1
+        # splits the two, but a migrated record cannot recover a
+        # distinction its source never made).
+        "rounds_requested": old_timing.get("rounds"),
         "rounds": old_timing.get("rounds"),
         "rounds_completed": len(old_timing.get("ms_rounds") or []),
         "launches_per_round": old_timing.get("launches_per_round"),
@@ -181,7 +225,10 @@ def migrate_one(old, run_id, attempt, interleave_group_id, n):
         record_id=ids.record_id(run_id, replica, attempt, n),
         run_id=run_id, replica=replica, attempt=attempt,
         interleave_group_id=interleave_group_id, mode=old["mode"], time_utc=old.get("time_utc"),
-        accelerator=to_record_accelerator(old["accelerator"]), toolchain=to_record_toolchain(old["toolchain"]),
+        accelerator=backend_mod.shape_accelerator(
+            _normalize_legacy_visible_devices(old["accelerator"]), _LEGACY_ACCELERATOR_DETAILS_SCHEMA),
+        toolchain=backend_mod.shape_toolchain(old["toolchain"], _LEGACY_TOOLCHAIN_DETAILS_SCHEMA,
+                                              _LEGACY_TOOLCHAIN_VERSION_KEYS),
         impl=old["impl"], impl_source=old.get("impl_source"),
         op=old["op"], shape=shape,
         shape_key=record.compute_shape_key(old["op"], shape, dtype, layout),
@@ -275,11 +322,10 @@ def render_lines(records):
 
     ``record.dumps`` raises ``record.InvalidRecord`` on the first record that
     fails the schema (for example, a legacy #168 record whose
-    ``accelerator.details.visible_devices`` was not normalized by
-    ``to_record_accelerator`` -- see ``runner.to_record_accelerator`` and
-    ``envinfo.normalize_visible_devices``). Calling this before any file is
-    opened for writing means that failure, mid-batch, never leaves a
-    partially written or zero-byte ``--out`` file behind."""
+    ``accelerator.details.visible_devices`` was not normalized --
+    see ``_normalize_legacy_visible_devices`` above). Calling this before
+    any file is opened for writing means that failure, mid-batch, never
+    leaves a partially written or zero-byte ``--out`` file behind."""
     return [record.dumps(rec) for rec in records]
 
 
