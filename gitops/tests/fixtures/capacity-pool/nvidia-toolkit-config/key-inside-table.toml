@@ -1,0 +1,21 @@
+# Scenario: neither target key exists at the top level at all (not
+# active, not commented) -- the file's only occurrence of each key's own
+# name sits INSIDE a later [table], which is not this key (set_bool()'s
+# top-level-only region split must leave it alone, and must not insert
+# the new top-level key into, or after, this table). The first line here
+# is already a [table] header, so the top-level region this script may
+# edit is empty before the edit runs.
+[nvidia-container-cli]
+no-cgroups = false
+
+[nvidia-container-runtime]
+# These two lines share a name with the keys this script sets, but they
+# are nested inside this [table], not top-level keys -- set_bool() must
+# not mistake either one for the top-level occurrence it is looking for,
+# and must not edit either line in place.
+accept-nvidia-visible-devices-as-volume-mounts = false
+accept-nvidia-visible-devices-envvar-when-unprivileged = true
+mode = "auto"
+
+[nvidia-container-runtime-hook]
+path = "nvidia-container-runtime-hook"

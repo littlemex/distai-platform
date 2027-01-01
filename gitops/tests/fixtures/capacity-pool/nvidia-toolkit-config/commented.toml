@@ -1,0 +1,29 @@
+# Scenario: both target keys present only as COMMENTED placeholders at the
+# top level, before any [table] header -- the exact real shape confirmed on
+# a live node's own /etc/nvidia-container-runtime/config.toml (see
+# charts/capacity-pool's own README, "NVIDIA GPU visibility leak" section).
+# Exercises set_bool()'s second branch (grep -qE "^#key *=" matches,
+# uncomment-and-set in place, at the existing, correct table position).
+#accept-nvidia-visible-devices-as-volume-mounts = false
+#accept-nvidia-visible-devices-envvar-when-unprivileged = true
+disable-require = false
+supported-driver-capabilities = "compat32,compute,display,graphics,ngx,utility,video"
+
+[nvidia-container-cli]
+environment = []
+ldconfig = "@/sbin/ldconfig.real"
+
+[nvidia-container-runtime]
+log-level = "info"
+
+[nvidia-container-runtime.modes.cdi]
+annotation-prefixes = ["cdi.k8s.io/"]
+
+[nvidia-container-runtime.modes.csv]
+mount-spec-path = "/etc/nvidia-container-runtime/host-files-for-container.d"
+
+[nvidia-container-runtime-hook]
+path = "nvidia-container-runtime-hook"
+
+[nvidia-ctk]
+path = "nvidia-ctk"

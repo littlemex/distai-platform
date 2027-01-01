@@ -1,0 +1,25 @@
+# Static-check input (0.static.sh), issue #162: a device-plugin pool
+# that opts OUT (accelerator.nvidiaVisibility: legacy) on an amiFamily
+# files/nvidia-toolkit-config.sh is not confirmed valid userData for
+# (Custom, same family nvidia162-custom-ami-rejected.yaml uses to prove
+# the opposite case fails). One rule covers every amiFamily: supported
+# -- two objects, regardless of nvidiaVisibility; unsupported and
+# legacy -- one object, no error; unsupported and fixed -- the render
+# fails (see nvidia162-custom-ami-rejected.yaml). This fixture is the
+# middle case: a legacy pool on an unsupported family renders no
+# "-nvfixed" object at all, so the amiFamily check inside
+# ec2nodeclassSpec never runs for it, and the render must succeed with
+# exactly one, plain EC2NodeClass.
+clusterName: static-check-cluster
+nodeRole: static-check-node-role
+pool:
+  name: accel-team-g
+accelerator:
+  resourceName: nvidia.com/gpu
+  methodLabel:
+    key: distai.dev/nvidia-gpu-method
+    value: device-plugin
+  nvidiaVisibility: legacy
+amiFamily: Custom
+amiSelectorTerms:
+  - id: ami-0123456789abcdef0
