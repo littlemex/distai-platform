@@ -209,10 +209,31 @@ placementGroup:
 #                   platform's accel-nvidia-device-plugin addon) --
 #                   sharingLabel.key = "nvidia.com/device-plugin.config",
 #                   sharingLabel.value = the chosen config name (for
-#                   example "mps-2"). A pool that never sets this gets
-#                   no label and so falls back to the device plugin's
-#                   own config.default (whole-GPU, no sharing) --
-#                   unchanged behavior for every existing pool.
+#                   example "mps-2"). For a device-plugin-method pool
+#                   (accelerator.methodLabel.key ==
+#                   "distai.dev/nvidia-gpu-method" and .value ==
+#                   "device-plugin" -- both, never value alone, since a
+#                   Neuron-method pool's own method label also carries
+#                   value: device-plugin), issue #162 changes who picks
+#                   the final label value
+#                   and who writes it: a pool's own sharingLabel.value is
+#                   always the un-suffixed base name (for example
+#                   "mps-2", never "mps-2-fixed" -- the chart fails the
+#                   render if a pool spells the suffix itself, see
+#                   templates/_helpers.tpl's own "capacity-pool.nvidia162");
+#                   this chart appends "-fixed" itself whenever that
+#                   pool's own accelerator.nvidiaVisibility resolves to
+#                   "fixed" (the default), and writes the resulting label
+#                   unconditionally -- every device-plugin-method pool
+#                   gets a nvidia.com/device-plugin.config label, even one
+#                   that never sets sharingLabel at all (base defaults to
+#                   "whole", so that pool's label is "whole-fixed" by
+#                   default, or plain "whole" if it sets
+#                   nvidiaVisibility: legacy). A non-device-plugin pool
+#                   (CPU, Neuron, DRA-method) is unaffected: sharingLabel
+#                   renders verbatim there, exactly as it did before
+#                   issue #162 existed, and a pool that never sets it
+#                   gets no label at all.
 #   mpsLabel      - a third, independent label on the same node
 #                   template, same shape and same reasoning as
 #                   sharingLabel (rendered only when mpsLabel.key is
@@ -259,6 +280,34 @@ accelerator:
   mpsLabel:
     key: ""
     value: ""
+  # nvidiaVisibility (issue #162): "" (unset, the default), "fixed" or
+  # "legacy" -- ONE field, not two independently-settable ones. See
+  # templates/_helpers.tpl's own "capacity-pool.nvidia162" comment for
+  # the full derivation and every combination this chart fails the
+  # render for rather than guessing, rather than this comment repeating
+  # it. In short: this only has meaning for a pool whose
+  # accelerator.methodLabel.key is "distai.dev/nvidia-gpu-method" and
+  # .value is "device-plugin" -- the key, not the value alone, since a
+  # Neuron-method pool's own methodLabel also carries value:
+  # device-plugin (#19 Decision 2); every other pool (CPU, Neuron,
+  # DRA-method, or this chart's own
+  # static-check-method test fixture) must leave this unset and is
+  # completely unaffected by it. For a device-plugin-method pool, unset
+  # resolves to "fixed" -- secure by default, closing issue #162 without
+  # a pool having to ask for it -- set this to "legacy" explicitly to
+  # opt a specific pool out (this chart's own README documents why a
+  # pool would, and what stays open if it does). The chart derives the
+  # device-plugin.config label's "-fixed" suffix and which of two
+  # differently-named EC2NodeClass objects this pool's NodePool
+  # references from this one field; a pool never spells "-fixed" itself,
+  # so there is no sharingLabel/nvidiaVisibility combination this chart
+  # can render inconsistently -- it fails the render instead.
+  # DRA is not given any opt-in here, deliberately: DRA nodes install the
+  # same nvidia-container-toolkit, and its prestart hook does not care
+  # which allocation mechanism assigned the device, so a DRA node is
+  # likely still exposed to the same leak -- untested on a real DRA
+  # node, not applied here on a guess (tracked in #188).
+  nvidiaVisibility: ""
 
 # Optional team-exclusive taint (#22 Decision 3), rendered exactly like
 # accelerator.taint: a NodePool taint mirrored as a ResourceFlavor

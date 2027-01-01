@@ -1,0 +1,25 @@
+# Static-check input (0.static.sh), expected to FAIL `helm template`:
+# a device-plugin-method pool spells the "-fixed" suffix itself in
+# accelerator.sharingLabel.value ("whole-fixed") while also setting
+# nvidiaVisibility: legacy. If this rendered, the NodePool's own
+# nvidia.com/device-plugin.config label would read "whole-fixed"
+# (base + the suffix the pool wrote by hand) while nodeClassRef still
+# pointed at the plain, un-edited EC2NodeClass (legacy resolves to the
+# un-suffixed object, no userData). A node launched from that pairing
+# asks the device plugin for the volume-mounts strategy on a toolkit
+# that was never set to honor it -- a correctly GPU-requesting Pod can
+# get no GPU there. The chart fails the render instead of producing
+# this pairing.
+clusterName: static-check-cluster
+nodeRole: static-check-node-role
+pool:
+  name: accel-team-g
+accelerator:
+  resourceName: nvidia.com/gpu
+  methodLabel:
+    key: distai.dev/nvidia-gpu-method
+    value: device-plugin
+  sharingLabel:
+    key: nvidia.com/device-plugin.config
+    value: whole-fixed
+  nvidiaVisibility: legacy

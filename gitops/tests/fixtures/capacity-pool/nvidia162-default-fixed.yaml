@@ -1,0 +1,18 @@
+# Static-check input (0.static.sh), issue #162: a device-plugin-method
+# pool that sets NEITHER sharingLabel NOR nvidiaVisibility -- the
+# secure-by-default path (templates/_helpers.tpl's own
+# "capacity-pool.nvidia162"), the same shape as the real
+# cells/dp-a19-gpu-r3/capacity-pool/gpu.yaml cell. Must render both
+# EC2NodeClass objects (plain "accel-team-a", no userData; and
+# "accel-team-a-nvfixed", with userData), and the NodePool must
+# reference the "-nvfixed" one with the "whole-fixed" label -- without a
+# pool ever spelling "-fixed" anywhere in its own values.
+clusterName: static-check-cluster
+nodeRole: static-check-node-role
+pool:
+  name: accel-team-a
+accelerator:
+  resourceName: nvidia.com/gpu
+  methodLabel:
+    key: distai.dev/nvidia-gpu-method
+    value: device-plugin

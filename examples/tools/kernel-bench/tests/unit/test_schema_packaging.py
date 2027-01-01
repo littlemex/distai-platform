@@ -57,7 +57,11 @@ def test_schema_files_are_shipped_as_package_data_under_kernel_bench(tmp_path):
     sibling directory that a minimal image or wheel would omit."""
     schemas_dir = PACKAGE_SOURCE / "schemas"
     assert schemas_dir.is_dir(), "kernel_bench/schemas/ is missing"
-    for name in ("accelbench-v1alpha1.json", "derived-v1alpha1.json", "steps-v1alpha1.json"):
+    # suite-v1alpha1.json joined the other three when kernel_bench.suites
+    # moved onto the same importlib.resources package-data pattern (the
+    # merge of RFC #169 section 13 step 4's suite files with this round's
+    # schema-packaging fix).
+    for name in ("accelbench-v1alpha1.json", "derived-v1alpha1.json", "steps-v1alpha1.json", "suite-v1alpha1.json"):
         assert (schemas_dir / name).is_file(), f"{name} is not under kernel_bench/schemas/"
     sibling_schemas = BASE_DIR / "schemas"
     assert not sibling_schemas.exists(), (

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Render the merged instance-profiles.conf this tool actually runs with:
 # upstream's own vendored file, byte for byte, plus this platform's own
-# profiles/g6e-overlay.conf appended. Never writes into vendor/ -- that tree
+# profiles/overlay.conf appended. Never writes into vendor/ -- that tree
 # stays byte-for-byte upstream (checked by tests/0.static.sh) so a future
 # `vendor/update-vendor.sh` re-pin has a clean diff against upstream alone.
 #
@@ -18,7 +18,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BASE_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 VENDOR_CONF="${BASE_DIR}/vendor/awsome-distributed-ai/instance-profiles.conf"
-OVERLAY_CONF="${BASE_DIR}/profiles/g6e-overlay.conf"
+OVERLAY_CONF="${BASE_DIR}/profiles/overlay.conf"
 
 INJECT_TYPE=""
 case "${1:-}" in

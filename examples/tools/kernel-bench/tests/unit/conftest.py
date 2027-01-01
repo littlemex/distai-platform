@@ -19,13 +19,20 @@ from the directory named by ``KERNEL_BENCH_PYTHONPATH``):
     ``S_kv``, ``D``, ``phase`` and ``causal``; the paper's Table 6.
   - ``gemm_flops(M, N, K)``, ``attention_flops(B, H, S_q, S_kv, D, causal, phase)``.
 - The modules listed in ``CPU_MODULES`` import neither torch nor triton.
+  ``impls``/``triton_kernels``/``envinfo``/``clocks``/``accuracy``/
+  ``profile``/``backends.cuda.inputs`` live under
+  ``kernel_bench.backends.cuda`` (the core/backend split moved the files,
+  not just the import graph), named here by their dotted path under that
+  package.
 - The measurement logic, tested with fakes (``test_measurement.py``,
   ``test_accuracy.py``, ``test_compare.py``, ``test_cli.py``):
-  ``runner.warm_up_case``, ``impls.reset_autotuner``, ``timing.warmup``,
-  ``timing.interleaved``, ``timing.launches_for``, ``timing.launch_bound``,
-  ``accuracy._Acc.add_counts``, ``compare.summarize``, ``cli`` option
-  handling, ``profile.profiler_args`` and ``profile.run`` with a fake
-  ``subprocess.run``. ``make_record`` builds a valid record for them.
+  ``runner.warm_up_case``, ``ctx.backend.tuning`` (a stub ``Backend``, not
+  ``impls`` directly any more), ``timing.warmup``, ``timing.interleaved``,
+  ``timing.launches_for``, ``timing.launch_bound``,
+  ``backends.cuda.accuracy._Acc.add_counts``, ``compare.summarize``,
+  ``cli`` option handling, ``backends.cuda.profile.profiler_args`` and
+  ``.run`` with a fake ``subprocess.run``. ``make_record`` builds a valid
+  record for them.
 """
 
 import importlib
@@ -43,10 +50,21 @@ for p in reversed(SEARCH_PATH):
 
 # Modules that import neither torch nor triton when loaded; the device code
 # of the others is imported inside the functions that need it, so that the
-# measurement logic can be tested here with fakes.
+# measurement logic can be tested here with fakes. Dotted relative to
+# "kernel_bench." (test_cpu_only.py does the importlib.import_module
+# itself): the cuda-only ones live under "backends.cuda", including the
+# package's own __init__ ("backends.cuda" itself), which imports none of
+# torch/triton/pynvml at module level
+# even though it assembles the whole CUDA Backend. "backends.cuda.
+# triton_kernels" is deliberately not listed: it imports torch at module
+# level (its @triton.jit kernels need both eagerly), same as before the
+# move -- only the files that were always lazy about the device are here.
 CPU_MODULES = ("record", "schedule", "shapes", "stats", "inputs", "compare", "third_party",
-               "timing", "accuracy", "impls", "runner", "envinfo", "profile", "cli", "tuned_store", "clocks",
-               "ids", "migrate")
+               "timing", "runner", "cli", "tuned_store",
+               "ids", "migrate", "implementation", "backend", "sink", "suites",
+               "backends", "backends.cuda", "backends.cuda.accuracy", "backends.cuda.impls",
+               "backends.cuda.envinfo", "backends.cuda.profile",
+               "backends.cuda.clocks", "backends.cuda.inputs")
 
 # The record fields RFC #169 (accelbench/v1alpha1) requires for every
 # result, by their names in the record: top-level fields, and (field, key)
@@ -134,8 +152,16 @@ def valid_record():
         config={"source": "library", "values": None},
         implementation={"provenance": None},
         timing={
-            "method": "events", "method_version": "1", "interleaved": True, "rounds": 3,
-            "rounds_completed": 3, "launches_per_round": 10, "warmup_calls": 10, "discarded_calls": 0,
+            "method": "events", "method_version": "1", "interleaved": True,
+            "rounds_requested": 3, "rounds": 3,
+            "rounds_completed": 3, "launches_per_round": 10, "warmup_calls": 10,
+            # 0, not one per round: this case has only one implementation
+            # (cublas) to begin with, and timing.interleaved skips the
+            # round-start discard entirely in that case (round-3 item 11;
+            # there is no *other* implementation's residual state to guard
+            # against) -- it cannot be a non-zero count the engine would
+            # never actually produce for a single-implementation run.
+            "discarded_calls": 0,
             "l2": "warm: the same inputs back to back, L2 not cleared",
             "order": _order(["cublas"], 3),
             "ms_rounds": [1.2, 1.25, 1.3], "ms_min": 1.2, "ms_max": 1.3,
@@ -189,15 +215,29 @@ def make_record(impl, rounds, run_id="run-1", replica=0, uuid="GPU-a", toolchain
         config={"source": "library", "values": None},
         implementation={"provenance": None},
         timing={
-            # "rounds" is the requested round count (runner.py always sets
-            # it to opts.rounds, >= 1 by construction, even when an error
-            # or skip meant 0 rounds completed -- "rounds_completed" is
-            # the one that can be 0, schema minimum 0). The schema's own
-            # "minimum" on "rounds" is enforced, so this must stay >= 1
-            # even for this fixture's error/skipped records
-            # (len(rounds) == 0), or it would fail validation.
-            "method": "events", "method_version": "1", "interleaved": True, "rounds": max(len(rounds), 1),
-            "rounds_completed": len(rounds), "launches_per_round": 10, "warmup_calls": 10, "discarded_calls": 0,
+            # "rounds" is the rounded-up round count that actually ran
+            # (runner.py always sets both "rounds_requested" and "rounds"
+            # to >= 1 by construction, even when an error or skip meant 0
+            # rounds completed -- "rounds_completed" is the one that can
+            # be 0, schema minimum 0). The schema's own "minimum" on
+            # "rounds" is enforced, so this fixture must keep it >= 1 even
+            # for an error/skipped record (len(rounds) == 0). "rounds" and
+            # "rounds_requested" are separate fields (the originally
+            # requested count and the rounded one that ran); this fixture
+            # has no rounding of its own to show, so both fields share the
+            # same value.
+            "method": "events", "method_version": "1", "interleaved": True,
+            "rounds_requested": max(len(rounds), 1), "rounds": max(len(rounds), 1),
+            "rounds_completed": len(rounds), "launches_per_round": 10, "warmup_calls": 10,
+            # 0, not len(rounds): this fixture always builds a single-
+            # implementation record (_order([impl], ...) above takes one
+            # name), and timing.interleaved skips the round-start discard
+            # entirely in that case (round-3 item 11) -- len(rounds) was
+            # never what the real engine would have produced here, only
+            # what an older version of timing.interleaved (one discard
+            # per round, with no single-implementation exception) would
+            # have.
+            "discarded_calls": 0,
             "l2": "warm: the same inputs back to back, L2 not cleared",
             "order": _order([impl], len(rounds)),
             "ms_rounds": rounds, "ms_min": None, "ms_max": None,

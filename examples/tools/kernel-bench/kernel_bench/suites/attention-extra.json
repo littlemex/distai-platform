@@ -1,0 +1,12 @@
+{
+  "schema": "accelbench/suite/v1alpha1",
+  "op": "attention",
+  "table": "extra",
+  "source": null,
+  "rows": [
+    {"id": "AX1", "B": 4, "H": 48, "S_q": 3072, "S_kv": 3072, "D": 128},
+    {"id": "AX2", "B": 2, "H": 32, "S_q": 4096, "S_kv": 4096, "D": 128},
+    {"id": "AX3", "B": 8, "H": 16, "S_q": 2048, "S_kv": 2048, "D": 128},
+    {"id": "AX4", "B": 4, "H": 32, "S_q": 4096, "S_kv": 4096, "D": 64}
+  ]
+}

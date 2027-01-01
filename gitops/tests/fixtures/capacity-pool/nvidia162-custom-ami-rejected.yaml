@@ -1,0 +1,24 @@
+# Static-check input (0.static.sh), expected to FAIL `helm template`:
+# amiFamily: Custom is not in the list files/nvidia-toolkit-config.sh is
+# confirmed valid userData for (only AL2023 is; Custom passes userData straight through
+# with no EKS bootstrap added at all, so a node would likely never
+# register -- Karpenter's own amiSelectorTerms shape for Custom also
+# differs from the alias form below, but amiFamily alone is already
+# enough to fail this render before that would even matter). This pool
+# does not opt out (nvidiaVisibility unset, resolves to "fixed"), so the
+# "-nvfixed" EC2NodeClass (userData) still renders and this amiFamily
+# check still applies; paired with
+# nvidia162-legacy-optout-unsupported-ami.yaml, which sets
+# nvidiaVisibility: legacy on the same unsupported family and passes.
+clusterName: static-check-cluster
+nodeRole: static-check-node-role
+pool:
+  name: accel-team-f
+accelerator:
+  resourceName: nvidia.com/gpu
+  methodLabel:
+    key: distai.dev/nvidia-gpu-method
+    value: device-plugin
+amiFamily: Custom
+amiSelectorTerms:
+  - id: ami-0123456789abcdef0

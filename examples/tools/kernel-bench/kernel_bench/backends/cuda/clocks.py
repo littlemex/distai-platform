@@ -15,7 +15,7 @@ import shutil
 import subprocess
 import threading
 
-from .stats import percentile
+from ...stats import percentile
 
 # nvmlClocksEventReasons (nvml.h). The bits of clocks_event_reasons.active.
 REASONS = {

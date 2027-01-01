@@ -80,6 +80,20 @@ def test_resolve_keeps_paper_phase_and_fills_others():
     assert (rows[1].phase, rows[1].causal) == ("bwd", True)
 
 
+def test_resolve_keeps_a_rows_own_source_when_it_fills_in_the_phase(monkeypatch):
+    # resolve() rebuilds every attention row that has no phase of its own
+    # (to fill in --phase/--mask from the command line) as a new
+    # AttentionShape. That rebuild must carry the row's own source
+    # through unchanged, the same as it already does for origin -- an
+    # external suite row that takes its phase from the command line
+    # (every row outside the paper table) must not lose its citation
+    # the one time this rebuild happens.
+    row = shapes.AttentionShape("ax-test", 1, 1, 128, 128, 64, "extra", source="arXiv:9999.00000")
+    monkeypatch.setattr(shapes, "all_rows", lambda op: [row] if op == "attention" else [])
+    resolved = shapes.resolve("attention", "ax-test", "fwd", False)
+    assert resolved[0].source == "arXiv:9999.00000"
+
+
 def test_resolve_explicit_and_dedup():
     rows = shapes.resolve("gemm", "GB1,GB1,1000x2000x3000")
     assert [r.id for r in rows] == ["GB1", "custom-1000x2000x3000"]
@@ -90,3 +104,50 @@ def test_resolve_explicit_and_dedup():
 def test_resolve_rejects_unknown(spec):
     with pytest.raises(ValueError):
         shapes.resolve("gemm", spec)
+
+
+# -- origin never reaches shape_key/case_id --
+
+def test_shape_record_never_carries_origin():
+    # shape_record() builds the record's "shape" field by naming exactly
+    # which members it keeps (id, table, dims, and phase/causal/source
+    # when they apply) -- not asdict(), which would have carried origin
+    # straight through -- so two rows differing only in origin produce
+    # the identical shape_record() dict.
+    with_origin = shapes.GemmShape("GB1", 8192, 8192, 1024, "paper", origin={"run_id": "wl-1", "step": 7})
+    without_origin = shapes.GemmShape("GB1", 8192, 8192, 1024, "paper", origin=None)
+    rec_with, rec_without = shapes.shape_record(with_origin), shapes.shape_record(without_origin)
+    assert rec_with == rec_without
+    assert "origin" not in rec_with
+
+
+def test_shape_record_carries_a_non_paper_tables_own_source():
+    # shape_record() must read a row's own source field for any table,
+    # not hardcode shapes.PAPER for table == "paper" and ignore every
+    # other suite file's citation.
+    row = shapes.GemmShape("gs1", 1024, 1024, 1024, "extra", source="arXiv:9999.00000")
+    rec = shapes.shape_record(row)
+    assert rec["source"] == "arXiv:9999.00000"
+
+
+def test_shape_record_has_no_source_key_when_the_row_has_none():
+    row = shapes.GemmShape("gs1", 1024, 1024, 1024, "extra", source=None)
+    rec = shapes.shape_record(row)
+    assert "source" not in rec
+
+
+def test_shape_key_and_case_id_do_not_change_with_a_rows_origin():
+    # The end-to-end proof: record.compute_shape_key/compute_case_id are
+    # handed shape_record()'s dict (runner.py, migrate.py), which never
+    # has an "origin" key to leak in the first place -- two otherwise
+    # identical cases that only differ in which run_id a suite row's
+    # origin names still get the same identity.
+    record = load("record")
+    with_origin = shapes.GemmShape("GB1", 8192, 8192, 1024, "paper", origin={"run_id": "wl-1"})
+    without_origin = shapes.GemmShape("GB1", 8192, 8192, 1024, "paper", origin=None)
+    layout = {"a": {"stored": "MK"}, "b": {"stored": "NK"}}
+    dist = {"distribution": "normal", "params": {"mean": 0.0, "std": 1.0}, "seed": 0}
+    assert (record.compute_shape_key("gemm", shapes.shape_record(with_origin), "bf16", layout)
+           == record.compute_shape_key("gemm", shapes.shape_record(without_origin), "bf16", layout))
+    assert (record.compute_case_id("gemm", shapes.shape_record(with_origin), "bf16", layout, dist)
+           == record.compute_case_id("gemm", shapes.shape_record(without_origin), "bf16", layout, dist))

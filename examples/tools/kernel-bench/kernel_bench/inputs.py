@@ -1,9 +1,12 @@
-"""Input distributions.
+"""Input distributions (core; standard library only). ``fill``, which
+needs PyTorch to build a tensor, lives in ``backends/cuda/inputs.py``,
+next to the device code that needs it; the spec parsing and the record it
+produces are shared by every backend and stay here.
 
 The values of the inputs change how fast a GEMM runs on the same shape
 (README.md, "Known issues"), so the distribution is part of the case and is
 recorded with every result. One distribution applies to every implementation
-of a run. ``parse_distribution`` imports nothing; ``fill`` needs PyTorch.
+of a run.
 
 Distributions, written ``NAME`` or ``NAME:PARAMS``:
 
@@ -64,23 +67,3 @@ def parse_distribution(spec):
 def input_record(spec, seed):
     name, params = parse_distribution(spec)
     return {"distribution": name, "params": params, "seed": seed}
-
-
-def fill(shape, dtype, spec, generator, device="cuda"):
-    """A new tensor of ``shape`` and ``dtype`` drawn from ``spec``."""
-    import torch
-
-    name, p = parse_distribution(spec)
-    if name == "zeros":
-        return torch.zeros(shape, dtype=dtype, device=device)
-    if name == "normal":
-        t = torch.empty(shape, dtype=torch.float32, device=device)
-        t.normal_(p["mean"], p["std"], generator=generator)
-    elif name == "uniform":
-        t = torch.empty(shape, dtype=torch.float32, device=device)
-        t.uniform_(p["low"], p["high"], generator=generator)
-    else:
-        t = torch.randint(p["low"], p["high"] + 1, shape, dtype=torch.int32, device=device, generator=generator)
-    out = t.to(dtype)
-    del t
-    return out

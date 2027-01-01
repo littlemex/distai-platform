@@ -1,0 +1,20 @@
+# Static-check input (0.static.sh), expected to FAIL `helm template`:
+# a device-plugin-method pool's own accelerator.sharingLabel.key is not
+# this pool's choice; the chart
+# always sets it to "nvidia.com/device-plugin.config" itself. A
+# different key here (an MPS-style label a different vendor's scheme
+# might use) must fail the render rather than being silently rendered
+# as-is while the chart's own derived label is also added, or silently
+# dropped.
+clusterName: static-check-cluster
+nodeRole: static-check-node-role
+pool:
+  name: accel-team-e
+accelerator:
+  resourceName: nvidia.com/gpu
+  methodLabel:
+    key: distai.dev/nvidia-gpu-method
+    value: device-plugin
+  sharingLabel:
+    key: nvidia.com/mps.capable
+    value: mps-2

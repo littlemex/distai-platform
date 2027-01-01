@@ -1,16 +1,20 @@
-"""``envinfo._visible_devices``: every value NVIDIA's own container
-toolkit documentation defines for ``NVIDIA_VISIBLE_DEVICES`` (the same
-syntax ``CUDA_VISIBLE_DEVICES`` takes) turns into an ``array`` or
+"""``backends.cuda.envinfo._visible_devices``: every value NVIDIA's own
+container toolkit documentation defines for ``NVIDIA_VISIBLE_DEVICES`` (the
+same syntax ``CUDA_VISIBLE_DEVICES`` takes) turns into an ``array`` or
 ``null``, never a bare string -- the schema declares
 ``accelerator.details.visible_devices`` ``["array", "null"]``, and a real
 Kubernetes Pod's NVIDIA device plugin sets ``NVIDIA_VISIBLE_DEVICES=void``,
 which a bare-string write fails validation against
 (`$.accelerator.details.visible_devices: expected type ['array',
-'null'], got str`)."""
+'null'], got str`). ``envinfo.py`` lives under ``kernel_bench.backends.cuda``
+on this branch (the core/backend split moved it), where
+``feat/accelbench-schema`` still has it at the core's own
+top level; this is a split-needed path fix, not a content change -- every
+assertion below is exactly what that branch wrote."""
 
 from conftest import load
 
-envinfo = load("envinfo")
+envinfo = load("backends.cuda.envinfo")
 
 
 def test_neither_variable_set_is_null():

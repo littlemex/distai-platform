@@ -20,7 +20,8 @@ import shutil
 import subprocess
 import sys
 
-from . import envinfo, impls, record
+from . import envinfo, impls
+from ... import record
 
 PROFILERS = ("nsys", "ncu")
 # The report names a profiler may write for ``-o``/``--export BASE``, the
@@ -108,7 +109,15 @@ def profiler_args(opts, exe, base):
 def run(opts, writer):
     """Profile one (implementation, shape); write its records. Returns the
     child's exit status (0 when it and the profiler succeeded)."""
-    from .runner import Context
+    from ...runner import Context
+    # Lazy, and from this package's own (already-initialized-by-now)
+    # __init__ rather than a parameter: by the time this runs, ``--backend``
+    # has already resolved to this very module's own BACKEND (``profile_run``
+    # is only ever this cuda backend's, cli.py already checked
+    # ``supports_profiling`` against the chosen backend before calling in).
+    # A plain top-of-file import would deadlock: __init__.py imports this
+    # module while assembling BACKEND, before BACKEND exists.
+    from . import BACKEND
 
     os.makedirs(opts.out_dir, exist_ok=True)
     impl = impls.by_name(opts.op, opts.impls[0])
@@ -135,7 +144,7 @@ def run(opts, writer):
     report_basename = os.path.basename(report)
 
     def fail(message):
-        ctx = Context(opts)
+        ctx = Context(opts, BACKEND)
         writer.write(ctx.error(impl, shape, {"requested": opts.layout if opts.op == "gemm" else opts.attn_layout},
                                message))
         return 1

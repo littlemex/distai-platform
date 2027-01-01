@@ -34,7 +34,9 @@ device in practice; two records that genuinely ran on one physical device
 share one ``interleave_group_id`` only when the caller reused it, which
 this package's own writers never do across two process starts. The "timed
 with the clock held down" diagnostic reads ``clock_policy.limits`` (a
-common field the backend writes into, see ``runner.Context._clock_policy``),
+common field every backend writes the same shape into -- ``backend.py``'s
+``Backend.clock_policy``, called once per run in ``runner.Context.__init__``
+-- so this module never needs a backend-specific method name here),
 not ``accelerator.details``.
 
 ``summarize``/``format_table`` is comparison (B1) of RFC #169 section 4
