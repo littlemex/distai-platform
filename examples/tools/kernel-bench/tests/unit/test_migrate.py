@@ -19,7 +19,7 @@ def legacy_record(impl="cublas", run_id="run-1", replica=0, uuid="GPU-a", toolch
     now builds the new format).
 
     ``visible_devices``, when given, is the *raw* value #168's own
-    (unfixed) envinfo.py wrote -- a string such as ``"void"``, not the
+    envinfo.py wrote -- a string such as ``"void"``, not the
     array migrate must produce (see
     test_migrate_converts_a_raw_visible_devices_string_from_a_real_main_record)."""
     rounds = [1.0, 1.0, 1.0] if error is None and skipped is None else []
@@ -204,17 +204,17 @@ def test_migrate_treats_a_null_replica_as_zero():
     assert new["record_id"] == f"{new['run_id']}/0/att-1/0"
 
 
-# -- visible_devices: converted, not passed through raw (real-GPU round 4) -
+# -- visible_devices: converted, not passed through raw -------------------
 
 def test_migrate_converts_a_raw_visible_devices_string_from_a_real_main_record():
-    # origin/main's own (unfixed) envinfo.py writes
+    # origin/main's own envinfo.py writes
     # accelerator.visible_devices as a raw string -- "void" on a real,
     # unmodified Kubernetes GPU Pod (the NVIDIA device plugin sets
     # NVIDIA_VISIBLE_DEVICES=void). migrate must not pass that string
     # through unconverted: the schema requires an array or null. The real
-    # value is taken from a real `main` bench of cublas gemm on an A10G
-    # (e2e/round4/outputs/main-old-schema.jsonl), with the real GPU UUID
-    # replaced by the placeholder already used throughout this file.
+    # value is taken from a real `main` bench of cublas gemm on an A10G,
+    # with the real GPU UUID replaced by the placeholder already used
+    # throughout this file.
     old = legacy_record(visible_devices="void")
     [new] = migrate.migrate_records([old], attempt="att-1")
     record.check(new)

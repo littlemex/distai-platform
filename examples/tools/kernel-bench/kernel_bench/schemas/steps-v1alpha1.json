@@ -79,9 +79,9 @@
           "x-public": "drop"
         },
         "step": {
-          "type": "integer",
+          "type": ["integer", "null"],
           "minimum": 0,
-          "description": "The training or engine iteration this interval belongs to (the NVTX accelbench.step payload).",
+          "description": "The training or engine iteration this interval belongs to (the NVTX accelbench.step payload), or null when a phase has no enclosing step (accelbench_step.phase() used with no 'with step(...):' around it and no explicit step_n). The field is required (the key must be present) but its type allows null, so a phase with no enclosing step validates cleanly.",
           "x-public": "keep"
         },
         "phase": {

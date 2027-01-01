@@ -49,7 +49,33 @@ A replica of the Job does the same on another GPU. `compare` takes ratios to the
 | `manifests/bench-job.yaml` | Indexed Job: `REPLICAS` Pods with one GPU each, each running `bench` or `tune` |
 | `manifests/profile-job.yaml` | Job with one GPU running `profile`; it waits until the report has been copied out |
 | `tests/0.static.sh` | Static checks: pinned images, hashed locks and `pip` flags, the third-party pins and the TLX commit, manifests render, Pod Security fields (only the rootless BuildKit container of the build Job is exempt, and the check is itself tested against weakened copies of the GPU Jobs), one GPU per Pod, Nsight Compute off by default, README sections and copy-pasteable command blocks, no environment-specific values. Needs `bash`, `python3` with PyYAML, `shellcheck` and `npx`, and fails when one is missing |
-| `tests/1.unit.sh`, `tests/unit/` | CPU-only unit tests (pytest through `uv`, no torch or triton installed): the record, the carry-over-balanced round order, the shape tables and their suite files, the FLOP counts, the backend registry, that no engine module writes an accelerator-package import anywhere in its own source (`test_core_imports.py`), the measurement logic with fake implementations and timers (configuration capture, autotuner reset, warm-up retry, interleaving, launches per measurement, accuracy statistics, `compare`), and (`fake_cpu_backend/`, a separate package) the whole `bench`/`compare` path end to end against a fake CPU backend |
+| `tests/1.unit.sh`, `tests/unit/` | CPU-only unit tests (pytest through `uv`, no torch or triton installed): the record, the carry-over-balanced round order, the shape tables and their suite files, the FLOP counts, the backend registry, that no engine module writes an accelerator-package import anywhere in its own source (`test_core_imports.py`), the measurement logic with fake implementations and timers (configuration capture, autotuner reset, warm-up retry, interleaving, launches per measurement, accuracy statistics, `compare`), and (`fake_cpu_backend/`, a separate package) the whole `bench`/`compare` path end to end against a fake CPU backend, plus the workload loop below |
+| [`accelbench_step/`](accelbench_step/README.md) | The optional helper that instruments a workload loop (training, RL, serving) with `ACCELBENCH_*` environment variables, NVTX ranges and a step file; its only *external* dependency is NVTX bindings, but it also imports `kernel_bench.ids` from this directory |
+| [`accelbench_attribution/`](accelbench_attribution/README.md) | The two CPU-only extractors that turn a profile of a slow step into the kernels (`nsys-step-attribution`) and CPU functions (`cpu-step-attribution`) it spent its time on; needs only the Python standard library plus `kernel_bench.ids` and `accelbench_step.nvtx_names` from this directory |
+
+## Finding a case from a slow workload, not a micro-benchmark
+
+Kernel work often starts inside a running workload (a slow training step
+or a slow serving iteration), not from a hand-picked shape. RFC #169
+section 14 describes this loop: find the slow interval, profile it on the
+GPU and the CPU, write the kernel down as a case, measure and improve it
+here, then put it back and measure the workload again. The first two
+steps -- instrumenting the loop, then attributing a profile of it to
+steps and phases -- are [`accelbench_step`](accelbench_step/README.md)
+and [`accelbench_attribution`](accelbench_attribution/README.md); this
+directory's own `bench`/`tune`/`profile`/`compare` modes above are the
+rest of the loop. Recording *where* a case came from (the RFC's `origin`
+field, tying a case back to the run, step and phase it was attributed
+from) is the RFC's section 0.1/14 scope; `--origin` (and
+`ACCELBENCH_ORIGIN_RUN_ID`) sets it on the `bench`/`profile` modes --
+see `origin` in the record fields table below. Both new packages are
+separate from this directory's own `kernel_bench` package, but each
+imports from it (`kernel_bench.ids`, for ids and derived-file paths);
+`accelbench_attribution` also imports `accelbench_step.nvtx_names` so
+the two packages can never disagree on a domain name. Copying only one
+package directory out of this one on its own is not enough -- copy
+`kernel_bench/` alongside whichever of `accelbench_step/` or
+`accelbench_attribution/` you need, or install this whole directory.
 
 ## Implementations
 
