@@ -10,7 +10,8 @@ from conftest import EXPECTED_FIELDS, EXPECTED_NESTED, load
 
 record = load("record")
 
-MUST_BE_SET = (("run_id",), ("input", "distribution"), ("timing", "method"))
+MUST_BE_SET = (("run_id",), ("attempt",), ("interleave_group_id",), ("case_id",), ("shape_key",),
+               ("input", "distribution"), ("timing", "method"))
 
 
 def _set(rec, path, value):
@@ -34,7 +35,7 @@ def test_dumps_is_one_jsonl_line_that_round_trips(valid_record):
     line = record.dumps(valid_record)
     assert isinstance(line, str)
     assert "\n" not in line
-    assert line.startswith('{"record": "kernel-bench/v1"')
+    assert line.startswith('{"record": "accelbench/v1alpha1"')
     assert json.loads(line) == valid_record
     assert record.parse_lines(["other log output", line]) == [valid_record]
 
@@ -87,7 +88,7 @@ def test_percentiles_must_be_ordered(valid_record):
 def test_error_record_without_timing_result_passes(valid_record):
     valid_record.update(error="ValueError: no heuristic config", ms_median=None, ms_p10=None, ms_p90=None,
                         tflops=None)
-    valid_record["timing"] = {"method": "events", "rounds": 3, "ms_rounds": []}
+    valid_record["timing"].update(ms_rounds=[], ms_min=None, ms_max=None, rounds_completed=0)
     assert record.validate(valid_record) == []
 
 
@@ -155,3 +156,230 @@ def test_skipped_is_never_an_empty_string(valid_record):
     rec = _skipped(valid_record)
     rec["skipped"] = ""
     assert any("empty string" in p for p in record.validate(rec))
+
+
+# -- shape_key / case_id hash provenance (RFC #169 section 4) --
+
+def test_shape_key_ignores_the_suite_table_name():
+    shape_a = {"id": "GB1", "table": "smoke", "dims": {"M": 8192, "N": 8192, "K": 1024}}
+    shape_b = {"id": "GB1", "table": "paper", "dims": {"M": 8192, "N": 8192, "K": 1024}}
+    layout = {"a": {"stored": "MK"}, "b": {"stored": "NK"}}
+    assert (record.compute_shape_key("gemm", shape_a, "bf16", layout)
+           == record.compute_shape_key("gemm", shape_b, "bf16", layout))
+
+
+def test_case_id_ignores_the_suite_source_hash():
+    shape_a = {"id": "GB1", "table": "paper", "dims": {"M": 8192, "N": 8192, "K": 1024}}
+    shape_b = dict(shape_a, source="deadbeef" * 8)
+    layout = {"a": {"stored": "MK"}, "b": {"stored": "NK"}}
+    dist = {"distribution": "normal", "params": {"mean": 0.0, "std": 1.0}, "seed": 0}
+    assert (record.compute_case_id("gemm", shape_a, "bf16", layout, dist)
+           == record.compute_case_id("gemm", shape_b, "bf16", layout, dist))
+
+
+def test_shape_key_ignores_the_row_id_too():
+    # If shape_key/case_id hashed shape.id in, renumbering a table's rows
+    # (GB1 -> GX9, same dims/phase/causal) would change the identity of
+    # an otherwise-identical case.
+    shape_a = {"id": "GB1", "table": "paper", "dims": {"M": 8192, "N": 8192, "K": 1024}}
+    shape_b = {"id": "GX9", "table": "paper", "dims": {"M": 8192, "N": 8192, "K": 1024}}
+    layout = {"a": {"stored": "MK"}, "b": {"stored": "NK"}}
+    assert (record.compute_shape_key("gemm", shape_a, "bf16", layout)
+           == record.compute_shape_key("gemm", shape_b, "bf16", layout))
+    dist = {"distribution": "normal", "params": {"mean": 0.0, "std": 1.0}, "seed": 0}
+    assert (record.compute_case_id("gemm", shape_a, "bf16", layout, dist)
+           == record.compute_case_id("gemm", shape_b, "bf16", layout, dist))
+
+
+def test_shape_key_still_distinguishes_different_dims():
+    shape_a = {"id": "GB1", "table": "paper", "dims": {"M": 8192, "N": 8192, "K": 1024}}
+    shape_b = {"id": "GB1", "table": "paper", "dims": {"M": 4096, "N": 8192, "K": 1024}}
+    layout = {"a": {"stored": "MK"}, "b": {"stored": "NK"}}
+    assert (record.compute_shape_key("gemm", shape_a, "bf16", layout)
+           != record.compute_shape_key("gemm", shape_b, "bf16", layout))
+
+
+# -- run_id / attempt format --
+
+def test_validate_rejects_a_run_id_that_is_not_pod_label_safe(valid_record):
+    valid_record["run_id"] = "team/run"
+    assert any("run_id" in p for p in record.validate(valid_record))
+
+
+def test_validate_rejects_an_attempt_that_is_not_pod_label_safe(valid_record):
+    valid_record["attempt"] = "attempt 1"
+    assert any("attempt" in p for p in record.validate(valid_record))
+
+
+# -- schema minimum --
+
+def test_timing_rounds_below_the_minimum_is_rejected(valid_record):
+    valid_record["timing"]["rounds"] = 0
+    assert any("minimum" in p for p in record.validate(valid_record))
+
+
+def test_warmup_calls_below_the_minimum_is_rejected(valid_record):
+    valid_record["timing"]["warmup_calls"] = -1
+    assert any("minimum" in p for p in record.validate(valid_record))
+
+
+def test_artifact_bytes_below_the_minimum_is_rejected(valid_record):
+    valid_record["artifacts"] = [{"path": "a.nsys-rep", "sha256": "0" * 64, "bytes": -1,
+                                  "kind": "profile-report", "tool": "nsys", "tool_version": "1"}]
+    assert any("minimum" in p for p in record.validate(valid_record))
+
+
+# -- closed, non-extension objects --
+
+def test_origin_rejects_an_unknown_field(valid_record):
+    valid_record["origin"] = {"foo": 1}
+    assert any("not a field" in p for p in record.validate(valid_record))
+
+
+def test_profile_rejects_an_unknown_field(valid_record):
+    valid_record["profile"] = {"tool": "nsys", "foo": 1}
+    assert any("not a field" in p for p in record.validate(valid_record))
+
+
+# -- schema_warnings --
+
+def test_schema_warnings_names_an_unexpected_major_version(valid_record):
+    valid_record["schema_version"] = {"major": 2, "minor": 0}
+    warnings = record.schema_warnings(valid_record)
+    assert any("major" in w for w in warnings)
+
+
+def test_schema_warnings_names_an_unknown_field():
+    rec = {"record": "accelbench/v1alpha1", "schema_version": {"major": 1, "minor": 0}, "record_id": "x/0/a/0",
+          "future_field": 1}
+    warnings = record.schema_warnings(rec)
+    assert any("future_field" in w for w in warnings)
+
+
+def test_schema_warnings_is_empty_for_a_valid_record(valid_record):
+    assert record.schema_warnings(valid_record) == []
+
+
+def test_schema_warnings_names_a_nested_unknown_field(valid_record):
+    # Checking only rec's own top-level keys would mean an unknown field
+    # inside a nested object (e.g. a future "timing.future_field")
+    # produces no warning at all.
+    valid_record["timing"]["future_field"] = 1
+    warnings = record.schema_warnings(valid_record)
+    assert any("timing.future_field" in w for w in warnings)
+
+
+def test_schema_major_refusal_names_the_mismatch(valid_record):
+    valid_record["schema_version"] = {"major": 2, "minor": 0}
+    reason = record.schema_major_refusal(valid_record)
+    assert reason is not None and "major" in reason
+
+
+def test_schema_major_refusal_is_none_for_a_valid_record(valid_record):
+    assert record.schema_major_refusal(valid_record) is None
+
+
+def test_parse_lines_excludes_a_record_of_an_unexpected_major_version(valid_record):
+    # schema_version's own description says "a reader refuses an unknown
+    # major": this must actually refuse it, not merely warn and read it
+    # anyway.
+    valid_record["schema_version"] = {"major": 2, "minor": 0}
+    line = record.dumps(valid_record)
+    warnings = []
+    out = record.parse_lines([line], warnings=warnings)
+    assert out == []
+    assert any("major" in w for w in warnings)
+
+
+def test_parse_lines_says_a_refused_record_was_dropped_not_merely_doubtful(valid_record):
+    # schema_warnings' softer wording ("fields may be missing or mean
+    # something different") reads as doubt, but a record refused by
+    # schema_major_refusal is dropped outright; the warning must say so
+    # and point at the fix (install a release that reads this major).
+    valid_record["schema_version"] = {"major": 2, "minor": 0}
+    line = record.dumps(valid_record)
+    warnings = []
+    out = record.parse_lines([line], warnings=warnings)
+    assert out == []
+    assert len(warnings) == 1
+    assert "dropped" in warnings[0] and "fields may be missing" not in warnings[0]
+    assert "install" in warnings[0] or "re-export" in warnings[0]
+
+
+def test_parse_lines_counts_legacy_lines_without_dropping_the_message(valid_record):
+    # The caller (cli.py) needs to tell "no record lines of any kind"
+    # apart from "kernel-bench/v1 lines that need migrate first" --
+    # parse_lines must not just silently skip them.
+    legacy_line = json.dumps({"record": "kernel-bench/v1", "case": "x"})
+    valid_line = record.dumps(valid_record)
+    legacy = []
+    out = record.parse_lines([legacy_line, valid_line, legacy_line, "not json at all"], legacy=legacy)
+    assert out == [valid_record]
+    assert legacy == [1, 3]
+
+
+# -- parse_legacy_lines / read_legacy_jsonl: no line dropped silently -----
+
+def test_parse_legacy_lines_reports_every_dropped_line_by_reason():
+    # migrate's own reader must never drop a non-blank line with nothing
+    # to show for it: a line already in the new format, plain garbage,
+    # and a legacy-prefixed line that is not valid JSON must each be
+    # reported, through the same "problems" list, with their own reason
+    # -- not a bare `continue` for some of them and a warning for others.
+    new_format_line = '{"record": "accelbench/v1alpha1", "x": 1}'
+    garbage_line = "this is not valid json at all {{{"
+    broken_legacy_line = '{"record": "kernel-bench/v1", "unterminated": '
+    good_legacy_line = json.dumps({"record": "kernel-bench/v1", "case": "x"})
+    problems = []
+    line_numbers = []
+    out = record.parse_legacy_lines(
+        ["", new_format_line, garbage_line, broken_legacy_line, good_legacy_line, "   "],
+        problems=problems, line_numbers=line_numbers,
+    )
+    assert out == [{"record": "kernel-bench/v1", "case": "x"}]
+    assert line_numbers == [5]
+    # Blank lines (1 and 6, after stripping) carry nothing to report and
+    # are skipped with no entry at all; every other dropped line gets
+    # exactly one entry, with its own reason.
+    assert problems == [
+        (2, "already in the new format"),
+        (3, "not a kernel-bench record"),
+        (4, "unreadable"),
+    ]
+
+
+def test_parse_legacy_lines_does_not_report_a_line_it_successfully_migrates():
+    good_legacy_line = json.dumps({"record": "kernel-bench/v1", "case": "x"})
+    problems = []
+    out = record.parse_legacy_lines([good_legacy_line], problems=problems)
+    assert out == [{"record": "kernel-bench/v1", "case": "x"}]
+    assert problems == []
+
+
+def test_read_legacy_jsonl_notes_are_one_ready_to_print_line_per_dropped_line(tmp_path):
+    path = tmp_path / "mixed.jsonl"
+    path.write_text(
+        '{"record": "accelbench/v1alpha1", "x": 1}\n'
+        "garbage\n"
+        '{"record": "kernel-bench/v1", "unterminated": \n'
+        + json.dumps({"record": "kernel-bench/v1", "case": "x"}) + "\n",
+        encoding="utf-8",
+    )
+    notes = []
+    out = record.read_legacy_jsonl(str(path), notes=notes)
+    assert out == [{"record": "kernel-bench/v1", "case": "x"}]
+    assert notes == [
+        f"{path}:1: already in the new format",
+        f"{path}:2: not a kernel-bench record",
+        f"{path}:3: unreadable",
+    ]
+
+
+def test_read_jsonl_reports_legacy_lines_per_file(tmp_path, valid_record):
+    legacy_line = json.dumps({"record": "kernel-bench/v1", "case": "x"})
+    path = tmp_path / "old.jsonl"
+    path.write_text(legacy_line + "\n" + legacy_line + "\n", encoding="utf-8")
+    legacy = []
+    out = record.read_jsonl(str(path), legacy=legacy)
+    assert out == []
+    assert legacy == [(str(path), 2)]

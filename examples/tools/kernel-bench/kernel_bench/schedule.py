@@ -36,3 +36,61 @@ def positions(impls, rounds):
         for pos, name in enumerate(order):
             table[name].append(pos)
     return table
+
+
+def predecessors(impls, rounds):
+    """For each implementation, the implementation that ran right before it
+    in each round, or ``None`` for the one in position 0 (the switch from
+    the end of one round to the start of the next is not part of a
+    balanced design; RFC #169 section 6)."""
+    table = {name: [] for name in impls}
+    for order in schedule(impls, rounds):
+        for pos, name in enumerate(order):
+            table[name].append(order[pos - 1] if pos > 0 else None)
+    return table
+
+
+def is_balanced(impls, rounds):
+    """Whether, across ``rounds`` rounds, every ordered pair of distinct
+    implementations occurred as consecutive (predecessor, follower) the
+    same number of times (a carry-over balanced design; RFC #169 section 6,
+    F8). Trivially true for zero or one implementation (no pair to
+    balance); the rotate-by-one order used until step 3 is not balanced
+    for two or more. Counting only "is each implementation preceded
+    equally often by the *other* implementations it was ever preceded
+    by" is vacuous for exactly two implementations, since each has only
+    one possible predecessor whatever its count -- that check alone
+    would call ``is_balanced(["a", "b"], 1)`` ``True`` although ``b``
+    followed ``a`` once and ``a`` never followed ``b``; counting every
+    ordered pair over the schedule actually run
+    (not the first ``rounds`` of an assumed, unbroken schedule) also fixes
+    an odd round count for two implementations (15 rounds split 8 versus
+    7, not balanced either)."""
+    names = list(impls)
+    if len(names) <= 1:
+        return True
+    pair_counts = {}
+    for order in schedule(names, rounds):
+        for pos in range(1, len(order)):
+            pair = (order[pos - 1], order[pos])
+            pair_counts[pair] = pair_counts.get(pair, 0) + 1
+    expected_pairs = {(x, y) for x in names for y in names if x != y}
+    if set(pair_counts) != expected_pairs:
+        return False
+    return len(set(pair_counts.values())) <= 1
+
+
+def order_record(impls, rounds, design="rotate-one", seed=None, sets=None):
+    """``timing.order`` (RFC #169 sections 4 and 6): how the implementations
+    of one case were ordered this run. ``sets`` is ``None`` for the
+    rotate-by-one design (it is not organised into sets of rounds; that
+    starts with the carry-over-balanced design of step 3)."""
+    names = list(impls)
+    return {
+        "design": design,
+        "seed": seed,
+        "sets": sets,
+        "balanced": is_balanced(names, rounds),
+        "positions": positions(names, rounds),
+        "predecessors": predecessors(names, rounds),
+    }

@@ -126,6 +126,65 @@ def profiling_admin_only():
     return None if m is None else m.group(1) != "0"
 
 
+def normalize_visible_devices(value):
+    """``accelerator.details.visible_devices`` (an array, or null), from a
+    raw ``CUDA_VISIBLE_DEVICES``/``NVIDIA_VISIBLE_DEVICES`` string already
+    resolved somewhere else -- today, ``migrate.py``'s own reshaping of an
+    existing #168 record's flat ``accelerator`` dict, which already
+    carries whatever raw string #168's own, unfixed ``envinfo.py`` wrote
+    at bench time (``migrate`` never re-reads the environment; it
+    restructures a value the record already has). The one place both
+    ``_visible_devices`` (below, reading this process's own environment)
+    and ``migrate.py`` convert this value, so the two paths cannot drift
+    apart on what a given raw string means.
+
+    NVIDIA's own documented values for ``NVIDIA_VISIBLE_DEVICES`` (the
+    container toolkit's variable; CUDA reads the same syntax from its own
+    variable) are, verbatim from
+    https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/docker-specialized.html#gpu-enumeration,
+    "GPU Enumeration": a comma-separated list of GPU UUID(s) or index(es)
+    (for example ``0,1,2`` or ``GPU-fef8089b``); ``all`` (every GPU, the
+    base CUDA image default); ``none`` (no GPU, driver capabilities still
+    enabled); and ``void`` or empty or unset (the runtime exposes neither
+    GPUs nor capabilities -- the same page also documents a MIG instance
+    selected as ``<gpu index>:<mig index>``, for example ``0:0``, and
+    ``nvidia-smi -L`` reports a MIG device's own UUID with a ``MIG-``
+    prefix, accepted the same way as a ``GPU-`` UUID).
+
+    Splitting unconditionally on ``,`` represents every one of those
+    values without this function having to know which sentinel word means
+    what: ``"all"``/``"none"``/``"void"`` each split into their own
+    one-element list (the literal word, kept rather than interpreted, so
+    a reader can tell them apart); a real list of indices or UUIDs splits
+    into its own elements; and the empty string splits into ``[]`` (zero
+    devices named) rather than ``[""]``, distinct from the variable being
+    unset at all (``None``) -- on a real Kubernetes Pod, the NVIDIA device
+    plugin sets ``NVIDIA_VISIBLE_DEVICES=void``, which this represents as
+    ``["void"]``, never as a bare string (the schema requires ``array`` or
+    ``null``, and ``x-public: drop`` keeps every element, including a raw
+    GPU or MIG UUID, out of any export regardless of its value).
+
+    Idempotent: ``None`` or a list already (this process's own fresh
+    ``accelerator_info()``, or a record already migrated) is returned
+    unchanged, so a caller never has to know in advance whether a value
+    has been through this function before."""
+    if value is None or isinstance(value, list):
+        return value
+    return value.split(",") if value else []
+
+
+def _visible_devices(environ=None):
+    """``accelerator.details.visible_devices`` for a record built fresh
+    from this process's own environment: ``CUDA_VISIBLE_DEVICES`` if it is
+    set at all (even to ``""``), otherwise ``NVIDIA_VISIBLE_DEVICES``,
+    through ``normalize_visible_devices`` -- see its docstring for the
+    representation and the NVIDIA documentation it is based on."""
+    environ = os.environ if environ is None else environ
+    cuda = environ.get("CUDA_VISIBLE_DEVICES")
+    raw = cuda if cuda is not None else environ.get("NVIDIA_VISIBLE_DEVICES")
+    return normalize_visible_devices(raw)
+
+
 def accelerator_info(index=0):
     import torch
 
@@ -143,7 +202,7 @@ def accelerator_info(index=0):
         "memory_bytes": props.total_memory,
         "driver": None,
         "node": os.environ.get("KERNEL_BENCH_NODE_NAME"),
-        "visible_devices": os.environ.get("CUDA_VISIBLE_DEVICES") or os.environ.get("NVIDIA_VISIBLE_DEVICES"),
+        "visible_devices": _visible_devices(),
     }
     if uuid:
         info.update(_nvidia_smi(uuid))

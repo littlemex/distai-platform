@@ -107,12 +107,96 @@ def make_opts(**overrides):
     return SimpleNamespace(**opts)
 
 
+def test_harness_version_is_recorded():
+    # "harness, timing.order and provenance are always recorded" (RFC
+    # #169 section 4) -- harness.version must not stay null.
+    from kernel_bench import __version__
+
+    opts = make_opts()
+    ctx = runner.Context(opts, accelerator={"type": "nvidia-gpu", "name": "fake", "driver": "0"},
+                         toolchain={"name": "upstream", "python": "3.12", "packages": {}}, cc=(10, 0))
+    assert ctx.harness["version"] == __version__
+
+
 def make_ctx(opts):
     return runner.Context(opts, accelerator={"type": "nvidia-gpu", "name": "fake", "driver": "0"},
                           toolchain={"name": "upstream", "python": "3.12", "packages": {}}, cc=(10, 0))
 
 
+def test_two_ranks_of_one_pod_do_not_share_a_record_id(monkeypatch):
+    # RANK=0 and RANK=1, both inheriting the same run_id, replica and
+    # ACCELBENCH_ATTEMPT from their shared Pod environment, must not
+    # write the identical record_id "r/0/a1/0": each rank's own n
+    # counter starts at 0 independently and record_id never otherwise
+    # carries rank at all.
+    opts = make_opts(attempt="a1")
+    monkeypatch.setenv("RANK", "0")
+    ctx0 = make_ctx(opts)
+    monkeypatch.setenv("RANK", "1")
+    ctx1 = make_ctx(opts)
+    assert ctx0.attempt != ctx1.attempt
+    assert ctx0.next_record_id() != ctx1.next_record_id()
+
+
 SHAPE = shapes.GemmShape("GS1", 1024, 1024, 1024, "smoke")
+
+
+# -- to_record_accelerator / to_record_toolchain (RFC #169 section 3) ---
+
+def test_to_record_toolchain_puts_every_compared_version_in_versions():
+    # python, torch_cuda, cudnn and triton_module_version must not stay
+    # in .details, where the core's comparisons never see them: two runs
+    # differing only in cudnn would otherwise produce the same (B2) key.
+    flat = {"name": "upstream", "python": "3.12.3", "packages": {"torch": "2.16.0"},
+           "torch_cuda": "12.6", "cudnn": 90300, "triton_module_version": "3.9.0",
+           "triton_distributions": {}}
+    tc = runner.to_record_toolchain(flat)
+    assert tc["versions"] == {"torch": "2.16.0", "python": "3.12.3", "torch_cuda": "12.6",
+                              "cudnn": 90300, "triton_module_version": "3.9.0"}
+    assert "python" not in tc["details"] and "torch_cuda" not in tc["details"]
+    assert tc["details"]["details_schema"] == runner.CUDA_TOOLCHAIN_DETAILS_SCHEMA
+
+
+def test_to_record_accelerator_always_carries_a_details_schema():
+    # accelerator.details/toolchain.details must each be tagged with
+    # details_schema (RFC #169 section 3); idempotent too, on a dict
+    # already reshaped (a test, or a caller that built its own).
+    flat = runner.to_record_accelerator({"type": "nvidia-gpu", "name": "fake", "driver": "0", "uuid": "GPU-a"})
+    assert flat["details"]["details_schema"] == runner.CUDA_ACCELERATOR_DETAILS_SCHEMA
+    already = runner.to_record_accelerator({"type": "nvidia-gpu", "name": "fake", "driver": "0", "index": 0,
+                                            "details": {"uuid": "GPU-a"}})
+    assert already["details"]["details_schema"] == runner.CUDA_ACCELERATOR_DETAILS_SCHEMA
+
+
+def test_to_record_accelerator_does_not_tag_a_non_cuda_type_as_cuda():
+    # An info dict of any accelerator.type other than "nvidia-gpu" (e.g.
+    # "neuron"), with no details_schema of its own, must come back
+    # without one, so the schema's own required details_schema rejects
+    # it instead of this function silently mislabeling it CUDA.
+    flat = runner.to_record_accelerator({"type": "neuron", "name": "trn2", "driver": "0", "uuid": "neuron-0"})
+    assert "details_schema" not in flat["details"]
+    already = runner.to_record_accelerator({"type": "neuron", "name": "trn2", "driver": "0", "index": 0,
+                                            "details": {"serial": "neuron-0"}})
+    assert "details_schema" not in already["details"]
+
+
+def test_to_record_accelerator_keeps_a_non_cuda_types_own_details_schema():
+    flat = runner.to_record_accelerator({"type": "neuron", "name": "trn2", "driver": "0", "uuid": "neuron-0",
+                                         "details_schema": "neuron-accelerator/1"})
+    assert flat["details"]["details_schema"] == "neuron-accelerator/1"
+
+
+def test_to_record_accelerator_keeps_the_index_envinfo_itself_already_writes():
+    # envinfo.accelerator_info already writes {"index": index} into the
+    # flat dict it returns (envinfo.py line ~140); to_record_accelerator
+    # must read that field through, unchanged, same as every other
+    # common field. An index of 0 for every replica (one physical GPU
+    # each, via CUDA_VISIBLE_DEVICES, README "Known issues") is the same
+    # number torch itself would report inside that process, not a bug
+    # in this package's own reshaping.
+    flat = runner.to_record_accelerator({"type": "nvidia-gpu", "name": "fake", "driver": "0", "index": 0,
+                                         "uuid": "GPU-a"})
+    assert flat["index"] == 0
 
 
 def warm_up(ctx, opts, chosen, dist, shape=SHAPE):
@@ -493,7 +577,7 @@ def test_a_tuned_store_entry_from_a_different_triton_is_a_miss(tmp_path):
                            _store_entry(winner, triton_module_version="3.8.0"), toolchain="upstream")
     opts = make_opts(tuned_store_use=str(tmp_path))
     ctx = make_ctx(opts)
-    ctx.toolchain["triton_module_version"] = "3.9.0"
+    ctx.toolchain.setdefault("versions", {})["triton_module_version"] = "3.9.0"
     _, _, _, configs, _ = warm_up(ctx, opts, chosen, "normal")
     cfg = configs["plain"]
     assert cfg["source"] == "autotune"
@@ -602,6 +686,35 @@ def _fake_interleaved(calls, rounds, timer, launches, nvtx=False):
     ms = {name: [1.0] * rounds for name in calls}
     cpu_ms = {name: [0.1] * rounds for name in calls}
     return ms, cpu_ms, {}
+
+
+def _fake_interleaved_with_error(calls, rounds, timer, launches, nvtx=False):
+    """Like ``_fake_interleaved``, but ``"ws"`` fails mid-run."""
+    ms = {name: [1.0] * rounds for name in calls}
+    cpu_ms = {name: [0.1] * rounds for name in calls}
+    errors = {name: ("boom" if name == "ws" else None) for name in calls}
+    return ms, cpu_ms, errors
+
+
+def test_a_mid_run_failure_marks_every_record_of_the_case_unbalanced(monkeypatch):
+    # timing.order must not be computed from opts.rounds and the full
+    # implementation list alone, ignoring which implementation actually
+    # failed mid-run: that would leave the surviving record marked
+    # balanced: True even though the failure broke the carry-over
+    # balance the schedule assumed for every implementation. 6 rounds is
+    # itself balanced for two implementations (test_schedule.py), so
+    # this failure is the only thing that should flip it to False here.
+    monkeypatch.setattr(runner.timing, "interleaved", _fake_interleaved_with_error)
+    tuner = FakeAutotuner()
+    chosen = [FakeImpl("plain", tuner, False), FakeImpl("ws", tuner, True)]
+    opts = make_opts(mode="bench", record_mode="bench", rounds=6)
+    writer = runner.Writer(stdout=False)
+    case = SimpleNamespace(shape=SHAPE, dist="normal")
+    runner.run_case(make_ctx(opts), opts, writer, chosen, case, {"requested": "nk"}, "normal", SHAPE, FakeDevice())
+    assert len(writer.records) == 2
+    assert any(r["error"] for r in writer.records)
+    for rec in writer.records:
+        assert rec["timing"]["order"]["balanced"] is False
 
 
 def _tune_run(tmp_path, monkeypatch, dist="normal", impl=None, **overrides):

@@ -1,0 +1,2266 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/littlemex/distai-platform/examples/tools/kernel-bench/kernel_bench/schemas/accelbench-v1alpha1.json",
+  "title": "accelbench/v1alpha1",
+  "description": "One measurement record (RFC #169 sections 2, 4, 5, 6, 7). Every field below carries an 'x-compare' object with one entry per comparison -- {'A': ..., 'B1': ..., 'B2': ...}, each one of key, warn, result or info (RFC #169 section 4) -- and an 'x-public' tag (keep, drop or replace -- RFC #169 section 9); kernel_bench/tests/unit/test_schema_annotations.py fails when either is missing on a field declared here. A child of an object whose own x-public is not \"keep\" and that is not individually declared in \"properties\" is dropped by default on export. 'kernel_bench' is this package's import name during the extraction's cluster-glue phase (RFC #169 section 0); the schema identifier is 'accelbench/v1alpha1' regardless.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "record",
+    "schema_version",
+    "record_id",
+    "run_id",
+    "replica",
+    "attempt",
+    "time_utc",
+    "interleave_group_id",
+    "mode",
+    "op",
+    "shape",
+    "shape_key",
+    "case_id",
+    "dtype",
+    "layout",
+    "input",
+    "suite",
+    "impl",
+    "impl_source",
+    "config",
+    "implementation",
+    "timing",
+    "flops",
+    "flops_convention",
+    "ms_median",
+    "ms_p10",
+    "ms_p90",
+    "tflops",
+    "accuracy",
+    "warmup",
+    "accelerator",
+    "toolchain",
+    "clock_policy",
+    "telemetry",
+    "window",
+    "profile",
+    "artifacts",
+    "harness",
+    "context",
+    "origin",
+    "error",
+    "skipped"
+  ],
+  "properties": {
+    "record": {
+      "const": "accelbench/v1alpha1",
+      "description": "The record schema identifier (RFC #169 section 4's table names this field 'record'; #168's legacy records already used this same key with the value 'kernel-bench/v1').",
+      "x-compare": {
+        "A": "key",
+        "B1": "key",
+        "B2": "key"
+      },
+      "x-public": "keep"
+    },
+    "schema_version": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "major",
+        "minor"
+      ],
+      "description": "Major changes the record's meaning (a reader refuses an unknown major); minor fields are optional additions within v1alpha1.",
+      "x-compare": {
+        "A": "key",
+        "B1": "key",
+        "B2": "key"
+      },
+      "x-public": "keep",
+      "properties": {
+        "major": {
+          "type": "integer",
+          "minimum": 1,
+          "x-compare": {
+            "A": "key",
+            "B1": "key",
+            "B2": "key"
+          },
+          "x-public": "keep"
+        },
+        "minor": {
+          "type": "integer",
+          "minimum": 0,
+          "x-compare": {
+            "A": "info",
+            "B1": "info",
+            "B2": "info"
+          },
+          "x-public": "keep"
+        }
+      }
+    },
+    "record_id": {
+      "type": "string",
+      "description": "<run_id>/<replica>/<attempt>/<n>, n a 0-based sequence number of records this process wrote (RFC #169 section 4).",
+      "x-compare": {
+        "A": "info",
+        "B1": "info",
+        "B2": "info"
+      },
+      "x-public": "replace"
+    },
+    "run_id": {
+      "type": "string",
+      "x-compare": {
+        "A": "info",
+        "B1": "info",
+        "B2": "info"
+      },
+      "x-public": "replace"
+    },
+    "replica": {
+      "type": "integer",
+      "x-compare": {
+        "A": "info",
+        "B1": "info",
+        "B2": "info"
+      },
+      "x-public": "replace",
+      "minimum": 0,
+      "description": "An integer everywhere, never null: the Job's completion index, falling back to ACCELBENCH_REPLICA, defaulting to 0 when neither is set -- kernel_bench/cli.py never leaves it null."
+    },
+    "attempt": {
+      "type": "string",
+      "description": "--attempt or ACCELBENCH_ATTEMPT when given, else a random id made once at process start (RFC #169 section 4).",
+      "x-compare": {
+        "A": "info",
+        "B1": "info",
+        "B2": "info"
+      },
+      "x-public": "replace"
+    },
+    "time_utc": {
+      "type": "string",
+      "x-compare": {
+        "A": "info",
+        "B1": "info",
+        "B2": "info"
+      },
+      "x-public": "keep"
+    },
+    "interleave_group_id": {
+      "type": "string",
+      "description": "Opaque id for one process's schedule on one device in one attempt (RFC #169 section 4); never derived from a GPU UUID or Pod name. The RFC's own table describes (B1) as 'ratios per group' in prose, not one of the four values x-compare actually defines: this field does not gate which records a (B1) group pools (a group spans every unit, by design), but it does scope the ratio pairing and the unit-spread diagnostic within that group, so its B1 annotation carries the extra token 'unit' alongside 'info' -- comparability.unit_key(rec, which) reads every path carrying 'unit' for that comparison, so kernel_bench/compare.py no longer reads this field's name directly.",
+      "x-compare": {
+        "A": "key",
+        "B1": ["info", "unit"],
+        "B2": "info"
+      },
+      "x-public": "keep"
+    },
+    "mode": {
+      "type": "string",
+      "enum": [
+        "bench",
+        "tune",
+        "profile",
+        "sustained"
+      ],
+      "x-compare": {
+        "A": "key",
+        "B1": "key",
+        "B2": "key"
+      },
+      "x-public": "keep"
+    },
+    "op": {
+      "type": "string",
+      "x-compare": {
+        "A": "key",
+        "B1": "key",
+        "B2": "key"
+      },
+      "x-public": "keep"
+    },
+    "shape": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "table",
+        "dims"
+      ],
+      "description": "Together with op, dtype and layout: shape_key (RFC #169 section 4).",
+      "x-compare": {
+        "A": "key",
+        "B1": "key",
+        "B2": "key"
+      },
+      "x-public": "keep",
+      "properties": {
+        "id": {
+          "type": "string",
+          "x-compare": {
+            "A": "info",
+            "B1": "info",
+            "B2": "info"
+          },
+          "x-public": "keep",
+          "description": "The shape's own label, chosen by whoever wrote the suite row; provenance only, like table and source, not part of the case's identity -- renaming a row's id must not change shape_key/case_id, the same reasoning as table/source."
+        },
+        "table": {
+          "type": "string",
+          "x-compare": {
+            "A": "info",
+            "B1": "info",
+            "B2": "info"
+          },
+          "x-public": "keep"
+        },
+        "dims": {
+          "type": "object",
+          "additionalProperties": true,
+          "x-compare": {
+            "A": "key",
+            "B1": "key",
+            "B2": "key"
+          },
+          "x-public": "keep"
+        },
+        "phase": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-compare": {
+            "A": "key",
+            "B1": "key",
+            "B2": "key"
+          },
+          "x-public": "keep"
+        },
+        "causal": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "x-compare": {
+            "A": "key",
+            "B1": "key",
+            "B2": "key"
+          },
+          "x-public": "keep"
+        },
+        "source": {
+          "type": "string",
+          "x-compare": {
+            "A": "info",
+            "B1": "info",
+            "B2": "info"
+          },
+          "x-public": "keep"
+        }
+      }
+    },
+    "shape_key": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "SHA-256 of a canonical JSON of {op, shape, dtype, layout} (RFC #169 section 4).",
+      "x-compare": {
+        "A": "key",
+        "B1": "key",
+        "B2": "key"
+      },
+      "x-public": "keep"
+    },
+    "case_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "SHA-256 of a canonical JSON of {op, shape, dtype, layout, input, seed} (RFC #169 section 4).",
+      "x-compare": {
+        "A": "key",
+        "B1": "key",
+        "B2": "key"
+      },
+      "x-public": "keep"
+    },
+    "dtype": {
+      "type": "string",
+      "x-compare": {
+        "A": "key",
+        "B1": "key",
+        "B2": "key"
+      },
+      "x-public": "keep"
+    },
+    "layout": {
+      "type": "object",
+      "additionalProperties": true,
+      "description": "Op-specific storage of the case's tensors plus, per implementation, 'outputs' (its own tensor shapes/strides); content is op-dependent (a/b for gemm, q/k/v for attention) so children are not individually declared here, following the extension-point convention of RFC #169 section 3.",
+      "x-compare": {
+        "A": "key",
+        "B1": "key",
+        "B2": "key"
+      },
+      "x-public": "keep"
+    },
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "distribution",
+        "params",
+        "seed"
+      ],
+      "x-compare": {
+        "A": "key",
+        "B1": "key",
+        "B2": "key"
+      },
+      "x-public": "keep",
+      "properties": {
+        "distribution": {
+          "type": "string",
+          "x-compare": {
+            "A": "key",
+            "B1": "key",
+            "B2": "key"
+          },
+          "x-public": "keep"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": true,
+          "x-compare": {
+            "A": "key",
+            "B1": "key",
+            "B2": "key"
+          },
+          "x-public": "keep"
+        },
+        "seed": {
+          "type": "integer",
+          "x-compare": {
+            "A": "key",
+            "B1": "key",
+            "B2": "key"
+          },
+          "x-public": "keep"
+        }
+      }
+    },
+    "suite": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "description": "Provenance only (RFC #169 section 4); adding a row to a suite file does not change case_id or shape_key, so it never makes an existing case incomparable.",
+      "x-compare": {
+        "A": "info",
+        "B1": "info",
+        "B2": "info"
+      },
+      "x-public": "keep",
+      "properties": {
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-compare": {
+            "A": "info",
+            "B1": "info",
+            "B2": "info"
+          },
+          "x-public": "keep"
+        },
+        "sha256": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9a-f]{64}$",
+          "x-compare": {
+            "A": "info",
+            "B1": "info",
+            "B2": "info"
+          },
+          "x-public": "keep"
+        }
+      }
+    },
+    "impl": {
+      "type": "string",
+      "description": "The implementation this record measured; the axis comparisons (A)/(B1)/(B2)/(C)/(D) vary. The RFC's own table calls this 'the compared item' for (A), in prose, not one of the four values x-compare actually defines: every comparison varies over distinct implementation values (one row each), so this field can never gate group membership the way an ordinary 'key' field does -- it carries the extra token 'item' on every comparison alongside its literal value (info for (A), key for (B1)/(B2), matching the RFC's own table) so that comparability.py's own group_key and differing_warnings read 'item' generically to find and exclude/scope this one field, instead of kernel_bench/compare.py or comparability.py naming 'impl' directly.",
+      "x-compare": {
+        "A": ["info", "item"],
+        "B1": ["key", "item"],
+        "B2": ["key", "item"]
+      },
+      "x-public": "keep"
+    },
+    "impl_source": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "Legacy free-form implementation note carried over from #168; superseded in meaning by 'implementation.provenance' for shared-library implementations (RFC #169 step 6), kept so existing writers are not broken.",
+      "x-compare": {
+        "A": "info",
+        "B1": "info",
+        "B2": "info"
+      },
+      "x-public": "drop"
+    },
+    "config": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source",
+        "values"
+      ],
+      "x-compare": {
+        "A": "info",
+        "B1": "warn",
+        "B2": "warn"
+      },
+      "x-public": "keep",
+      "properties": {
+        "source": {
+          "type": "string",
+          "enum": [
+            "library",
+            "internal",
+            "heuristic",
+            "autotune",
+            "cache"
+          ],
+          "x-compare": {
+            "A": "info",
+            "B1": "warn",
+            "B2": "warn"
+          },
+          "x-public": "keep"
+        },
+        "values": {
+          "x-compare": {
+            "A": "info",
+            "B1": "warn",
+            "B2": "warn"
+          },
+          "x-public": "keep"
+        },
+        "cache": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "description": "Present whenever --use-tuned-configs was given for this implementation (RFC #169 section 4).",
+          "x-compare": {
+            "A": "info",
+            "B1": "warn",
+            "B2": "warn"
+          },
+          "x-public": "keep",
+          "properties": {
+            "store": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "The tuned-config store file; a local path.",
+              "x-compare": {
+                "A": "info",
+                "B1": "info",
+                "B2": "info"
+              },
+              "x-public": "replace"
+            },
+            "key": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "x-compare": {
+                "A": "info",
+                "B1": "info",
+                "B2": "info"
+              },
+              "x-public": "keep"
+            },
+            "hit": {
+              "type": "boolean",
+              "x-compare": {
+                "A": "info",
+                "B1": "info",
+                "B2": "info"
+              },
+              "x-public": "keep"
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "x-compare": {
+                "A": "info",
+                "B1": "info",
+                "B2": "info"
+              },
+              "x-public": "replace"
+            }
+          }
+        },
+        "tuned_on": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "x-compare": {
+            "A": "info",
+            "B1": "warn",
+            "B2": "warn"
+          },
+          "x-public": "keep",
+          "properties": {
+            "shape": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "x-compare": {
+                "A": "info",
+                "B1": "info",
+                "B2": "info"
+              },
+              "x-public": "keep"
+            },
+            "distribution": {
+              "x-compare": {
+                "A": "info",
+                "B1": "info",
+                "B2": "info"
+              },
+              "x-public": "keep"
+            }
+          }
+        },
+        "triton_disk_cache": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "x-compare": {
+            "A": "info",
+            "B1": "warn",
+            "B2": "warn"
+          },
+          "x-public": "keep",
+          "properties": {
+            "hit": {
+              "type": "boolean",
+              "x-compare": {
+                "A": "info",
+                "B1": "info",
+                "B2": "info"
+              },
+              "x-public": "keep"
+            }
+          }
+        },
+        "candidates": {
+          "x-compare": {
+            "A": "info",
+            "B1": "info",
+            "B2": "info"
+          },
+          "x-public": "keep",
+          "description": "tune mode only: the autotuner candidates it measured; free-form per implementation."
+        }
+      }
+    },
+    "implementation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "provenance"
+      ],
+      "x-compare": {
+        "A": "info",
+        "B1": "warn",
+        "B2": "warn"
+      },
+      "x-public": "keep",
+      "properties": {
+        "provenance": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "description": "Set only for a shared-library implementation (RFC #169 step 6); null otherwise.",
+          "x-compare": {
+            "A": "info",
+            "B1": "warn",
+            "B2": "warn"
+          },
+          "x-public": "keep",
+          "properties": {
+            "source_uri": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "Kept only on an allow-listed public host (for example github.com); replaced otherwise (RFC #169 section 9).",
+              "x-compare": {
+                "A": "info",
+                "B1": "warn",
+                "B2": "warn"
+              },
+              "x-public": "replace"
+            },
+            "commit": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "x-compare": {
+                "A": "info",
+                "B1": "warn",
+                "B2": "warn"
+              },
+              "x-public": "keep"
+            },
+            "library_sha256": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "x-compare": {
+                "A": "info",
+                "B1": "warn",
+                "B2": "warn"
+              },
+              "x-public": "keep"
+            },
+            "compiler_version": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "x-compare": {
+                "A": "info",
+                "B1": "warn",
+                "B2": "warn"
+              },
+              "x-public": "keep"
+            },
+            "compiler_flags": {
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "string"
+              },
+              "description": "May hold local paths; dropped on export (RFC #169 section 9).",
+              "x-compare": {
+                "A": "info",
+                "B1": "warn",
+                "B2": "warn"
+              },
+              "x-public": "drop"
+            },
+            "target_architecture": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "x-compare": {
+                "A": "info",
+                "B1": "warn",
+                "B2": "warn"
+              },
+              "x-public": "keep"
+            }
+          }
+        }
+      }
+    },
+    "timing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "method",
+        "method_version",
+        "interleaved",
+        "rounds",
+        "rounds_completed",
+        "launches_per_round",
+        "warmup_calls",
+        "discarded_calls",
+        "l2",
+        "order",
+        "ms_rounds",
+        "ms_min",
+        "ms_max",
+        "cpu_issue_ms_rounds",
+        "launch_bound",
+        "sm_clock"
+      ],
+      "x-compare": {
+        "A": "info",
+        "B1": "info",
+        "B2": "info"
+      },
+      "x-public": "keep",
+      "properties": {
+        "method": {
+          "type": "string",
+          "x-compare": {
+            "A": "key",
+            "B1": "key",
+            "B2": "key"
+          },
+          "x-public": "keep"
+        },
+        "method_version": {
+          "type": "string",
+          "description": "Separate from harness.version (RFC #169 section 4): the timing method can be reimplemented without the harness release changing.",
+          "x-compare": {
+            "A": "key",
+            "B1": "key",
+            "B2": "key"
+          },
+          "x-public": "keep"
+        },
+        "interleaved": {
+          "type": "boolean",
+          "x-compare": {
+            "A": [
+              "key",
+              "refuse_unless_true"
+            ],
+            "B1": [
+              "key",
+              "refuse_unless_true"
+            ],
+            "B2": [
+              "key",
+              "refuse_unless_true"
+            ]
+          },
+          "x-public": "keep",
+          "description": "Must be true (RFC #169 section 4, \"key (true)\"); a record with false is excluded from every comparison with a warning, the same shape as refuse_if_unknown."
+        },
+        "rounds": {
+          "type": "integer",
+          "minimum": 1,
+          "x-compare": {
+            "A": "info",
+            "B1": "warn",
+            "B2": "warn"
+          },
+          "x-public": "keep"
+        },
+        "rounds_completed": {
+          "type": "integer",
+          "minimum": 0,
+          "x-compare": {
+            "A": "info",
+            "B1": "info",
+            "B2": "info"
+          },
+          "x-public": "keep"
+        },
+        "launches_per_round": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "x-compare": {
+            "A": "info",
+            "B1": "warn",
+            "B2": "warn"
+          },
+          "x-public": "keep"
+        },
+        "warmup_calls": {
+          "type": "integer",
+          "minimum": 0,
+          "x-compare": {
+            "A": "info",
+            "B1": "warn",
+            "B2": "warn"
+          },
+          "x-public": "keep"
+        },
+        "discarded_calls": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Measurements discarded at a round-to-round switch (RFC #169 section 6); this package's own writer always reports 0 here, since its own rotate-one/carry-over-balanced orders (step 2, step 6) never discard a round -- a future backend that does is free to report a real count.",
+          "x-compare": {
+            "A": "info",
+            "B1": "warn",
+            "B2": "warn"
+          },
+          "x-public": "keep"
+        },
+        "l2": {
+          "type": "string",
+          "x-compare": {
+            "A": "info",
+            "B1": "warn",
+            "B2": "warn"
+          },
+          "x-public": "keep"
+        },
+        "order": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "design",
+            "seed",
+            "sets",
+            "balanced",
+            "positions",
+            "predecessors"
+          ],
+          "x-compare": {
+            "A": "info",
+            "B1": "info",
+            "B2": "info"
+          },
+          "x-public": "keep",
+          "properties": {
+            "design": {
+              "type": "string",
+              "x-compare": {
+                "A": "info",
+                "B1": "warn",
+                "B2": "warn"
+              },
+              "x-public": "keep"
+            },
+            "seed": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "x-compare": {
+                "A": "info",
+                "B1": "warn",
+                "B2": "warn"
+              },
+              "x-public": "keep"
+            },
+            "sets": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "description": "null for the rotate-one design of step 2; set once the carry-over-balanced design of step 3 lands.",
+              "x-compare": {
+                "A": "info",
+                "B1": "warn",
+                "B2": "warn"
+              },
+              "x-public": "keep"
+            },
+            "balanced": {
+              "type": "boolean",
+              "description": "Whether every implementation followed every other equally often (RFC #169 section 6, F8).",
+              "x-compare": {
+                "A": "warn_if_false",
+                "B1": "warn_if_false",
+                "B2": "warn_if_false"
+              },
+              "x-public": "keep"
+            },
+            "positions": {
+              "type": "object",
+              "additionalProperties": true,
+              "description": "impl name -> its 0-based position per round.",
+              "x-compare": {
+                "A": "info",
+                "B1": "info",
+                "B2": "info"
+              },
+              "x-public": "keep"
+            },
+            "predecessors": {
+              "type": "object",
+              "additionalProperties": true,
+              "description": "impl name -> its predecessor per round (null for position 0).",
+              "x-compare": {
+                "A": "info",
+                "B1": "info",
+                "B2": "info"
+              },
+              "x-public": "keep"
+            }
+          }
+        },
+        "ms_rounds": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "x-compare": {
+            "A": "result",
+            "B1": "result",
+            "B2": "result"
+          },
+          "x-public": "keep"
+        },
+        "ms_min": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "x-compare": {
+            "A": "result",
+            "B1": "result",
+            "B2": "result"
+          },
+          "x-public": "keep"
+        },
+        "ms_max": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "x-compare": {
+            "A": "result",
+            "B1": "result",
+            "B2": "result"
+          },
+          "x-public": "keep"
+        },
+        "cpu_issue_ms_rounds": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "x-compare": {
+            "A": "result",
+            "B1": "result",
+            "B2": "result"
+          },
+          "x-public": "keep"
+        },
+        "launch_bound": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "x-compare": {
+            "A": [
+              "result",
+              "warn_if_true"
+            ],
+            "B1": "result",
+            "B2": "result"
+          },
+          "x-public": "keep"
+        },
+        "sm_clock": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Legacy SM-clock poll kept from #168 pending clock_policy.mode (RFC #169 step 8a); not validated field-by-field here.",
+          "x-compare": {
+            "A": "info",
+            "B1": "info",
+            "B2": "info"
+          },
+          "x-public": "keep",
+          "properties": {
+            "source": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "x-compare": {
+                "A": "info",
+                "B1": "info",
+                "B2": "info"
+              },
+              "x-public": "keep"
+            },
+            "sm_mhz_median": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "x-compare": {
+                "A": "result",
+                "B1": "result",
+                "B2": "result"
+              },
+              "x-public": "keep"
+            },
+            "slowdown": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "x-compare": {
+                "A": "info",
+                "B1": "info",
+                "B2": "info"
+              },
+              "x-public": "keep"
+            },
+            "error": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "Raw text of why the clock could not be read; replaced on export the same as the top-level error field (RFC #169 section 9).",
+              "x-compare": {
+                "A": "info",
+                "B1": "info",
+                "B2": "info"
+              },
+              "x-public": "replace"
+            }
+          }
+        }
+      }
+    },
+    "flops": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "x-compare": {
+        "A": "key",
+        "B1": "key",
+        "B2": "key"
+      },
+      "x-public": "keep"
+    },
+    "flops_convention": {
+      "type": "string",
+      "x-compare": {
+        "A": "key",
+        "B1": "key",
+        "B2": "key"
+      },
+      "x-public": "keep"
+    },
+    "ms_median": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "x-compare": {
+        "A": "result",
+        "B1": "result",
+        "B2": "result"
+      },
+      "x-public": "keep"
+    },
+    "ms_p10": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "x-compare": {
+        "A": "result",
+        "B1": "result",
+        "B2": "result"
+      },
+      "x-public": "keep"
+    },
+    "ms_p90": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "x-compare": {
+        "A": "result",
+        "B1": "result",
+        "B2": "result"
+      },
+      "x-public": "keep"
+    },
+    "tflops": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "x-compare": {
+        "A": "result",
+        "B1": "result",
+        "B2": "result"
+      },
+      "x-public": "keep"
+    },
+    "accuracy": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": true,
+      "description": "The failures are marked next to the ratio in a report (RFC #169 section 4); children are not individually declared (free-form per op).",
+      "x-compare": {
+        "A": [
+          "result",
+          "warn_if_error"
+        ],
+        "B1": "result",
+        "B2": "result"
+      },
+      "x-public": "keep",
+      "properties": {
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Raw text of why the case own reference computation failed (not a per-output failure); kept internally, replaced on export the same as the top-level error field (RFC #169 section 9).",
+          "x-compare": {
+            "A": "result",
+            "B1": "result",
+            "B2": "result"
+          },
+          "x-public": "replace"
+        },
+        "reference": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-compare": {
+            "A": "info",
+            "B1": "info",
+            "B2": "info"
+          },
+          "x-public": "keep"
+        },
+        "outputs": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "Free-form per op (c, o, or dq/dk/dv).",
+          "x-compare": {
+            "A": "result",
+            "B1": "result",
+            "B2": "result"
+          },
+          "x-public": "replace"
+        }
+      }
+    },
+    "warmup": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "x-compare": {
+        "A": "info",
+        "B1": "warn",
+        "B2": "warn"
+      },
+      "x-public": "keep",
+      "properties": {
+        "calls": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "x-compare": {
+            "A": "info",
+            "B1": "warn",
+            "B2": "warn"
+          },
+          "x-public": "keep"
+        },
+        "first_call_error": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Raw text of the first attempt error when the second succeeded; replaced on export the same as the top-level error field (RFC #169 section 9).",
+          "x-compare": {
+            "A": "info",
+            "B1": "info",
+            "B2": "info"
+          },
+          "x-public": "replace"
+        }
+      }
+    },
+    "accelerator": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "name",
+        "driver",
+        "index",
+        "details"
+      ],
+      "description": "Common fields only (RFC #169 section 3); family-specific facts (for example a CUDA GPU's UUID or compute capability) live in 'details'.",
+      "x-compare": {
+        "A": "info",
+        "B1": "info",
+        "B2": "info"
+      },
+      "x-public": "keep",
+      "properties": {
+        "type": {
+          "type": "string",
+          "x-compare": {
+            "A": "key",
+            "B1": "key",
+            "B2": "key"
+          },
+          "x-public": "keep"
+        },
+        "name": {
+          "type": "string",
+          "x-compare": {
+            "A": "key",
+            "B1": "key",
+            "B2": "key"
+          },
+          "x-public": "keep"
+        },
+        "driver": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-compare": {
+            "A": "key",
+            "B1": "warn",
+            "B2": "warn"
+          },
+          "x-public": "keep"
+        },
+        "index": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "A run-local index; replaced with another run-local index on export, never dropped, because it is needed to tell two devices of one run apart (RFC #169 section 9).",
+          "x-compare": {
+            "A": "info",
+            "B1": "info",
+            "B2": "info"
+          },
+          "x-public": "replace"
+        },
+        "details": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "Per-family content (for CUDA: uuid, compute_capability, multiprocessor_count, memory_bytes, node, visible_devices, power_limit_w, clocks_max_sm_mhz, temperature_c_at_start, pstate_at_start); the core never reads inside this object (RFC #169 section 3). Its GPU UUID is replaced on export the same as accelerator.index.",
+          "x-compare": {
+            "A": "info",
+            "B1": "info",
+            "B2": "info"
+          },
+          "x-public": "replace",
+          "properties": {
+            "details_schema": {
+              "type": "string",
+              "description": "Name and version of the schema accelerator.details follows (for example cuda-accelerator/1), RFC #169 section 3; the core checks only this tag, never the content.",
+              "x-compare": {
+                "A": "info",
+                "B1": "info",
+                "B2": "info"
+              },
+              "x-public": "keep",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_./-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$"
+            },
+            "node": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "The Kubernetes node name, as internal as context.node; dropped on export the same way.",
+              "x-compare": {
+                "A": "info",
+                "B1": "info",
+                "B2": "info"
+              },
+              "x-public": "drop"
+            },
+            "uuid": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "The GPU UUID nvidia-smi reports; replaced with a run-local index on export, the same as accelerator.index (RFC #169 section 9: a child must be declared individually, or the parent's own replace does not say what happens to it).",
+              "x-compare": {
+                "A": "info",
+                "B1": "info",
+                "B2": "info"
+              },
+              "x-public": "replace"
+            },
+            "visible_devices": {
+              "type": [
+                "array",
+                "null"
+              ],
+              "description": "The tokens CUDA_VISIBLE_DEVICES (or, when that is unset, NVIDIA_VISIBLE_DEVICES) restricted this process to, split on ',': one or more ordinals or GPU-/MIG-prefixed UUIDs, or the literal word 'all', 'none' or 'void' as its own one-element list (envinfo.normalize_visible_devices; see https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/docker-specialized.html#gpu-enumeration for the documented values, including 'void', which a real Kubernetes NVIDIA device plugin sets). A record freshly built by bench/tune/profile reaches this through envinfo._visible_devices; a record migrate converts from a #168 (kernel-bench/v1) record's own raw string reaches the same normalize_visible_devices through runner.to_record_accelerator, so neither path can disagree on what a given raw string means. null only when neither variable is set at all; [] when the variable is set to the empty string. Dropped on export, not merely replaced, since the list itself (not just one UUID) is internal.",
+              "x-compare": {
+                "A": "info",
+                "B1": "info",
+                "B2": "info"
+              },
+              "x-public": "drop"
+            }
+          },
+          "required": [
+            "details_schema"
+          ]
+        }
+      }
+    },
+    "toolchain": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "versions",
+        "details"
+      ],
+      "x-compare": {
+        "A": "info",
+        "B1": "info",
+        "B2": "info"
+      },
+      "x-public": "keep",
+      "properties": {
+        "name": {
+          "type": "string",
+          "x-compare": {
+            "A": "key",
+            "B1": "warn",
+            "B2": "key"
+          },
+          "x-public": "keep"
+        },
+        "versions": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "Package name -> version; the backend chooses the names, the core only tests equality (RFC #169 section 3).",
+          "x-compare": {
+            "A": "key",
+            "B1": "warn",
+            "B2": "key"
+          },
+          "x-public": "keep"
+        },
+        "details": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "Per-family content the core does not compare (for CUDA: triton_distributions only -- python, torch_cuda, cudnn and triton_module_version are in toolchain.versions instead, so the core's comparisons see them).",
+          "x-compare": {
+            "A": "info",
+            "B1": "info",
+            "B2": "info"
+          },
+          "x-public": "keep",
+          "properties": {
+            "details_schema": {
+              "type": "string",
+              "description": "Name and version of the schema toolchain.details follows (for example cuda-toolchain/1), RFC #169 section 3; the core checks only this tag, never the content.",
+              "x-compare": {
+                "A": "info",
+                "B1": "info",
+                "B2": "info"
+              },
+              "x-public": "keep",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_./-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$"
+            }
+          },
+          "required": [
+            "details_schema"
+          ]
+        }
+      }
+    },
+    "clock_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "set_by",
+        "evidence",
+        "requested",
+        "limits"
+      ],
+      "description": "kernel-bench never sets clocks; this records what was declared and observed (RFC #169 section 5). mode is 'unknown' with 'evidence' explaining why until step 8a's NVML reading lands.",
+      "x-compare": {
+        "A": "info",
+        "B1": "info",
+        "B2": "info"
+      },
+      "x-public": "keep",
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": [
+            "default",
+            "locked",
+            "unknown"
+          ],
+          "x-compare": {
+            "A": [
+              "key",
+              "warn_if_unknown"
+            ],
+            "B1": [
+              "warn",
+              "warn_if_unknown"
+            ],
+            "B2": [
+              "key",
+              "refuse_if_unknown"
+            ]
+          },
+          "x-public": "keep"
+        },
+        "set_by": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-compare": {
+            "A": "info",
+            "B1": "info",
+            "B2": "info"
+          },
+          "x-public": "keep"
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The declaration and the observations that led to 'mode' (RFC #169 section 5).",
+          "x-compare": {
+            "A": "info",
+            "B1": "info",
+            "B2": "info"
+          },
+          "x-public": "keep"
+        },
+        "requested": {
+          "type": "array",
+          "description": "{name, value, unit} list; names are backend-defined (for CUDA: sm_clock_mhz, mem_clock_mhz).",
+          "x-compare": {
+            "A": "key",
+            "B1": "warn",
+            "B2": "key"
+          },
+          "x-public": "keep",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "value",
+              "unit"
+            ],
+            "x-compare": {
+              "A": "key",
+              "B1": "warn",
+              "B2": "key"
+            },
+            "x-public": "keep",
+            "properties": {
+              "name": {
+                "type": "string",
+                "x-compare": {
+                  "A": "key",
+                  "B1": "warn",
+                  "B2": "key"
+                },
+                "x-public": "keep"
+              },
+              "value": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "x-compare": {
+                  "A": "key",
+                  "B1": "warn",
+                  "B2": "key"
+                },
+                "x-public": "keep"
+              },
+              "unit": {
+                "type": "string",
+                "x-compare": {
+                  "A": "key",
+                  "B1": "warn",
+                  "B2": "key"
+                },
+                "x-public": "keep"
+              }
+            }
+          }
+        },
+        "limits": {
+          "type": "array",
+          "description": "{name, value, unit} list (for CUDA: power_limit_w).",
+          "x-compare": {
+            "A": "key",
+            "B1": "warn",
+            "B2": "key"
+          },
+          "x-public": "keep",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "value",
+              "unit"
+            ],
+            "x-compare": {
+              "A": "key",
+              "B1": "warn",
+              "B2": "key"
+            },
+            "x-public": "keep",
+            "properties": {
+              "name": {
+                "type": "string",
+                "x-compare": {
+                  "A": "key",
+                  "B1": "warn",
+                  "B2": "key"
+                },
+                "x-public": "keep"
+              },
+              "value": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "x-compare": {
+                  "A": "key",
+                  "B1": "warn",
+                  "B2": "key"
+                },
+                "x-public": "keep"
+              },
+              "unit": {
+                "type": "string",
+                "x-compare": {
+                  "A": "key",
+                  "B1": "warn",
+                  "B2": "key"
+                },
+                "x-public": "keep"
+              }
+            }
+          }
+        }
+      }
+    },
+    "telemetry": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "required": [
+        "sampler",
+        "source",
+        "data"
+      ],
+      "x-compare": {
+        "A": "info",
+        "B1": "info",
+        "B2": "info"
+      },
+      "x-public": "keep",
+      "properties": {
+        "sampler": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "enabled",
+            "interval_ms"
+          ],
+          "x-compare": {
+            "A": "key",
+            "B1": "warn",
+            "B2": "warn"
+          },
+          "x-public": "keep",
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "x-compare": {
+                "A": "key",
+                "B1": "warn",
+                "B2": "warn"
+              },
+              "x-public": "keep"
+            },
+            "interval_ms": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "x-compare": {
+                "A": "key",
+                "B1": "warn",
+                "B2": "warn"
+              },
+              "x-public": "keep"
+            }
+          }
+        },
+        "source": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-compare": {
+            "A": "info",
+            "B1": "info",
+            "B2": "info"
+          },
+          "x-public": "keep"
+        },
+        "data": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true,
+          "description": "Per-family quantities (RFC #169 section 3); the core never reads inside this object.",
+          "x-compare": {
+            "A": "info",
+            "B1": "info",
+            "B2": "info"
+          },
+          "x-public": "keep",
+          "properties": {
+            "details_schema": {
+              "type": "string",
+              "description": "Name and version of the schema telemetry.data follows, required only when telemetry.data is not null (RFC #169 section 3); the core checks only this tag, never the content.",
+              "x-compare": {
+                "A": "info",
+                "B1": "info",
+                "B2": "info"
+              },
+              "x-public": "keep",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_./-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$"
+            }
+          },
+          "required": [
+            "details_schema"
+          ]
+        }
+      }
+    },
+    "window": {
+      "type": "array",
+      "description": "Start and end of every implementation-by-round interval (RFC #169 section 4).",
+      "x-compare": {
+        "A": "info",
+        "B1": "info",
+        "B2": "info"
+      },
+      "x-public": "keep",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "impl",
+          "round",
+          "start_ns",
+          "end_ns"
+        ],
+        "x-compare": {
+          "A": "info",
+          "B1": "info",
+          "B2": "info"
+        },
+        "x-public": "keep",
+        "properties": {
+          "impl": {
+            "type": "string",
+            "x-compare": {
+              "A": "info",
+              "B1": "info",
+              "B2": "info"
+            },
+            "x-public": "keep"
+          },
+          "round": {
+            "type": "integer",
+            "x-compare": {
+              "A": "info",
+              "B1": "info",
+              "B2": "info"
+            },
+            "x-public": "keep"
+          },
+          "start_ns": {
+            "type": "integer",
+            "x-compare": {
+              "A": "info",
+              "B1": "info",
+              "B2": "info"
+            },
+            "x-public": "keep"
+          },
+          "end_ns": {
+            "type": "integer",
+            "x-compare": {
+              "A": "info",
+              "B1": "info",
+              "B2": "info"
+            },
+            "x-public": "keep"
+          }
+        }
+      }
+    },
+    "profile": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "x-compare": {
+        "A": "key",
+        "B1": "key",
+        "B2": "key"
+      },
+      "x-public": "keep",
+      "properties": {
+        "tool": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-compare": {
+            "A": "key",
+            "B1": "key",
+            "B2": "key"
+          },
+          "x-public": "keep"
+        },
+        "tool_version": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-compare": {
+            "A": "key",
+            "B1": "key",
+            "B2": "key"
+          },
+          "x-public": "keep"
+        },
+        "capture": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-compare": {
+            "A": "key",
+            "B1": "key",
+            "B2": "key"
+          },
+          "x-public": "keep"
+        },
+        "clock_control": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "For example Nsight Compute's --clock-control; its times never enter plain compare (RFC #169 section 8).",
+          "x-compare": {
+            "A": "key",
+            "B1": "key",
+            "B2": "key"
+          },
+          "x-public": "keep"
+        },
+        "command": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "May hold local paths and host names; dropped on export (RFC #169 section 9).",
+          "x-compare": {
+            "A": "info",
+            "B1": "info",
+            "B2": "info"
+          },
+          "x-public": "drop"
+        },
+        "returncode": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "x-compare": {
+            "A": "info",
+            "B1": "info",
+            "B2": "info"
+          },
+          "x-public": "keep"
+        },
+        "coexistence": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-compare": {
+            "A": "info",
+            "B1": "info",
+            "B2": "info"
+          },
+          "x-public": "keep"
+        },
+        "ncu_set": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-compare": {
+            "A": "key",
+            "B1": "key",
+            "B2": "key"
+          },
+          "x-public": "keep"
+        },
+        "ncu_launch_count": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "x-compare": {
+            "A": "key",
+            "B1": "key",
+            "B2": "key"
+          },
+          "x-public": "keep"
+        }
+      }
+    },
+    "artifacts": {
+      "type": "array",
+      "x-compare": {
+        "A": "info",
+        "B1": "info",
+        "B2": "info"
+      },
+      "x-public": "keep",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "path",
+          "sha256",
+          "bytes",
+          "kind",
+          "tool",
+          "tool_version"
+        ],
+        "x-compare": {
+          "A": "info",
+          "B1": "info",
+          "B2": "info"
+        },
+        "x-public": "keep",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Relative to the run directory; holds the attempt and may hold run_id and a host name, so it is replaced with a generated name on export (RFC #169 section 9).",
+            "x-compare": {
+              "A": "info",
+              "B1": "info",
+              "B2": "info"
+            },
+            "x-public": "replace"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "x-compare": {
+              "A": "info",
+              "B1": "info",
+              "B2": "info"
+            },
+            "x-public": "keep"
+          },
+          "bytes": {
+            "type": "integer",
+            "minimum": 0,
+            "x-compare": {
+              "A": "info",
+              "B1": "info",
+              "B2": "info"
+            },
+            "x-public": "keep"
+          },
+          "kind": {
+            "type": "string",
+            "x-compare": {
+              "A": "info",
+              "B1": "info",
+              "B2": "info"
+            },
+            "x-public": "keep"
+          },
+          "tool": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-compare": {
+              "A": "info",
+              "B1": "info",
+              "B2": "info"
+            },
+            "x-public": "keep"
+          },
+          "tool_version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-compare": {
+              "A": "info",
+              "B1": "info",
+              "B2": "info"
+            },
+            "x-public": "keep"
+          }
+        }
+      }
+    },
+    "harness": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "commit",
+        "plugins"
+      ],
+      "x-compare": {
+        "A": "info",
+        "B1": "info",
+        "B2": "info"
+      },
+      "x-public": "keep",
+      "properties": {
+        "version": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-compare": {
+            "A": "info",
+            "B1": "info",
+            "B2": "info"
+          },
+          "x-public": "keep"
+        },
+        "commit": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-compare": {
+            "A": "info",
+            "B1": "info",
+            "B2": "info"
+          },
+          "x-public": "keep"
+        },
+        "plugins": {
+          "type": "array",
+          "x-compare": {
+            "A": "info",
+            "B1": "info",
+            "B2": "info"
+          },
+          "x-public": "keep",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "version"
+            ],
+            "x-compare": {
+              "A": "info",
+              "B1": "info",
+              "B2": "info"
+            },
+            "x-public": "keep",
+            "properties": {
+              "name": {
+                "type": "string",
+                "x-compare": {
+                  "A": "info",
+                  "B1": "info",
+                  "B2": "info"
+                },
+                "x-public": "keep"
+              },
+              "version": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "x-compare": {
+                  "A": "info",
+                  "B1": "info",
+                  "B2": "info"
+                },
+                "x-public": "keep"
+              }
+            }
+          }
+        }
+      }
+    },
+    "context": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "instance_type",
+        "namespace",
+        "pod",
+        "node",
+        "env"
+      ],
+      "x-compare": {
+        "A": "info",
+        "B1": "info",
+        "B2": "info"
+      },
+      "x-public": "keep",
+      "properties": {
+        "instance_type": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-compare": {
+            "A": "info",
+            "B1": "info",
+            "B2": "info"
+          },
+          "x-public": "keep"
+        },
+        "namespace": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-compare": {
+            "A": "info",
+            "B1": "info",
+            "B2": "info"
+          },
+          "x-public": "drop"
+        },
+        "pod": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-compare": {
+            "A": "info",
+            "B1": "info",
+            "B2": "info"
+          },
+          "x-public": "drop"
+        },
+        "node": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-compare": {
+            "A": "info",
+            "B1": "info",
+            "B2": "info"
+          },
+          "x-public": "drop"
+        },
+        "env": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "Allow-listed environment variables only (RFC #169 section 4).",
+          "x-compare": {
+            "A": "info",
+            "B1": "info",
+            "B2": "info"
+          },
+          "x-public": "drop"
+        }
+      }
+    },
+    "origin": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "description": "{run_id, replica, attempt, rank, step, phase, kernel_name, profile_sha256}, unknown members omitted (RFC #169 section 4); outside the case_id and shape_key hashes. Children are not individually declared: which keys are present varies by how much the workload loop (section 14) could resolve at write time.",
+      "x-compare": {
+        "A": "info",
+        "B1": "info",
+        "B2": "info"
+      },
+      "x-public": "drop",
+      "properties": {
+        "run_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-compare": {
+            "A": "info",
+            "B1": "info",
+            "B2": "info"
+          },
+          "x-public": "drop"
+        },
+        "replica": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "x-compare": {
+            "A": "info",
+            "B1": "info",
+            "B2": "info"
+          },
+          "x-public": "drop"
+        },
+        "attempt": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-compare": {
+            "A": "info",
+            "B1": "info",
+            "B2": "info"
+          },
+          "x-public": "drop"
+        },
+        "rank": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "x-compare": {
+            "A": "info",
+            "B1": "info",
+            "B2": "info"
+          },
+          "x-public": "drop"
+        },
+        "step": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "x-compare": {
+            "A": "info",
+            "B1": "info",
+            "B2": "info"
+          },
+          "x-public": "drop"
+        },
+        "phase": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-compare": {
+            "A": "info",
+            "B1": "info",
+            "B2": "info"
+          },
+          "x-public": "drop"
+        },
+        "kernel_name": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-compare": {
+            "A": "info",
+            "B1": "info",
+            "B2": "info"
+          },
+          "x-public": "drop"
+        },
+        "profile_sha256": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9a-f]{64}$",
+          "x-compare": {
+            "A": "info",
+            "B1": "info",
+            "B2": "info"
+          },
+          "x-public": "drop",
+          "description": "RFC #169 section 9: origin as a whole is x-public: drop; no child of it is kept on export, including this one."
+        }
+      }
+    },
+    "error": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "A record with an error is never compared. On export, only the exception type name is kept (RFC #169 section 9). The RFC's table has no literal token for 'never reaches comparison' either, so this field carries 'info' plus the extra token 'exclude_error' on every comparison: comparability.exclusion_category(rec, which) reads every path carrying 'exclude_error' (or 'exclude_skipped', on skipped below) and returns which bucket a non-null value belongs in, so kernel_bench/compare.py's own record-filtering loops ask the schema instead of checking this field's name directly.",
+      "x-compare": {
+        "A": ["info", "exclude_error"],
+        "B1": ["info", "exclude_error"],
+        "B2": ["info", "exclude_error"]
+      },
+      "x-public": "replace"
+    },
+    "skipped": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Legacy field from #168: set when an implementation was not run because it cannot run here; not a #169 comparability field, but every field in this schema is annotated regardless. Excluded from every comparison the same as error, through the same comparability.exclusion_category(rec, which) lookup, by carrying 'info' plus 'exclude_skipped' instead of 'exclude_error'.",
+      "x-compare": {
+        "A": ["info", "exclude_skipped"],
+        "B1": ["info", "exclude_skipped"],
+        "B2": ["info", "exclude_skipped"]
+      },
+      "x-public": "keep"
+    }
+  }
+}

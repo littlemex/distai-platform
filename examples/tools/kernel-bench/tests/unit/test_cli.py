@@ -1,12 +1,15 @@
 """Command-line defaults that decide what is measured: the profiler, the
 number of launches under Nsight Compute, and invalid arguments."""
 
+import json
+
 import pytest
 
 from conftest import load
 
 cli = load("cli")
 profile = load("profile")
+record = load("record")
 
 
 def finish(argv):
@@ -38,6 +41,149 @@ def test_ncu_runs_one_launch_also_when_rounds_are_given(extra):
 
 def test_explicit_launches_are_kept_under_ncu():
     assert finish(PROFILE + ["--profiler", "ncu", "--launches", "5"]).launches == 5
+
+
+# -- replica, multi_rank, origin (RFC #169 section 14) --
+
+def test_replica_defaults_to_zero_not_null(monkeypatch):
+    # A non-null default: record_id embeds replica positionally, and
+    # None would otherwise appear in it as "None".
+    monkeypatch.delenv("JOB_COMPLETION_INDEX", raising=False)
+    monkeypatch.delenv("ACCELBENCH_REPLICA", raising=False)
+    opts = finish(["bench", "--op", "gemm", "--shapes", "GS1"])
+    assert opts.replica == 0
+
+
+def test_job_completion_index_sets_replica(monkeypatch):
+    monkeypatch.setenv("JOB_COMPLETION_INDEX", "2")
+    monkeypatch.delenv("ACCELBENCH_REPLICA", raising=False)
+    opts = finish(["bench", "--op", "gemm", "--shapes", "GS1"])
+    assert opts.replica == 2
+
+
+def test_accelbench_replica_sets_replica_when_job_completion_index_is_absent(monkeypatch):
+    # ACCELBENCH_REPLICA (section 14) must actually be read by the CLI,
+    # not only accepted by ids.env_run_identity while the CLI reads
+    # only Kubernetes' own JOB_COMPLETION_INDEX.
+    monkeypatch.delenv("JOB_COMPLETION_INDEX", raising=False)
+    monkeypatch.setenv("ACCELBENCH_REPLICA", "3")
+    opts = finish(["bench", "--op", "gemm", "--shapes", "GS1"])
+    assert opts.replica == 3
+
+
+def test_explicit_replica_flag_wins_over_both_environment_variables(monkeypatch):
+    monkeypatch.setenv("JOB_COMPLETION_INDEX", "2")
+    monkeypatch.setenv("ACCELBENCH_REPLICA", "3")
+    opts = finish(["bench", "--op", "gemm", "--shapes", "GS1", "--replica", "9"])
+    assert opts.replica == 9
+
+
+def test_negative_accelbench_replica_is_an_argument_error(monkeypatch):
+    # Plain ``.isdigit()`` is never true for a leading "-", so
+    # ACCELBENCH_REPLICA=-1 must be rejected with a clean argument
+    # error, not silently accepted as -1 or fall through to 0.
+    monkeypatch.delenv("JOB_COMPLETION_INDEX", raising=False)
+    monkeypatch.setenv("ACCELBENCH_REPLICA", "-1")
+    with pytest.raises(SystemExit) as e:
+        finish(["bench", "--op", "gemm", "--shapes", "GS1"])
+    assert e.value.code == 2
+
+
+def test_non_numeric_accelbench_replica_is_an_argument_error(monkeypatch):
+    monkeypatch.delenv("JOB_COMPLETION_INDEX", raising=False)
+    monkeypatch.setenv("ACCELBENCH_REPLICA", "abc")
+    with pytest.raises(SystemExit) as e:
+        finish(["bench", "--op", "gemm", "--shapes", "GS1"])
+    assert e.value.code == 2
+
+
+def test_negative_replica_flag_is_an_argument_error(monkeypatch):
+    monkeypatch.delenv("JOB_COMPLETION_INDEX", raising=False)
+    monkeypatch.delenv("ACCELBENCH_REPLICA", raising=False)
+    with pytest.raises(SystemExit) as e:
+        finish(["bench", "--op", "gemm", "--shapes", "GS1", "--replica", "-5"])
+    assert e.value.code == 2
+
+
+def test_invalid_attempt_env_var_names_the_variable(monkeypatch, capsys):
+    # The error must show which input (--attempt or ACCELBENCH_ATTEMPT)
+    # produced the bad value, not only the value itself ("'a/b' is not
+    # a valid accelbench id...").
+    monkeypatch.setenv("ACCELBENCH_ATTEMPT", "a/b")
+    with pytest.raises(SystemExit):
+        finish(["bench", "--op", "gemm", "--shapes", "GS1"])
+    assert "ACCELBENCH_ATTEMPT='a/b'" in capsys.readouterr().err
+
+
+def test_invalid_attempt_flag_names_the_flag(monkeypatch, capsys):
+    monkeypatch.delenv("ACCELBENCH_ATTEMPT", raising=False)
+    with pytest.raises(SystemExit):
+        finish(["bench", "--op", "gemm", "--shapes", "GS1", "--attempt", "a/b"])
+    assert "--attempt='a/b'" in capsys.readouterr().err
+
+
+def test_multi_rank_without_a_shared_run_id_is_an_argument_error(monkeypatch):
+    # "a multi-rank run without a shared ID is an error" (RFC #169
+    # section 14) -- multi_rank must actually be computed from
+    # WORLD_SIZE, not hard-coded False, or every rank would silently
+    # generate its own run_id instead.
+    monkeypatch.setenv("WORLD_SIZE", "2")
+    monkeypatch.delenv("ACCELBENCH_RUN_ID", raising=False)
+    with pytest.raises(SystemExit) as e:
+        finish(["bench", "--op", "gemm", "--shapes", "GS1"])
+    assert e.value.code == 2
+
+
+def test_multi_rank_with_a_shared_run_id_is_accepted(monkeypatch):
+    monkeypatch.setenv("WORLD_SIZE", "2")
+    monkeypatch.setenv("ACCELBENCH_RUN_ID", "shared-run")
+    monkeypatch.setenv("ACCELBENCH_RUN_KIND", "bench")
+    opts = finish(["bench", "--op", "gemm", "--shapes", "GS1"])
+    assert opts.run_id == "shared-run"
+    monkeypatch.delenv("WORLD_SIZE", raising=False)
+    monkeypatch.delenv("ACCELBENCH_RUN_ID", raising=False)
+    monkeypatch.delenv("ACCELBENCH_RUN_KIND", raising=False)
+
+
+def test_single_rank_is_not_multi_rank(monkeypatch):
+    monkeypatch.delenv("WORLD_SIZE", raising=False)
+    monkeypatch.delenv("ACCELBENCH_RUN_ID", raising=False)
+    opts = finish(["bench", "--op", "gemm", "--shapes", "GS1"])
+    assert opts.run_id
+
+
+def test_origin_with_more_than_one_case_is_an_argument_error(monkeypatch):
+    # --origin on a multi-case run raises, the same as any other
+    # self-contradictory identity (RunIdentityError) -- not merely
+    # ignored with a warning.
+    monkeypatch.delenv("ACCELBENCH_RUN_ID", raising=False)
+    with pytest.raises(SystemExit) as e:
+        finish(["bench", "--op", "gemm", "--shapes", "GS1,GS2", "--origin", "wl-1"])
+    assert e.value.code == 2
+
+
+def test_profile_forwards_origin_to_the_child(monkeypatch):
+    # The profiled child must get --origin forwarded too, not only
+    # --run-id and --attempt, or the child's own records would never
+    # carry it.
+    monkeypatch.delenv("ACCELBENCH_RUN_ID", raising=False)
+    opts = finish(PROFILE + ["--origin", "wl-1"])
+    args = profile.child_args(opts, "/tmp/child.jsonl")
+    assert "--origin" in args and args[args.index("--origin") + 1] == "wl-1"
+
+
+def test_run_id_flag_wins_through_the_cli_even_when_the_environment_is_malformed(monkeypatch):
+    # --run-id winning inside resolve_run_id is not enough on its own:
+    # _finish_case_opts also calls ids.resolve_origin separately, with
+    # no --origin of its own, so that second call must not read the
+    # same malformed ACCELBENCH_RUN_ID from the real environment and
+    # raise before ever reaching the origin_warning print below -- that
+    # would exit 2 even though a valid --run-id was given.
+    monkeypatch.setenv("ACCELBENCH_RUN_ID", "bad/id")
+    monkeypatch.delenv("ACCELBENCH_RUN_KIND", raising=False)
+    opts = finish(["bench", "--op", "gemm", "--shapes", "GS1", "--run-id", "good-run"])
+    assert opts.run_id == "good-run"
+    assert opts.origin_run_id is None
 
 
 def test_unknown_implementation_is_an_argument_error():
@@ -127,7 +273,7 @@ def test_profile_keeps_the_timing_when_only_the_accuracy_check_failed(tmp_path, 
     assert status == 1
     assert rec["error"] is None
     assert rec["ms_median"] == 1.0
-    assert rec["profile"]["report_sha256"]
+    assert rec["artifacts"][0]["sha256"]
 
 
 def test_profile_without_a_report_is_an_error_without_timing(tmp_path, monkeypatch):
@@ -209,8 +355,8 @@ def test_profile_finds_the_ncu_report_under_either_extension(tmp_path, monkeypat
     assert profile.run(opts, writer) == 0
     (rec,) = writer.records
     assert rec["error"] is None
-    assert rec["profile"]["report"].endswith(ext)
-    assert rec["profile"]["report_bytes"] == len(b"report")
+    assert rec["artifacts"][0]["path"].endswith(ext)
+    assert rec["artifacts"][0]["bytes"] == len(b"report")
 
 
 def test_profile_names_every_ncu_report_it_looked_for(tmp_path, monkeypatch):
@@ -225,3 +371,170 @@ def test_profile_names_every_ncu_report_it_looked_for(tmp_path, monkeypatch):
     assert profile.run(opts, writer) == 1
     (rec,) = writer.records
     assert ".ncu-rep or " in rec["error"] and ".ncu-repz" in rec["error"]
+
+
+# -- migrate's --out and error messages -----------------------------------
+
+def test_migrate_cli_refuses_to_append_to_an_existing_out_file(tmp_path):
+    from test_migrate import legacy_record
+
+    src = tmp_path / "old.jsonl"
+    src.write_text(json.dumps(legacy_record()) + "\n", encoding="utf-8")
+    out = tmp_path / "new.jsonl"
+    assert cli.main(["migrate", str(src), "--out", str(out)]) == 0
+    first_run = out.read_text(encoding="utf-8")
+    # A second migrate run against the same --out must not silently
+    # append a second set of records with new, unrelated interleave
+    # group ids.
+    with pytest.raises(SystemExit):
+        cli.main(["migrate", str(src), "--out", str(out)])
+    assert out.read_text(encoding="utf-8") == first_run
+
+
+def test_migrate_cli_exits_non_zero_when_nothing_was_migrated(tmp_path):
+    src = tmp_path / "empty.jsonl"
+    src.write_text("not a record line at all\n", encoding="utf-8")
+    out = tmp_path / "new.jsonl"
+    assert cli.main(["migrate", str(src), "--out", str(out)]) == cli.EXIT_NOTHING_RAN
+    # Nothing to write means --out is never created at all, not even
+    # empty -- retrying with the same --out after fixing the input must
+    # not first require deleting a zero-byte file.
+    assert not out.exists()
+
+
+def test_migrate_cli_prints_drop_notes_even_when_the_batch_aborts(tmp_path, capsys):
+    # A note for a dropped input line must reach stderr whether the run
+    # goes on to succeed or aborts partway through on a later line --
+    # printing the notes only after a successful write hides them on
+    # every abort path (MigrationError, InvalidRecord or FileExistsError).
+    from test_migrate import legacy_record
+
+    bad = legacy_record()
+    del bad["layout"]
+    src = tmp_path / "old.jsonl"
+    src.write_text("this is not valid json at all {{{\n" + json.dumps(bad) + "\n", encoding="utf-8")
+    out = tmp_path / "new.jsonl"
+    with pytest.raises(SystemExit):
+        cli.main(["migrate", str(src), "--out", str(out)])
+    err = capsys.readouterr().err
+    assert f"{src}:1: not a kernel-bench record" in err
+    assert "layout" in err
+    assert not out.exists()
+
+
+def test_migrate_cli_reports_every_dropped_line_not_only_the_ones_that_were_prefixed(tmp_path, capsys):
+    # A garbage line (no "kernel-bench/v1" prefix at all) must be
+    # reported the same way a prefixed-but-broken line already was, not
+    # dropped with a bare `continue` and no message.
+    from test_migrate import legacy_record
+
+    good = legacy_record()
+    src = tmp_path / "old.jsonl"
+    src.write_text(
+        '{"record": "accelbench/v1alpha1", "x": 1}\n'
+        "this is not valid json at all {{{\n"
+        + json.dumps(good) + "\n",
+        encoding="utf-8",
+    )
+    out = tmp_path / "new.jsonl"
+    assert cli.main(["migrate", str(src), "--out", str(out)]) == cli.EXIT_OK
+    err = capsys.readouterr().err
+    assert f"{src}:1: already in the new format" in err
+    assert f"{src}:2: not a kernel-bench record" in err
+
+
+def test_migrate_cli_error_names_the_file_line_and_run_id(tmp_path, capsys):
+    from test_migrate import legacy_record
+
+    bad = legacy_record()
+    del bad["layout"]
+    src = tmp_path / "old.jsonl"
+    src.write_text(json.dumps(bad) + "\n", encoding="utf-8")
+    out = tmp_path / "new.jsonl"
+    with pytest.raises(SystemExit):
+        cli.main(["migrate", str(src), "--out", str(out)])
+    err = capsys.readouterr().err
+    assert str(src) in err and ":1" in err and "run_id 'run-1'" in err
+
+
+def test_migrate_cli_leaves_no_partial_out_file_when_one_record_fails_final_validation(tmp_path, monkeypatch):
+    # migrate_one's own checks (run identity, interleave grouping, ...)
+    # pass for both records here; only record.dumps's schema validation
+    # rejects the second one. render_lines must raise before --out is
+    # created at all -- the real-GPU round-4 failure had exactly this
+    # shape: a legacy accelerator.visible_devices string that migrate_one
+    # happily carried through, and only the final schema check caught.
+    from test_migrate import legacy_record
+
+    good, bad = legacy_record(impl="cublas"), legacy_record(impl="triton", replica=1)
+    src = tmp_path / "old.jsonl"
+    src.write_text(json.dumps(good) + "\n" + json.dumps(bad) + "\n", encoding="utf-8")
+    out = tmp_path / "new.jsonl"
+
+    real_dumps = record.dumps
+    calls = []
+
+    def flaky_dumps(rec):
+        calls.append(rec)
+        if len(calls) == 2:
+            raise record.InvalidRecord("synthetic failure for this test")
+        return real_dumps(rec)
+
+    from test_migrate import migrate
+    monkeypatch.setattr(migrate.record, "dumps", flaky_dumps)
+    with pytest.raises(SystemExit):
+        cli.main(["migrate", str(src), "--out", str(out)])
+    assert not out.exists()
+    assert list(tmp_path.iterdir()) == [src]  # no stray temporary file either
+
+
+# -- legacy lines and "nothing read" are named, not a silent empty table -
+
+def test_compare_cli_names_legacy_lines_instead_of_a_silent_empty_table(tmp_path, capsys):
+    from test_migrate import legacy_record
+
+    src = tmp_path / "old.jsonl"
+    src.write_text(json.dumps(legacy_record()) + "\n", encoding="utf-8")
+    with pytest.raises(SystemExit):
+        cli.main(["compare", str(src)])
+    err = capsys.readouterr().err
+    assert "kernel-bench/v1" in err and "migrate" in err
+
+
+def test_compare_cli_exits_non_zero_when_no_records_of_any_kind_are_read(tmp_path, capsys):
+    src = tmp_path / "empty.jsonl"
+    src.write_text("not a record line at all\n", encoding="utf-8")
+    with pytest.raises(SystemExit):
+        cli.main(["compare", str(src)])
+
+
+# -- unified compare reporting/exit status --------------------------------
+
+def _write_jsonl(path, records):
+    path.write_text("\n".join(record.dumps(r) for r in records) + "\n", encoding="utf-8")
+
+
+def test_comparison_choices_are_the_renamed_ones_not_the_rfc_letters(tmp_path, capsys):
+    with pytest.raises(SystemExit):
+        cli.main(["compare", "x.jsonl", "--comparison", "b1"])
+    assert "invalid choice" in capsys.readouterr().err
+
+
+def test_per_group_and_absolute_now_report_errors_and_exit_non_zero(tmp_path):
+    from conftest import make_record
+
+    path = tmp_path / "recs.jsonl"
+    _write_jsonl(path, [make_record("cublas", [], error="ValueError: boom")])
+    assert cli.main(["compare", str(path), "--comparison", "per-group"]) == cli.EXIT_ERROR
+    assert cli.main(["compare", str(path), "--comparison", "absolute"]) == cli.EXIT_ERROR
+
+
+def test_include_profile_is_rejected_for_per_group_and_absolute(tmp_path, capsys):
+    from conftest import make_record
+
+    path = tmp_path / "recs.jsonl"
+    _write_jsonl(path, [make_record("cublas", [1.0, 1.0, 1.0])])
+    for comparison in ("per-group", "absolute"):
+        with pytest.raises(SystemExit):
+            cli.main(["compare", str(path), "--comparison", comparison, "--include-profile"])
+        assert "only applies to --comparison ratios" in capsys.readouterr().err

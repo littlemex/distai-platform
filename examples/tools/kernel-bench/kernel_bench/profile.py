@@ -77,13 +77,21 @@ def child_args(opts, child_out):
         "--phase", opts.phase, "--mask", opts.mask,
         "--rounds", str(opts.rounds), "--warmup", str(opts.warmup),
         "--timer", opts.timer, "--accuracy", opts.accuracy, "--target-ms", str(opts.target_ms),
-        "--run-id", opts.run_id, "--out", child_out, "--no-stdout",
+        "--run-id", opts.run_id, "--attempt", opts.attempt, "--out", child_out, "--no-stdout",
         "--profile-capture", "--record-mode", "profile",
     ]
     if opts.launches:
         args += ["--launches", str(opts.launches)]
     if opts.replica is not None:
         args += ["--replica", str(opts.replica)]
+    if opts.origin is not None:
+        # The parent already resolved --origin/ACCELBENCH_ORIGIN_RUN_ID/an
+        # inherited workload id into opts.origin_run_id; the *raw*
+        # --origin is forwarded here, not the resolved one, so the
+        # child's own _finish_case_opts resolves it exactly
+        # the way a bare ``profile --origin`` on the command line would,
+        # including the single-case acceptance rule (RFC #169 section 4).
+        args += ["--origin", opts.origin]
     return args
 
 
@@ -109,16 +117,22 @@ def run(opts, writer):
     report = base + EXTENSIONS[opts.profiler][0]
     child_out = base + ".child.jsonl"
     exe = tool(opts.profiler)
+    # accelbench/v1alpha1's ``profile`` field (RFC #169 section 4); the
+    # report itself goes to ``artifacts[]`` (section 8), not here.
     info = {
-        "profiler": opts.profiler,
-        "version": tool_version(exe) if exe else None,
-        "report": os.path.basename(report),
+        "tool": opts.profiler,
+        "tool_version": tool_version(exe) if exe else None,
         "capture": "cudaProfilerStart/Stop around the timed rounds; NVTX ranges kernel_bench/IMPL/roundN",
+        "clock_control": "boost" if opts.profiler == "ncu" else None,
+        "command": None,
+        "returncode": None,
+        "coexistence": None,
     }
     if opts.profiler == "ncu":
         info["ncu_set"] = opts.ncu_set
         info["ncu_launch_count"] = opts.ncu_launch_count
     opts.profile_info = info
+    report_basename = os.path.basename(report)
 
     def fail(message):
         ctx = Context(opts)
@@ -146,6 +160,7 @@ def run(opts, writer):
         # nothing was timed and no report is expected (cli.exit_status).
         for rec in children:
             rec["profile"] = dict(info)
+            rec["artifacts"] = []
             writer.write(rec)
         os.remove(child_out)
         return 3
@@ -158,19 +173,24 @@ def run(opts, writer):
     if proc.returncode != 0 and not explained:
         problem = f"the profiled process exited with status {proc.returncode}"
     written = written_report(base, opts.profiler)
+    report_artifact = None
     if written is None:
         names = " or ".join(os.path.basename(base + ext) for ext in EXTENSIONS[opts.profiler])
         problem = (problem + "; " if problem else "") + f"{opts.profiler} wrote no report {names}"
         if opts.profiler == "ncu":
             problem += " (when the output above says ERR_NVGPUCTRPERM: " + NCU_PERMISSION + ")"
     else:
-        info["report"] = os.path.basename(written)
-        info["report_sha256"] = _sha256(written)
-        info["report_bytes"] = os.path.getsize(written)
+        # The report goes to artifacts[], not into the profile field itself
+        # (RFC #169 section 8).
+        report_artifact = {
+            "path": os.path.basename(written), "sha256": _sha256(written), "bytes": os.path.getsize(written),
+            "kind": "profile-report", "tool": opts.profiler, "tool_version": info.get("tool_version"),
+        }
     if not children:
         return fail(problem or "the profiled process wrote no record")
     for rec in children:
         rec["profile"] = dict(info)
+        rec["artifacts"] = [report_artifact] if report_artifact else []
         if problem and rec["error"] is None:
             # A record with an error has no timing result (record.py); the
             # rounds stay in timing.ms_rounds.

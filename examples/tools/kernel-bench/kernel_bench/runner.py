@@ -4,7 +4,7 @@ implementations of a case interleaved round by round."""
 import gc
 import sys
 
-from . import accuracy, clocks, envinfo, impls, record, timing, tuned_store
+from . import accuracy, clocks, envinfo, ids, impls, record, schedule, timing, tuned_store
 from .inputs import DEFAULT as DEFAULT_DIST
 from .inputs import input_record
 from .shapes import ATTENTION_FLOPS_CONVENTION, GEMM_FLOPS_CONVENTION, shape_record
@@ -15,6 +15,110 @@ L2_NOTE = {
     "events": "warm: the same inputs back to back, L2 not cleared",
     "do_bench": "cold: triton.testing.do_bench clears L2 before every call",
 }
+
+# accelbench/v1alpha1's timing.method_version (RFC #169 section 4): the
+# measurement method's own version, separate from harness.version so the
+# method can be fixed without a harness release.
+TIMING_METHOD_VERSION = "1"
+
+# Common accelerator/toolchain fields (RFC #169 section 3); everything else
+# a backend's info dict carries moves to accelerator.details /
+# toolchain.details without envinfo.py itself needing to know about it.
+_ACCELERATOR_COMMON = ("type", "name", "driver", "index")
+_TOOLCHAIN_COMMON = ("name", "versions")
+
+# RFC #169 section 3: accelerator.details/toolchain.details are each
+# "tagged with details_schema", and "the core checks the tag, never the
+# content" -- this package's own backend is always CUDA today.
+CUDA_ACCELERATOR_DETAILS_SCHEMA = "cuda-accelerator/1"
+CUDA_TOOLCHAIN_DETAILS_SCHEMA = "cuda-toolchain/1"
+
+# The one accelerator.type to_record_accelerator ever tags cuda-accelerator/1
+# on its own: an accelerator info dict of any other type (e.g.
+# accelerator.type: "neuron"), built by hand or by a future non-CUDA
+# backend reusing this CUDA-specific shaper by mistake, must fail the
+# schema's own required details_schema instead of being silently
+# mislabeled CUDA.
+CUDA_ACCELERATOR_TYPE = "nvidia-gpu"
+
+# Every package version the core's comparisons key or warn on (RFC #169
+# section 4's table) belongs in toolchain.versions, not toolchain.details
+# -- "whatever the core compares, the backend writes into common fields".
+# Leaving python/torch_cuda/cudnn/triton_module_version in details would
+# mean two runs that differed only in cudnn produced the same (B2) key
+# and were silently merged.
+_TOOLCHAIN_VERSION_KEYS = ("python", "torch_cuda", "cudnn", "triton_module_version")
+
+
+def _is_record_accelerator(info):
+    return "details" in info and "index" in info
+
+
+def to_record_accelerator(info):
+    """``envinfo.accelerator_info()``'s flat dict, reshaped into
+    accelbench/v1alpha1's ``accelerator`` (common fields only, everything
+    else under ``details``, which always carries ``details_schema``);
+    idempotent on a dict already in that shape (``details_schema`` is
+    added even then, when missing, so a caller that built ``details`` by
+    hand -- a test, or a future non-CUDA backend reusing the CUDA shape by
+    mistake -- cannot silently skip it). The ``cuda-accelerator/1`` tag is
+    only ever added for ``accelerator.type == "nvidia-gpu"``; a record of
+    any other type with no ``details_schema`` of its own is left exactly
+    as it was handed in, so
+    the schema's own ``required: [details_schema]`` rejects it instead of
+    this function silently mislabeling it CUDA.
+
+    ``details.visible_devices`` is normalized through
+    ``envinfo.normalize_visible_devices`` on the way in, in both branches:
+    this is the one reshaping point both the live ``bench``/``tune``/
+    ``profile`` path (``info`` already carries an array or null, from
+    ``envinfo._visible_devices``; normalizing again is a no-op) and
+    ``migrate.py``'s legacy path (``info`` still carries whatever raw
+    string #168's own, unfixed ``envinfo.py`` wrote) pass through, so a
+    legacy record's ``visible_devices`` cannot reach the schema
+    unconverted the way it did before this field was normalized here."""
+    if _is_record_accelerator(info):
+        details = dict(info.get("details") or {})
+        if "visible_devices" in details:
+            details["visible_devices"] = envinfo.normalize_visible_devices(details["visible_devices"])
+        if info.get("type") == CUDA_ACCELERATOR_TYPE:
+            details.setdefault("details_schema", CUDA_ACCELERATOR_DETAILS_SCHEMA)
+        return {**info, "details": details}
+    common = {k: info.get(k) for k in _ACCELERATOR_COMMON}
+    details = {k: v for k, v in info.items() if k not in _ACCELERATOR_COMMON}
+    if "visible_devices" in details:
+        details["visible_devices"] = envinfo.normalize_visible_devices(details["visible_devices"])
+    if common.get("type") == CUDA_ACCELERATOR_TYPE:
+        details.setdefault("details_schema", CUDA_ACCELERATOR_DETAILS_SCHEMA)
+    common["details"] = details
+    return common
+
+
+def _is_record_toolchain(info):
+    return "versions" in info and "packages" not in info
+
+
+def to_record_toolchain(info):
+    """``envinfo.toolchain_info()``'s flat dict, reshaped into
+    accelbench/v1alpha1's ``toolchain`` (``name``, ``versions`` -- every
+    package version the core's comparisons key or warn on -- and
+    ``details`` for everything else, which always carries
+    ``details_schema``); idempotent on a dict already in that shape, the
+    same as ``to_record_accelerator``."""
+    if _is_record_toolchain(info):
+        details = dict(info.get("details") or {})
+        details.setdefault("details_schema", CUDA_TOOLCHAIN_DETAILS_SCHEMA)
+        return {**info, "details": details}
+    versions = dict(info.get("packages") or {})
+    versions.update({k: info[k] for k in _TOOLCHAIN_VERSION_KEYS if k in info})
+    details = {k: v for k, v in info.items()
+              if k not in ("name", "packages") and k not in _TOOLCHAIN_VERSION_KEYS}
+    details.setdefault("details_schema", CUDA_TOOLCHAIN_DETAILS_SCHEMA)
+    return {
+        "name": info.get("name"),
+        "versions": versions,
+        "details": details,
+    }
 
 
 def torch_dtype(name):
@@ -52,26 +156,94 @@ def _err(e):
 class Context:
     """What every record of a process shares. ``accelerator``, ``toolchain``
     and ``cc`` are read from the device unless given (the unit tests give
-    them)."""
+    them). ``attempt`` and ``interleave_group_id`` come from ``opts`` when
+    the CLI set them (RFC #169 section 4/7), else one is made here, once,
+    for every record this process writes."""
 
     def __init__(self, opts, accelerator=None, toolchain=None, cc=None):
         self.opts = opts
-        self.accelerator = accelerator if accelerator is not None else envinfo.accelerator_info(0)
-        self.toolchain = toolchain if toolchain is not None else envinfo.toolchain_info()
+        raw_accelerator = accelerator if accelerator is not None else envinfo.accelerator_info(0)
+        raw_toolchain = toolchain if toolchain is not None else envinfo.toolchain_info()
+        self.accelerator = to_record_accelerator(raw_accelerator)
+        self.toolchain = to_record_toolchain(raw_toolchain)
         self.cc = cc if cc is not None else envinfo.capability(0)
+        # Qualified by this process's own distributed rank (RANK), so two
+        # ranks of one Pod that inherited the *same* ACCELBENCH_ATTEMPT
+        # from their shared environment do not end up writing the same
+        # record_id -- a no-op when RANK is not set, which keeps every
+        # single-process run's record_id exactly as before.
+        base_attempt = ids.validate_run_id(getattr(opts, "attempt", None) or ids.default_attempt())
+        self.attempt = ids.rank_qualified_attempt(base_attempt)
+        self.interleave_group_id = getattr(opts, "interleave_group_id", None) or ids.new_interleave_group_id()
+        self.clock_policy = self._clock_policy()
+        self.telemetry = {"sampler": {"enabled": False, "interval_ms": None}, "source": None, "data": None}
+        # "harness, timing.order and provenance are always recorded" (RFC
+        # #169 section 4) -- this package's own version is known at
+        # import time even before cluster glue (section 5/7) can add a
+        # commit or plugin list.
+        from . import __version__
+
+        self.harness = {"version": __version__, "commit": None, "plugins": []}
+        self.context = {"instance_type": None, "namespace": None, "pod": None, "node": None, "env": {}}
+        origin_run_id = getattr(opts, "origin_run_id", None)
+        self.origin = {"run_id": origin_run_id} if origin_run_id else None
+        self._n = 0
+
+    def _clock_policy(self):
+        """Always ``unknown`` until RFC #169 step 8a reads NVML's own
+        clock-lock observations (section 5); the power limit nvidia-smi
+        already reports at the start of the run becomes a ``limits`` entry
+        so a later step only has to add the request/observation pair."""
+        details = self.accelerator.get("details") or {}
+        evidence = ["no clock_policy declaration or NVML lock observation is read yet (RFC #169 step 8a)"]
+        limits = []
+        if details.get("power_limit_w") is not None:
+            limits.append({"name": "power_limit_w", "value": details["power_limit_w"], "unit": "W"})
+            evidence.append(f"observed power.limit = {details['power_limit_w']} W (nvidia-smi, start of run)")
+        if details.get("clocks_max_sm_mhz") is not None:
+            # A limits entry, not only evidence text, so the core can read
+            # the GPU's maximum SM clock through a common field instead of
+            # reaching into accelerator.details: compare.clock_below_max
+            # reads this entry, not the details dict, which the core
+            # never opens.
+            limits.append({"name": "clocks_max_sm_mhz", "value": details["clocks_max_sm_mhz"], "unit": "MHz"})
+            evidence.append(f"observed clocks.max.sm = {details['clocks_max_sm_mhz']} MHz (nvidia-smi, start of run)")
+        return {"mode": "unknown", "set_by": None, "evidence": evidence, "requested": [], "limits": limits}
+
+    def next_record_id(self):
+        n = self._n
+        self._n += 1
+        return ids.record_id(self.opts.run_id, self.opts.replica, self.attempt, n)
 
     def base(self, impl, shape, layout, dist):
         o = self.opts
+        shape_rec = shape_record(shape)
+        case_input = input_record(dist, o.seed)
         return dict(
-            run_id=o.run_id, mode=o.record_mode, replica=o.replica, time_utc=record.utc_now(),
+            record_id=self.next_record_id(), run_id=o.run_id, replica=o.replica, attempt=self.attempt,
+            interleave_group_id=self.interleave_group_id, mode=o.record_mode, time_utc=record.utc_now(),
             accelerator=self.accelerator, toolchain=self.toolchain, impl=impl.name, impl_source=None,
-            op=o.op, shape=shape_record(shape), dtype=o.dtype, layout=layout,
-            input=input_record(dist, o.seed),
+            op=o.op, shape=shape_rec,
+            shape_key=record.compute_shape_key(o.op, shape_rec, o.dtype, layout),
+            case_id=record.compute_case_id(o.op, shape_rec, o.dtype, layout, case_input),
+            dtype=o.dtype, layout=layout, input=case_input, suite=None,
             config={"source": impl.config_source, "values": None},
-            timing={"method": o.timer, "rounds": o.rounds, "warmup_calls": o.warmup, "ms_rounds": []},
-            flops=None, tflops=None, flops_convention=(GEMM_FLOPS_CONVENTION if o.op == "gemm"
-                                                       else ATTENTION_FLOPS_CONVENTION),
-            profile=o.profile_info,
+            implementation={"provenance": None},
+            timing={
+                "method": o.timer, "method_version": TIMING_METHOD_VERSION, "interleaved": True,
+                "rounds": o.rounds, "rounds_completed": 0, "launches_per_round": None,
+                "warmup_calls": o.warmup, "discarded_calls": 0, "l2": L2_NOTE[o.timer],
+                "order": {"design": "rotate-one", "seed": None, "sets": None, "balanced": True,
+                          "positions": {}, "predecessors": {}},
+                "ms_rounds": [], "ms_min": None, "ms_max": None, "cpu_issue_ms_rounds": None,
+                "launch_bound": None, "sm_clock": None,
+            },
+            flops=None, tflops=None, ms_median=None, ms_p10=None, ms_p90=None,
+            flops_convention=(GEMM_FLOPS_CONVENTION if o.op == "gemm" else ATTENTION_FLOPS_CONVENTION),
+            accuracy=None, warmup=None,
+            clock_policy=self.clock_policy, telemetry=self.telemetry, window=[],
+            profile=o.profile_info, artifacts=[], harness=self.harness, context=self.context,
+            origin=self.origin,
         )
 
     def error(self, impl, shape, layout, message, dist=None, **extra):
@@ -112,7 +284,7 @@ class CudaDevice:
         torch.cuda.profiler.stop()
 
     def clock_sampler(self, accelerator):
-        return clocks.SmClockSampler(accelerator.get("uuid"))
+        return clocks.SmClockSampler((accelerator.get("details") or {}).get("uuid"))
 
 
 def select(op, names, mode, cc):
@@ -177,7 +349,7 @@ def _entry_compatible(entry, ctx):
     if not isinstance(entry, dict) or entry.get("config") is None:
         return False, "the entry has no usable config"
     stored = entry.get("triton_module_version")
-    current = ctx.toolchain.get("triton_module_version")
+    current = (ctx.toolchain.get("versions") or {}).get("triton_module_version")
     if stored is not None and current is not None and stored != current:
         return False, f"entry was tuned with triton {stored}, this run has {current}"
     return True, None
@@ -360,12 +532,21 @@ def run_case(ctx, opts, writer, chosen, case, layout, dist, shape, device):
             device.profiler_stop()
         sm_clock = sampler.stop() if sampler is not None else None
 
+    order = schedule.order_record(list(calls), opts.rounds)
+    if any(timing_errors.values()):
+        # An implementation failing mid-run breaks the balance the
+        # schedule assumed for every *other* implementation too (RFC #169
+        # section 6) -- schedule.order_record itself only sees
+        # opts.rounds and the full implementation list, not
+        # which rounds a failure actually completed, so this case's own
+        # records override its "balanced" the same way for all of them.
+        order = dict(order, balanced=False)
     for name, p in prepared.items():
         impl = by_name[name]
         impl_layout = dict(layout, outputs=out_layouts[name])
         rec = result_record(ctx, opts, impl, shape, impl_layout, dist, p, configs[name], acc.get(name),
                             first_errors.get(name), launches.get(name), ms[name], cpu_ms[name],
-                            timing_errors.get(name), sm_clock)
+                            timing_errors.get(name), order, sm_clock)
         writer.write(rec)
         _save_tuned_config(ctx, opts, rec, shape, name, dist)
     del prepared, calls
@@ -395,7 +576,7 @@ def _save_tuned_config(ctx, opts, rec, shape, name, dist):
         "shape": rec["shape"],
         "dtype": rec["dtype"],
         "layout": layout_token,
-        "triton_module_version": ctx.toolchain.get("triton_module_version"),
+        "triton_module_version": (ctx.toolchain.get("versions") or {}).get("triton_module_version"),
         "measured": {"run_id": rec["run_id"], "distribution": dist, "ms_median": rec["ms_median"],
                     "tflops": rec["tflops"]},
         "updated": record.utc_now(),
@@ -408,23 +589,22 @@ def _save_tuned_config(ctx, opts, rec, shape, name, dist):
 
 
 def result_record(ctx, opts, impl, shape, layout, dist, p, config, acc, first_error, launches,
-                  ms_rounds, cpu_rounds, timing_error, sm_clock=None):
-    """The record of one implementation of a case after its rounds."""
+                  ms_rounds, cpu_rounds, timing_error, order, sm_clock=None):
+    """The record of one implementation of a case after its rounds. ``order``
+    is ``schedule.order_record`` for this case's implementations, the same
+    for every one of them (RFC #169 sections 4 and 6)."""
     values = ctx.base(impl, shape, layout, dist)
-    t = {
-        "method": opts.timer,
-        "rounds": opts.rounds,
-        "rounds_completed": len(ms_rounds),
-        "order": "rotated by one position per round, all implementations of the case in one process",
-        "launches_per_round": launches,
-        "warmup_calls": opts.warmup,
-        "l2": L2_NOTE[opts.timer],
-        "ms_rounds": ms_rounds,
-        "cpu_issue_ms_rounds": cpu_rounds if any(c is not None for c in cpu_rounds) else None,
-        "launch_bound": timing.launch_bound(ms_rounds, cpu_rounds),
-        "sm_clock": sm_clock,
-    }
-    values.update(impl_source=p.impl_source, config=config, timing=t, accuracy=acc,
+    t = values["timing"]
+    t.update(
+        rounds_completed=len(ms_rounds),
+        order=order,
+        launches_per_round=launches,
+        ms_rounds=ms_rounds,
+        cpu_issue_ms_rounds=cpu_rounds if any(c is not None for c in cpu_rounds) else None,
+        launch_bound=timing.launch_bound(ms_rounds, cpu_rounds),
+        sm_clock=sm_clock,
+    )
+    values.update(impl_source=p.impl_source, config=config, accuracy=acc,
                   warmup={"calls": opts.warmup, "first_call_error": first_error})
     flops = shape.flops()
     values["flops"] = flops

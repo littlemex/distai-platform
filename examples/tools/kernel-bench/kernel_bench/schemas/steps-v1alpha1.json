@@ -1,0 +1,111 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/littlemex/distai-platform/examples/tools/kernel-bench/schemas/steps-v1alpha1.json",
+  "title": "accelbench/steps/v1alpha1",
+  "description": "One line of artifacts/<replica>-<attempt>/steps-rank<rank>.jsonl (RFC #169 section 14). The helper on the workload side writes exactly this: one 'clock_pair' line first in the file, then one 'step' line per NVTX range it closes (a whole step, phase: null, or one named phase inside it).",
+  "oneOf": [
+    { "$ref": "#/$defs/clock_pair" },
+    { "$ref": "#/$defs/step" }
+  ],
+  "$defs": {
+    "clock_pair": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "kind", "CLOCK_MONOTONIC_ns", "CLOCK_REALTIME_ns", "uncertainty_ns"],
+      "properties": {
+        "schema": {
+          "const": "accelbench/steps/v1alpha1",
+          "description": "The line format's own identifier.",
+          "x-public": "keep"
+        },
+        "kind": {
+          "const": "clock_pair",
+          "description": "Marks this as the one clock-pair line, always first in the file.",
+          "x-public": "keep"
+        },
+        "CLOCK_MONOTONIC_ns": {
+          "type": "integer",
+          "description": "A CLOCK_MONOTONIC reading taken together with the CLOCK_REALTIME one, so a reader can convert a step's monotonic timestamps to wall-clock time, or to another process's clock, without assuming the two clocks were read at the same instant elsewhere.",
+          "x-public": "keep"
+        },
+        "CLOCK_REALTIME_ns": {
+          "type": "integer",
+          "description": "The paired CLOCK_REALTIME reading.",
+          "x-public": "keep"
+        },
+        "uncertainty_ns": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How far apart the two reads above may have been taken; a CPU profile joined through this pair should not claim alignment tighter than this.",
+          "x-public": "keep"
+        }
+      }
+    },
+    "step": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "run_id", "replica", "attempt", "rank", "pid", "step", "phase",
+                   "start_ns", "end_ns", "clock"],
+      "properties": {
+        "schema": {
+          "const": "accelbench/steps/v1alpha1",
+          "x-public": "keep"
+        },
+        "run_id": {
+          "type": "string",
+          "description": "The ACCELBENCH_RUN_ID shared by every rank of this run (section 14).",
+          "x-public": "replace"
+        },
+        "replica": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The replica this rank's Pod belongs to (an integer everywhere, the same type as the record schema's own replica field).",
+          "x-public": "replace"
+        },
+        "attempt": {
+          "type": "string",
+          "description": "This Pod attempt's id (section 7).",
+          "x-public": "replace"
+        },
+        "rank": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "torch.distributed RANK of the process that wrote this line (0 when RANK is unset).",
+          "x-public": "keep"
+        },
+        "pid": {
+          "type": "integer",
+          "description": "The writing process id, to tell apart ranks that share one Pod.",
+          "x-public": "drop"
+        },
+        "step": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The training or engine iteration this interval belongs to (the NVTX accelbench.step payload).",
+          "x-public": "keep"
+        },
+        "phase": {
+          "type": ["string", "null"],
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "description": "The part of the step this interval covers (forward, backward, prefill, decode, ...), or null for the whole step.",
+          "x-public": "keep"
+        },
+        "start_ns": {
+          "type": "integer",
+          "description": "Interval start, on the clock named by 'clock'.",
+          "x-public": "keep"
+        },
+        "end_ns": {
+          "type": "integer",
+          "description": "Interval end, on the clock named by 'clock'.",
+          "x-public": "keep"
+        },
+        "clock": {
+          "const": "CLOCK_MONOTONIC",
+          "description": "The only clock a step line is written against; 'clock_pair' converts it to CLOCK_REALTIME.",
+          "x-public": "keep"
+        }
+      }
+    }
+  }
+}
