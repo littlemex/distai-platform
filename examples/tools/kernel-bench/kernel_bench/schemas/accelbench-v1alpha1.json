@@ -1412,7 +1412,13 @@
             "B1": "info",
             "B2": "info"
           },
-          "x-public": "keep"
+          "x-public": "keep",
+          "x-public-allow": {
+            "enum": [
+              "not supported by this backend"
+            ],
+            "description": "runner.py's own accuracy-unsupported branch (run_case) writes exactly this one reason string, the only text any backend actually produces here: a closed, code-controlled explanation of a missing capability, never operator- or case-specific free text the way accuracy.error's raw failure message is -- which is why this field is kept rather than replaced like that one. A future backend that needs a different reason adds its own literal here the same way any other enum in this schema grows."
+          }
         }
       }
     },

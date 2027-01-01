@@ -608,10 +608,17 @@ review_patterns = {
 }
 review_files = [p for p in files if "/third_party/" not in p.replace(os.sep, "/")
                 and not p.replace(os.sep, "/").endswith("tests/0.static.sh")]
+# The one pattern named above (see its own comment) that must not run
+# against a real, unedited external capture under tests/unit/fixtures/.
+FIXTURE_DATA_DIR = "tests/unit/fixtures/"
+FIXTURE_EXEMPT_PATTERNS = {"worker (internal jargon)"}
 for path in sorted(review_files):
     text = open(path, encoding="utf-8", errors="replace").read()
     rel = os.path.relpath(path, base)
+    is_fixture_data = rel.replace(os.sep, "/").startswith(FIXTURE_DATA_DIR)
     for label, pat in review_patterns.items():
+        if is_fixture_data and label in FIXTURE_EXEMPT_PATTERNS:
+            continue
         for m in re.finditer(pat, text, re.I):
             line_no = text.count("\n", 0, m.start()) + 1
             fail(f"{rel}:{line_no}: review-history/process language ({label}): {m.group(0)!r}")
