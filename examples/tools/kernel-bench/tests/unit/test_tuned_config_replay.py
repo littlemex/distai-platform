@@ -10,7 +10,7 @@ runs ``self.configs[0]`` directly, while still setting ``best_config``."""
 
 from conftest import load
 
-impls = load("impls")
+impls = load("backends.cuda.impls")
 
 
 class Cfg:

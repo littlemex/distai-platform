@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/littlemex/distai-platform/examples/tools/kernel-bench/schemas/suite-v1alpha1.json",
+  "title": "accelbench/suite/v1alpha1",
+  "description": "A suite file: one (op, table) pair's shape rows, moved out of kernel_bench/shapes.py into a versioned data file (RFC #169 section 13 step 4). Checked two ways: the field-level shape below against kernel_bench.record's own generic walker (type/pattern/minimum/required/additionalProperties), the same as a result record; and the op-conditional rules record._walk cannot express (which fields a gemm vs. an attention row needs, phase and causal required together or not at all, unique and non-empty rows) in kernel_bench.suites itself. additionalProperties is false everywhere on purpose: a suite file can never name a library path (RFC #169 section 13 step 6's rule) because no key for one exists in this schema at all, not because a value happens to be rejected.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "op", "table", "rows"],
+  "properties": {
+    "schema": {
+      "type": "string",
+      "const": "accelbench/suite/v1alpha1"
+    },
+    "op": {
+      "type": "string",
+      "enum": ["gemm", "attention"]
+    },
+    "table": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$",
+      "description": "paper, extra, smoke, or a name a later suite file adds; never 'all', which is reserved for selecting every table (kernel_bench.shapes.resolve), and checked for that collision, and for a collision with a row ID, in kernel_bench.suites."
+    },
+    "source": {
+      "type": ["string", "null"],
+      "description": "Where the table comes from (e.g. an arXiv id); shapes.PAPER for the paper table."
+    },
+    "rows": {
+      "type": "array",
+      "description": "Checked non-empty, and for duplicate IDs and the op-conditional field rules, in kernel_bench.suites (this array's own minItems/uniqueItems are not among the keywords record._walk implements, so they would otherwise pass silently with no effect).",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z][A-Za-z0-9_-]*$"
+          },
+          "M": {"type": "integer", "minimum": 1},
+          "N": {"type": "integer", "minimum": 1},
+          "K": {"type": "integer", "minimum": 1},
+          "B": {"type": "integer", "minimum": 1},
+          "H": {"type": "integer", "minimum": 1},
+          "S_q": {"type": "integer", "minimum": 1},
+          "S_kv": {"type": "integer", "minimum": 1},
+          "D": {"type": "integer", "minimum": 1},
+          "phase": {
+            "type": ["string", "null"],
+            "enum": ["fwd", "bwd", null],
+            "description": "Attention rows outside the paper table only; the paper's own rows (AFC/AFN/ABC) set this in the suite file instead of taking it from the command line. Required together with causal, or not at all (kernel_bench.suites)."
+          },
+          "causal": {
+            "type": ["boolean", "null"]
+          },
+          "origin": {
+            "type": ["object", "null"],
+            "additionalProperties": false,
+            "description": "This row's own origin (RFC #169 sections 4 and 14): the same shape as a result record's own origin field, so a suite row can name exactly what a workload run's diagnostic re-run names. Overridden by --origin, but outranks an inherited environment value (kernel_bench.runner.Context._origin_for). run_id is checked against the Pod-label-safe id rule when the suite file is loaded, catching a bad one before any case using it has spent GPU time warming up: checking it only inside Context.base() instead would raise there, and the error path calling base() again would raise a second time, losing that case's records and every later case's too.",
+            "properties": {
+              "run_id": {"type": ["string", "null"]},
+              "replica": {"type": ["integer", "null"]},
+              "attempt": {"type": ["string", "null"]},
+              "rank": {"type": ["integer", "null"]},
+              "step": {"type": ["integer", "null"]},
+              "phase": {"type": ["string", "null"]},
+              "kernel_name": {"type": ["string", "null"]},
+              "profile_sha256": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"}
+            }
+          }
+        }
+      }
+    }
+  }
+}

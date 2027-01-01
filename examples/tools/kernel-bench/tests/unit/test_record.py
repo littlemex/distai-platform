@@ -8,7 +8,7 @@ import json
 
 import pytest
 
-from conftest import EXPECTED_FIELDS, EXPECTED_NESTED, load
+from conftest import EXPECTED_FIELDS, EXPECTED_NESTED, load, make_record
 
 record = load("record")
 export = load("export")
@@ -69,6 +69,25 @@ def test_a_non_nullable_field_still_refuses_null():
     problems = []
     record._walk(None, schema, "$", problems)  # noqa: SLF001 - the function under test
     assert problems != []
+
+
+def test_valid_record_fixtures_own_discarded_calls_matches_what_the_real_engine_can_produce(valid_record):
+    # valid_record is a single-implementation (cublas) record: the real
+    # engine (timing.interleaved) skips the round-start discard entirely
+    # when a case started with only one implementation,
+    # so a fixture claiming to be "a valid record" must not claim a
+    # non-zero discarded_calls the engine could never actually produce
+    # for this shape of case.
+    assert valid_record["timing"]["discarded_calls"] == 0
+
+
+def test_make_record_never_claims_a_discard_a_single_implementation_run_cannot_produce():
+    # Same guarantee as above, for conftest.make_record: it always builds
+    # a single-implementation record (one impl name, never a list), so
+    # its own discarded_calls must always be 0, regardless of how many
+    # rounds it is given.
+    rec = make_record("cublas", [1.0, 1.1, 0.9])
+    assert rec["timing"]["discarded_calls"] == 0
 
 
 def test_dumps_is_one_jsonl_line_that_round_trips(valid_record):
@@ -163,6 +182,23 @@ def test_has_error_counts_a_failed_accuracy_check(valid_record):
     assert record.has_error(valid_record) is False
     valid_record["accuracy"] = {"reference": "float64", "outputs": {}, "error": "reference: OutOfMemoryError"}
     assert record.has_error(valid_record) is True
+
+
+def test_accuracy_unsupported_is_a_declared_schema_field_not_an_unchecked_extra(valid_record):
+    # A string is accepted and is not a failure: accuracy.unsupported must
+    # not make has_error true, the way accuracy.error does.
+    valid_record["accuracy"] = {"reference": "float64", "outputs": {}, "unsupported": "not supported by this backend"}
+    assert record.validate(valid_record) == []
+    assert record.has_error(valid_record) is False
+
+
+def test_accuracy_unsupported_with_the_wrong_type_is_rejected(valid_record):
+    # Declaring the field's real type is what makes this rejection
+    # possible at all -- additionalProperties would have let any value,
+    # of any type, through silently.
+    valid_record["accuracy"] = {"reference": "float64", "outputs": {}, "unsupported": 1}
+    with pytest.raises(ValueError):
+        record.check(valid_record)
 
 
 def _skipped(valid_record):

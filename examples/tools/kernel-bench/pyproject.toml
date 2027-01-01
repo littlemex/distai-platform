@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "accelbench"
+version = "0.1.0"
+description = "RFC #169 section 14's workload-side step/phase instrumentation, the kernel_bench single-kernel harness it closes its loop onto, and the nsys/perf/py-spy attribution extractors that join a capture back to a step file."
+readme = "README.md"
+
+# Everything under examples/tools/kernel-bench/ otherwise runs straight off
+# PYTHONPATH (this file's own README.md, and every quoted command in it, do
+# not need this package installed at all). This pyproject.toml exists for
+# exactly one additional, opt-in use: installing this package (editable --
+# `pip install -e examples/tools/kernel-bench` -- so this source tree stays
+# the one copy, not a second one pip would otherwise build and freeze) gives
+# vLLM's own `vllm.general_plugins` entry-point group something to discover,
+# which is the only way accelbench_step's vLLM hook can reach an EngineCore
+# process vLLM starts with the `spawn` multiprocessing start method instead
+# of `fork` -- see accelbench_step/README.md's "Wrapping a vLLM engine step"
+# section and accelbench_step/vllm_hook.py's own module docstring for why
+# `fork` alone (install() called directly, with no entry point at all) is
+# not enough there.
+[project.entry-points."vllm.general_plugins"]
+accelbench_step = "accelbench_step.vllm_hook:_general_plugin_entry_point"
+
+[tool.setuptools]
+packages = ["kernel_bench", "kernel_bench.schemas", "accelbench_step", "accelbench_attribution"]
+
+[tool.setuptools.package-data]
+kernel_bench = ["schemas/*.json"]

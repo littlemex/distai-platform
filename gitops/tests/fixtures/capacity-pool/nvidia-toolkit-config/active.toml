@@ -1,0 +1,26 @@
+# Scenario: both target keys already present as ACTIVE (uncommented) keys,
+# at the wrong (pre-fix) values -- exercises set_bool()'s first branch
+# (grep -qE "^key *=" matches, rewritten in place with awk).
+accept-nvidia-visible-devices-as-volume-mounts = false
+accept-nvidia-visible-devices-envvar-when-unprivileged = true
+disable-require = false
+supported-driver-capabilities = "compat32,compute,display,graphics,ngx,utility,video"
+
+[nvidia-container-cli]
+environment = []
+ldconfig = "@/sbin/ldconfig.real"
+
+[nvidia-container-runtime]
+log-level = "info"
+
+[nvidia-container-runtime.modes.cdi]
+annotation-prefixes = ["cdi.k8s.io/"]
+
+[nvidia-container-runtime.modes.csv]
+mount-spec-path = "/etc/nvidia-container-runtime/host-files-for-container.d"
+
+[nvidia-container-runtime-hook]
+path = "nvidia-container-runtime-hook"
+
+[nvidia-ctk]
+path = "nvidia-ctk"

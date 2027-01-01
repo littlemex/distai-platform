@@ -18,9 +18,20 @@ criterion is met at the level these checks assert, stated explicitly
 since the chart's own rendered comments are not byte-identical to #25's
 original (`gitops/tests/README.md`'s own assumptions section says so):
 
-  * every capacity-pool fixture renders exactly one NodePool, one
-    EC2NodeClass and one ResourceFlavor, joined by name and by the
-    ResourceFlavor's `karpenter.sh/nodepool` node label;
+  * every capacity-pool fixture renders exactly one NodePool and one
+    ResourceFlavor, joined by name and by the ResourceFlavor's
+    `karpenter.sh/nodepool` node label; one rule covers every
+    device-plugin-method pool (issue #162): on a supported amiFamily
+    (AL2023 today), exactly TWO EC2NodeClass objects render regardless
+    of the pool's own resolved accelerator.nvidiaVisibility (one always
+    named pool.name with no userData, one always named
+    pool.name + "-nvfixed" with userData); on an unsupported amiFamily,
+    a pool resolving to "legacy" renders exactly ONE, named pool.name,
+    and a pool resolving to "fixed" fails the render outright, never
+    partially rendering. Every non-device-plugin pool renders exactly
+    one, named pool.name, as before issue #162 existed. The NodePool's
+    own nodeClassRef names whichever of the two objects a device-plugin
+    pool's resolved accelerator.nvidiaVisibility selects, when two exist;
   * `pool.capacityType` sets exactly one `karpenter.sh/capacity-type`
     requirement: on-demand -> [on-demand], reserved -> [reserved] only,
     flex -> [spot, on-demand];
@@ -158,28 +169,113 @@ def check_capacity_pool(name: str, values: dict, docs: list[dict]) -> None:
     pool_name = pool.get("name")
     capacity_type = pool.get("capacityType", "on-demand")
 
+    accelerator_early = values.get("accelerator") or {}
+    method_early = accelerator_early.get("methodLabel") or {}
+    # Scope is exactly key == "distai.dev/nvidia-gpu-method" AND value ==
+    # "device-plugin" -- both, never the value alone. A Neuron-method
+    # pool's own method label (key: distai.dev/neuron-method) also
+    # carries value: device-plugin (#19 Decision 2's own opt-in value,
+    # shared by every vendor's method label), so checking value in
+    # isolation would also match a Neuron pool and wrongly expect the
+    # NVIDIA-only objects from it.
+    is_device_plugin = (
+        str(method_early.get("key")) == "distai.dev/nvidia-gpu-method"
+        and str(method_early.get("value")) == "device-plugin"
+    )
+    raw_visibility_early = str(accelerator_early.get("nvidiaVisibility") or "")
+    resolved_visibility_early = None
+    if is_device_plugin:
+        resolved_visibility_early = "legacy" if raw_visibility_early == "legacy" else "fixed"
+    # templates/ec2nodeclass.yaml skips the "-nvfixed" object entirely for
+    # a legacy-opted-out pool on an amiFamily the toolkit script is not
+    # verified for: such a pool can never
+    # reach "fixed" on this family either without that render failing, so
+    # there is no state it could flip to that would need the object.
+    ami_families_script_supports = ("AL2023",)
+    # The chart's own values.yaml defaults amiFamily to "AL2023"; a
+    # fixture that omits the field entirely still renders against that
+    # default, not against an empty string that would never match.
+    ami_family_supported = str(values.get("amiFamily") or "AL2023") in ami_families_script_supports
+    want_fixed_nc_rendered = is_device_plugin and (
+        ami_family_supported or resolved_visibility_early == "fixed"
+    )
+
     nodepools = only(docs, "NodePool")
     nodeclasses = only(docs, "EC2NodeClass")
     flavors = only(docs, "ResourceFlavor")
+    want_nc_count = 2 if want_fixed_nc_rendered else 1
     check(f"{label} renders exactly one NodePool", len(nodepools) == 1, f"got {len(nodepools)}")
-    check(f"{label} renders exactly one EC2NodeClass", len(nodeclasses) == 1, f"got {len(nodeclasses)}")
+    check(f"{label} renders exactly {want_nc_count} EC2NodeClass object(s) "
+          f"(is_device_plugin={is_device_plugin}, want_fixed_nc_rendered={want_fixed_nc_rendered})",
+          len(nodeclasses) == want_nc_count, f"got {len(nodeclasses)}")
     check(f"{label} renders exactly one ResourceFlavor", len(flavors) == 1, f"got {len(flavors)}")
     others = sorted({d.get("kind") for d in docs} - {"NodePool", "EC2NodeClass", "ResourceFlavor"})
     check(f"{label} renders no other kind (zero new Kubernetes kinds, issue #27 option c)", not others, f"got {others}")
     if not (nodepools and nodeclasses and flavors):
         return
-    np, nc, rf = nodepools[0], nodeclasses[0], flavors[0]
+    np, rf = nodepools[0], flavors[0]
 
-    # --- the join (#17's convention, unchanged by #27)
+    # --- issue #162: a device-plugin pool renders two EC2NodeClass
+    # objects -- pool_name (never has userData) and pool_name + "-nvfixed"
+    # (always has userData, when it renders at all) -- whenever
+    # want_fixed_nc_rendered holds (amiFamily supported, or the pool
+    # stays on "fixed"), regardless of which one is currently referenced;
+    # a legacy pool on an amiFamily this chart has not verified renders
+    # only pool_name. Everyone else renders exactly one, named pool_name,
+    # exactly as before issue #162 existed.
+    fixed_name = f"{pool_name}-nvfixed"
+    nc_by_name = {(d.get("metadata") or {}).get("name"): d for d in nodeclasses}
+    if want_fixed_nc_rendered:
+        check(f"{label} renders an EC2NodeClass named {pool_name!r} (legacy, no userData)",
+              pool_name in nc_by_name, f"got names {sorted(nc_by_name)!r}")
+        check(f"{label} renders an EC2NodeClass named {fixed_name!r} (userData present)",
+              fixed_name in nc_by_name, f"got names {sorted(nc_by_name)!r}")
+        if pool_name in nc_by_name:
+            got_ud = (nc_by_name[pool_name].get("spec") or {}).get("userData")
+            check(f"{label} EC2NodeClass {pool_name!r} has no userData",
+                  not got_ud, f"got userData={got_ud!r}")
+        if fixed_name in nc_by_name:
+            got_ud = (nc_by_name[fixed_name].get("spec") or {}).get("userData") or ""
+            check(f"{label} EC2NodeClass {fixed_name!r} userData sets both issue #162 config.toml keys",
+                  "accept-nvidia-visible-devices-envvar-when-unprivileged false" in got_ud
+                  and "accept-nvidia-visible-devices-as-volume-mounts true" in got_ud,
+                  f"got userData={got_ud!r}")
+    else:
+        check(f"{label} renders exactly one EC2NodeClass named pool.name ({pool_name})",
+              list(nc_by_name) == [pool_name], f"got names {sorted(nc_by_name)!r}")
+        if pool_name in nc_by_name:
+            got_ud = (nc_by_name[pool_name].get("spec") or {}).get("userData")
+            check(f"{label} EC2NodeClass {pool_name!r} has no userData "
+                  f"(not a device-plugin-method pool, or a legacy pool on an unverified amiFamily)",
+                  not got_ud, f"got userData={got_ud!r}")
+        if is_device_plugin:
+            check(f"{label} renders no EC2NodeClass named {fixed_name!r} "
+                  f"(legacy pool on an amiFamily the toolkit script is not verified for -- "
+                  f"it can never reach \"fixed\" here either, so the object is never dangling)",
+                  fixed_name not in nc_by_name, f"got names {sorted(nc_by_name)!r}")
+
+    # --- the join (#17's convention) -- the NodePool/ResourceFlavor are
+    # always named pool.name; the EC2NodeClass the NodePool's nodeClassRef
+    # actually points to is pool.name for every non-device-plugin pool,
+    # and whichever of the two issue #162 names a device-plugin pool's
+    # own resolved accelerator.nvidiaVisibility selects.
     np_name = (np.get("metadata") or {}).get("name")
-    nc_name = (nc.get("metadata") or {}).get("name")
     rf_name = (rf.get("metadata") or {}).get("name")
-    check(f"{label} NodePool/EC2NodeClass/ResourceFlavor are all named pool.name ({pool_name})",
-          np_name == nc_name == rf_name == pool_name, f"got {np_name!r}/{nc_name!r}/{rf_name!r}")
+    check(f"{label} NodePool/ResourceFlavor are both named pool.name ({pool_name})",
+          np_name == rf_name == pool_name, f"got {np_name!r}/{rf_name!r}")
     np_spec = (np.get("spec") or {}).get("template", {}).get("spec", {}) or {}
-    check(f"{label} NodePool's nodeClassRef names the EC2NodeClass",
-          (np_spec.get("nodeClassRef") or {}).get("name") == nc_name,
+    resolved_visibility = resolved_visibility_early
+    want_active_nc_name = fixed_name if resolved_visibility == "fixed" else pool_name
+    check(f"{label} NodePool's nodeClassRef names {want_active_nc_name!r} "
+          f"(is_device_plugin={is_device_plugin}, resolved nvidiaVisibility={resolved_visibility!r})",
+          (np_spec.get("nodeClassRef") or {}).get("name") == want_active_nc_name,
           f"got {np_spec.get('nodeClassRef')!r}")
+    # Every other EC2NodeClass field (reservation/placementGroup/subnet/
+    # SG/metadataOptions) is identical on both objects for a
+    # device-plugin pool (templates/ec2nodeclass.yaml's own shared
+    # "capacity-pool.ec2nodeclassSpec" helper renders them the same way
+    # for both) -- checked against whichever one is currently active.
+    nc = nc_by_name.get(want_active_nc_name) or next(iter(nc_by_name.values()))
     rf_spec = rf.get("spec") or {}
     check(f"{label} ResourceFlavor's nodeLabels['{NODEPOOL_LABEL}'] joins to the NodePool",
           (rf_spec.get("nodeLabels") or {}).get(NODEPOOL_LABEL) == np_name,
@@ -283,6 +379,21 @@ def check_capacity_pool(name: str, values: dict, docs: list[dict]) -> None:
     want_labels = {}
     if method:
         want_labels[method["key"]] = str(method["value"])
+    # issue #162: a device-plugin pool's nvidia.com/device-plugin.config
+    # label is always the chart's own derived value (never the raw
+    # accelerator.sharingLabel verbatim) -- base from
+    # accelerator.sharingLabel.value (default "whole"), "-fixed" appended
+    # when resolved_visibility == "fixed".
+    if is_device_plugin:
+        sharing = accelerator.get("sharingLabel") or {}
+        base = str(sharing.get("value") or "whole")
+        want_device_plugin_label = f"{base}-fixed" if resolved_visibility == "fixed" else base
+        want_labels["nvidia.com/device-plugin.config"] = want_device_plugin_label
+    elif (accelerator.get("sharingLabel") or {}).get("key"):
+        # Not a device-plugin pool: accelerator.sharingLabel renders
+        # verbatim, exactly as it did before issue #162 existed.
+        sharing = accelerator["sharingLabel"]
+        want_labels[sharing["key"]] = str(sharing["value"])
     # distai.dev/efa-attached (review round 5): capacity-pool's own signal
     # that this pool's EC2NodeClass actually attaches an EFA device, read from
     # pool.networkInterfaces containing an interfaceType: efa-only entry -- not from
@@ -384,6 +495,17 @@ EXPECTED_FIXTURES = {
         "expire-after", "placement-group-name", "placement-group-id",
         "placement-group-name-and-id", "placement-group-whitespace-name",
         "invalid-expire-after", "reserved-with-placement-group",
+        # issue #162: one field, one object switch.
+        "nvidia162-default-fixed", "nvidia162-legacy-optout",
+        "nvidia162-explicit-fixed-mps", "nvidia162-visibility-without-device-plugin",
+        "nvidia162-invalid-visibility-value", "nvidia162-wrong-sharing-label-key",
+        "nvidia162-custom-ami-rejected",
+        "nvidia162-sharing-label-ends-fixed-legacy",
+        "nvidia162-sharing-label-ends-fixed-default",
+        "nvidia162-neuron-device-plugin-out-of-scope",
+        "nvidia162-fixed-name-exactly-63",
+        "nvidia162-fixed-name-over-63",
+        "nvidia162-legacy-optout-unsupported-ami",
     },
     "smoke": {"default", "mem-quota"},
 }
@@ -396,6 +518,11 @@ EXPECTED_MUST_FAIL = {
     "invalid-startup-taint-effect", "duplicate-startup-taint",
     "placement-group-name-and-id", "placement-group-whitespace-name",
     "invalid-expire-after",
+    "nvidia162-visibility-without-device-plugin", "nvidia162-invalid-visibility-value",
+    "nvidia162-wrong-sharing-label-key", "nvidia162-custom-ami-rejected",
+    "nvidia162-sharing-label-ends-fixed-legacy",
+    "nvidia162-sharing-label-ends-fixed-default",
+    "nvidia162-fixed-name-over-63",
 }
 
 

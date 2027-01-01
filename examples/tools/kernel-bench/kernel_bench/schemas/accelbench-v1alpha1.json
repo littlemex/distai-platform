@@ -873,6 +873,7 @@
         "method",
         "method_version",
         "interleaved",
+        "rounds_requested",
         "rounds",
         "rounds_completed",
         "launches_per_round",
@@ -943,9 +944,21 @@
           "x-public": "keep",
           "description": "Must be true (RFC #169 section 4, \"key (true)\"); a record with false is excluded from every comparison with a warning, the same shape as refuse_if_unknown."
         },
+        "rounds_requested": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "What --rounds asked for, before schedule.rounded_rounds rounded it up to a whole number of carry-over-balanced sets for however many implementations survived warm-up; ``rounds`` below is the rounded, actually-run count, kept separately so the originally requested count can still be recovered from the record. ``info``, not ``warn``: two runs that asked for 15 and 18 rounds but both actually ran 18 (the set size for that implementation count rounds both up the same way) would otherwise differ on this field alone and raise a warning that names nothing actionable -- the field every comparison already warns on, for the same underlying difference, is ``rounds`` below.",
+          "x-compare": {
+            "A": "info",
+            "B1": "info",
+            "B2": "info"
+          },
+          "x-public": "keep"
+        },
         "rounds": {
           "type": "integer",
           "minimum": 1,
+          "description": "The rounded-up round count this case actually ran (schedule.rounded_rounds of rounds_requested); may differ from rounds_requested when the set size for the surviving implementation count did not divide it evenly.",
           "x-compare": {
             "A": "info",
             "B1": "warn",
@@ -988,7 +1001,7 @@
         "discarded_calls": {
           "type": "integer",
           "minimum": 0,
-          "description": "Measurements discarded at a round-to-round switch (RFC #169 section 6); this package's own writer always reports 0 here, since its own rotate-one/carry-over-balanced orders (step 2, step 6) never discard a round -- a future backend that does is free to report a real count.",
+          "description": "Measurements discarded at a round-to-round switch (RFC #169 section 6). timing.interleaved discards one measurement of each round's first (still-live) implementation before timing that round for real, whenever the case started with more than one implementation (even once only one implementation remains live), so the uncontrolled switch from the end of one round to the start of the next (schedule.py's own docstring) cannot make one implementation's numbers drift relative to the others; this field is the number of rounds that made a discard (one per round run, for a case that started with more than one implementation; always 0 for a case with only one implementation to begin with).",
           "x-compare": {
             "A": "info",
             "B1": "warn",
@@ -1387,6 +1400,19 @@
             "B2": "result"
           },
           "x-public": "replace"
+        },
+        "unsupported": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why this backend has no accuracy check for this op at all (kernel_bench.backend.Backend.accuracy_check returned None), kept separate from error: a missing check is not a failed one, so it must not make record.has_error true, make the run exit non-zero, or stop a tuned config from being saved.",
+          "x-compare": {
+            "A": "info",
+            "B1": "info",
+            "B2": "info"
+          },
+          "x-public": "keep"
         }
       }
     },
@@ -1571,7 +1597,7 @@
                 "array",
                 "null"
               ],
-              "description": "The tokens CUDA_VISIBLE_DEVICES (or, when that is unset, NVIDIA_VISIBLE_DEVICES) restricted this process to, split on ',': one or more ordinals or GPU-/MIG-prefixed UUIDs, or the literal word 'all', 'none' or 'void' as its own one-element list (envinfo.normalize_visible_devices; see https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/docker-specialized.html#gpu-enumeration for the documented values, including 'void', which a real Kubernetes NVIDIA device plugin sets). A record freshly built by bench/tune/profile reaches this through envinfo._visible_devices; a record migrate converts from a #168 (kernel-bench/v1) record's own raw string reaches the same normalize_visible_devices through runner.to_record_accelerator, so neither path can disagree on what a given raw string means. null only when neither variable is set at all; [] when the variable is set to the empty string. Dropped on export, not merely replaced, since the list itself (not just one UUID) is internal.",
+              "description": "The tokens CUDA_VISIBLE_DEVICES (or, when that is unset, NVIDIA_VISIBLE_DEVICES) restricted this process to, split on ',': one or more ordinals or GPU-/MIG-prefixed UUIDs, or the literal word 'all', 'none' or 'void' as its own one-element list (envinfo.normalize_visible_devices; see https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/docker-specialized.html#gpu-enumeration for the documented values, including 'void', which a real Kubernetes NVIDIA device plugin sets). A record freshly built by bench/tune/profile reaches this through envinfo._visible_devices; a record migrate converts from a #168 (kernel-bench/v1) record's own raw string reaches an equivalent split through migrate._normalize_legacy_visible_devices (its own copy of the same splitting rule, kept local to migrate.py rather than imported, since #168's data is a fixed historical fact), so neither path can disagree on what a given raw string means. null only when neither variable is set at all; [] when the variable is set to the empty string. Dropped on export, not merely replaced, since the list itself (not just one UUID) is internal.",
               "x-compare": {
                 "A": "info",
                 "B1": "info",

@@ -9,6 +9,29 @@ from conftest import make_record as rec
 compare = load("compare")
 
 
+def test_default_baseline_is_still_nvidia_gpu_only_as_the_readme_claims(tmp_path):
+    # round-3 item 6: the README states this as one of engine/compare's
+    # three known CUDA/Triton-specific exceptions (no change needed for a
+    # second backend, except for these) -- a run on any other
+    # accelerator type must always pass --baseline explicitly. If a
+    # second backend's own entry were ever added here silently, this
+    # test (not only a reader of the README) would notice.
+    assert set(compare.DEFAULT_BASELINE) == {("nvidia-gpu", "gemm"), ("nvidia-gpu", "attention")}
+
+
+def test_allow_triton_disk_cache_is_still_a_bench_only_cli_flag_as_the_readme_claims():
+    # The other named exception: --allow-triton-disk-cache (cli.py) is
+    # named after Triton's own disk cache, with no neutral equivalent.
+    # bench-only, as the README's "(tune only)"/"(bench only)" pairing
+    # with --save-tuned-configs/--use-tuned-configs describes.
+    cli = load("cli")
+    bench_opts = cli.parser().parse_args(["bench", "--op", "gemm", "--shapes", "GS1",
+                                          "--allow-triton-disk-cache"])
+    assert bench_opts.allow_triton_disk_cache is True
+    with pytest.raises(SystemExit):
+        cli.parser().parse_args(["tune", "--op", "gemm", "--shapes", "GS1", "--allow-triton-disk-cache"])
+
+
 def rows_by(summary, **match):
     return [r for r in summary["rows"] if all(r[k] == v for k, v in match.items())]
 

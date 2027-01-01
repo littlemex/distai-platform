@@ -1,33 +1,23 @@
-"""Timers (cuda backend).
+"""The measurement loop (core): warm-up with retry, the number of
+back-to-back calls per measurement, the interleaved schedule, and the
+launch-bound check.
 
-``events`` (default): CUDA events around ``launches`` back-to-back calls on
-the same inputs, divided by ``launches``. The inputs stay in L2 when they fit
-in it, as in the CUTLASS and CuTe DSL examples' own timing. The timed
-interval holds everything a call does on the host and the device: the
-Python wrapper, output allocation from PyTorch's caching allocator, the
-autotuner's key lookup, autograd bookkeeping and the kernels. Next to the
-device time, the host time to issue the first calls of the batch is kept
-(``cpu_issue_ms``): when it is close to the device time, the device waited
-for the host and the result is the issue rate, not the kernel's speed.
+Every function here takes the device operations it needs (``sync``,
+``measure``, ``timer``, the NVTX push/pop pair) as arguments, with no
+default that would pull in an accelerator package: a backend supplies its
+own (RFC #169 section 1, "the timer passed as a function" is the existing
+seam; section 3's plug-in protocol). This module itself imports nothing
+beyond the standard library (``tests/unit/test_core_imports.py``).
 
-``do_bench``: ``triton.testing.do_bench`` (median), which clears L2 before
-every call. It is offered as a cross-check; its numbers are not comparable
-with ``events`` numbers.
-
-Both run inside the interleaved schedule of ``schedule.py``: every round
-times every implementation once, in rotated order.
-
-Every function that touches the device takes the device operations as
-arguments with CUDA defaults, so that the logic runs on a CPU in the unit
-tests and a Neuron backend can pass its own.
+Both of a backend's own timing methods (events, do_bench) run inside the
+interleaved schedule of ``schedule.py``: every round times every
+implementation once, in the carry-over-balanced order.
 """
 
 import math
-import time
 
 from .schedule import schedule
 
-METHODS = ("events", "do_bench")
 NVTX_PREFIX = "kernel_bench"
 # Host issue time is taken over at most this many calls of a batch: few
 # enough that the launch queue does not fill up and block the host, which
@@ -36,12 +26,6 @@ ISSUE_SAMPLE_CALLS = 32
 # A record is marked launch_bound when the host needs at least this share of
 # the device time to issue one call.
 LAUNCH_BOUND_RATIO = 0.9
-
-
-def sync():
-    import torch
-
-    torch.cuda.synchronize()
 
 
 class WarmupFailed(RuntimeError):
@@ -58,13 +42,16 @@ def _short(e):
     return repr(e)[:ERROR_CHARS]
 
 
-def warmup(prepare, calls, sync=sync):
+def warmup(prepare, calls, sync):
     """Prepare an implementation and call it ``calls`` times (at least once).
 
     ``prepare()`` returns an object with a ``call()`` method (``impls.Prepared``);
     building it may already run the kernel (the forward pass of a backward
-    case). When preparing or the first call raises, both are tried once more:
-    on success the first error is returned, so that it is recorded; when the
+    case). ``sync()`` blocks until the device has finished every call issued
+    so far; the backend supplies it (CUDA: ``torch.cuda.synchronize``).
+
+    When preparing or the first call raises, both are tried once more: on
+    success the first error is returned, so that it is recorded; when the
     second attempt fails too, ``WarmupFailed`` carries both errors. When a
     later warm-up call fails after a first error, ``WarmupFailed`` carries
     that failure and the first error.
@@ -94,36 +81,11 @@ def warmup(prepare, calls, sync=sync):
     return p, result, first_error
 
 
-def time_events(call, launches):
-    """``(device_ms, cpu_issue_ms)`` per call over ``launches`` back-to-back
-    calls; ``cpu_issue_ms`` is the host time per call over the first
-    ``ISSUE_SAMPLE_CALLS`` of them."""
-    import torch
-
-    start, end = torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)
-    sample = max(1, min(launches, ISSUE_SAMPLE_CALLS))
-    torch.cuda.synchronize()
-    t0 = time.perf_counter()
-    start.record()
-    t1 = None
-    for i in range(launches):
-        call()
-        if i + 1 == sample:
-            t1 = time.perf_counter()
-    end.record()
-    torch.cuda.synchronize()
-    return start.elapsed_time(end) / launches, (t1 - t0) * 1e3 / sample
-
-
-def time_do_bench(call, _launches=None):
-    import triton.testing
-
-    return float(triton.testing.do_bench(call, warmup=25, rep=100, return_mode="median")), None
-
-
-def launches_for(call, target_ms, maximum=1000, measure=time_events):
+def launches_for(call, target_ms, measure, maximum=1000):
     """The number of back-to-back calls that take about ``target_ms``,
-    between 1 and ``maximum``.
+    between 1 and ``maximum``. ``measure(call, launches)`` returns
+    ``(device_ms_per_call, cpu_issue_ms_or_None)``; the backend's own
+    timer (CUDA: ``time_events``).
 
     One untimed call comes first: after the caches are emptied, the first
     call's output allocation is a real device allocation, which must not be
@@ -146,35 +108,80 @@ def launches_for(call, target_ms, maximum=1000, measure=time_events):
     return n
 
 
-def interleaved(calls, rounds, method="events", launches=None, nvtx=False, timer=None):
-    """Time every implementation once per round, in rotated order.
+def interleaved(calls, rounds, timer, launches=None, nvtx_push=None, nvtx_pop=None):
+    """Time every implementation once per round, in the carry-over-balanced
+    order (``schedule.py``).
 
     ``calls``: name -> zero-argument callable. ``launches``: name -> number of
-    back-to-back calls per measurement (``events`` only). ``timer(call,
-    launches)`` returns ``(device_ms, cpu_issue_ms or None)``; by default the
-    timer of ``method``. Returns ``(ms, cpu_ms, errors)``: name -> list of
-    per-round milliseconds, name -> list of per-round host issue times (None
-    entries for ``do_bench``), and name -> the error that removed it from the
-    remaining rounds."""
-    if method not in METHODS:
-        raise ValueError(f"unknown timing method {method!r}")
-    if timer is None:
-        timer = time_events if method == "events" else time_do_bench
-    launches = launches or {}
-    push = pop = None
-    if nvtx:
-        import torch
+    back-to-back calls per measurement (meaningful only to ``timer``).
+    ``timer(call, launches)`` returns ``(device_ms, cpu_issue_ms_or_None)``;
+    the backend's own timer for the requested method (CUDA:
+    ``time_events``/``time_do_bench``), never resolved here from a method
+    name, so this module needs no table of method names of its own.
+    ``nvtx_push(label)``/``nvtx_pop()`` wrap each call for profiling when
+    given (CUDA: ``torch.cuda.nvtx``); omitted (the default) when the
+    backend has none or profiling is not requested.
 
-        push, pop = torch.cuda.nvtx.range_push, torch.cuda.nvtx.range_pop
+    Every round, before it is timed for real, discards one measurement of
+    that round's first still-live implementation, whenever this case
+    started with more than one implementation (``schedule.py``'s own
+    module docstring): the switch from the end of one round to the start
+    of the next is not part of the carry-over balance the schedule gives
+    every *other* transition, so without this, whichever implementation a
+    round happens to start with would carry an uncontrolled,
+    position-dependent bias (a slow clock-speed drift, a cache left warm
+    or cold by whatever ran last in the previous round) that the balanced
+    design was supposed to rule out for everyone. With only one
+    implementation to begin with, there is no *other* implementation's
+    residual state to guard against, so the discard is skipped entirely
+    rather than making an extra, never-reported call (this matters most
+    in profile mode, the one mode that always runs exactly one
+    implementation while something -- Nsight Systems/Compute -- is
+    watching every kernel launch); note that this is keyed on how many
+    implementations the case started with, not how many are still live,
+    so a sole survivor among several that failed earlier is still
+    discarded each round. The discarded call's own result and any
+    exception it raises are both thrown away; a discard is never what
+    removes an implementation from the run, only its real, counted
+    measurement later in the same round can do that.
+
+    Returns ``(ms, cpu_ms, errors, discarded_calls, executed)``: name ->
+    list of per-round milliseconds, name -> list of per-round host issue
+    times (``None`` entries when ``timer`` does not report one), name ->
+    the error that removed it from the remaining rounds, the total number
+    of discarded calls made (one per round that still had a live
+    implementation to start it), and the per-round list of implementations
+    actually attempted that round (shorter than the planned order once a
+    different implementation has already failed and dropped out --
+    ``schedule.order_record``'s ``executed`` parameter uses this, not the
+    plan, for ``positions``/``predecessors``/``balanced``)."""
+    launches = launches or {}
     ms = {name: [] for name in calls}
     cpu_ms = {name: [] for name in calls}
     errors = {}
-    for r, order in enumerate(schedule(list(calls), rounds)):
-        for name in order:
-            if name in errors:
-                continue
-            if push:
-                push(f"{NVTX_PREFIX}/{name}/round{r}")
+    discarded_calls = 0
+    executed = []
+    names = list(calls)
+    for r, order in enumerate(schedule(names, rounds)):
+        live = [name for name in order if name not in errors]
+        executed.append(live)
+        # Skipped when this case has only one implementation at all --
+        # see this function's own docstring above.
+        if live and len(names) > 1:
+            first = live[0]
+            if nvtx_push:
+                nvtx_push(f"{NVTX_PREFIX}/{first}/round{r}/discard")
+            try:
+                timer(calls[first], launches.get(first))
+            except Exception:  # noqa: BLE001 - discarded on purpose, never recorded
+                pass
+            finally:
+                if nvtx_pop:
+                    nvtx_pop()
+            discarded_calls += 1
+        for name in live:
+            if nvtx_push:
+                nvtx_push(f"{NVTX_PREFIX}/{name}/round{r}")
             try:
                 device, cpu = timer(calls[name], launches.get(name))
                 ms[name].append(device)
@@ -182,9 +189,9 @@ def interleaved(calls, rounds, method="events", launches=None, nvtx=False, timer
             except Exception as e:  # noqa: BLE001
                 errors[name] = f"failed in timing round {r}: {e!r}"[:500]
             finally:
-                if pop:
-                    pop()
-    return ms, cpu_ms, errors
+                if nvtx_pop:
+                    nvtx_pop()
+    return ms, cpu_ms, errors, discarded_calls, executed
 
 
 def launch_bound(ms_rounds, cpu_rounds):

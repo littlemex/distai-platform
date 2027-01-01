@@ -587,6 +587,8 @@ review_patterns = {
     "<thing> added for exactly this <noun>": r"\badded\s+for\s+exactly\s+this\b",
     "moved out of the early <block>": r"\bmoved\s+out\s+of\s+the\s+early\b",
     "reveal gate added for <format>": r"\breveal\s+gate\s+added\s+for\b",
+    "review round|finding": r"review (?:round|finding)",
+    "strict round": r"strict round",
 }
 review_files = [p for p in files if "/third_party/" not in p.replace(os.sep, "/")
                 and not p.replace(os.sep, "/").endswith("tests/0.static.sh")]

@@ -1,0 +1,11 @@
+{
+  "schema": "accelbench/suite/v1alpha1",
+  "op": "gemm",
+  "table": "smoke",
+  "source": null,
+  "rows": [
+    {"id": "GS1", "M": 1024, "N": 1024, "K": 1024},
+    {"id": "GS2", "M": 2048, "N": 2048, "K": 2048},
+    {"id": "GS3", "M": 4096, "N": 4096, "K": 4096}
+  ]
+}

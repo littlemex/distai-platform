@@ -1,0 +1,18 @@
+# Static-check input (0.static.sh), issue #162: a device-plugin-method
+# pool that explicitly opts OUT (accelerator.nvidiaVisibility: legacy).
+# Must still render BOTH EC2NodeClass objects (the "-nvfixed" one is
+# never pruned just because this pool does not currently reference it --
+# this is what keeps an already-existing node's own class present after
+# a later pool in the same release adopts the default), but the
+# NodePool here must reference the plain, unsuffixed EC2NodeClass and
+# the plain "whole" label, not "-fixed".
+clusterName: static-check-cluster
+nodeRole: static-check-node-role
+pool:
+  name: accel-team-b
+accelerator:
+  resourceName: nvidia.com/gpu
+  methodLabel:
+    key: distai.dev/nvidia-gpu-method
+    value: device-plugin
+  nvidiaVisibility: legacy

@@ -9,7 +9,7 @@
 # package "triton", and the one installed last overwrites the other's files.
 # Every installation with pip below therefore passes --no-deps (and
 # --require-hashes for the locks), so nothing pulls a second triton, and
-# kernel_bench.selfcheck fails the build if an environment holds anything
+# kernel_bench.backends.cuda.selfcheck fails the build if an environment holds anything
 # other than its one Triton.
 #
 # What is checked here, and what is not: the Python packages are checked
@@ -120,8 +120,8 @@ RUN python3 -m venv /opt/venvs/tlx \
 
 COPY kernel_bench/ /opt/kernel-bench/kernel_bench/
 
-RUN /opt/venvs/upstream/bin/python -m kernel_bench.selfcheck --toolchain upstream \
- && /opt/venvs/tlx/bin/python -m kernel_bench.selfcheck --toolchain tlx
+RUN /opt/venvs/upstream/bin/python -m kernel_bench.backends.cuda.selfcheck --toolchain upstream \
+ && /opt/venvs/tlx/bin/python -m kernel_bench.backends.cuda.selfcheck --toolchain tlx
 
 RUN install -d -o 1000 -g 1000 /work /results
 WORKDIR /work

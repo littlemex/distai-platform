@@ -3,7 +3,7 @@ and the maximum, and say so, instead of reporting a broken output as exact."""
 
 from conftest import load
 
-accuracy = load("accuracy")
+accuracy = load("backends.cuda.accuracy")
 
 
 def test_all_nonfinite_output_has_no_error_value():

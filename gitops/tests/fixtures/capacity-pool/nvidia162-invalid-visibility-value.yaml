@@ -1,0 +1,14 @@
+# Static-check input (0.static.sh), expected to FAIL `helm template`:
+# accelerator.nvidiaVisibility must be "", "fixed" or "legacy" -- any
+# other string (a typo, here) is rejected rather than silently treated
+# as one of the two real values.
+clusterName: static-check-cluster
+nodeRole: static-check-node-role
+pool:
+  name: accel-team-d
+accelerator:
+  resourceName: nvidia.com/gpu
+  methodLabel:
+    key: distai.dev/nvidia-gpu-method
+    value: device-plugin
+  nvidiaVisibility: Fixed

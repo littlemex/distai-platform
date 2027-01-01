@@ -1,11 +1,17 @@
 """Image build check of one toolchain environment; needs no GPU.
 
-``python -m kernel_bench.selfcheck --toolchain upstream|tlx`` fails (exit
-status 1) unless the environment is the one the Dockerfile meant to build:
-Python 3.12, the pinned torch, exactly one distribution providing the
-``triton`` package and it the expected one, TLX importable only where
-expected, FlashAttention 4 and the CuTe DSL installed, and every third-party
-file present with its pinned SHA-256.
+``python -m kernel_bench.backends.cuda.selfcheck --toolchain upstream|tlx``
+fails (exit status 1) unless the environment is the one the Dockerfile
+meant to build: Python 3.12, the pinned torch, exactly one distribution
+providing the ``triton`` package and it the expected one, TLX importable
+only where expected, FlashAttention 4 and the CuTe DSL installed, and
+every third-party file present with its pinned SHA-256.
+
+Checks what a CUDA/Triton toolchain environment pins (torch, triton,
+TLX); lives here, not at the top of ``kernel_bench``, because it is
+backend content by the same test the rest of this package applies, not a
+core module that happens to also need torch and triton, and it was never
+reachable from a CPU-only environment anyway.
 """
 
 import argparse
@@ -14,15 +20,15 @@ import importlib.util
 import os
 import sys
 
-from . import third_party
-from .envinfo import triton_distributions
+from . import envinfo
+from ... import third_party
 
 EXPECTED_TORCH = "2.16.0"
 EXPECTED_UPSTREAM_TRITON = "3.9.0"
 
 
 def main(argv=None):
-    p = argparse.ArgumentParser(prog="kernel_bench.selfcheck")
+    p = argparse.ArgumentParser(prog="kernel_bench.backends.cuda.selfcheck")
     p.add_argument("--toolchain", choices=("upstream", "tlx"), required=True)
     opts = p.parse_args(argv)
     problems = []
@@ -34,7 +40,7 @@ def main(argv=None):
 
     expect(sys.version_info[:2] == (3, 12), f"Python 3.12 (is {sys.version.split()[0]})")
     expect(md.version("torch").split("+")[0] == EXPECTED_TORCH, f"torch {EXPECTED_TORCH} (is {md.version('torch')})")
-    dists = triton_distributions()
+    dists = envinfo.triton_distributions()
     expect(len(dists) == 1, f"exactly one distribution provides triton (found {dists})")
     triton_version = md.version("triton")
     if opts.toolchain == "upstream":

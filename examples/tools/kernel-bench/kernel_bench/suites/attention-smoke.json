@@ -1,0 +1,10 @@
+{
+  "schema": "accelbench/suite/v1alpha1",
+  "op": "attention",
+  "table": "smoke",
+  "source": null,
+  "rows": [
+    {"id": "AS1", "B": 2, "H": 16, "S_q": 1024, "S_kv": 1024, "D": 128},
+    {"id": "AS2", "B": 2, "H": 16, "S_q": 2048, "S_kv": 2048, "D": 64}
+  ]
+}

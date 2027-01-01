@@ -13,7 +13,7 @@
 # changes it):
 #   INSTANCE_TYPE   the GPU node's instance type, must have exactly one row
 #                   in vendor/awsome-distributed-ai/instance-profiles.conf
-#                   or profiles/g6e-overlay.conf (tools/render-profiles.sh
+#                   or profiles/overlay.conf (tools/render-profiles.sh
 #                   merges both). This script refuses to start otherwise --
 #                   upstream's own lib/common.sh load_instance_profile()
 #                   treats a missing row as EXPECTED_GPU_COUNT=
@@ -96,7 +96,7 @@ fi
 # not read as "nothing to check, so PASS".
 ROW_COUNT=$(awk -F'|' -v t="${INSTANCE_TYPE}" '$1==t' "${WORK}/instance-profiles.conf" | wc -l | tr -d ' ')
 if [[ "${ROW_COUNT}" != "1" ]]; then
-    echo "[run.sh] FATAL: instance-profiles.conf has ${ROW_COUNT} row(s) for INSTANCE_TYPE=${INSTANCE_TYPE} (need exactly 1) -- refusing to run a pre-flight with no real expectation to check against. See profiles/g6e-overlay.conf and vendor/awsome-distributed-ai/instance-profiles.conf." >&2
+    echo "[run.sh] FATAL: instance-profiles.conf has ${ROW_COUNT} row(s) for INSTANCE_TYPE=${INSTANCE_TYPE} (need exactly 1) -- refusing to run a pre-flight with no real expectation to check against. See profiles/overlay.conf and vendor/awsome-distributed-ai/instance-profiles.conf." >&2
     exit 1
 fi
 if [[ "${INJECT_BAD_EFA_COUNT}" == "1" ]]; then

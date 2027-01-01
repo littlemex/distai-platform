@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from kernel_bench import impls
+from kernel_bench.backends.cuda import impls
 
 
 @pytest.fixture
@@ -99,10 +99,11 @@ def test_inductor_and_inductor_tlx_are_not_measured_in_one_process(monkeypatch):
 
 def test_a_run_without_impl_takes_neither_inductor_implementation(monkeypatch):
     from kernel_bench import runner
+    from kernel_bench.backends import cuda as cuda_backend
     for impl in impls.REGISTRY:
         monkeypatch.setattr(type(impl), "available", lambda self, cc: None)
-    names = {i.name for i in runner.select("gemm", None, "bench", (9, 0))}
+    names = {i.name for i in runner.select(cuda_backend.BACKEND, "gemm", None, "bench", (9, 0))}
     assert "inductor" not in names and "inductor-tlx" not in names
     assert "cublas" in names
-    named = runner.select("gemm", ["inductor-tlx"], "bench", (9, 0))
+    named = runner.select(cuda_backend.BACKEND, "gemm", ["inductor-tlx"], "bench", (9, 0))
     assert [i.name for i in named] == ["inductor-tlx"]

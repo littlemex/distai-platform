@@ -80,6 +80,10 @@ check "g6e.12xlarge profile row == g6e.12xlarge|4|1|false|efa (sourced from #50'
 [[ "${g6e48}" == "g6e.48xlarge|8|4|false|efa" ]]
 check "g6e.48xlarge profile row == g6e.48xlarge|8|4|false|efa (sourced from #50's fixture)" "$?"
 
+p5_4xl=$(echo "${OUT1}" | awk -F'|' '$1=="p5.4xlarge"')
+[[ "${p5_4xl}" == "p5.4xlarge|1|1|false|efa" ]]
+check "p5.4xlarge profile row == p5.4xlarge|1|1|false|efa (issue #179, measured directly -- not in #50's fixture set)" "$?"
+
 echo "=== render-profiles.sh cross-checked against issue #50's own fixtures and GROUND_TRUTH ==="
 # Two independent cross-checks, not one: GROUND_TRUTH's own tuple is
 # (MaximumNetworkCards, MaximumEfaInterfaces) -- documented order, but every
@@ -114,7 +118,39 @@ for t, e in expect.items():
 
 print("GROUND_TRUTH + describe.json cross-check OK:", expect)
 PYEOF
-check "g6e-overlay.conf EFA counts match gitops/tests/check_nic_layout.py GROUND_TRUTH and the describe.json fixtures' own named field" "$?"
+check "overlay.conf's g6e rows and the vendored p4d.24xlarge reference row's EFA counts match gitops/tests/check_nic_layout.py GROUND_TRUTH and the capacity-pool describe.json fixtures' own named field (p5.4xlarge is NOT covered by this check -- no capacity-pool NodePool targets it, see the next check below)" "$?"
+
+echo "=== p5.4xlarge: overlay.conf row matches its own committed describe.json fixture, by named field (not a hand comment compared to a hand literal) ==="
+python3 - "${BASE_DIR}/profiles/overlay.conf" "${BASE_DIR}/tests/fixtures/p5.4xlarge.describe.json" <<'PYEOF'
+import json
+import sys
+
+overlay_path, fixture_path = sys.argv[1:]
+row = None
+for line in open(overlay_path, encoding="utf-8"):
+    parts = line.strip().split("|")
+    if parts and parts[0] == "p5.4xlarge":
+        row = parts
+        break
+assert row is not None, "no p5.4xlarge row in profiles/overlay.conf"
+_, gpu_count, efa_count, nvlink_expected, _efa_provider = row
+
+fixture = json.load(open(fixture_path, encoding="utf-8"))
+assert fixture["_source"]["instanceType"] == "p5.4xlarge", \
+    "fixture's own _source.instanceType does not match its file name"
+fixture_gpu = fixture["GpuInfo"]["Gpus"][0]["Count"]
+fixture_efa = fixture["NetworkInfo"]["EfaInfo"]["MaximumEfaInterfaces"]
+
+assert int(gpu_count) == fixture_gpu, \
+    f"overlay.conf GPU_COUNT {gpu_count} != fixture GpuInfo.Gpus[0].Count {fixture_gpu}"
+assert int(efa_count) == fixture_efa, \
+    f"overlay.conf EFA_COUNT {efa_count} != fixture NetworkInfo.EfaInfo.MaximumEfaInterfaces {fixture_efa}"
+assert nvlink_expected == "false" and fixture_gpu == 1, \
+    "NVLINK_EXPECTED=false is only justified by exactly one GPU on this host"
+
+print("p5.4xlarge overlay row matches its own fixture:", row, "<-", fixture_path)
+PYEOF
+check "p5.4xlarge profile row's GPU_COUNT/EFA_COUNT match tests/fixtures/p5.4xlarge.describe.json's own GpuInfo.Gpus[0].Count / NetworkInfo.EfaInfo.MaximumEfaInterfaces fields (issue #179)" "$?"
 
 echo "=== --inject-bad-efa-count actually changes exactly one row, by +1 ==="
 BAD="$("${BASE_DIR}/tools/render-profiles.sh" --inject-bad-efa-count g6e.12xlarge)"
