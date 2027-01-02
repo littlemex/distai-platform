@@ -30,13 +30,20 @@ resource "aws_vpc" "this" {
 }
 
 # Remove every rule from the default security group so that nothing uses it by
-# accident.
+# accident (var.manage_default_security_group).
 resource "aws_default_security_group" "this" {
+  count = var.manage_default_security_group ? 1 : 0
+
   vpc_id = aws_vpc.this.id
 
   tags = {
     Name = "${var.name}-default-unused"
   }
+}
+
+moved {
+  from = aws_default_security_group.this
+  to   = aws_default_security_group.this[0]
 }
 
 resource "aws_internet_gateway" "this" {

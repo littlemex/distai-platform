@@ -80,14 +80,36 @@ Instead of `TF_VAR_*` variables you can keep the values in a `terraform.tfvars` 
 | `kubernetes_version` | `string` | `"1.37"` | EKS version; must have an entry in `local.addon_versions` in `eks.tf` |
 | `vpc_cidr` | `string` | `"10.0.0.0/16"` | VPC CIDR, prefix length /16 to /20 |
 | `single_nat_gateway` | `bool` | `true` | One NAT gateway for the VPC (test cells) instead of one per Availability Zone |
+| `manage_default_security_group` | `bool` | `true` | Remove every rule from the VPC's default security group; `false` leaves the group as AWS created it |
+| `service_ipv4_cidr` | `string` | `null` | Kubernetes Service CIDR, `/12` to `/24` within `10.0.0.0/8`, `172.16.0.0/12` or `192.168.0.0/16`, not overlapping `vpc_cidr`; `null` lets Amazon EKS choose. Changing it replaces the cluster |
+| `iam_path` | `string` | `"/"` | IAM path of every role and managed policy; changing it on an existing cell replaces them |
+| `permissions_boundary_arn` | `string` | `null` | Permissions boundary of every role |
 | `endpoint_public_access_cidrs` | `list(string)` | (required) | IPv4 CIDRs allowed to reach the public API endpoint; must not be empty, and each entry must be a network address with prefix length `/8` or longer |
 | `admin_principal_arns` | `list(string)` | `[]` | IAM role or user ARNs given `AmazonEKSClusterAdminPolicy` through access entries |
 | `system_node_group` | `object({ instance_types = optional(list(string), ["m7i.large"]), size = optional(number, 2) })` | `{}` | System node group; x86_64 instance types only (the AMI type is `AL2023_x86_64_STANDARD`); `size` is the fixed node count (1 or more) |
+| `worker_node_group` | `object({ instance_types = optional(list(string), ["m7i.large"]), capacity_type = optional(string, "ON_DEMAND"), desired_size = optional(number, 1), min_size = optional(number), max_size = optional(number) })` | `null` | Untainted managed node group for ordinary workloads when set; `capacity_type` is `ON_DEMAND` or `SPOT`, x86_64 types only, `min_size`/`max_size` default to `desired_size`; nothing scales it automatically |
 | `argocd` | `object({ idc_instance_arn = string, idc_region = string, role_mappings = list(object({ role = string, group_ids = list(string) })) })` | `null` | Create the managed Argo CD capability when set; `role` must be `ADMIN`, `EDITOR` or `VIEWER`, each used at most once, with a non-empty `group_ids` |
 | `shared_fsx_lustre` | `object({ deployment_type = optional(string, "SCRATCH_2"), storage_capacity_gib = optional(number, 1200), per_unit_storage_throughput = optional(number), file_system_type_version = optional(string, "2.15"), skip_final_backup = optional(bool, false) })` | `null` | Create a shared FSx for Lustre file system, its security group, the `aws-fsx-csi-driver` managed add-on and a container registry for the self-published sharedfs controller image when set (#18). `deployment_type` one of `SCRATCH_1`, `SCRATCH_2`, `PERSISTENT_1`, `PERSISTENT_2`; `storage_capacity_gib` 1200, 2400, or a multiple of 3600 for `SCRATCH_1`, or 1200 or a multiple of 2400 for the others (SSD); `per_unit_storage_throughput` required for `PERSISTENT_1`/`PERSISTENT_2`, left null otherwise; `file_system_type_version` defaults to `2.15` for every deployment type; `skip_final_backup` defaults to `false` (AWS's own safe default) |
 | `budget_limit_usd` | `number` | `null` | Monthly AWS Budgets limit in US dollars for this cell's own tagged resources; `null` creates no budget, Amazon SNS topic or subscription at all |
 | `budget_notification_emails` | `list(string)` | `[]` | Email addresses subscribed to this cell's budget-alert topic; only used when `budget_limit_usd` is set, each needs its own AWS-sent confirmation click |
 | `tags` | `map(string)` | `{}` | Tags for every resource, applied through the provider's `default_tags` |
+
+## Accounts that restrict IAM
+
+Some accounts let the identity that runs Terraform create IAM roles only under one path and only with one permissions boundary. Set both when the cell is created (a path cannot be changed in place).
+
+```bash
+export AWS_ACCOUNT_ID=111122223333
+export TF_VAR_iam_path=/platform/
+export TF_VAR_permissions_boundary_arn="arn:aws:iam::${AWS_ACCOUNT_ID}:policy/platform-boundary"
+```
+
+`infra/identities` takes the same two variables. Known edges:
+
+- The boundary caps every role, so it must allow what the roles' own policies and the attached AWS managed policies grant. Karpenter's controller needs EC2 launch and termination, `iam:PassRole` on the node role and instance profile management.
+- `iam_path` covers what Terraform creates. Karpenter creates instance profiles itself, with a path of its own choosing, and `terraform destroy` lists and deletes those with the Terraform identity (`scripts/teardown-guard.sh`).
+- Amazon EKS and Amazon EC2 use service-linked roles, which live under `/aws-service-role/` and take no boundary. Where the identity may not create them, an administrator creates them once per account (EKS cluster, EKS node group, Auto Scaling, and EC2 Spot for Spot capacity).
+- If the identity may not change the default security group, also set `manage_default_security_group = false`.
 
 ## Outputs
 

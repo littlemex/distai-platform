@@ -51,6 +51,9 @@ data "aws_iam_policy_document" "cluster_assume" {
 resource "aws_iam_role" "cluster" {
   name               = "${var.name}-eks-cluster"
   assume_role_policy = data.aws_iam_policy_document.cluster_assume.json
+
+  path                 = var.iam_path
+  permissions_boundary = var.permissions_boundary_arn
 }
 
 resource "aws_iam_role_policy_attachment" "cluster" {
@@ -120,6 +123,14 @@ resource "aws_eks_cluster" "this" {
     public_access_cidrs     = var.endpoint_public_access_cidrs
   }
 
+  dynamic "kubernetes_network_config" {
+    for_each = var.service_ipv4_cidr == null ? [] : [var.service_ipv4_cidr]
+
+    content {
+      service_ipv4_cidr = kubernetes_network_config.value
+    }
+  }
+
   encryption_config {
     provider {
       key_arn = aws_kms_key.secrets.arn
@@ -135,6 +146,16 @@ resource "aws_eks_cluster" "this" {
     precondition {
       condition     = contains(keys(local.addon_versions), var.kubernetes_version)
       error_message = "No pinned add-on versions for this kubernetes_version; add an entry to local.addon_versions in eks.tf."
+    }
+
+    # Two CIDRs overlap when they agree up to the shorter of the two prefixes.
+    precondition {
+      condition = var.service_ipv4_cidr == null || try(
+        cidrhost("${split("/", var.service_ipv4_cidr)[0]}/${min(split("/", var.service_ipv4_cidr)[1], split("/", var.vpc_cidr)[1])}", 0) !=
+        cidrhost("${split("/", var.vpc_cidr)[0]}/${min(split("/", var.service_ipv4_cidr)[1], split("/", var.vpc_cidr)[1])}", 0),
+        false
+      )
+      error_message = "service_ipv4_cidr must not overlap vpc_cidr."
     }
   }
 
@@ -231,6 +252,9 @@ data "aws_iam_policy_document" "vpc_cni_assume" {
 resource "aws_iam_role" "vpc_cni" {
   name               = "${var.name}-vpc-cni"
   assume_role_policy = data.aws_iam_policy_document.vpc_cni_assume.json
+
+  path                 = var.iam_path
+  permissions_boundary = var.permissions_boundary_arn
 }
 
 resource "aws_iam_role_policy_attachment" "vpc_cni" {
@@ -280,6 +304,9 @@ locals {
 resource "aws_iam_role" "system_node" {
   name               = "${var.name}-system-node"
   assume_role_policy = data.aws_iam_policy_document.node_assume.json
+
+  path                 = var.iam_path
+  permissions_boundary = var.permissions_boundary_arn
 }
 
 resource "aws_iam_role_policy_attachment" "system_node" {
@@ -479,6 +506,83 @@ resource "aws_eks_node_group" "system" {
 
   depends_on = [
     aws_iam_role_policy_attachment.system_node,
+    aws_eks_addon.before_nodes,
+    aws_eks_addon.vpc_cni,
+  ]
+}
+
+# --- Optional worker node group ----------------------------------------------
+#
+# Untainted, for ordinary workloads (var.worker_node_group). Same node role and
+# same instance hardening as the system node group; only the Name tag differs,
+# which needs its own launch template.
+resource "aws_launch_template" "worker_node" {
+  count = var.worker_node_group == null ? 0 : 1
+
+  name        = "${var.name}-worker-node"
+  description = "IMDSv2 hardening for the worker node group"
+
+  metadata_options {
+    http_endpoint               = "enabled"
+    http_tokens                 = "required"
+    http_put_response_hop_limit = 1
+  }
+
+  block_device_mappings {
+    device_name = "/dev/xvda"
+
+    ebs {
+      volume_size           = 20
+      volume_type           = "gp3"
+      iops                  = 3000
+      throughput            = 125
+      delete_on_termination = true
+      encrypted             = true
+    }
+  }
+
+  tag_specifications {
+    resource_type = "instance"
+    tags          = merge(var.tags, { Name = "${var.name}-worker-node" })
+  }
+
+  tag_specifications {
+    resource_type = "volume"
+    tags          = merge(var.tags, { Name = "${var.name}-worker-node" })
+  }
+
+  update_default_version = true
+}
+
+resource "aws_eks_node_group" "worker" {
+  count = var.worker_node_group == null ? 0 : 1
+
+  cluster_name    = aws_eks_cluster.this.name
+  node_group_name = "worker"
+  node_role_arn   = aws_iam_role.system_node.arn
+  subnet_ids      = local.cluster_subnet_ids
+  ami_type        = "AL2023_x86_64_STANDARD"
+  capacity_type   = var.worker_node_group.capacity_type
+  instance_types  = var.worker_node_group.instance_types
+
+  launch_template {
+    id      = aws_launch_template.worker_node[0].id
+    version = aws_launch_template.worker_node[0].latest_version
+  }
+
+  scaling_config {
+    desired_size = var.worker_node_group.desired_size
+    min_size     = coalesce(var.worker_node_group.min_size, var.worker_node_group.desired_size)
+    max_size     = coalesce(var.worker_node_group.max_size, var.worker_node_group.desired_size)
+  }
+
+  update_config {
+    max_unavailable = 1
+  }
+
+  depends_on = [
+    aws_iam_role_policy_attachment.system_node,
+    aws_iam_role_policy.system_node_ssm_session_only,
     aws_eks_addon.before_nodes,
     aws_eks_addon.vpc_cni,
   ]

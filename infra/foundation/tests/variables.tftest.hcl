@@ -581,3 +581,185 @@ run "shared_fsx_lustre_null_creates_nothing_and_needs_no_validation" {
     shared_fsx_lustre = null
   }
 }
+
+run "restricted_account_inputs_default_to_previous_behaviour" {
+  command = plan
+
+  assert {
+    condition = alltrue([
+      for r in [
+        aws_iam_role.cluster,
+        aws_iam_role.vpc_cni,
+        aws_iam_role.system_node,
+        aws_iam_role.karpenter_node,
+        aws_iam_role.karpenter_controller,
+      ] : r.path == "/" && r.permissions_boundary == null
+    ])
+    error_message = "By default every role must be at path \"/\" with no permissions boundary."
+  }
+
+  assert {
+    condition     = length(aws_default_security_group.this) == 1
+    error_message = "The default security group must be managed by default."
+  }
+
+  assert {
+    condition     = length(aws_eks_node_group.worker) == 0 && length(aws_launch_template.worker_node) == 0
+    error_message = "No worker node group may be created by default."
+  }
+}
+
+run "iam_path_and_boundary_reach_every_role_and_policy" {
+  command = plan
+
+  variables {
+    iam_path                 = "/platform/"
+    permissions_boundary_arn = "arn:aws:iam::111122223333:policy/platform-boundary"
+    shared_fsx_lustre        = {}
+    argocd = {
+      idc_instance_arn = "arn:aws:sso:::instance/ssoins-1234567890abcdef"
+      idc_region       = "us-east-1"
+      role_mappings    = [{ role = "ADMIN", group_ids = ["example-group"] }]
+    }
+  }
+
+  assert {
+    condition = alltrue([
+      for r in [
+        aws_iam_role.cluster,
+        aws_iam_role.vpc_cni,
+        aws_iam_role.system_node,
+        aws_iam_role.karpenter_node,
+        aws_iam_role.karpenter_controller,
+        aws_iam_role.argocd[0],
+        aws_iam_role.fsx_csi_driver[0],
+      ] : r.path == "/platform/" && r.permissions_boundary == "arn:aws:iam::111122223333:policy/platform-boundary"
+    ])
+    error_message = "Every role must carry iam_path and permissions_boundary_arn."
+  }
+
+  assert {
+    condition     = alltrue([for p in aws_iam_policy.karpenter_controller : p.path == "/platform/"])
+    error_message = "Every managed policy must carry iam_path."
+  }
+}
+
+run "rejects_iam_path_without_trailing_slash" {
+  command = plan
+
+  variables {
+    iam_path = "/platform"
+  }
+
+  expect_failures = [var.iam_path]
+}
+
+run "rejects_permissions_boundary_that_is_not_a_policy_arn" {
+  command = plan
+
+  variables {
+    permissions_boundary_arn = "arn:aws:iam::111122223333:role/platform-boundary"
+  }
+
+  expect_failures = [var.permissions_boundary_arn]
+}
+
+run "default_security_group_can_be_left_unmanaged" {
+  command = plan
+
+  variables {
+    manage_default_security_group = false
+  }
+
+  assert {
+    condition     = length(aws_default_security_group.this) == 0
+    error_message = "manage_default_security_group = false must create no aws_default_security_group."
+  }
+}
+
+run "service_ipv4_cidr_is_passed_to_the_cluster" {
+  command = plan
+
+  variables {
+    service_ipv4_cidr = "172.20.0.0/16"
+  }
+
+  assert {
+    condition     = aws_eks_cluster.this.kubernetes_network_config[0].service_ipv4_cidr == "172.20.0.0/16"
+    error_message = "service_ipv4_cidr must reach the cluster's kubernetes_network_config."
+  }
+}
+
+run "rejects_public_service_ipv4_cidr" {
+  command = plan
+
+  variables {
+    service_ipv4_cidr = "100.64.0.0/16"
+  }
+
+  expect_failures = [var.service_ipv4_cidr]
+}
+
+run "rejects_service_ipv4_cidr_overlapping_the_vpc" {
+  command = plan
+
+  variables {
+    service_ipv4_cidr = "10.0.128.0/20"
+  }
+
+  expect_failures = [aws_eks_cluster.this]
+}
+
+run "spot_worker_node_group_is_untainted" {
+  command = plan
+
+  variables {
+    worker_node_group = {
+      instance_types = ["m7i.large", "m6i.large"]
+      capacity_type  = "SPOT"
+      desired_size   = 2
+      max_size       = 3
+    }
+  }
+
+  assert {
+    condition = (
+      aws_eks_node_group.worker[0].capacity_type == "SPOT" &&
+      length(aws_eks_node_group.worker[0].taint) == 0 &&
+      aws_eks_node_group.worker[0].scaling_config[0].min_size == 2 &&
+      aws_eks_node_group.worker[0].scaling_config[0].desired_size == 2 &&
+      aws_eks_node_group.worker[0].scaling_config[0].max_size == 3
+    )
+    error_message = "The worker node group must be untainted and follow the declared capacity type and sizes."
+  }
+}
+
+run "rejects_unknown_worker_capacity_type" {
+  command = plan
+
+  variables {
+    worker_node_group = { capacity_type = "CAPACITY_BLOCK" }
+  }
+
+  expect_failures = [var.worker_node_group]
+}
+
+run "rejects_graviton_worker_instance_type" {
+  command = plan
+
+  variables {
+    worker_node_group = { instance_types = ["m7g.large"] }
+  }
+
+  expect_failures = [var.worker_node_group]
+}
+
+run "rejects_worker_sizes_out_of_order" {
+  command = plan
+
+  variables {
+    worker_node_group = { desired_size = 1, min_size = 2 }
+  }
+
+  expect_failures = [var.worker_node_group]
+}

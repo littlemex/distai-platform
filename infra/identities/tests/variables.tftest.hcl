@@ -680,3 +680,35 @@ run "rejects_invalid_region" {
 
   expect_failures = [var.region]
 }
+
+run "iam_path_and_boundary_reach_every_entry_role" {
+  command = plan
+
+  variables {
+    iam_path                 = "/platform/"
+    permissions_boundary_arn = "arn:aws:iam::111122223333:policy/platform-boundary"
+    platform_identities = {
+      default-path = {
+        namespace       = "a"
+        service_account = "a"
+        policy_arns     = ["arn:aws:iam::aws:policy/ReadOnlyAccess"]
+      }
+      own-path = {
+        namespace       = "b"
+        service_account = "b"
+        role_path       = "/legacy/"
+        policy_arns     = ["arn:aws:iam::aws:policy/ReadOnlyAccess"]
+      }
+    }
+  }
+
+  assert {
+    condition     = aws_iam_role.entry["default-path"].path == "/platform/" && aws_iam_role.entry["own-path"].path == "/legacy/"
+    error_message = "An entry's role takes iam_path unless the entry sets its own role_path."
+  }
+
+  assert {
+    condition     = alltrue([for r in aws_iam_role.entry : r.permissions_boundary == "arn:aws:iam::111122223333:policy/platform-boundary"])
+    error_message = "Every entry's role must carry permissions_boundary_arn."
+  }
+}

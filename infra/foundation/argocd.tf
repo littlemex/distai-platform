@@ -66,6 +66,9 @@ resource "aws_iam_role" "argocd" {
 
   name               = "${var.name}-argocd-capability"
   assume_role_policy = data.aws_iam_policy_document.argocd_assume[0].json
+
+  path                 = var.iam_path
+  permissions_boundary = var.permissions_boundary_arn
 }
 
 resource "aws_eks_capability" "argocd" {

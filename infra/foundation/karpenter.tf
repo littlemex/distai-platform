@@ -38,6 +38,9 @@ locals {
 resource "aws_iam_role" "karpenter_node" {
   name               = "${var.name}-karpenter-node"
   assume_role_policy = data.aws_iam_policy_document.node_assume.json
+
+  path                 = var.iam_path
+  permissions_boundary = var.permissions_boundary_arn
 }
 
 resource "aws_iam_role_policy_attachment" "karpenter_node" {
@@ -178,6 +181,9 @@ data "aws_iam_policy_document" "karpenter_controller_assume" {
 resource "aws_iam_role" "karpenter_controller" {
   name               = "${var.name}-karpenter-controller"
   assume_role_policy = data.aws_iam_policy_document.karpenter_controller_assume.json
+
+  path                 = var.iam_path
+  permissions_boundary = var.permissions_boundary_arn
 }
 
 data "aws_iam_policy_document" "karpenter_node_lifecycle" {
@@ -548,6 +554,7 @@ resource "aws_iam_policy" "karpenter_controller" {
 
   name        = "${var.name}-karpenter-${each.key}"
   description = "Karpenter controller permissions (${each.key}) for cluster ${var.name}"
+  path        = var.iam_path
   policy      = each.value
 }
 

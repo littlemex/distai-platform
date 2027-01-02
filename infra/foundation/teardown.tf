@@ -95,6 +95,7 @@ resource "terraform_data" "teardown_guard" {
   depends_on = [
     aws_eks_cluster.this,
     aws_eks_node_group.system,
+    aws_eks_node_group.worker,
     aws_ec2_tag.cluster_security_group_discovery,
     aws_eks_access_entry.karpenter_node,
     aws_iam_role_policy_attachment.karpenter_node,
