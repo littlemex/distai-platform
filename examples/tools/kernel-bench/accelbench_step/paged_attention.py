@@ -56,12 +56,11 @@ __all__ = ["sequence_lengths_from_scheduler_output", "paged_attention_step", "pa
 
 # The fields accelbench_step.vllm_hook's own _attention_config_from_engine
 # reads off the real engine and paged_attention_config below writes, in
-# this order, on the one "kind": "config" line (Issue #184's own
-# follow-up: nsys-step-attribution used to have no authoritative source
-# for kv_heads/sliding_window at all, only the always-valid-but-often-
-# wrong kv_heads == q_heads guess -- see
+# this order, on the one "kind": "config" line: without this, there is
+# no authoritative source for kv_heads/sliding_window at all, only the
+# always-valid-but-often-wrong kv_heads == q_heads guess -- see
 # accelbench_attribution/nsys_attribution.py's own
-# _paged_attention_suggestion_from_histogram). A single tuple, not
+# _paged_attention_suggestion_from_histogram. A single tuple, not
 # repeated at each of its three call sites (here, vllm_hook.py's reader,
 # and nsys_attribution.py's own merge), so the three can never silently
 # drift to different field sets.
