@@ -46,6 +46,60 @@ variable "single_nat_gateway" {
   default     = true
 }
 
+variable "manage_default_security_group" {
+  description = "Take over the VPC's default security group and remove all of its rules, so that nothing uses it by accident. Set false when the identity running Terraform may not change that group; it then keeps the rules AWS gives it (all traffic between members, all egress)."
+  type        = bool
+  default     = true
+  nullable    = false
+}
+
+variable "service_ipv4_cidr" {
+  description = "IPv4 CIDR of the cluster's Kubernetes Service addresses. null (the default) lets Amazon EKS choose. It cannot be changed after the cluster exists: a change replaces the cluster."
+  type        = string
+  default     = null
+
+  # Amazon EKS API reference, KubernetesNetworkConfigRequest.serviceIpv4Cidr:
+  # a block within 10.0.0.0/8, 172.16.0.0/12 or 192.168.0.0/16, between /24
+  # and /12, not overlapping the VPC. The overlap is checked in eks.tf.
+  validation {
+    condition = var.service_ipv4_cidr == null || try(
+      cidrsubnet(var.service_ipv4_cidr, 0, 0) == var.service_ipv4_cidr &&
+      tonumber(split("/", var.service_ipv4_cidr)[1]) >= 12 &&
+      tonumber(split("/", var.service_ipv4_cidr)[1]) <= 24 &&
+      (
+        startswith(var.service_ipv4_cidr, "10.") ||
+        can(regex("^172\\.(1[6-9]|2[0-9]|3[01])\\.", var.service_ipv4_cidr)) ||
+        startswith(var.service_ipv4_cidr, "192.168.")
+      ),
+      false
+    )
+    error_message = "service_ipv4_cidr must be a network address within 10.0.0.0/8, 172.16.0.0/12 or 192.168.0.0/16 with a prefix length between /12 and /24."
+  }
+}
+
+variable "iam_path" {
+  description = "IAM path of every IAM role and managed policy this layer creates, for example /platform/. Set it when the identity running Terraform may only create IAM resources under a given path. IAM cannot change a path in place: changing it on an existing cell replaces those resources, so choose it when the cell is created."
+  type        = string
+  default     = "/"
+  nullable    = false
+
+  validation {
+    condition     = can(regex("^/([\\x21-\\x7E]+/)*$", var.iam_path)) && length(var.iam_path) <= 512
+    error_message = "iam_path must be a valid IAM path: start and end with \"/\", at most 512 characters, containing no whitespace."
+  }
+}
+
+variable "permissions_boundary_arn" {
+  description = "ARN of the IAM managed policy set as the permissions boundary of every IAM role this layer creates. null (the default) sets none. The boundary caps what each role can do, so it has to allow everything the role's own policies grant."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.permissions_boundary_arn == null || can(regex("^arn:aws[a-z-]*:iam::(aws|[0-9]{12}):policy/.+$", var.permissions_boundary_arn))
+    error_message = "permissions_boundary_arn must be an IAM managed policy ARN (arn:aws:iam::<account>:policy/<path><name>)."
+  }
+}
+
 variable "endpoint_public_access_cidrs" {
   description = "IPv4 CIDRs allowed to reach the public Kubernetes API endpoint. Required and non-empty; each entry must be a network address with prefix length /8 or longer, so 0.0.0.0/0 is rejected. Authentication still goes through IAM and EKS access entries."
   type        = list(string)
@@ -129,6 +183,54 @@ variable "system_node_group" {
   validation {
     condition     = var.system_node_group.size >= 1 && floor(var.system_node_group.size) == var.system_node_group.size
     error_message = "system_node_group.size must be a whole number of at least 1."
+  }
+}
+
+variable "worker_node_group" {
+  description = "Optional untainted managed node group for ordinary workloads, next to the tainted system node group. null (the default) creates none. It shares the system node group's IAM role. x86_64 instance types only. min_size and max_size default to desired_size; nothing scales the group automatically."
+  type = object({
+    instance_types = optional(list(string), ["m7i.large"])
+    capacity_type  = optional(string, "ON_DEMAND")
+    desired_size   = optional(number, 1)
+    min_size       = optional(number)
+    max_size       = optional(number)
+  })
+  default = null
+
+  validation {
+    condition     = var.worker_node_group == null || try(length(var.worker_node_group.instance_types) > 0, false)
+    error_message = "worker_node_group.instance_types must contain at least one instance type."
+  }
+
+  # Same rule as system_node_group.instance_types above.
+  validation {
+    condition = var.worker_node_group == null || try(alltrue([
+      for t in var.worker_node_group.instance_types :
+      !can(regex("^(a1|[a-z]+[0-9]+g[a-z]*)\\.", t))
+    ]), false)
+    error_message = "worker_node_group.instance_types must be x86_64 (Intel or AMD) instance types; the node group's AMI type is AL2023_x86_64_STANDARD."
+  }
+
+  validation {
+    condition     = var.worker_node_group == null || try(contains(["ON_DEMAND", "SPOT"], var.worker_node_group.capacity_type), false)
+    error_message = "worker_node_group.capacity_type must be ON_DEMAND or SPOT."
+  }
+
+  validation {
+    condition = var.worker_node_group == null || try(
+      alltrue([
+        for n in [
+          var.worker_node_group.desired_size,
+          coalesce(var.worker_node_group.min_size, var.worker_node_group.desired_size),
+          coalesce(var.worker_node_group.max_size, var.worker_node_group.desired_size),
+        ] : n >= 0 && floor(n) == n
+      ]) &&
+      coalesce(var.worker_node_group.min_size, var.worker_node_group.desired_size) <= var.worker_node_group.desired_size &&
+      var.worker_node_group.desired_size <= coalesce(var.worker_node_group.max_size, var.worker_node_group.desired_size) &&
+      coalesce(var.worker_node_group.max_size, var.worker_node_group.desired_size) >= 1,
+      false
+    )
+    error_message = "worker_node_group sizes must be whole numbers with 0 <= min_size <= desired_size <= max_size and max_size of at least 1."
   }
 }
 

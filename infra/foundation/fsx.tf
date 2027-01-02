@@ -311,6 +311,9 @@ resource "aws_iam_role" "fsx_csi_driver" {
 
   name               = "${var.name}-fsx-csi-driver"
   assume_role_policy = data.aws_iam_policy_document.fsx_csi_driver_assume[0].json
+
+  path                 = var.iam_path
+  permissions_boundary = var.permissions_boundary_arn
 }
 
 resource "aws_iam_role_policy" "fsx_csi_driver" {

@@ -43,7 +43,7 @@ variable "platform_identities" {
                          that happens not to match an existing role's real
                          name must not force a replacement; this field is
                          the escape hatch for that mismatch.
-      role_path       - optional, default "/". IAM role paths cannot be
+      role_path       - optional, default var.iam_path. IAM role paths cannot be
                          changed in place either (same ForceNew reasoning
                          as role_name); set this when importing an
                          already-existing role created under a non-default
@@ -75,7 +75,7 @@ variable "platform_identities" {
     namespace       = string
     service_account = string
     role_name       = optional(string, null)
-    role_path       = optional(string, "/")
+    role_path       = optional(string)
     s3 = optional(list(object({
       bucket   = string
       prefixes = list(string)
@@ -103,7 +103,7 @@ variable "platform_identities" {
   validation {
     condition = alltrue([
       for v in values(var.platform_identities) :
-      can(regex("^/([\\x21-\\x7E]+/)*$", v.role_path)) && length(v.role_path) <= 512
+      v.role_path == null || (can(regex("^/([\\x21-\\x7E]+/)*$", v.role_path)) && length(v.role_path) <= 512)
     ])
     error_message = "Every entry's role_path must be a valid IAM path: start and end with \"/\", at most 512 characters, containing no whitespace."
   }
@@ -239,6 +239,29 @@ variable "platform_identities" {
       ]
     ]))
     error_message = "Every policy_arns entry must be an IAM managed policy ARN (arn:aws:iam::aws:policy/<name> or arn:aws:iam::<account>:policy/<path><name>)."
+  }
+}
+
+variable "iam_path" {
+  description = "IAM path of every IAM role this layer creates (an entry's own role_path overrides it), for example /platform/. Set it when the identity running Terraform may only create IAM resources under a given path. IAM cannot change a path in place: changing it on an existing cell replaces those roles."
+  type        = string
+  default     = "/"
+  nullable    = false
+
+  validation {
+    condition     = can(regex("^/([\\x21-\\x7E]+/)*$", var.iam_path)) && length(var.iam_path) <= 512
+    error_message = "iam_path must be a valid IAM path: start and end with \"/\", at most 512 characters, containing no whitespace."
+  }
+}
+
+variable "permissions_boundary_arn" {
+  description = "ARN of the IAM managed policy set as the permissions boundary of every IAM role this layer creates. null (the default) sets none. The boundary caps what each role can do, so it has to allow everything the role's own policies grant."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.permissions_boundary_arn == null || can(regex("^arn:aws[a-z-]*:iam::(aws|[0-9]{12}):policy/.+$", var.permissions_boundary_arn))
+    error_message = "permissions_boundary_arn must be an IAM managed policy ARN (arn:aws:iam::<account>:policy/<path><name>)."
   }
 }
 

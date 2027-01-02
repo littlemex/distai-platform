@@ -10,7 +10,7 @@
 # cell's own foundation lifetime, not an independently added/removed
 # add-on), and this layer does not reproduce it.
 #
-# role_name/role_path default to this layer's own convention ("/" and
+# role_name/role_path default to this layer's own convention (var.iam_path and
 # "<cluster_name>-identity-<key>"); an entry importing an already-existing
 # role sets both to that role's real values, because IAM role `name` and
 # `path` are both ForceNew - a mismatch on either plans a replacement, not
@@ -82,7 +82,7 @@ resource "aws_iam_role" "entry" {
   for_each = var.platform_identities
 
   name               = local.role_names[each.key]
-  path               = each.value.role_path
+  path               = coalesce(each.value.role_path, var.iam_path)
   description        = "distai-platform add-on identity (issue #8): ${each.key}, ${each.value.namespace}/${each.value.service_account}"
   assume_role_policy = data.aws_iam_policy_document.identity_assume[each.key].json
   # Policies attached/managed outside this layer (the migration case: a
@@ -95,6 +95,8 @@ resource "aws_iam_role" "entry" {
   # destroying an *_exclusive resource stops Terraform managing the set,
   # it does not necessarily detach it).
   force_detach_policies = true
+
+  permissions_boundary = var.permissions_boundary_arn
 }
 
 # --- Scoped inline policy: only this entry's own s3/kms_key_arns ---------
