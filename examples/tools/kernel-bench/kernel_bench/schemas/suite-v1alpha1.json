@@ -54,13 +54,13 @@
           },
           "q_lens": {
             "type": "array",
-            "items": {"type": "integer", "minimum": 1},
-            "description": "paged_attention rows only: one query length (new tokens this call processes) per sequence, length num_sequences. Checked against num_sequences and against kv_lens in kernel_bench.suites, not here (record._walk has no cross-field/array-length keyword)."
+            "items": {"type": "integer"},
+            "description": "paged_attention rows only: one query length (new tokens this call processes) per sequence, length num_sequences. Every entry being a positive integer, the length against num_sequences, and kv_lens[i] >= q_lens[i] are checked in kernel_bench.suites, not here, the same way sliding_window's own positivity is (record._walk has no cross-field/array-length keyword, and a single 'must be a positive integer' message naming the offending row and entry is clearer than a bare schema minimum would give)."
           },
           "kv_lens": {
             "type": "array",
-            "items": {"type": "integer", "minimum": 1},
-            "description": "paged_attention rows only: one KV length (this sequence's own new tokens plus every earlier one it attends to) per sequence, length num_sequences."
+            "items": {"type": "integer"},
+            "description": "paged_attention rows only: one KV length (this sequence's own new tokens plus every earlier one it attends to) per sequence, length num_sequences. Checked the same way q_lens is, in kernel_bench.suites."
           },
           "phase": {
             "type": ["string", "null"],

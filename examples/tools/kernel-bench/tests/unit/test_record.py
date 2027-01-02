@@ -589,7 +589,7 @@ def _strip_publication_annotations(node):
 # lets through silently is an export-only x-public*/description edit --
 # never a type/enum/const/pattern/required/properties/
 # additionalProperties/items/minimum change.
-_RECORDING_RULES_DIGEST = "0470fac3ba07ef33eb3ff87132b1e29bc506feaefee28629d5b233c0e0812db1"
+_RECORDING_RULES_DIGEST = "f4e25f4574dc75882b7430a59ef5cb50caf34353eb939264806e79affa0d5616"
 
 # derived-v1alpha1.json's own recording rules, pinned the same way --
 # a separate digest because it is a separate schema file with its own

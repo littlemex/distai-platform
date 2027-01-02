@@ -372,7 +372,7 @@
           "properties": {
             "q": {
               "type": "array",
-              "items": {"type": "integer", "minimum": 1},
+              "items": {"type": "integer", "minimum": 1, "x-public": "keep"},
               "description": "One query length (new tokens this call processes) per sequence.",
               "x-compare": {
                 "A": "key",
@@ -383,7 +383,7 @@
             },
             "kv": {
               "type": "array",
-              "items": {"type": "integer", "minimum": 1},
+              "items": {"type": "integer", "minimum": 1, "x-public": "keep"},
               "description": "One KV length (this sequence's own new tokens plus every earlier one it attends to) per sequence.",
               "x-compare": {
                 "A": "key",
