@@ -84,8 +84,8 @@ def test_writer_line_shape(tmp_path):
     assert len(lines) == 1
     line = lines[0]
     assert line == {
-        "schema": pa.SCHEMA, "run_id": "run-1", "replica": "7", "attempt": "attempt-a", "rank": 3,
-        "pid": line["pid"], "step": 5, "num_sequences": 2,
+        "schema": pa.SCHEMA, "kind": "histogram", "run_id": "run-1", "replica": "7", "attempt": "attempt-a",
+        "rank": 3, "pid": line["pid"], "step": 5, "num_sequences": 2,
         "q_lens_histogram": [[1, 1], [5, 1]], "kv_lens_histogram": [[5, 1], [17, 1]],
     }
     assert line["pid"] == os.getpid()
@@ -113,6 +113,59 @@ def test_writer_appends_across_two_instances(tmp_path):
     w2.close()
     lines = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
     assert [line["step"] for line in lines] == [0, 1]
+
+
+# ---- PagedAttentionStepWriter.write_config_once (Issue #184 follow-up) ---
+
+_FAKE_CONFIG = {"q_heads": 8, "kv_heads": 2, "head_dim": 128, "block_size": 16, "kv_cache_dtype": "auto",
+                "sliding_window": 4096}
+
+
+def test_writer_write_config_once_writes_a_config_line(tmp_path):
+    path = tmp_path / "paged-attention-rank0.jsonl"
+    w = pa.PagedAttentionStepWriter(str(path), "run-1", "7", "attempt-a", 3)
+    w.write_config_once(_FAKE_CONFIG)
+    w.close()
+    lines = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    assert len(lines) == 1
+    line = lines[0]
+    assert line == {
+        "schema": pa.SCHEMA, "kind": "config", "run_id": "run-1", "replica": "7", "attempt": "attempt-a",
+        "rank": 3, "pid": line["pid"], **_FAKE_CONFIG,
+    }
+    assert line["pid"] == os.getpid()
+
+
+def test_writer_write_config_once_fills_a_missing_field_with_null(tmp_path):
+    path = tmp_path / "paged-attention-rank0.jsonl"
+    w = pa.PagedAttentionStepWriter(str(path), "run-1", "0", "0", 0)
+    partial = dict(_FAKE_CONFIG)
+    del partial["sliding_window"]
+    w.write_config_once(partial)
+    w.close()
+    lines = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    assert lines[0]["sliding_window"] is None
+
+
+def test_writer_write_config_once_is_idempotent(tmp_path):
+    path = tmp_path / "paged-attention-rank0.jsonl"
+    w = pa.PagedAttentionStepWriter(str(path), "run-1", "0", "0", 0)
+    w.write_config_once(_FAKE_CONFIG)
+    w.write_config_once(dict(_FAKE_CONFIG, kv_heads=99))  # a later, different call: silently ignored
+    w.close()
+    lines = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    assert len(lines) == 1
+    assert lines[0]["kv_heads"] == 2
+
+
+def test_writer_write_config_once_and_write_step_share_one_file(tmp_path):
+    path = tmp_path / "paged-attention-rank0.jsonl"
+    w = pa.PagedAttentionStepWriter(str(path), "run-1", "0", "0", 0)
+    w.write_config_once(_FAKE_CONFIG)
+    w.write_step(0, 1, [[1, 1]], [[1, 1]])
+    w.close()
+    lines = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    assert [line["kind"] for line in lines] == ["config", "histogram"]
 
 
 # ---- paged_attention_step / _writer_for / _identity ----------------------
@@ -180,3 +233,36 @@ def test_writer_reopens_under_a_new_identity_after_close(tmp_path):
     pa.paged_attention_step(1, [1], [1], step_n=0, environ=other_env)
     lines = _lines(tmp_path)
     assert {line["run_id"] for line in lines} == {"run-1", "run-2"}
+
+
+# ---- paged_attention_config (Issue #184 follow-up) -----------------------
+
+def test_paged_attention_config_writes_a_config_line(tmp_path):
+    pa.paged_attention_config(_FAKE_CONFIG, environ=ENV)
+    lines = _lines(tmp_path)
+    assert len(lines) == 1
+    line = lines[0]
+    assert line["kind"] == "config"
+    for field, value in _FAKE_CONFIG.items():
+        assert line[field] == value
+    assert line["run_id"] == "run-1" and line["replica"] == 7 and line["rank"] == 3
+
+
+def test_paged_attention_config_uses_the_same_writer_identity_as_paged_attention_step(tmp_path):
+    pa.paged_attention_config(_FAKE_CONFIG, environ=ENV)
+    pa.paged_attention_step(1, [1], [1], step_n=0, environ=ENV)
+    lines = _lines(tmp_path)
+    assert [line["kind"] for line in lines] == ["config", "histogram"]
+
+
+def test_paged_attention_config_is_idempotent_across_repeated_module_level_calls(tmp_path):
+    pa.paged_attention_config(_FAKE_CONFIG, environ=ENV)
+    pa.paged_attention_config(dict(_FAKE_CONFIG, kv_heads=99), environ=ENV)
+    lines = _lines(tmp_path)
+    assert len(lines) == 1 and lines[0]["kv_heads"] == 2
+
+
+def test_paged_attention_config_missing_run_id_raises():
+    from kernel_bench import ids as kb_ids
+    with pytest.raises(kb_ids.RunIdentityError):
+        pa.paged_attention_config(_FAKE_CONFIG, environ={})

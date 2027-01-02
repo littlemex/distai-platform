@@ -22,6 +22,29 @@ STEPS_FILE_SCHEMA = "accelbench/steps/v1alpha1"
 # accelbench_step/paged_attention.py's own module docstring for why.
 PAGED_ATTENTION_STEP_SCHEMA = "accelbench/paged-attention-step/v1alpha1"
 
+# Two "kind" values share PAGED_ATTENTION_STEP_SCHEMA above, both written
+# by accelbench_step.paged_attention, read by accelbench_attribution.
+# stepfiles.read_paged_attention_step_file (a single definition of both,
+# imported by both sides, the same reason the schema string itself lives
+# here): "histogram" -- one line per engine step, the per-sequence
+# query/KV length histogram accelbench_step.paged_attention.
+# paged_attention_step writes (the original, Issue #184 shape). "config"
+# -- at most one line per writer (run_id, replica, attempt, rank), the
+# attention config the kernel on that rank actually sees
+# (accelbench_step.paged_attention.paged_attention_config, Issue #184's
+# own follow-up): q_heads/kv_heads/head_dim/block_size, already per-rank
+# after any tensor-parallel split, plus kv_cache_dtype and
+# sliding_window, read from the engine's own model/cache config rather
+# than guessed. nsys-step-attribution uses a matching "config" row's
+# kv_heads/sliding_window for a paged_attention case_suggestion instead
+# of assuming kv_heads == q_heads, whenever one is present and agrees
+# with that call's own q_heads/head_dim/block_size (see
+# accelbench_attribution/nsys_attribution.py's own
+# _paged_attention_suggestion_from_histogram).
+PAGED_ATTENTION_STEP_KIND_HISTOGRAM = "histogram"
+PAGED_ATTENTION_STEP_KIND_CONFIG = "config"
+PAGED_ATTENTION_STEP_KINDS = (PAGED_ATTENTION_STEP_KIND_HISTOGRAM, PAGED_ATTENTION_STEP_KIND_CONFIG)
+
 # Domain names "accelbench.step" and "accelbench.phase.<phase>"; the
 # message stays constant so a by-name summary in an NVTX-aware tool (or
 # `nsys stats`) aggregates across every step/phase instead of getting one

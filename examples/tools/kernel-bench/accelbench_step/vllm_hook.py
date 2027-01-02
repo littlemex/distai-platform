@@ -209,6 +209,88 @@ def _computed_tokens_for(engine, request_ids):
     return out
 
 
+def _attention_config_from_engine(engine):
+    """Best-effort ``{"q_heads", "kv_heads", "head_dim", "block_size",
+    "kv_cache_dtype", "sliding_window"}`` (``accelbench_step.
+    paged_attention.ATTENTION_CONFIG_FIELDS``) read from ``engine.
+    vllm_config`` (vLLM v1's own ``EngineCore.vllm_config``, set once in
+    ``EngineCore.__init__`` and never mutated afterward, so any step is
+    as good a time to read it as any other). Returns ``None`` when
+    ``q_heads``/``kv_heads``/``head_dim``/``block_size`` -- the four
+    fields a ``paged_attention`` suite row cannot do without -- were not
+    all readable as plain ints; ``kv_cache_dtype``/``sliding_window`` are
+    best-effort on top of that and simply come back ``None`` when this
+    engine's own config has nothing to say about them (no sliding
+    window at all is a real, common config, not a read failure). Every
+    read is its own ``getattr``/``try`` chain over an object this module
+    does not control the shape of -- the same "never raise into the real
+    step loop" stance ``_computed_tokens_for`` already takes -- so a
+    config shape this module has never seen returns ``None`` rather than
+    raising.
+
+    ``q_heads``/``kv_heads`` are ``ModelConfig.get_num_attention_heads``/
+    ``get_num_kv_heads``, not the model's own undivided head counts: both
+    already divide by ``parallel_config.tensor_parallel_size`` (and
+    ``get_num_kv_heads`` replicates up to 1 when tensor parallelism
+    exceeds the model's own kv head count -- vLLM's own GQA-under-TP
+    convention), so what comes back is the exact per-rank head count the
+    paged-attention kernel *on this rank* actually runs with -- the value
+    a suite row built from this call must reproduce, not some other
+    rank's or an un-sharded count that would build a row nothing on this
+    rank could ever match."""
+    vllm_config = getattr(engine, "vllm_config", None)
+    model_config = getattr(vllm_config, "model_config", None)
+    parallel_config = getattr(vllm_config, "parallel_config", None)
+    cache_config = getattr(vllm_config, "cache_config", None)
+    if model_config is None:
+        return None
+
+    def _call(obj, name, *args):
+        method = getattr(obj, name, None)
+        if not callable(method):
+            return None
+        try:
+            return method(*args)
+        except Exception:  # noqa: BLE001 - a config shape this module has not seen
+            return None
+
+    def _int_or_none(value):
+        return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+    config = {
+        "q_heads": _int_or_none(_call(model_config, "get_num_attention_heads", parallel_config)),
+        "kv_heads": _int_or_none(_call(model_config, "get_num_kv_heads", parallel_config)),
+        "head_dim": _int_or_none(_call(model_config, "get_head_size")),
+        "block_size": _int_or_none(getattr(cache_config, "block_size", None)),
+        "kv_cache_dtype": getattr(cache_config, "cache_dtype", None),
+        "sliding_window": _int_or_none(_call(model_config, "get_sliding_window")),
+    }
+    if any(config[f] is None for f in ("q_heads", "kv_heads", "head_dim", "block_size")):
+        return None
+    return config
+
+
+def _record_paged_attention_config(engine, hook):
+    """Best-effort, once-per-run call of ``hook`` (``accelbench_step.
+    paged_attention.paged_attention_config`` in production) with this
+    engine's own attention config (``_attention_config_from_engine``).
+    Called once, at the first step this process runs
+    (``patch_engine_core_step``'s own ``n == 0`` check below) -- by then
+    ``engine.vllm_config`` is already fully built (set once in
+    ``EngineCore.__init__``, before ``run_busy_loop``/``step_fn`` is ever
+    reached), so there is no earlier point in this hook's own lifecycle
+    that would see anything different, and nothing in this config
+    changes for the life of the engine either. Never raises -- the same
+    stance ``_record_paged_attention_lengths`` already takes: a config
+    shape this glue cannot read simply records nothing."""
+    try:
+        config = _attention_config_from_engine(engine)
+        if config is not None:
+            hook(config)
+    except Exception:  # noqa: BLE001 - instrumentation must never break serving
+        pass
+
+
 def _record_paged_attention_lengths(engine, step_n, scheduler_output, hook):
     """Best-effort glue between one real (or fake) ``SchedulerOutput`` and
     ``hook`` (``accelbench_step.paged_attention.paged_attention_step`` in
@@ -276,7 +358,8 @@ def _install_schedule_capture(engine, step_n, hook):
     return restore
 
 
-def patch_engine_core_step(cls, step_fn, phase_fn, name="step", counter=None, paged_attention_hook=None):
+def patch_engine_core_step(cls, step_fn, phase_fn, name="step", counter=None, paged_attention_hook=None,
+                            paged_attention_config_hook=None):
     """Replace ``cls.<name>`` (default ``"step"``) in place with a
     version that opens ``step_fn(n)`` (an increasing counter, one per
     call) and, nested inside it, ``phase_fn(_stage_for(self))``, around
@@ -309,6 +392,17 @@ def patch_engine_core_step(cls, step_fn, phase_fn, name="step", counter=None, pa
     (the default) leaves this function's behaviour exactly as it was
     before Issue #184.
 
+    ``paged_attention_config_hook``: optional, ``(config) -> None``
+    (Issue #184's own follow-up; ``accelbench_step.paged_attention.
+    paged_attention_config`` in production). Called once, the first time
+    ``wrapped`` itself runs across every name this module patches
+    (``n == 0`` on the one ``counter`` shared by every
+    ``patch_engine_core_step`` call for this class -- see
+    ``patch_engine_core`` below), via ``_record_paged_attention_config``,
+    before ``step_fn``/``phase_fn`` open around the real call; never
+    again after that, regardless of how many steps follow. ``None`` (the
+    default) leaves this function's behaviour unchanged.
+
     Returns ``True`` when it patched ``cls``, ``False`` when ``cls``
     already carried this module's wrapper (nothing to do)."""
     original = getattr(cls, name)
@@ -320,6 +414,8 @@ def patch_engine_core_step(cls, step_fn, phase_fn, name="step", counter=None, pa
     def wrapped(self, *args, **kwargs):
         n = counter["n"]
         counter["n"] += 1
+        if n == 0 and paged_attention_config_hook is not None:
+            _record_paged_attention_config(self, paged_attention_config_hook)
         restore = _install_schedule_capture(self, n, paged_attention_hook) if paged_attention_hook else None
         try:
             with step_fn(n):
@@ -334,7 +430,7 @@ def patch_engine_core_step(cls, step_fn, phase_fn, name="step", counter=None, pa
     return True
 
 
-def patch_engine_core(cls, step_fn, phase_fn, paged_attention_hook=None):
+def patch_engine_core(cls, step_fn, phase_fn, paged_attention_hook=None, paged_attention_config_hook=None):
     """Patch every name in ``STEP_METHOD_NAMES`` that ``cls`` actually
     has (``patch_engine_core_step``, above, for each, sharing one step
     counter -- see its own docstring), instead of ``step`` alone: vLLM
@@ -343,9 +439,15 @@ def patch_engine_core(cls, step_fn, phase_fn, paged_attention_hook=None):
     both), and its own default config (``async_scheduling=True``) picks
     ``step_with_batch_queue``, not ``step`` -- patching ``step`` alone
     silently instruments nothing on that default (see the module
-    docstring). ``paged_attention_hook`` -- see
-    ``patch_engine_core_step``'s own docstring -- is shared by every
-    patched name, the same as ``counter`` already is.
+    docstring). ``paged_attention_hook``/``paged_attention_config_hook``
+    -- see ``patch_engine_core_step``'s own docstring for each -- are
+    shared by every patched name, the same as ``counter`` already is: in
+    particular, sharing one ``counter`` across every patched name is what
+    makes ``paged_attention_config_hook``'s own "once per run" promise
+    hold here too, since a real instance only ever calls one of
+    ``STEP_METHOD_NAMES`` (see the module docstring), but this function
+    patches every name it finds regardless of which one that turns out
+    to be.
 
     Raises ``VllmVersionError`` when ``cls`` has *neither* name: that
     means the installed vllm's ``EngineCore`` has a shape this module has
@@ -362,7 +464,8 @@ def patch_engine_core(cls, step_fn, phase_fn, paged_attention_hook=None):
             continue
         found_any = True
         if patch_engine_core_step(cls, step_fn, phase_fn, name=name, counter=counter,
-                                  paged_attention_hook=paged_attention_hook):
+                                  paged_attention_hook=paged_attention_hook,
+                                  paged_attention_config_hook=paged_attention_config_hook):
             newly_patched = True
     if not found_any:
         raise VllmVersionError(
@@ -411,12 +514,16 @@ def _patch_installed_vllm(paged_attention=False):
 
     ``paged_attention``: when true, also wires
     ``accelbench_step.paged_attention.paged_attention_step`` as this
-    patch's own ``paged_attention_hook`` (Issue #184) -- best-effort,
-    not part of this module's pinned-version guarantee (see
-    ``_install_schedule_capture``'s own docstring): a scheduler shape
-    this glue cannot read simply records nothing, it never turns into a
-    ``VllmVersionError`` the way an unrecognized ``EngineCore`` shape
-    does."""
+    patch's own ``paged_attention_hook`` (Issue #184) and
+    ``accelbench_step.paged_attention.paged_attention_config`` as its
+    ``paged_attention_config_hook`` (Issue #184's own follow-up: the
+    once-per-run attention config ``nsys-step-attribution`` needs to
+    turn a guessed ``kv_heads``/``sliding_window`` into recorded, real
+    ones) -- both best-effort, not part of this module's pinned-version
+    guarantee (see ``_install_schedule_capture``'s own docstring): an
+    engine or scheduler shape this glue cannot read simply records
+    nothing, it never turns into a ``VllmVersionError`` the way an
+    unrecognized ``EngineCore`` shape does."""
     try:
         import vllm
     except ImportError as e:
@@ -432,14 +539,16 @@ def _patch_installed_vllm(paged_attention=False):
             "step\" section; serving attribution is not supported on an unchecked version).")
     from accelbench_step import phase, step
 
-    paged_attention_hook = None
+    paged_attention_hook = paged_attention_config_hook = None
     if paged_attention:
-        from accelbench_step.paged_attention import paged_attention_step
+        from accelbench_step.paged_attention import paged_attention_config, paged_attention_step
 
         paged_attention_hook = paged_attention_step
+        paged_attention_config_hook = paged_attention_config
 
     core_mod = importlib.import_module("vllm.v1.engine.core")
-    patch_engine_core(core_mod.EngineCore, step, phase, paged_attention_hook=paged_attention_hook)
+    patch_engine_core(core_mod.EngineCore, step, phase, paged_attention_hook=paged_attention_hook,
+                       paged_attention_config_hook=paged_attention_config_hook)
 
 
 def install(paged_attention=False):
@@ -451,7 +560,8 @@ def install(paged_attention=False):
     has none of the entry points this module knows about.
 
     ``paged_attention``: also install the per-step query/KV length
-    histogram hook (Issue #184); see ``_patch_installed_vllm``'s own
+    histogram hook and the once-per-run attention config hook (Issue
+    #184 and its own follow-up); see ``_patch_installed_vllm``'s own
     docstring. Off by default, the same reasoning
     ``_paged_attention_hook_enabled`` applies to the plugin route below.
 
@@ -519,13 +629,16 @@ def _general_plugin_entry_point():
     a second, independent opt-in gate: when it is ``"1"`` *and*
     ``ACCELBENCH_VLLM_HOOK=1`` is set, ``_patch_installed_vllm`` additionally
     captures each step's ``SchedulerOutput`` and records the per-step sequence
-    count and query/KV length histogram (see ``accelbench_step/paged_attention.py``)
-    to a sibling file next to the regular step file, for
-    ``nsys-step-attribution`` to use when suggesting a ``paged_attention`` case
-    for a paged-attention kernel. Leaving it unset (the default) costs nothing
-    beyond the existing step/phase instrumentation: no separate entry point or
-    registration is needed for it, since both gates are read from this same
-    ``_general_plugin_entry_point``/``install()`` call.
+    count and query/KV length histogram, and -- once, at the first step --
+    this engine's own attention config (``q_heads``/``kv_heads``/``head_dim``/
+    ``block_size``/``kv_cache_dtype``/``sliding_window``, read from its
+    ``vllm_config``, never guessed; Issue #184's own follow-up) (see
+    ``accelbench_step/paged_attention.py``) to a sibling file next to the
+    regular step file, for ``nsys-step-attribution`` to use when suggesting a
+    ``paged_attention`` case for a paged-attention kernel. Leaving it unset
+    (the default) costs nothing beyond the existing step/phase instrumentation:
+    no separate entry point or registration is needed for it, since both gates
+    are read from this same ``_general_plugin_entry_point``/``install()`` call.
 
     Raises ``VllmVersionError`` (propagated from ``_patch_installed_vllm``)
     on an unchecked vllm version or an unrecognized ``EngineCore`` shape,

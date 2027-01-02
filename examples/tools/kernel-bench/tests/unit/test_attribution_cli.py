@@ -15,7 +15,7 @@ import sqlite3
 import pytest
 
 from accelbench_attribution import derived
-from accelbench_attribution.__main__ import _paged_attention_histograms, main
+from accelbench_attribution.__main__ import _paged_attention_configs, _paged_attention_histograms, main
 from accelbench_attribution.stepfiles import StepFileError
 
 PUSH_POP, DOMAIN_CREATE = 900, 901
@@ -588,9 +588,19 @@ def test_cli_nsys_reports_a_sqlite_path_that_is_not_a_database_instead_of_a_raw_
 
 def _paged_attention_steps_file(path, pid, step, num_sequences, q_hist, kv_hist, rank=0):
     path.write_text(json.dumps({
-        "schema": "accelbench/paged-attention-step/v1alpha1", "run_id": "run-1", "replica": "0",
-        "attempt": "0", "rank": rank, "pid": pid, "step": step, "num_sequences": num_sequences,
-        "q_lens_histogram": q_hist, "kv_lens_histogram": kv_hist,
+        "schema": "accelbench/paged-attention-step/v1alpha1", "kind": "histogram", "run_id": "run-1",
+        "replica": "0", "attempt": "0", "rank": rank, "pid": pid, "step": step,
+        "num_sequences": num_sequences, "q_lens_histogram": q_hist, "kv_lens_histogram": kv_hist,
+    }) + "\n", encoding="utf-8")
+
+
+def _paged_attention_config_file(path, pid, rank=0, q_heads=8, kv_heads=2, head_dim=64, block_size=16,
+                                  kv_cache_dtype="auto", sliding_window=None):
+    path.write_text(json.dumps({
+        "schema": "accelbench/paged-attention-step/v1alpha1", "kind": "config", "run_id": "run-1",
+        "replica": "0", "attempt": "0", "rank": rank, "pid": pid, "q_heads": q_heads, "kv_heads": kv_heads,
+        "head_dim": head_dim, "block_size": block_size, "kv_cache_dtype": kv_cache_dtype,
+        "sliding_window": sliding_window,
     }) + "\n", encoding="utf-8")
 
 
@@ -622,6 +632,69 @@ def test_paged_attention_histograms_rejects_two_files_naming_the_same_pid_and_st
     _paged_attention_steps_file(path1, pid=10, step=0, num_sequences=1, q_hist=[[2, 1]], kv_hist=[[2, 1]])
     with pytest.raises(StepFileError, match="already seen"):
         _paged_attention_histograms([str(path0), str(path1)])
+
+
+def test_paged_attention_histograms_ignores_a_config_row_in_the_same_file(tmp_path):
+    path = tmp_path / "paged-attention-rank0.jsonl"
+    path.write_text(
+        json.dumps({"schema": "accelbench/paged-attention-step/v1alpha1", "kind": "config", "run_id": "run-1",
+                     "replica": "0", "attempt": "0", "rank": 0, "pid": 42, "q_heads": 8, "kv_heads": 2,
+                     "head_dim": 64, "block_size": 16, "kv_cache_dtype": "auto", "sliding_window": None}) + "\n"
+        + json.dumps({"schema": "accelbench/paged-attention-step/v1alpha1", "kind": "histogram", "run_id": "run-1",
+                       "replica": "0", "attempt": "0", "rank": 0, "pid": 42, "step": 7, "num_sequences": 1,
+                       "q_lens_histogram": [[1, 1]], "kv_lens_histogram": [[33, 1]]}) + "\n",
+        encoding="utf-8")
+    histograms = _paged_attention_histograms([str(path)])
+    assert histograms == {(42, 7): (1, [[1, 1]], [[33, 1]])}
+
+
+# ---- _paged_attention_configs (Issue #184 follow-up) --------------------
+
+def test_paged_attention_configs_is_none_without_any_paths():
+    assert _paged_attention_configs(None) is None
+    assert _paged_attention_configs([]) is None
+
+
+def test_paged_attention_configs_merges_one_file(tmp_path):
+    path = tmp_path / "paged-attention-rank0.jsonl"
+    _paged_attention_config_file(path, pid=42, q_heads=8, kv_heads=2, head_dim=64, block_size=16,
+                                  kv_cache_dtype="fp8", sliding_window=4096)
+    configs = _paged_attention_configs([str(path)])
+    assert configs == {42: {"q_heads": 8, "kv_heads": 2, "head_dim": 64, "block_size": 16,
+                             "kv_cache_dtype": "fp8", "sliding_window": 4096}}
+
+
+def test_paged_attention_configs_merges_two_files_with_different_pids(tmp_path):
+    path0 = tmp_path / "paged-attention-rank0.jsonl"
+    path1 = tmp_path / "paged-attention-rank1.jsonl"
+    _paged_attention_config_file(path0, pid=10, rank=0)
+    _paged_attention_config_file(path1, pid=11, rank=1)
+    configs = _paged_attention_configs([str(path0), str(path1)])
+    assert set(configs) == {10, 11}
+
+
+def test_paged_attention_configs_rejects_two_files_naming_the_same_pid(tmp_path):
+    path0 = tmp_path / "a.jsonl"
+    path1 = tmp_path / "b.jsonl"
+    _paged_attention_config_file(path0, pid=10)
+    _paged_attention_config_file(path1, pid=10)
+    with pytest.raises(StepFileError, match="already has a recorded attention config"):
+        _paged_attention_configs([str(path0), str(path1)])
+
+
+def test_paged_attention_configs_ignores_a_histogram_row_in_the_same_file(tmp_path):
+    path = tmp_path / "paged-attention-rank0.jsonl"
+    path.write_text(
+        json.dumps({"schema": "accelbench/paged-attention-step/v1alpha1", "kind": "histogram", "run_id": "run-1",
+                     "replica": "0", "attempt": "0", "rank": 0, "pid": 42, "step": 7, "num_sequences": 1,
+                     "q_lens_histogram": [[1, 1]], "kv_lens_histogram": [[33, 1]]}) + "\n"
+        + json.dumps({"schema": "accelbench/paged-attention-step/v1alpha1", "kind": "config", "run_id": "run-1",
+                       "replica": "0", "attempt": "0", "rank": 0, "pid": 42, "q_heads": 8, "kv_heads": 2,
+                       "head_dim": 64, "block_size": 16, "kv_cache_dtype": "auto", "sliding_window": None}) + "\n",
+        encoding="utf-8")
+    configs = _paged_attention_configs([str(path)])
+    assert configs == {42: {"q_heads": 8, "kv_heads": 2, "head_dim": 64, "block_size": 16,
+                             "kv_cache_dtype": "auto", "sliding_window": None}}
 
 
 def test_cli_paged_attention_steps_is_refused_with_extractor_cpu(tmp_path):

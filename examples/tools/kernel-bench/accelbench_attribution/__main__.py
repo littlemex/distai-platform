@@ -10,10 +10,14 @@ docstring): ``<out-dir>/derived/<replica>-<attempt>/<n>/
         --run-id RUN --attempt ATTEMPT --out-dir RUN_DIR --sqlite profile.sqlite \\
         --report profile.nsys-rep
 
-    # nsys, with the optional per-step paged-attention histogram (Issue #184):
-    # a _vllm_fa2_C::varlen_fwd kernel's case_suggestion then uses the real
-    # per-step query/KV lengths instead of case_suggestion_unavailable.
-    # Repeat --paged-attention-steps once per rank in a multi-rank capture.
+    # nsys, with the optional per-step paged-attention histogram and
+    # once-per-run attention config (Issue #184 and its own follow-up): a
+    # _vllm_fa2_C::varlen_fwd kernel's case_suggestion then uses the real
+    # per-step query/KV lengths instead of case_suggestion_unavailable, and
+    # real kv_heads/sliding_window instead of a guess, whenever the same
+    # file also has a recorded config that agrees with that call's own
+    # shape. Repeat --paged-attention-steps once per rank in a multi-rank
+    # capture.
     python -m accelbench_attribution attribute --extractor nsys \\
         --run-id RUN --attempt ATTEMPT --out-dir RUN_DIR --sqlite profile.sqlite \\
         --report profile.nsys-rep --paged-attention-steps paged-attention-rank0.jsonl
@@ -64,6 +68,8 @@ import json
 import sqlite3
 import sys
 
+from accelbench_step.nvtx_names import PAGED_ATTENTION_STEP_KIND_CONFIG, PAGED_ATTENTION_STEP_KIND_HISTOGRAM
+from accelbench_step.paged_attention import ATTENTION_CONFIG_FIELDS
 from kernel_bench import ids as kb_ids
 
 from . import cpu_attribution, derived, nsys_attribution, summary
@@ -104,8 +110,11 @@ def _parser():
                          "(accelbench_step.paged_attention), repeatable for more than one rank in "
                          "one capture. Lets a _vllm_fa2_C::varlen_fwd-named kernel's "
                          "case_suggestion use the real per-step query/KV length histogram instead "
-                         "of case_suggestion_unavailable; every other kernel is unaffected. "
-                         "Optional -- omit it to keep the previous, shapes-only behaviour")
+                         "of case_suggestion_unavailable, and, when the same file also has a "
+                         "recorded attention config (ACCELBENCH_PAGED_ATTENTION_HOOK=1's own "
+                         "once-per-run config line), real kv_heads/sliding_window instead of "
+                         "guessed ones; every other kernel is unaffected. Optional -- omit it to "
+                         "keep the previous, shapes-only behaviour")
     a.add_argument("--perf", help="cpu: perf script output (perf record -e task-clock -k "
                                    "CLOCK_MONOTONIC; perf script -F "
                                    "comm,pid,tid,time,period,event,ip,sym,dso)")
@@ -152,10 +161,13 @@ def _validate_ids(opts, p):
 
 def _paged_attention_histograms(paths):
     """``{(pid, step): (num_sequences, q_lens_histogram,
-    kv_lens_histogram)}`` merged from every ``--paged-attention-steps``
-    path given (one file per rank; a capture with several ranks repeats
-    the flag once per rank's own file). ``None``/empty when no such path
-    was given, matching ``nsys_attribution.attribute``'s own default.
+    kv_lens_histogram)}`` merged from every ``"kind": "histogram"`` row
+    across every ``--paged-attention-steps`` path given (one file per
+    rank; a capture with several ranks repeats the flag once per rank's
+    own file; each file's own ``"kind": "config"`` row, if it has one, is
+    skipped here -- see ``_paged_attention_configs`` below for that one).
+    ``None``/empty when no such path was given, matching
+    ``nsys_attribution.attribute``'s own default.
 
     Two different ranks' files naming the same ``(pid, step)`` -- which
     should never happen, since ``pid`` is each rank's own real OS pid --
@@ -168,6 +180,8 @@ def _paged_attention_histograms(paths):
     out = {}
     for path in paths:
         for row in read_paged_attention_step_file(path):
+            if row.get("kind") != PAGED_ATTENTION_STEP_KIND_HISTOGRAM:
+                continue
             key = (row.get("pid"), row.get("step"))
             if key in out:
                 raise StepFileError(
@@ -179,15 +193,56 @@ def _paged_attention_histograms(paths):
     return out
 
 
+def _paged_attention_configs(paths):
+    """``{pid: {"q_heads", "kv_heads", "head_dim", "block_size",
+    "kv_cache_dtype", "sliding_window"}}`` merged from every
+    ``"kind": "config"`` row across the same ``--paged-attention-steps``
+    paths ``_paged_attention_histograms`` above reads (each file's own
+    ``"kind": "histogram"`` rows, if any, are skipped here). A rank whose
+    own file has no ``"kind": "config"`` row at all -- it was never run
+    with ``ACCELBENCH_PAGED_ATTENTION_HOOK=1`` at all, or it was, but no
+    step ever reached the point where ``accelbench_step.paged_attention.
+    paged_attention_config`` gets called -- simply gets no entry.
+    ``None``/empty when no such path was given, matching
+    ``nsys_attribution.attribute``'s own default.
+
+    Two files naming a config for the same ``pid`` is refused the same
+    way, and for the same reason, ``_paged_attention_histograms`` already
+    refuses two files naming the same ``(pid, step)``:
+    ``PagedAttentionStepWriter.write_config_once`` writes this line at
+    most once per writer, so a second one for a ``pid`` already seen
+    looks like the same file given twice or two ranks that unexpectedly
+    shared a pid, not a legitimate update to trust over the first."""
+    if not paths:
+        return None
+    out = {}
+    for path in paths:
+        for row in read_paged_attention_step_file(path):
+            if row.get("kind") != PAGED_ATTENTION_STEP_KIND_CONFIG:
+                continue
+            pid = row.get("pid")
+            if pid in out:
+                raise StepFileError(
+                    f"--paged-attention-steps {path!r}: pid {pid!r} already has a recorded attention "
+                    "config from another --paged-attention-steps file; accelbench_step."
+                    "paged_attention writes this line at most once per writer, so a second one for "
+                    "the same pid looks like the same file given twice or two ranks that "
+                    "unexpectedly shared a pid")
+            out[pid] = {field: row.get(field) for field in ATTENTION_CONFIG_FIELDS}
+    return out
+
+
 def _run_nsys(opts, p):
     if not opts.report:
         p.error("--extractor nsys needs --report (the .nsys-rep this --sqlite export came from; "
                 "without it, the derived file's sha256 would silently name the SQLite export "
                 "instead of the report named in the record's artifacts[])")
     paged_attention_histograms = _paged_attention_histograms(opts.paged_attention_steps)
+    paged_attention_configs = _paged_attention_configs(opts.paged_attention_steps)
     conn = sqlite3.connect(f"file:{opts.sqlite}?mode=ro", uri=True)
     try:
-        data = nsys_attribution.attribute(conn, pid=opts.pid, paged_attention_histograms=paged_attention_histograms)
+        data = nsys_attribution.attribute(conn, pid=opts.pid, paged_attention_histograms=paged_attention_histograms,
+                                           paged_attention_configs=paged_attention_configs)
     finally:
         conn.close()
     report_sha256 = derived.sha256_of_file(opts.report)

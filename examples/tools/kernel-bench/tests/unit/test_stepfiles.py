@@ -335,9 +335,21 @@ def _paged_line(step, num_sequences, q_hist, kv_hist, run_id="run-1", replica="0
     import json
 
     return json.dumps({
-        "schema": "accelbench/paged-attention-step/v1alpha1", "run_id": run_id, "replica": replica,
-        "attempt": attempt, "rank": rank, "pid": pid, "step": step, "num_sequences": num_sequences,
-        "q_lens_histogram": q_hist, "kv_lens_histogram": kv_hist,
+        "schema": "accelbench/paged-attention-step/v1alpha1", "kind": "histogram", "run_id": run_id,
+        "replica": replica, "attempt": attempt, "rank": rank, "pid": pid, "step": step,
+        "num_sequences": num_sequences, "q_lens_histogram": q_hist, "kv_lens_histogram": kv_hist,
+    })
+
+
+def _paged_config_line(run_id="run-1", replica="0", attempt="0", rank=0, pid=1, q_heads=8, kv_heads=2,
+                        head_dim=128, block_size=16, kv_cache_dtype="auto", sliding_window=None):
+    import json
+
+    return json.dumps({
+        "schema": "accelbench/paged-attention-step/v1alpha1", "kind": "config", "run_id": run_id,
+        "replica": replica, "attempt": attempt, "rank": rank, "pid": pid, "q_heads": q_heads,
+        "kv_heads": kv_heads, "head_dim": head_dim, "block_size": block_size,
+        "kv_cache_dtype": kv_cache_dtype, "sliding_window": sliding_window,
     })
 
 
@@ -390,3 +402,36 @@ def test_read_paged_attention_step_file_reads_from_a_real_path(tmp_path):
     path.write_text(_paged_line(0, 1, [[1, 1]], [[1, 1]]) + "\n", encoding="utf-8")
     rows = read_paged_attention_step_file(str(path))
     assert len(rows) == 1 and rows[0]["step"] == 0
+
+
+def test_read_paged_attention_step_file_parses_a_config_row():
+    rows = read_paged_attention_step_file([_paged_config_line(q_heads=8, kv_heads=2, head_dim=128,
+                                                                block_size=16, sliding_window=4096)])
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["kind"] == "config"
+    assert (row["q_heads"], row["kv_heads"], row["head_dim"], row["block_size"]) == (8, 2, 128, 16)
+    assert row["sliding_window"] == 4096
+
+
+def test_read_paged_attention_step_file_parses_both_kinds_from_one_file():
+    lines = [_paged_config_line(), _paged_line(0, 1, [[1, 1]], [[1, 1]])]
+    rows = read_paged_attention_step_file(lines)
+    assert [r["kind"] for r in rows] == ["config", "histogram"]
+
+
+def test_read_paged_attention_step_file_rejects_an_unknown_kind():
+    import json
+
+    bad = json.dumps({
+        "schema": "accelbench/paged-attention-step/v1alpha1", "kind": "not-a-real-kind", "run_id": "run-1",
+        "replica": "0", "attempt": "0", "rank": 0, "pid": 1,
+    })
+    with pytest.raises(StepFileError, match="kind"):
+        read_paged_attention_step_file([bad])
+
+
+def test_read_paged_attention_step_file_rejects_two_writers_identities_between_a_config_and_a_histogram_row():
+    lines = [_paged_config_line(rank=0), _paged_line(0, 1, [[1, 1]], [[1, 1]], rank=1)]
+    with pytest.raises(StepFileError, match="two writers"):
+        read_paged_attention_step_file(lines)

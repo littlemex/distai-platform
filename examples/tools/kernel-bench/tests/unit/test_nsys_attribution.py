@@ -1040,6 +1040,64 @@ def test_attribute_uses_a_matching_histogram_to_build_a_real_case_suggestion():
     assert row_suggestion["D"] == 64
 
 
+def test_attribute_uses_a_matching_config_to_fill_in_real_kv_heads_and_sliding_window():
+    # The real fixture's own shape: sizes[0] = [1, 14, 64] (total_q=1,
+    # q_heads=14, head_dim=64), sizes[1] = [18662, 64, 2, 64]
+    # (block_size=64) -- a config agreeing with all three is trusted.
+    sample = _real_varlen_fwd_samples()["single-sequence-single-token-decode (b=1, s_q=1)"]
+    conn = _base_fixture()
+    _aten_range(conn, 1600, 2000, sample["text"])
+    _runtime_call(conn, correlation_id=1, start=1800, end=1810)
+    _kernel(conn, correlation_id=1, start=0, end=100, name_string_id=3)
+    histograms = {(0, 7): (1, [[1, 1]], [[33, 1]])}
+    configs = {0: {"q_heads": 14, "kv_heads": 2, "head_dim": 64, "block_size": 64,
+                   "kv_cache_dtype": "fp8", "sliding_window": 4096}}
+    data = attribute(conn, paged_attention_histograms=histograms, paged_attention_configs=configs)
+    row = next(r for r in data["per_interval"] if (r["step"], r["phase"]) == (7, "forward"))
+    suggestion = row["top_kernels"][0]["case_suggestion"]
+    row_suggestion = suggestion["suite_row"]
+    assert row_suggestion["q_heads"] == 14 and row_suggestion["kv_heads"] == 2
+    assert row_suggestion["sliding_window"] == 4096
+    assert suggestion["kv_cache_dtype"] == "fp8"
+    assert "not a guess" in suggestion["note"]
+
+
+def test_attribute_ignores_a_config_that_disagrees_with_this_calls_own_head_dim():
+    # A config whose own head_dim does not match this call's real
+    # head_dim (64) cannot belong to the engine that produced this call
+    # -- falls back to the same kv_heads == q_heads guess as no config
+    # at all.
+    sample = _real_varlen_fwd_samples()["single-sequence-single-token-decode (b=1, s_q=1)"]
+    conn = _base_fixture()
+    _aten_range(conn, 1600, 2000, sample["text"])
+    _runtime_call(conn, correlation_id=1, start=1800, end=1810)
+    _kernel(conn, correlation_id=1, start=0, end=100, name_string_id=3)
+    histograms = {(0, 7): (1, [[1, 1]], [[33, 1]])}
+    configs = {0: {"q_heads": 14, "kv_heads": 2, "head_dim": 999, "block_size": 64,
+                   "kv_cache_dtype": "fp8", "sliding_window": 4096}}
+    data = attribute(conn, paged_attention_histograms=histograms, paged_attention_configs=configs)
+    row = next(r for r in data["per_interval"] if (r["step"], r["phase"]) == (7, "forward"))
+    suggestion = row["top_kernels"][0]["case_suggestion"]
+    row_suggestion = suggestion["suite_row"]
+    assert row_suggestion["q_heads"] == row_suggestion["kv_heads"] == 14  # fell back to the guess
+    assert row_suggestion["sliding_window"] is None
+    assert "kv_cache_dtype" not in suggestion
+    assert "no recorded attention config" in suggestion["note"]
+
+
+def test_attribute_without_paged_attention_configs_keeps_guessing_kv_heads():
+    sample = _real_varlen_fwd_samples()["single-sequence-single-token-decode (b=1, s_q=1)"]
+    conn = _base_fixture()
+    _aten_range(conn, 1600, 2000, sample["text"])
+    _runtime_call(conn, correlation_id=1, start=1800, end=1810)
+    _kernel(conn, correlation_id=1, start=0, end=100, name_string_id=3)
+    histograms = {(0, 7): (1, [[1, 1]], [[33, 1]])}
+    data = attribute(conn, paged_attention_histograms=histograms)  # paged_attention_configs=None
+    row = next(r for r in data["per_interval"] if (r["step"], r["phase"]) == (7, "forward"))
+    row_suggestion = row["top_kernels"][0]["case_suggestion"]["suite_row"]
+    assert row_suggestion["q_heads"] == row_suggestion["kv_heads"] == 14
+
+
 def test_attribute_falls_back_to_the_reason_when_no_histogram_matches_this_pid_and_step():
     sample = _real_varlen_fwd_samples()["single-sequence-single-token-decode (b=1, s_q=1)"]
     conn = _base_fixture()
@@ -1110,6 +1168,76 @@ def test_paged_attention_suggestion_from_histogram_threads_base_through():
         (1, [[5, 1]], [[5, 1]]), total_q=5, q_heads=1, head_dim=1, block_size=16,
         base={"dtype": "bf16", "layout": None})
     assert suggestion["dtype"] == "bf16" and suggestion["layout"] is None
+
+
+# ---- Issue #184 follow-up: _paged_attention_suggestion_from_histogram's
+# own config argument ------------------------------------------------------
+
+_MATCHING_CONFIG = {"q_heads": 8, "kv_heads": 2, "head_dim": 64, "block_size": 16,
+                     "kv_cache_dtype": "fp8", "sliding_window": 4096}
+
+
+def test_paged_attention_suggestion_from_histogram_uses_a_matching_config():
+    suggestion = _paged_attention_suggestion_from_histogram(
+        (1, [[5, 1]], [[5, 1]]), total_q=5, q_heads=8, head_dim=64, block_size=16, base={},
+        config=_MATCHING_CONFIG)
+    row = suggestion["suite_row"]
+    assert row["kv_heads"] == 2
+    assert row["sliding_window"] == 4096
+    assert suggestion["kv_cache_dtype"] == "fp8"
+    assert "not a guess" in suggestion["note"]
+
+
+def test_paged_attention_suggestion_from_histogram_rejects_a_config_with_a_different_q_heads():
+    config = dict(_MATCHING_CONFIG, q_heads=999)
+    suggestion = _paged_attention_suggestion_from_histogram(
+        (1, [[5, 1]], [[5, 1]]), total_q=5, q_heads=8, head_dim=64, block_size=16, base={}, config=config)
+    row = suggestion["suite_row"]
+    assert row["kv_heads"] == 8  # fell back to the q_heads == kv_heads guess
+    assert "kv_cache_dtype" not in suggestion
+
+
+def test_paged_attention_suggestion_from_histogram_rejects_a_config_with_a_different_block_size():
+    config = dict(_MATCHING_CONFIG, block_size=999)
+    suggestion = _paged_attention_suggestion_from_histogram(
+        (1, [[5, 1]], [[5, 1]]), total_q=5, q_heads=8, head_dim=64, block_size=16, base={}, config=config)
+    assert suggestion["suite_row"]["kv_heads"] == 8
+
+
+def test_paged_attention_suggestion_from_histogram_rejects_a_kv_heads_that_does_not_divide_q_heads():
+    config = dict(_MATCHING_CONFIG, kv_heads=3)  # 8 % 3 != 0 -- not a real GQA grouping
+    suggestion = _paged_attention_suggestion_from_histogram(
+        (1, [[5, 1]], [[5, 1]]), total_q=5, q_heads=8, head_dim=64, block_size=16, base={}, config=config)
+    assert suggestion["suite_row"]["kv_heads"] == 8
+
+
+def test_paged_attention_suggestion_from_histogram_rejects_a_kv_heads_larger_than_q_heads():
+    config = dict(_MATCHING_CONFIG, kv_heads=16)
+    suggestion = _paged_attention_suggestion_from_histogram(
+        (1, [[5, 1]], [[5, 1]]), total_q=5, q_heads=8, head_dim=64, block_size=16, base={}, config=config)
+    assert suggestion["suite_row"]["kv_heads"] == 8
+
+
+def test_paged_attention_suggestion_from_histogram_treats_none_config_the_same_as_absent():
+    suggestion = _paged_attention_suggestion_from_histogram(
+        (1, [[5, 1]], [[5, 1]]), total_q=5, q_heads=8, head_dim=64, block_size=16, base={}, config=None)
+    assert suggestion["suite_row"]["kv_heads"] == 8
+
+
+def test_paged_attention_suggestion_from_histogram_sanitizes_an_invalid_sliding_window_in_the_config():
+    config = dict(_MATCHING_CONFIG, sliding_window=0)  # suites._check_paged_attention_row would reject 0
+    suggestion = _paged_attention_suggestion_from_histogram(
+        (1, [[5, 1]], [[5, 1]]), total_q=5, q_heads=8, head_dim=64, block_size=16, base={}, config=config)
+    assert suggestion["suite_row"]["kv_heads"] == 2  # kv_heads itself is still trusted
+    assert suggestion["suite_row"]["sliding_window"] is None  # but the bad sliding_window is not
+
+
+def test_paged_attention_suggestion_from_histogram_ignores_a_config_missing_kv_heads():
+    config = dict(_MATCHING_CONFIG)
+    del config["kv_heads"]
+    suggestion = _paged_attention_suggestion_from_histogram(
+        (1, [[5, 1]], [[5, 1]]), total_q=5, q_heads=8, head_dim=64, block_size=16, base={}, config=config)
+    assert suggestion["suite_row"]["kv_heads"] == 8
 
 
 def test_case_suggestion_is_none_for_an_op_outside_the_mapping():

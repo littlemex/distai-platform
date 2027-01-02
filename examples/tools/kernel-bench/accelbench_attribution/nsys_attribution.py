@@ -620,7 +620,7 @@ def _dtype_hint(kernel_name):
     return None
 
 
-def _case_suggestion(op, shapes, kernel_name, histogram=None):
+def _case_suggestion(op, shapes, kernel_name, histogram=None, config=None):
     """``(case_suggestion, unavailable_reason)``: a ``kernel_bench bench``
     case to try next (RFC #169 section 14's loop closing on itself), when
     ``op`` is one this module knows how to turn into one of
@@ -655,6 +655,16 @@ def _case_suggestion(op, shapes, kernel_name, histogram=None):
     short form), so the suggestion this builds is a ready-to-paste suite
     row (``suite_row``), not a ``shapes`` string -- see
     ``accelbench_attribution/README.md``.
+
+    ``config``: optional ``{"q_heads", "kv_heads", "head_dim",
+    "block_size", "kv_cache_dtype", "sliding_window"}`` (Issue #184's own
+    follow-up), the one ``"kind": "config"`` row (if any) ``attribute()``
+    found for this kernel's own ``pid`` (``accelbench_step.
+    paged_attention.paged_attention_config``, recorded once per run from
+    the real engine, never guessed). Also only consulted for
+    ``_vllm_fa2_C::varlen_fwd``, and only together with a usable
+    ``histogram`` -- see ``_paged_attention_suggestion_from_histogram``'s
+    own docstring for how it is cross-checked before being trusted.
 
     ``--layout`` is deliberately left out (``None``): ``kernel_bench``'s
     own ``nk``/``kn`` names which memory layout the B matrix has, and
@@ -745,15 +755,18 @@ def _case_suggestion(op, shapes, kernel_name, histogram=None):
             d_cache = shapes[1][3] if len(shapes[1]) == 4 else None
             b = shapes[4][0] - 1 if len(shapes) > 4 and len(shapes[4]) == 1 and shapes[4][0] >= 1 else None
             suggestion = _paged_attention_suggestion_from_histogram(
-                histogram, total_q=total_q, q_heads=h, head_dim=d, block_size=block_size, base=base)
+                histogram, total_q=total_q, q_heads=h, head_dim=d, block_size=block_size, base=base,
+                config=config)
             if suggestion is not None:
                 return suggestion, None
             if histogram is None:
                 histogram_note = (
                     "A matching accelbench_step.paged_attention per-step histogram "
                     "(ACCELBENCH_PAGED_ATTENTION_HOOK=1; Issue #184) would let this turn into a "
-                    "real paged_attention suite-row suggestion instead -- see "
-                    "accelbench_step/README.md and accelbench_attribution/README.md.")
+                    "real paged_attention suite-row suggestion instead (kv_heads/sliding_window come "
+                    "from the same hook's own recorded attention config, once a matching histogram is "
+                    "there to attach them to) -- see accelbench_step/README.md and "
+                    "accelbench_attribution/README.md.")
             else:
                 histogram_note = (
                     "A per-step histogram was found for this (pid, step), but it did not hold "
@@ -777,14 +790,15 @@ def _case_suggestion(op, shapes, kernel_name, histogram=None):
     return None, None
 
 
-def _paged_attention_suggestion_from_histogram(histogram, *, total_q, q_heads, head_dim, block_size, base):
+def _paged_attention_suggestion_from_histogram(histogram, *, total_q, q_heads, head_dim, block_size, base,
+                                                config=None):
     """A ``paged_attention`` suite-row suggestion built from
-    ``_case_suggestion``'s own ``histogram`` argument (see its docstring),
-    or ``None`` when ``histogram`` is absent or does not hold together
-    with this call's own shape -- the caller falls back to the existing
-    ``unavailable_reason`` text either way, never raising: a suggestion
-    from an approximate, best-effort source (see below) must never be
-    worse than reporting nothing.
+    ``_case_suggestion``'s own ``histogram``/``config`` arguments (see
+    its docstring), or ``None`` when ``histogram`` is absent or does not
+    hold together with this call's own shape -- the caller falls back to
+    the existing ``unavailable_reason`` text either way, never raising: a
+    suggestion from an approximate, best-effort source (see below) must
+    never be worse than reporting nothing.
 
     ``q_lens``/``kv_lens`` are read back from the histogram with
     ``kernel_bench.paged_kv.expand_histogram``, which -- by construction
@@ -795,7 +809,10 @@ def _paged_attention_suggestion_from_histogram(histogram, *, total_q, q_heads, h
     ``q_lens[i]`` with ``kv_lens[i]`` after sorting both ascending is
     already the best this module can do, not a regression from some more
     precise pairing it could have kept instead. This is noted in the
-    returned suggestion's own ``note`` field, not hidden.
+    returned suggestion's own ``note`` field, not hidden, regardless of
+    ``config``: a recorded attention config says nothing about
+    per-sequence pairing, only about head counts/dims that are the same
+    for every sequence in the batch.
 
     This re-pairing can never violate ``kernel_bench.suites``'s own
     ``kv_lens[i] >= q_lens[i]`` row check: every *original* (q, kv) pair
@@ -808,16 +825,39 @@ def _paged_attention_suggestion_from_histogram(histogram, *, total_q, q_heads, h
     ascending keeps ``sorted_kv[i] >= sorted_q[i]`` at every index, even
     though the *pairing itself* is no longer the real one.
 
-    ``kv_heads`` cannot be read from this call's own shape at all (vLLM's
-    real capture -- see ``_case_suggestion``'s own long comment above --
-    never carries a ``kv_heads`` axis on the paged KV-cache buffer), so it
-    is assumed equal to ``q_heads`` here (no GQA, i.e. MHA) -- the one
+    ``kv_heads``/``sliding_window``: ``kv_heads`` cannot be read from this
+    call's own shape at all (vLLM's real capture -- see
+    ``_case_suggestion``'s own long comment above -- never carries a
+    ``kv_heads`` axis on the paged KV-cache buffer), and ``sliding_window``
+    is not in the shape either; without a matching ``config``, this falls
+    back to assuming ``kv_heads == q_heads`` (no GQA, i.e. MHA) -- the one
     assumption that is always structurally valid (every model's own
     ``kv_heads`` divides its ``q_heads``, and ``kv_heads == q_heads`` is
-    the trivial, always-valid case of that), even though many real
-    serving deployments use GQA with fewer KV heads than this names. A
-    human pasting this suggestion into a suite file who knows the real
-    model's own ``kv_heads`` should correct it."""
+    the trivial, always-valid case of that) -- and ``sliding_window: null``,
+    even though many real serving deployments use GQA with fewer KV heads,
+    or a sliding window, than that names.
+
+    A usable ``config`` (Issue #184's own follow-up) replaces both
+    guesses with the recorded, real values instead, but only once it is
+    cross-checked against three fields this function already has from
+    the real call's own shape with no need to guess at all --
+    ``config["q_heads"] == q_heads``, ``config["head_dim"] == head_dim``,
+    ``config["block_size"] == block_size`` -- plus ``config["kv_heads"]``
+    itself describing a real GQA grouping (a positive int, no larger than
+    ``q_heads``, dividing it evenly): agreement on all three whole-call
+    fields is this function's only way to tell "this recorded config
+    belongs to the very engine that produced this call" apart from "this
+    config happens to be present but describes a different model or
+    process" (the two share one ``pid``, which is already a strong
+    signal by construction -- ``accelbench_step.paged_attention`` writes
+    both a rank's histogram and its config rows under the real OS
+    ``pid`` of the one process that recorded them -- but cross-checking
+    costs nothing and catches a bug, not only an adversarial case). A
+    ``config`` that fails this check is treated exactly like no
+    ``config`` at all, never partially trusted (field by field): falling
+    back to the always-valid guess is safe, emitting an internally
+    inconsistent suite row (one ``suites._check_paged_attention_row``
+    would itself refuse to load) is not."""
     if histogram is None or block_size is None:
         return None
     num_sequences, q_hist, kv_hist = histogram
@@ -835,11 +875,43 @@ def _paged_attention_suggestion_from_histogram(histogram, *, total_q, q_heads, h
         # over a shape that silently disagrees with the call it is
         # supposedly describing.
         return None
+    config_ok = (
+        config is not None
+        and config.get("q_heads") == q_heads
+        and config.get("head_dim") == head_dim
+        and config.get("block_size") == block_size
+        and isinstance(config.get("kv_heads"), int) and not isinstance(config.get("kv_heads"), bool)
+        and 1 <= config["kv_heads"] <= q_heads and q_heads % config["kv_heads"] == 0
+    )
+    if config_ok:
+        kv_heads = config["kv_heads"]
+        sliding_window = config.get("sliding_window")
+        if not (sliding_window is None or (isinstance(sliding_window, int)
+                                            and not isinstance(sliding_window, bool) and sliding_window >= 1)):
+            sliding_window = None  # not a value suites._check_paged_attention_row would accept either
+        kv_heads_note = (
+            "kv_heads and sliding_window come from the attention config accelbench_step.paged_attention "
+            "recorded once for this run (ACCELBENCH_PAGED_ATTENTION_HOOK=1), cross-checked against this "
+            "call's own q_heads/head_dim/block_size -- not a guess."
+        )
+    else:
+        kv_heads = q_heads
+        sliding_window = None
+        kv_heads_note = (
+            "kv_heads assumes no GQA (kv_heads == q_heads) and sliding_window assumes none, since the "
+            "real capture's own shape carries neither, and no recorded attention config "
+            "(ACCELBENCH_PAGED_ATTENTION_HOOK=1, accelbench_step.paged_attention) was available for "
+            "this run, or it did not agree with this call's own q_heads/head_dim/block_size -- correct "
+            "both by hand when the real model's own values are known."
+        )
     row = {
-        "id": "SUGGESTED1", "num_sequences": num_sequences, "q_heads": q_heads, "kv_heads": q_heads,
-        "D": head_dim, "block_size": block_size, "causal": True, "sliding_window": None,
+        "id": "SUGGESTED1", "num_sequences": num_sequences, "q_heads": q_heads, "kv_heads": kv_heads,
+        "D": head_dim, "block_size": block_size, "causal": True, "sliding_window": sliding_window,
         "q_lens": q_lens, "kv_lens": kv_lens,
     }
+    extra = dict(base)
+    if config_ok and config.get("kv_cache_dtype") is not None:
+        extra["kv_cache_dtype"] = config["kv_cache_dtype"]
     return {
         "op": "paged_attention", "shapes": None, "suite_row": row,
         "note": (
@@ -847,11 +919,9 @@ def _paged_attention_suggestion_from_histogram(histogram, *, total_q, q_heads, h
             "paste suite_row into a suite file's rows (accelbench_attribution/README.md) and run "
             "with --op paged_attention --shapes <that row's own id>. q_lens/kv_lens are sorted "
             "ascending, not the scheduler's real per-sequence pairing (the histogram this was "
-            "built from never carried that order); kv_heads assumes no GQA (kv_heads == q_heads), "
-            "since the real capture's KV-cache shape never carries kv_heads -- correct both by "
-            "hand when the real model's own values are known."
+            "built from never carried that order). " + kv_heads_note
         ),
-        **base,
+        **extra,
     }
 
 
@@ -876,7 +946,7 @@ def _new_bucket():
             "by_name_time": Counter(), "by_name_calls": Counter(), "by_name_aten": {}, "by_name_case": {}}
 
 
-def attribute(conn, pid=None, paged_attention_histograms=None):
+def attribute(conn, pid=None, paged_attention_histograms=None, paged_attention_configs=None):
     """Attribute every kernel/memcpy/memset of ``conn`` (a ``sqlite3``
     connection open on an ``nsys export --type sqlite`` database) to its
     step and phase interval, within the process that launched it.
@@ -897,6 +967,23 @@ def attribute(conn, pid=None, paged_attention_histograms=None):
     ``unattributed`` (which has no single ``(pid, step)`` of its own),
     ignores it entirely. ``None`` (the default) is exactly the previous
     behaviour.
+
+    ``paged_attention_configs``: optional ``{pid: {"q_heads", "kv_heads",
+    "head_dim", "block_size", "kv_cache_dtype", "sliding_window"}}``
+    (Issue #184's own follow-up) -- the CLI's own merge of every
+    ``"kind": "config"`` row found across the same files
+    ``paged_attention_histograms`` was built from, keyed by ``pid`` alone
+    (this row is written at most once per writer, never once per step,
+    so there is no ``step`` to key it by -- see
+    ``accelbench_step.paged_attention.paged_attention_config``). Also
+    only ever consulted for a ``_vllm_fa2_C::varlen_fwd``-named kernel's
+    own ``case_suggestion``, and only together with a matching entry in
+    ``paged_attention_histograms`` (``_paged_attention_suggestion_from_
+    histogram`` needs both, and cross-checks the config against that same
+    call's own shape before trusting it -- see its own docstring). A
+    ``pid`` this gives no entry for, or ``None``/empty altogether (the
+    default), keeps the previous, ``kv_heads == q_heads``-guessing
+    behaviour for that pid's suggestions.
 
     ``pid``, when given, scopes the whole result to that one process: a
     capture that shares one ``nsys profile`` session across several
@@ -981,6 +1068,7 @@ def attribute(conn, pid=None, paged_attention_histograms=None):
     ranges for falls through to ``unattributed`` instead, for this same
     underlying reason."""
     histograms = paged_attention_histograms or {}
+    configs = paged_attention_configs or {}
     by_pid = load_step_phase_intervals(conn)
     filter_pid = pid
     if filter_pid is not None and filter_pid not in by_pid:
@@ -1233,12 +1321,14 @@ def attribute(conn, pid=None, paged_attention_histograms=None):
             else:
                 target["copy_time_ns"] += duration_ns
 
-    def top_kernels(by_name_time, by_name_calls, by_name_aten, by_name_case, histogram=None):
+    def top_kernels(by_name_time, by_name_calls, by_name_aten, by_name_case, histogram=None, config=None):
         # `histogram`: this bucket's own (pid, step)'s paged-attention
         # histogram, if any (see `attribute()`'s own `paged_attention_histograms`
         # docstring) -- `None` for `unattributed` (no single (pid, step) of
         # its own) and for any other bucket this capture has no matching
-        # row for.
+        # row for. `config`: this bucket's own pid's recorded attention
+        # config, if any (see `attribute()`'s own `paged_attention_configs`
+        # docstring) -- `None` the same two ways.
         ranked = sorted(by_name_time.items(), key=lambda kv: kv[1], reverse=True)[:TOP_KERNELS]
         rows = []
         for (name, kind), ns in ranked:
@@ -1259,7 +1349,7 @@ def attribute(conn, pid=None, paged_attention_histograms=None):
             if case_counter:
                 (op, shapes), _ = case_counter.most_common(1)[0]
                 row["case_suggestion"], row["case_suggestion_unavailable"] = \
-                    _case_suggestion(op, [list(s) for s in shapes], name, histogram=histogram)
+                    _case_suggestion(op, [list(s) for s in shapes], name, histogram=histogram, config=config)
             rows.append(row)
         return rows
 
@@ -1277,7 +1367,7 @@ def attribute(conn, pid=None, paged_attention_histograms=None):
             "non_kernel_gap_per_execution_ms": gap_ms,
             "top_kernels": top_kernels(
                 agg["by_name_time"], agg["by_name_calls"], agg["by_name_aten"], agg["by_name_case"],
-                histogram=histograms.get((pid, step_n))),
+                histogram=histograms.get((pid, step_n)), config=configs.get(pid)),
         })
 
     return {

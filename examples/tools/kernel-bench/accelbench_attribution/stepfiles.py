@@ -8,6 +8,7 @@ Imports nothing beyond the standard library.
 import bisect
 import json
 
+from accelbench_step.nvtx_names import PAGED_ATTENTION_STEP_KINDS
 from accelbench_step.nvtx_names import PAGED_ATTENTION_STEP_SCHEMA
 from accelbench_step.nvtx_names import STEPS_FILE_SCHEMA as SCHEMA
 
@@ -85,21 +86,34 @@ def read_step_file(path_or_lines):
 def read_paged_attention_step_file(path_or_lines):
     """Every row of one rank's ``paged-attention-rank<rank>.jsonl``
     (``accelbench_step.paged_attention.PagedAttentionStepWriter``, Issue
-    #184), in file order: ``{"run_id", "replica", "attempt", "rank",
-    "pid", "step", "num_sequences", "q_lens_histogram",
-    "kv_lens_histogram"}`` each.
+    #184), in file order, each carrying ``{"run_id", "replica",
+    "attempt", "rank", "pid", "kind"}`` plus -- depending on ``kind``
+    (``PAGED_ATTENTION_STEP_KINDS``) -- either ``{"step",
+    "num_sequences", "q_lens_histogram", "kv_lens_histogram"}``
+    (``"histogram"``, one line per engine step) or ``{"q_heads",
+    "kv_heads", "head_dim", "block_size", "kv_cache_dtype",
+    "sliding_window"}`` (``"config"``, at most one line per writer
+    identity; Issue #184's own follow-up -- see
+    ``accelbench_step.paged_attention``'s module docstring for both).
+    This function does not itself split rows by ``kind``: a caller that
+    only wants one (``accelbench_attribution.__main__``'s own
+    ``_paged_attention_histograms``/``_paged_attention_configs``) filters
+    the returned list itself.
 
     Unlike ``read_step_file``, there is no required first ``clock_pair``
-    line (a histogram line carries no wall-clock interval to convert
-    between clocks for -- see ``paged_attention.py``'s own module
+    line (neither row shape here carries a wall-clock interval to
+    convert between clocks for -- see ``paged_attention.py``'s own module
     docstring), so an empty file is simply zero rows, not an error: an
     engine that never scheduled a sequence (or was never run at all with
     ``ACCELBENCH_PAGED_ATTENTION_HOOK=1``) legitimately produces no
     lines. Raises ``StepFileError`` when a line is not valid JSON, has
-    the wrong ``schema``, or disagrees with an earlier line in this same
-    file on ``(run_id, replica, attempt, rank, pid)`` -- the same "no two
-    writers append to one file" check ``read_step_file`` already makes,
-    for the same reason."""
+    the wrong ``schema``, has a ``kind`` other than one of
+    ``PAGED_ATTENTION_STEP_KINDS``, or disagrees with an earlier line in
+    this same file on ``(run_id, replica, attempt, rank, pid)`` -- the
+    same "no two writers append to one file" check ``read_step_file``
+    already makes, for the same reason (a ``"config"`` row shares this
+    check with every ``"histogram"`` row in the same file, since both are
+    written by the one writer this file is named for)."""
     if isinstance(path_or_lines, str):
         with open(path_or_lines, encoding="utf-8") as f:
             lines = f.readlines()
@@ -118,6 +132,9 @@ def read_paged_attention_step_file(path_or_lines):
         if obj.get("schema") != PAGED_ATTENTION_STEP_SCHEMA:
             raise StepFileError(
                 f"line {n}: schema is {obj.get('schema')!r}, expected {PAGED_ATTENTION_STEP_SCHEMA!r}")
+        if obj.get("kind") not in PAGED_ATTENTION_STEP_KINDS:
+            raise StepFileError(f"line {n}: kind is {obj.get('kind')!r}, expected one of "
+                                 f"{PAGED_ATTENTION_STEP_KINDS!r}")
         this_identity = (obj.get("run_id"), obj.get("replica"), obj.get("attempt"), obj.get("rank"), obj.get("pid"))
         if identity is None:
             identity = this_identity

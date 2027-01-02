@@ -22,11 +22,13 @@ from accelbench_step.vllm_hook import (
     CHECKED_VLLM_VERSIONS,
     STEP_METHOD_NAMES,
     VllmVersionError,
+    _attention_config_from_engine,
     _computed_tokens_for,
     _general_plugin_entry_point,
     _install_schedule_capture,
     _multiprocessing_would_spawn,
     _paged_attention_hook_enabled,
+    _record_paged_attention_config,
     _record_paged_attention_lengths,
     _stage_for,
     _v1_multiprocessing_enabled,
@@ -138,19 +140,31 @@ class _SchedulingFakeScheduler:
         return output
 
 
-def _make_fake_engine_core_class_with_schedule(methods=("step",), outputs=(), requests=None):
+def _make_fake_engine_core_class_with_schedule(methods=("step",), outputs=(), requests=None, vllm_config=None):
     """Like ``_make_fake_engine_core_class``, but every patched method
     also calls ``self.scheduler.schedule()`` before returning -- the real
     ``EngineCore.step``/``step_with_batch_queue`` both call
     ``self.scheduler.schedule()`` internally, which is exactly the call
     ``_install_schedule_capture`` means to intercept (see its own
     docstring); a fake whose step methods never call ``schedule()`` at
-    all could not exercise that interception even once."""
+    all could not exercise that interception even once.
+
+    ``vllm_config``, when given, is set on every instance as
+    ``self.vllm_config`` (the one attribute
+    ``_attention_config_from_engine`` reads); omitted (``None``, the
+    default), instances simply have no ``vllm_config`` attribute at all,
+    the same as every pre-Issue-#184-follow-up fake already built by this
+    module -- ``_attention_config_from_engine`` then reads ``None`` via
+    ``getattr`` and returns ``None`` itself, so those existing fakes stay
+    usable unchanged with a ``paged_attention_config_hook`` that simply
+    never fires."""
 
     class _EngineCore:
         def __init__(self, waiting=()):
             self.scheduler = _SchedulingFakeScheduler(requests=requests, outputs=outputs)
             self.calls = 0
+            if vllm_config is not None:
+                self.vllm_config = vllm_config
 
     def _make_method(name):
         def method(self):
@@ -162,6 +176,54 @@ def _make_fake_engine_core_class_with_schedule(methods=("step",), outputs=(), re
     for name in methods:
         setattr(_EngineCore, name, _make_method(name))
     return _EngineCore
+
+
+# ---- Issue #184 follow-up: fake vllm_config/model_config/cache_config ---
+
+class _FakeModelConfig:
+    """Stands in for vllm.config.ModelConfig: only the methods
+    ``_attention_config_from_engine`` calls. ``sliding_window``/
+    ``num_kv_heads`` may be set to ``None`` (no sliding window) or to a
+    callable that raises, to exercise the best-effort/never-raise paths;
+    ``num_kv_heads``/``num_attention_heads`` ignore the
+    ``parallel_config`` argument (a real vLLM divides by its own
+    ``tensor_parallel_size`` inside these same two methods; this fake
+    simply returns the already-per-rank value a test wants read back)."""
+
+    def __init__(self, num_attention_heads=8, num_kv_heads=2, head_size=128, sliding_window=None):
+        self._num_attention_heads = num_attention_heads
+        self._num_kv_heads = num_kv_heads
+        self._head_size = head_size
+        self._sliding_window = sliding_window
+
+    def get_num_attention_heads(self, parallel_config):
+        return self._num_attention_heads
+
+    def get_num_kv_heads(self, parallel_config):
+        return self._num_kv_heads
+
+    def get_head_size(self):
+        return self._head_size
+
+    def get_sliding_window(self):
+        return self._sliding_window
+
+
+class _FakeCacheConfig:
+    """Stands in for vllm.config.CacheConfig: only the two plain
+    attributes ``_attention_config_from_engine`` reads (never a method,
+    unlike ``_FakeModelConfig`` above)."""
+
+    def __init__(self, block_size=16, cache_dtype="auto"):
+        self.block_size = block_size
+        self.cache_dtype = cache_dtype
+
+
+def _fake_vllm_config(model_config=None, cache_config=None, parallel_config=None):
+    return types.SimpleNamespace(
+        model_config=model_config if model_config is not None else _FakeModelConfig(),
+        cache_config=cache_config if cache_config is not None else _FakeCacheConfig(),
+        parallel_config=parallel_config if parallel_config is not None else types.SimpleNamespace())
 
 
 class _RecordingCm:
@@ -793,6 +855,136 @@ def test_paged_attention_hook_enabled_only_by_the_literal_string_one():
     assert _paged_attention_hook_enabled({"ACCELBENCH_PAGED_ATTENTION_HOOK": "true"}) is False
 
 
+# ---- Issue #184 follow-up: _attention_config_from_engine -----------------
+
+def test_attention_config_from_engine_reads_every_field():
+    engine = types.SimpleNamespace(vllm_config=_fake_vllm_config(
+        model_config=_FakeModelConfig(num_attention_heads=32, num_kv_heads=4, head_size=128,
+                                       sliding_window=4096),
+        cache_config=_FakeCacheConfig(block_size=16, cache_dtype="fp8")))
+    config = _attention_config_from_engine(engine)
+    assert config == {"q_heads": 32, "kv_heads": 4, "head_dim": 128, "block_size": 16,
+                       "kv_cache_dtype": "fp8", "sliding_window": 4096}
+
+
+def test_attention_config_from_engine_sliding_window_none_is_a_real_config_not_a_failure():
+    engine = types.SimpleNamespace(vllm_config=_fake_vllm_config(
+        model_config=_FakeModelConfig(sliding_window=None)))
+    config = _attention_config_from_engine(engine)
+    assert config is not None
+    assert config["sliding_window"] is None
+
+
+def test_attention_config_from_engine_is_none_with_no_vllm_config_at_all():
+    assert _attention_config_from_engine(types.SimpleNamespace()) is None
+
+
+def test_attention_config_from_engine_is_none_with_no_model_config():
+    engine = types.SimpleNamespace(vllm_config=types.SimpleNamespace(model_config=None))
+    assert _attention_config_from_engine(engine) is None
+
+
+def test_attention_config_from_engine_is_none_when_kv_heads_cannot_be_read():
+    class _RaisingModelConfig(_FakeModelConfig):
+        def get_num_kv_heads(self, parallel_config):
+            raise AttributeError("this vllm_config shape has no get_num_kv_heads")
+
+    engine = types.SimpleNamespace(vllm_config=_fake_vllm_config(model_config=_RaisingModelConfig()))
+    assert _attention_config_from_engine(engine) is None
+
+
+def test_attention_config_from_engine_is_none_when_block_size_is_not_an_int():
+    engine = types.SimpleNamespace(vllm_config=_fake_vllm_config(
+        cache_config=_FakeCacheConfig(block_size="not-an-int")))
+    assert _attention_config_from_engine(engine) is None
+
+
+def test_attention_config_from_engine_never_raises_on_a_config_shape_it_has_not_seen():
+    engine = types.SimpleNamespace(vllm_config=_fake_vllm_config(model_config=types.SimpleNamespace()))
+    assert _attention_config_from_engine(engine) is None  # no get_num_attention_heads etc. at all
+
+
+# ---- Issue #184 follow-up: _record_paged_attention_config -----------------
+
+def test_record_paged_attention_config_calls_the_hook_with_the_resolved_config():
+    calls = []
+    engine = types.SimpleNamespace(vllm_config=_fake_vllm_config())
+    _record_paged_attention_config(engine, calls.append)
+    assert len(calls) == 1
+    assert calls[0]["q_heads"] == 8 and calls[0]["kv_heads"] == 2
+
+
+def test_record_paged_attention_config_is_a_no_op_when_no_config_can_be_read():
+    calls = []
+    _record_paged_attention_config(types.SimpleNamespace(), calls.append)
+    assert calls == []
+
+
+def test_record_paged_attention_config_swallows_any_exception_from_the_hook():
+    def _raising_hook(config):
+        raise RuntimeError("boom")
+
+    engine = types.SimpleNamespace(vllm_config=_fake_vllm_config())
+    _record_paged_attention_config(engine, _raising_hook)  # must not raise
+
+
+# ---- Issue #184 follow-up: patch_engine_core_step/patch_engine_core's own
+# paged_attention_config_hook wiring (once per run, at the first call) ----
+
+def test_patch_engine_core_step_calls_the_config_hook_once_at_the_first_call():
+    config_calls = []
+    cls = _make_fake_engine_core_class_with_schedule(vllm_config=_fake_vllm_config())
+    log = []
+    patch_engine_core_step(cls, _recorder(log, "step"), _recorder(log, "phase"),
+                            paged_attention_config_hook=config_calls.append)
+    engine = cls(waiting=[])
+    engine.step()
+    engine.step()
+    engine.step()
+    assert len(config_calls) == 1
+    assert config_calls[0]["q_heads"] == 8
+
+
+def test_patch_engine_core_step_config_hook_runs_before_step_fn_opens():
+    # The config hook reads this call's own engine, which is already
+    # fully built by the time wrapped() runs at all -- it need not run
+    # inside step_fn/phase_fn's own span, only before the real call.
+    order = []
+    cls = _make_fake_engine_core_class_with_schedule(vllm_config=_fake_vllm_config())
+
+    def _config_hook(config):
+        order.append("config")
+
+    def _step_fn(n):
+        order.append("step_fn")
+        return _RecordingCm([], "step", n)
+
+    patch_engine_core_step(cls, _step_fn, _recorder([], "phase"), paged_attention_config_hook=_config_hook)
+    cls(waiting=[]).step()
+    assert order == ["config", "step_fn"]
+
+
+def test_patch_engine_core_step_without_a_config_hook_never_calls_it():
+    cls = _make_fake_engine_core_class_with_schedule(vllm_config=_fake_vllm_config())
+    patch_engine_core_step(cls, _recorder([], "step"), _recorder([], "phase"))  # no paged_attention_config_hook
+    cls(waiting=[]).step()  # must not raise, and there is nothing to call anyway
+
+
+def test_patch_engine_core_shares_one_config_hook_call_across_both_patched_names():
+    # The config hook's "once per run" promise relies on patch_engine_core's
+    # own shared counter (the same one paged_attention_hook's step numbers
+    # already share) -- not a separate counter per patched name, which
+    # would call it once per name instead of once per run.
+    config_calls = []
+    cls = _make_fake_engine_core_class_with_schedule(methods=STEP_METHOD_NAMES, vllm_config=_fake_vllm_config())
+    patch_engine_core(cls, _recorder([], "step"), _recorder([], "phase"),
+                       paged_attention_config_hook=config_calls.append)
+    engine = cls(waiting=[])
+    engine.step()
+    engine.step_with_batch_queue()
+    assert len(config_calls) == 1
+
+
 # ---- Issue #184: install(paged_attention=True) end to end, writing a
 # real histogram line via the real accelbench_step.paged_attention ----
 
@@ -825,6 +1017,83 @@ def test_install_with_paged_attention_writes_a_real_histogram_line(monkeypatch, 
         assert lines[0]["num_sequences"] == 2
         assert sorted(q for q, _count in lines[0]["q_lens_histogram"] for _ in range(_count)) == [1, 5]
         assert sorted(kv for kv, _count in lines[0]["kv_lens_histogram"] for _ in range(_count)) == [5, 18]
+    finally:
+        accelbench_step.close()
+        pa.close()
+
+
+def test_install_with_paged_attention_writes_a_real_config_line(monkeypatch, tmp_path):
+    checked_version = CHECKED_VLLM_VERSIONS[0]
+    monkeypatch.setitem(sys.modules, "vllm", _fake_vllm_module(checked_version))
+    requests = {"req-a": _FakeRequest(0)}
+    outputs = [_FakeSchedulerOutput({"req-a": 1}), _FakeSchedulerOutput({"req-a": 1})]
+    fake_config = _fake_vllm_config(
+        model_config=_FakeModelConfig(num_attention_heads=32, num_kv_heads=4, head_size=128,
+                                       sliding_window=4096),
+        cache_config=_FakeCacheConfig(block_size=16, cache_dtype="fp8"))
+    core_mod = types.ModuleType("vllm.v1.engine.core")
+    core_mod.EngineCore = _make_fake_engine_core_class_with_schedule(outputs=outputs, requests=requests,
+                                                                       vllm_config=fake_config)
+    monkeypatch.setitem(sys.modules, "vllm.v1.engine.core", core_mod)
+    monkeypatch.setitem(sys.modules, "vllm.v1", types.ModuleType("vllm.v1"))
+    monkeypatch.setitem(sys.modules, "vllm.v1.engine", types.ModuleType("vllm.v1.engine"))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("ACCELBENCH_RUN_ID", "run-1")
+    monkeypatch.setenv("ACCELBENCH_REPLICA", "0")
+    monkeypatch.setenv("ACCELBENCH_ATTEMPT", "a1")
+    monkeypatch.setenv("RANK", "0")
+    import accelbench_step
+    from accelbench_step import paged_attention as pa
+
+    try:
+        install(paged_attention=True)
+        engine = core_mod.EngineCore(waiting=[])
+        engine.step()  # first call: writes the one config line
+        engine.step()  # second call: must not write a second one
+        lines = [json.loads(line) for line in
+                 (tmp_path / "artifacts" / "0-a1" / "paged-attention-rank0.jsonl")
+                 .read_text(encoding="utf-8").splitlines() if line.strip()]
+        config_lines = [line for line in lines if line["kind"] == "config"]
+        assert len(config_lines) == 1
+        assert config_lines[0]["q_heads"] == 32 and config_lines[0]["kv_heads"] == 4
+        assert config_lines[0]["head_dim"] == 128 and config_lines[0]["block_size"] == 16
+        assert config_lines[0]["kv_cache_dtype"] == "fp8" and config_lines[0]["sliding_window"] == 4096
+        histogram_lines = [line for line in lines if line["kind"] == "histogram"]
+        assert len(histogram_lines) == 2  # one per step(), unaffected by the config line
+    finally:
+        accelbench_step.close()
+        pa.close()
+
+
+def test_install_with_paged_attention_and_no_readable_vllm_config_writes_no_config_line(monkeypatch, tmp_path):
+    # A real engine the config reader cannot make sense of (or, as here,
+    # simply has no vllm_config attribute at all) must still write its
+    # histogram lines -- the two hooks fail independently.
+    checked_version = CHECKED_VLLM_VERSIONS[0]
+    monkeypatch.setitem(sys.modules, "vllm", _fake_vllm_module(checked_version))
+    requests = {"req-a": _FakeRequest(0)}
+    outputs = [_FakeSchedulerOutput({"req-a": 1})]
+    core_mod = types.ModuleType("vllm.v1.engine.core")
+    core_mod.EngineCore = _make_fake_engine_core_class_with_schedule(outputs=outputs, requests=requests)
+    monkeypatch.setitem(sys.modules, "vllm.v1.engine.core", core_mod)
+    monkeypatch.setitem(sys.modules, "vllm.v1", types.ModuleType("vllm.v1"))
+    monkeypatch.setitem(sys.modules, "vllm.v1.engine", types.ModuleType("vllm.v1.engine"))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("ACCELBENCH_RUN_ID", "run-1")
+    monkeypatch.setenv("ACCELBENCH_REPLICA", "0")
+    monkeypatch.setenv("ACCELBENCH_ATTEMPT", "a1")
+    monkeypatch.setenv("RANK", "0")
+    import accelbench_step
+    from accelbench_step import paged_attention as pa
+
+    try:
+        install(paged_attention=True)
+        engine = core_mod.EngineCore(waiting=[])
+        engine.step()
+        lines = [json.loads(line) for line in
+                 (tmp_path / "artifacts" / "0-a1" / "paged-attention-rank0.jsonl")
+                 .read_text(encoding="utf-8").splitlines() if line.strip()]
+        assert [line["kind"] for line in lines] == ["histogram"]
     finally:
         accelbench_step.close()
         pa.close()
@@ -875,6 +1144,33 @@ def test_general_plugin_entry_point_with_both_env_vars_writes_a_real_histogram_l
         engine = core_mod.EngineCore(waiting=[])
         engine.step()
         assert (tmp_path / "artifacts" / "0-a1" / "paged-attention-rank0.jsonl").exists()
+    finally:
+        accelbench_step.close()
+        pa.close()
+
+
+def test_general_plugin_entry_point_with_both_env_vars_writes_a_real_config_line(monkeypatch, tmp_path):
+    monkeypatch.setenv("ACCELBENCH_VLLM_HOOK", "1")
+    monkeypatch.setenv("ACCELBENCH_PAGED_ATTENTION_HOOK", "1")
+    requests = {"req-a": _FakeRequest(0)}
+    outputs = [_FakeSchedulerOutput({"req-a": 1})]
+    fake_config = _fake_vllm_config(model_config=_FakeModelConfig(num_attention_heads=16, num_kv_heads=2))
+    core_mod = _install_with_a_working_fake_engine_core(monkeypatch, tmp_path)
+    core_mod.EngineCore = _make_fake_engine_core_class_with_schedule(outputs=outputs, requests=requests,
+                                                                       vllm_config=fake_config)
+    monkeypatch.setitem(sys.modules, "vllm.v1.engine.core", core_mod)
+    import accelbench_step
+    from accelbench_step import paged_attention as pa
+
+    try:
+        _general_plugin_entry_point()
+        engine = core_mod.EngineCore(waiting=[])
+        engine.step()
+        lines = [json.loads(line) for line in
+                 (tmp_path / "artifacts" / "0-a1" / "paged-attention-rank0.jsonl")
+                 .read_text(encoding="utf-8").splitlines() if line.strip()]
+        config_lines = [line for line in lines if line["kind"] == "config"]
+        assert len(config_lines) == 1 and config_lines[0]["kv_heads"] == 2
     finally:
         accelbench_step.close()
         pa.close()
