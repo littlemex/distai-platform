@@ -29,6 +29,7 @@ A Neuron backend would add implementations (NKI kernels) in a module of its
 own with the same interface.
 """
 
+import itertools
 import json
 import math
 import os
@@ -36,9 +37,11 @@ import re
 
 from ... import third_party
 from ...implementation import Impl, Prepared  # noqa: F401 -- re-exported; see implementation.py
+from ...paged_kv import assign_blocks, positions_for_sequence, total_blocks
 
 GEMM = "gemm"
 ATTENTION = "attention"
+PAGED_ATTENTION = "paged_attention"
 
 
 def _jsonable(value):
@@ -617,10 +620,131 @@ class TLXHopperAttention(Impl):
         return _attention_prepared(case, forward, lambda _w=False: {"source": "internal", "values": None}, source)
 
 
+# --------------------------------------------------------- paged attention
+
+class VllmFlashAttnVarlen(Impl):
+    """FlashAttention's varlen path over a paged KV cache, exactly the way
+    vLLM calls it (Issue #184): ``vllm_flash_attn``'s own
+    ``flash_attn_varlen_func`` (the Python entry point onto the
+    ``_vllm_fa2_C::varlen_fwd`` kernel a real vLLM serving capture's
+    single largest kernel calls -- ``accelbench_attribution.
+    nsys_attribution``'s own ``_ATEN_OP_KINDS`` docstring) when that
+    package is importable, else the upstream ``flash_attn`` package's own
+    ``flash_attn_varlen_func`` with a ``block_table`` argument (the same
+    function signature; ``vllm_flash_attn`` is a maintained fork of it).
+    Either package missing is not an error: ``available`` reports it, the
+    same as every other optional implementation in this module, and the
+    case is skipped rather than failing the run."""
+
+    name, op, config_source = "vllm-flash-varlen", PAGED_ATTENTION, "library"
+    summary = ("FlashAttention varlen over a paged KV cache, vLLM's own call shape: "
+               "vllm_flash_attn's flash_attn_varlen_func when importable, else upstream "
+               "flash_attn's flash_attn_varlen_func with a block_table")
+
+    def _unavailable_reason(self):
+        vllm_reason = _try_import("import vllm_flash_attn")
+        if vllm_reason is None:
+            return None
+        flash_attn_reason = _try_import("from flash_attn import flash_attn_varlen_func")
+        if flash_attn_reason is None:
+            return None
+        return f"neither vllm_flash_attn nor flash_attn is importable ({vllm_reason}; {flash_attn_reason})"
+
+    def available(self, cc):
+        return self._unavailable_reason() or _need_cc(cc, minimum=(8, 0))
+
+    def _resolve_fn(self):
+        try:
+            import vllm_flash_attn
+
+            return vllm_flash_attn.flash_attn_varlen_func, "library:vllm_flash_attn"
+        except ImportError:
+            from flash_attn import flash_attn_varlen_func
+
+            return flash_attn_varlen_func, "library:flash_attn"
+
+    def prepare(self, case):
+        shape = case.shape
+        fn, source = self._resolve_fn()
+        causal, scale = shape.causal, case.scale
+        # flash_attn's own window_size convention: (left, right) context
+        # around each query, -1 meaning unbounded; a sliding window of W
+        # tokens (this case's own kv_lens already include the query
+        # token itself) means W - 1 tokens of *earlier* context plus the
+        # query's own position, with no look-ahead under causal masking.
+        window = (shape.sliding_window - 1, 0) if shape.sliding_window is not None else (-1, -1)
+        k_cache, v_cache = case.kv_cache[:, :, 0], case.kv_cache[:, :, 1]
+
+        def call():
+            return fn(
+                case.q, k_cache, v_cache, cu_seqlens_q=case.cu_seqlens_q, cu_seqlens_k=case.cu_seqlens_k,
+                max_seqlen_q=max(shape.q_lens), max_seqlen_k=max(shape.kv_lens), causal=causal,
+                softmax_scale=scale, window_size=window, block_table=case.block_table_padded)
+
+        def outputs(o):
+            o = o[0] if isinstance(o, tuple) else o
+            return {"o": o}
+
+        return Prepared(call, outputs, lambda _w=False: {"source": "library", "values": {"backend": source}},
+                        source)
+
+
+class FlashInferPaged(Impl):
+    """FlashInfer's ``BatchPrefillWithPagedKVCacheWrapper``, planned once
+    per case over the same paged KV cache (Issue #184). One wrapper
+    handles every sequence of a mixed prefill/decode batch (a decode
+    sequence is simply one whose own ``q_len`` is 1); FlashInfer has no
+    separate "decode" entry point needed for that case, so this is the
+    one implementation, not two."""
+
+    name, op, config_source = "flashinfer-paged", PAGED_ATTENTION, "library"
+    summary = ("FlashInfer BatchPrefillWithPagedKVCacheWrapper over the same paged KV cache "
+               "(one planned batch covers both prefill- and decode-length sequences)")
+
+    # 128 MiB, FlashInfer's own documented default workspace size.
+    _WORKSPACE_BYTES = 128 * 1024 * 1024
+
+    def available(self, cc):
+        return _try_import("import flashinfer") or _need_cc(cc, minimum=(8, 0))
+
+    def prepare(self, case):
+        import torch
+        import flashinfer
+
+        shape = case.shape
+        workspace = torch.empty(self._WORKSPACE_BYTES, dtype=torch.uint8, device="cuda")
+        wrapper = flashinfer.BatchPrefillWithPagedKVCacheWrapper(workspace, kv_layout="NHD")
+        # This case's own KV cache is laid out [num_blocks, block_size, 2,
+        # kv_heads, D] (cli.py's --kv-layout vllm, PagedAttentionCase's
+        # own docstring): FlashInfer's combined-tensor convention puts
+        # the K/V axis before block_size instead, [num_blocks, 2,
+        # block_size, kv_heads, D] -- transposed (and made contiguous,
+        # since a transposed view's strides are not what FlashInfer's own
+        # kernel expects) once per case, not per call.
+        kv_cache_fi = case.kv_cache.transpose(1, 2).contiguous()
+        window_left = shape.sliding_window - 1 if shape.sliding_window is not None else -1
+        wrapper.plan(
+            qo_indptr=case.cu_seqlens_q, paged_kv_indptr=case.paged_kv_indptr,
+            paged_kv_indices=case.paged_kv_indices, paged_kv_last_page_len=case.paged_kv_last_page_len,
+            num_qo_heads=shape.q_heads, num_kv_heads=shape.kv_heads, head_dim_qk=shape.D,
+            page_size=shape.block_size, causal=shape.causal, window_left=window_left,
+            q_data_type=case.q.dtype)
+
+        def call():
+            return wrapper.run(case.q, kv_cache_fi)
+
+        def outputs(o):
+            o = o[0] if isinstance(o, tuple) else o
+            return {"o": o}
+
+        return Prepared(call, outputs, lambda _w=False: {"source": "library", "values": None})
+
+
 REGISTRY = [
     CuBLAS(), TritonPlain(), Triton09(False), Triton09(True), TLXGemm(True), TLXGemm(False), TLXHopperGemm(),
     Inductor(False), Inductor(True),
     SDPA("cudnn"), SDPA("flash"), FA4(), TLXAttention(), TLXHopperAttention(),
+    VllmFlashAttnVarlen(), FlashInferPaged(),
 ]
 
 
@@ -706,4 +830,119 @@ class AttentionCase:
             "k": {"shape": list(self.k.shape), "stride": list(self.k.stride())},
             "v": {"shape": list(self.v.shape), "stride": list(self.v.stride())},
             "grad_output": None if self.grad_output is None else "B x H x S_q x D contiguous",
+        }
+
+
+class PagedAttentionCase:
+    """A batch of ``shape.num_sequences`` sequences sharing one paged KV
+    cache (Issue #184), the input every ``paged_attention`` implementation
+    and the accuracy reference run against. Only ``kv_layout="vllm"`` is
+    implemented today (cli.py's ``--kv-layout``, checked here): the paged
+    KV cache is one buffer, ``[num_blocks, block_size, 2, kv_heads, D]``
+    (K and V interleaved on dim 2, slot 0/1) -- the layout vLLM's own
+    FlashAttention backend uses, and the one a real capture's
+    ``_vllm_fa2_C::varlen_fwd`` call shape names (``[num_blocks,
+    block_size, 2, head_dim]`` in the Issue's own example; this case adds
+    the ``kv_heads`` axis the general convention needs -- see
+    ``kernel_bench/suites.py``'s ``_DIMS_BY_OP`` comment).
+
+    Which physical block holds which sequence's tokens is assigned once,
+    deterministically, by ``kernel_bench.paged_kv.assign_blocks`` (never
+    affects FLOPs or accuracy, only where values are read from); every
+    cache slot is filled once from the case's own input distribution,
+    and then each sequence's own *new* tokens (its last ``q_len`` KV
+    slots) are overwritten with freshly generated ``new_k``/``new_v`` --
+    the same two tensors a real paged-attention call also receives to
+    write into the cache this step, so the cache this case hands an
+    implementation already holds, for the newly written range, exactly
+    the K/V a real call would have just written there, not leftover
+    distribution noise.
+
+    ``q`` is packed ``[total_q, q_heads, D]`` (every sequence's own new
+    tokens concatenated along dim 0, vLLM's own varlen convention --
+    ``total_q = sum(q_lens)``, no batch dimension of its own).
+    ``block_table_padded`` (``[num_sequences, max_blocks_per_seq]``, 0-
+    padded) is FlashAttention varlen's own convention;
+    ``paged_kv_indices``/``paged_kv_indptr``/``paged_kv_last_page_len``
+    (every sequence's blocks concatenated unpadded, CSR-style) is
+    FlashInfer's."""
+
+    def __init__(self, shape, dtype, kv_layout, dist, seed):
+        import torch
+
+        from .inputs import fill
+
+        if kv_layout != "vllm":
+            raise ValueError("paged_attention layout must be vllm (the only one implemented today)")
+        if len(shape.q_lens) != shape.num_sequences or len(shape.kv_lens) != shape.num_sequences:
+            raise ValueError("shape.q_lens/kv_lens must each have shape.num_sequences entries")
+        self.shape, self.dtype, self.kv_layout = shape, dtype, kv_layout
+        self.scale = shape.D ** -0.5
+        g = torch.Generator(device="cuda")
+        g.manual_seed(seed)
+
+        block_table = assign_blocks(shape.kv_lens, shape.block_size)
+        num_blocks = total_blocks(block_table)
+        total_q = sum(shape.q_lens)
+
+        self.q = fill((total_q, shape.q_heads, shape.D), dtype, dist, g)
+        cache_shape = (num_blocks, shape.block_size, 2, shape.kv_heads, shape.D)
+        self.kv_cache = fill(cache_shape, dtype, dist, g)
+
+        new_k_chunks, new_v_chunks = [], []
+        for i, (q_len, kv_len) in enumerate(zip(shape.q_lens, shape.kv_lens)):
+            nk = fill((q_len, shape.kv_heads, shape.D), dtype, dist, g)
+            nv = fill((q_len, shape.kv_heads, shape.D), dtype, dist, g)
+            new_k_chunks.append(nk)
+            new_v_chunks.append(nv)
+            new_positions = positions_for_sequence(block_table[i], kv_len, shape.block_size)[kv_len - q_len:]
+            for slot, (block_id, offset) in enumerate(new_positions):
+                self.kv_cache[block_id, offset, 0] = nk[slot]
+                self.kv_cache[block_id, offset, 1] = nv[slot]
+        self.new_k = torch.cat(new_k_chunks, dim=0)
+        self.new_v = torch.cat(new_v_chunks, dim=0)
+        self.block_table = block_table
+
+        q_bounds = [0, *itertools.accumulate(shape.q_lens)]
+        kv_bounds = [0, *itertools.accumulate(shape.kv_lens)]
+        self.cu_seqlens_q = torch.tensor(q_bounds, dtype=torch.int32, device="cuda")
+        self.cu_seqlens_k = torch.tensor(kv_bounds, dtype=torch.int32, device="cuda")
+        max_blocks = max(len(row) for row in block_table)
+        self.block_table_padded = torch.tensor(
+            [row + [0] * (max_blocks - len(row)) for row in block_table], dtype=torch.int32, device="cuda")
+        self.paged_kv_indices = torch.tensor(
+            [b for row in block_table for b in row], dtype=torch.int32, device="cuda")
+        block_count_bounds = [0, *itertools.accumulate(len(row) for row in block_table)]
+        self.paged_kv_indptr = torch.tensor(block_count_bounds, dtype=torch.int32, device="cuda")
+        self.paged_kv_last_page_len = torch.tensor(
+            [((kv_len - 1) % shape.block_size) + 1 for kv_len in shape.kv_lens],
+            dtype=torch.int32, device="cuda")
+
+    def gathered_kv(self):
+        """Per sequence, the dense ``(kv_len, kv_heads, D)`` K and V this
+        case's own cache and block table encode -- gathered by indexing
+        ``kv_cache`` through ``kernel_bench.paged_kv.
+        positions_for_sequence`` (never by reading back ``new_k``/
+        ``new_v`` directly, which would only prove those two tensors
+        equal themselves): what ``accuracy.paged_attention`` runs its
+        dense fp64 SDPA reference against, one sequence's own K/V at a
+        time. Returns ``(list_of_K, list_of_V)``, each of length
+        ``shape.num_sequences``."""
+        shape = self.shape
+        device = self.kv_cache.device
+        ks, vs = [], []
+        for i, kv_len in enumerate(shape.kv_lens):
+            positions = positions_for_sequence(self.block_table[i], kv_len, shape.block_size)
+            idx_b = [b for b, _o in positions]
+            idx_o = [o for _b, o in positions]
+            ks.append(self.kv_cache[idx_b, idx_o, 0].to(device))
+            vs.append(self.kv_cache[idx_b, idx_o, 1].to(device))
+        return ks, vs
+
+    def layout(self):
+        return {
+            "kv_layout": self.kv_layout,
+            "q": {"stored": "packed [total_q, q_heads, D]", "shape": list(self.q.shape)},
+            "kv_cache": {"stored": "[num_blocks, block_size, 2, kv_heads, D]", "shape": list(self.kv_cache.shape)},
+            "block_table": {"shape": [len(self.block_table), max(len(r) for r in self.block_table)]},
         }

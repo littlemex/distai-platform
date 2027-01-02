@@ -60,11 +60,24 @@ ENV_EXTRA_SUITES = "KERNEL_BENCH_EXTRA_SUITES"
 RESERVED_TABLE_NAMES = frozenset({"all", "custom"})
 
 # One row definition per op: the dimension fields each op's rows use and
-# must not mix with the other op's.
+# must not mix with another op's. "D" (head dimension) is shared between
+# attention and paged_attention on purpose -- both are "one number per
+# head", the same concept under the same name -- everything else is
+# disjoint.
 _DIMS_BY_OP = {
     "gemm": ("M", "N", "K"),
     "attention": ("B", "H", "S_q", "S_kv", "D"),
+    "paged_attention": ("num_sequences", "q_heads", "kv_heads", "D", "block_size"),
 }
+
+# Every dimension key that belongs to at least one op, and which op(s)
+# claim it -- built from _DIMS_BY_OP itself so adding a fourth op's own
+# dims here is the only edit a row-foreign-dimension check ever needs.
+_ALL_DIM_KEYS = frozenset(k for dims in _DIMS_BY_OP.values() for k in dims)
+
+
+def _owner_ops(key):
+    return sorted(op for op, dims in _DIMS_BY_OP.items() if key in dims)
 
 # table_names/"--shapes all" lists the paper's own tables first, since
 # they are the canonical reference (the TLX paper's own numbered
@@ -108,13 +121,14 @@ def _check_row(path, op, row):
     valid ``origin.run_id`` is Pod-label safe, checked now rather than the
     first time a case using it runs."""
     rid = row["id"]
-    own_dims, other_dims = _DIMS_BY_OP[op], _DIMS_BY_OP["attention" if op == "gemm" else "gemm"]
+    own_dims = _DIMS_BY_OP[op]
     missing = [d for d in own_dims if d not in row]
     if missing:
         raise SuiteError(f"{path}: row {rid!r}: missing {op} dimension(s) {missing} (needs all of {own_dims})")
-    foreign = [d for d in other_dims if d in row]
+    foreign = sorted(k for k in row if k in _ALL_DIM_KEYS and k not in own_dims)
     if foreign:
-        raise SuiteError(f"{path}: row {rid!r}: {op} row has {'attention' if op == 'gemm' else 'gemm'} "
+        owners = sorted({o for k in foreign for o in _owner_ops(k) if o != op})
+        raise SuiteError(f"{path}: row {rid!r}: {op} row has {'/'.join(owners)} "
                          f"dimension(s) {foreign}, which this op does not use")
     if op == "gemm" and ("phase" in row or "causal" in row):
         raise SuiteError(f"{path}: row {rid!r}: gemm row has 'phase' or 'causal', which only attention uses")
@@ -130,6 +144,14 @@ def _check_row(path, op, row):
             raise SuiteError(f"{path}: row {rid!r}: 'phase' and 'causal' must both have a real value or both "
                              "be left out/null (a row with only one would silently keep the missing one at "
                              "None, or have it overwritten by the command line)")
+        if "sliding_window" in row or "q_lens" in row or "kv_lens" in row:
+            raise SuiteError(f"{path}: row {rid!r}: attention row has 'sliding_window'/'q_lens'/'kv_lens', "
+                             "which only paged_attention uses")
+    if op == "gemm" and ("sliding_window" in row or "q_lens" in row or "kv_lens" in row):
+        raise SuiteError(f"{path}: row {rid!r}: gemm row has 'sliding_window'/'q_lens'/'kv_lens', "
+                         "which only paged_attention uses")
+    if op == "paged_attention":
+        _check_paged_attention_row(path, row)
     origin = row.get("origin")
     run_id = origin.get("run_id") if origin else None
     if run_id is not None:
@@ -137,6 +159,56 @@ def _check_row(path, op, row):
             ids.validate_run_id(run_id)
         except ids.RunIdentityError as e:
             raise SuiteError(f"{path}: row {rid!r}: origin.run_id: {e}") from e
+
+
+def _check_paged_attention_row(path, row):
+    """The rules specific to a ``paged_attention`` row (Issue #184), none
+    of which the field-level schema (``suite-v1alpha1.json``) can express
+    on its own: ``causal`` is required (unlike attention, where it is
+    optional and tied to ``phase``: a paged case has no ``phase`` at all,
+    so there is no pairing rule to apply, but the kernel still needs to
+    know one way or the other); ``q_lens``/``kv_lens`` are required,
+    the same length as each other and as ``num_sequences``, and every
+    entry is a positive integer with ``kv_lens[i] >= q_lens[i]`` (a
+    sequence's KV length is its own new tokens plus every earlier one,
+    so it can never be shorter than the new tokens alone); ``kv_heads``
+    must evenly divide ``q_heads`` and be no larger than it (GQA: a group
+    of query heads shares one KV head, so a remainder or a KV head count
+    larger than the query head count describes no real grouping);
+    ``sliding_window``, when given and not null, is a positive integer."""
+    rid = row["id"]
+    if not isinstance(row.get("causal"), bool):
+        raise SuiteError(f"{path}: row {rid!r}: paged_attention row needs 'causal' (true or false), "
+                         "it has no 'phase'-pairing rule to fall back on the way attention does")
+    sliding_window = row.get("sliding_window")
+    if sliding_window is not None and (not isinstance(sliding_window, int) or isinstance(sliding_window, bool)
+                                        or sliding_window < 1):
+        raise SuiteError(f"{path}: row {rid!r}: 'sliding_window' must be a positive integer or null, "
+                         f"got {sliding_window!r}")
+    q_heads, kv_heads = row.get("q_heads"), row.get("kv_heads")
+    if isinstance(q_heads, int) and isinstance(kv_heads, int) and kv_heads > 0:
+        if kv_heads > q_heads or q_heads % kv_heads:
+            raise SuiteError(f"{path}: row {rid!r}: kv_heads ({kv_heads}) must divide q_heads ({q_heads}) "
+                             "and be no larger than it (GQA: a group of query heads shares one KV head)")
+    num_sequences = row.get("num_sequences")
+    for name in ("q_lens", "kv_lens"):
+        lengths = row.get(name)
+        if not isinstance(lengths, list) or not lengths:
+            raise SuiteError(f"{path}: row {rid!r}: paged_attention row needs a non-empty '{name}' list")
+        if isinstance(num_sequences, int) and len(lengths) != num_sequences:
+            raise SuiteError(f"{path}: row {rid!r}: '{name}' has {len(lengths)} entries, "
+                             f"num_sequences is {num_sequences}")
+        for n in lengths:
+            if not isinstance(n, int) or isinstance(n, bool) or n < 1:
+                raise SuiteError(f"{path}: row {rid!r}: every '{name}' entry must be a positive integer, "
+                                 f"got {n!r}")
+    q_lens, kv_lens = row.get("q_lens"), row.get("kv_lens")
+    if isinstance(q_lens, list) and isinstance(kv_lens, list) and len(q_lens) == len(kv_lens):
+        short = [i for i, (q, kv) in enumerate(zip(q_lens, kv_lens)) if kv < q]
+        if short:
+            raise SuiteError(f"{path}: row {rid!r}: kv_lens must be >= q_lens at every sequence index "
+                             f"(a sequence's KV length is its own new tokens plus every earlier one); "
+                             f"violated at index/indices {short}")
 
 
 def _check_rows(path, op, table, rows):
@@ -327,6 +399,27 @@ def attention_tables(attention_shape):
         out[table] = [attention_shape(row["id"], row["B"], row["H"], row["S_q"], row["S_kv"], row["D"], table,
                                       row.get("phase"), row.get("causal"), origin=row.get("origin"), source=source)
                       for row in data["rows"]]
+    return out
+
+
+def paged_attention_tables(paged_attention_shape):
+    """``{table_name: [paged_attention_shape(...), ...]}`` for every
+    ``paged_attention`` suite file, in the order its ``rows`` list gives
+    (Issue #184). ``source`` -- see ``gemm_tables``. ``q_lens``/
+    ``kv_lens`` are passed as tuples, not the suite file's own JSON
+    lists: ``shapes.PagedAttentionShape`` must be hashable (see its own
+    docstring), which a list field would break."""
+    out = {}
+    for (op, table), (data, _digest, _path) in _load_all().items():
+        if op != "paged_attention":
+            continue
+        source = data.get("source")
+        out[table] = [
+            paged_attention_shape(
+                row["id"], row["num_sequences"], row["q_heads"], row["kv_heads"], row["D"], row["block_size"],
+                row["causal"], row.get("sliding_window"), tuple(row["q_lens"]), tuple(row["kv_lens"]), table,
+                origin=row.get("origin"), source=source)
+            for row in data["rows"]]
     return out
 
 

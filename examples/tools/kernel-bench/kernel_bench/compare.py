@@ -106,6 +106,7 @@ from .stats import percentile
 DEFAULT_BASELINE = {
     ("nvidia-gpu", "gemm"): "cublas",
     ("nvidia-gpu", "attention"): "sdpa-cudnn",
+    ("nvidia-gpu", "paged_attention"): "vllm-flash-varlen",
 }
 
 

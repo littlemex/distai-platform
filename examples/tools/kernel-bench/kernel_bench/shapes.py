@@ -16,16 +16,21 @@ built from those files instead of inline literals.
 A shape selection is a comma-separated list of tokens. A token is a table
 name (``paper``, ``extra``, ``smoke``, ``all``), the ID of a row, or explicit
 dimensions: ``MxNxK`` for GEMM, ``BxHxSxD`` or ``BxHxSQxSKVxD`` for attention.
+``paged_attention`` (Issue #184) has no explicit-dimensions token: its case
+has a per-sequence query/KV length list, not a single uniform ``S``, so
+there is no short ``AxBxCxD`` form for it -- a table name or a row ID is the
+only way to select it.
 """
 
 from dataclasses import dataclass, field
-from typing import Optional
+from typing import Optional, Tuple
 
 from . import suites
+from .paged_kv import PAGED_ATTENTION_FLOPS_CONVENTION, paged_attention_flops
 
 PAPER = "arXiv:2605.10905"
 
-OPS = ("gemm", "attention")
+OPS = ("gemm", "attention", "paged_attention")
 PHASES = ("fwd", "bwd")
 
 
@@ -92,16 +97,63 @@ class AttentionShape:
         return attention_flops(self.B, self.H, self.S_q, self.S_kv, self.D, self.causal, self.phase)
 
 
+@dataclass(frozen=True)
+class PagedAttentionShape:
+    """One paged, variable-length attention call (Issue #184): a batch of
+    ``num_sequences`` sequences sharing one paged KV cache of
+    ``block_size``-token blocks, each sequence with its own query length
+    (``q_lens[i]``, the new tokens this call processes) and KV length
+    (``kv_lens[i]``, the total context -- earlier tokens plus these new
+    ones -- it attends to), distinct query and KV head counts (GQA:
+    ``kv_heads`` must divide ``q_heads``), one head dimension (``D``, the
+    same name attention's own dense case uses), one causal flag and an
+    optional sliding window in tokens. No ``phase``/backward: unlike the
+    dense ``attention`` op, a paged-attention backward pass (training,
+    not serving, where KV pages do not exist) is out of this issue's
+    scope.
+
+    ``q_lens``/``kv_lens`` are tuples, not lists: a frozen dataclass's own
+    instances must be hashable (``shapes.resolve``'s own duplicate-removal
+    set), which a list field would break."""
+
+    id: str
+    num_sequences: int
+    q_heads: int
+    kv_heads: int
+    D: int
+    block_size: int
+    causal: bool
+    sliding_window: Optional[int]
+    q_lens: Tuple[int, ...]
+    kv_lens: Tuple[int, ...]
+    table: str
+    # Not compared/hashed -- see GemmShape.origin.
+    origin: Optional[dict] = field(default=None, compare=False)
+    # The suite file's own citation for this table -- see GemmShape.source.
+    source: Optional[str] = field(default=None, compare=False)
+
+    op = "paged_attention"
+
+    def dims(self):
+        return {"num_sequences": self.num_sequences, "q_heads": self.q_heads, "kv_heads": self.kv_heads,
+                "D": self.D, "block_size": self.block_size}
+
+    def flops(self):
+        return paged_attention_flops(self.q_lens, self.kv_lens, self.q_heads, self.D, self.causal,
+                                      self.sliding_window)
+
+
 # Lazy, not built at import time: a plain module-level assignment would
 # raise the moment anything imported kernel_bench.shapes at all -- which
 # cli.py does unconditionally, so `compare`/`migrate` (neither of which
 # ever selects a shape) would crash on a suite-file problem that has
 # nothing to do with either mode. Built, and cached, on first actual use
-# instead -- `GEMM_TABLES`/`ATTENTION_TABLES` stay directly indexable
-# module attributes (module `__getattr__`, PEP 562) for every existing
-# caller that reads them that way.
+# instead -- `GEMM_TABLES`/`ATTENTION_TABLES`/`PAGED_ATTENTION_TABLES`
+# stay directly indexable module attributes (module `__getattr__`, PEP
+# 562) for every existing caller that reads them that way.
 _GEMM_TABLES_CACHE = None
 _ATTENTION_TABLES_CACHE = None
+_PAGED_ATTENTION_TABLES_CACHE = None
 
 
 def _gemm_tables():
@@ -118,11 +170,20 @@ def _attention_tables():
     return _ATTENTION_TABLES_CACHE
 
 
+def _paged_attention_tables():
+    global _PAGED_ATTENTION_TABLES_CACHE
+    if _PAGED_ATTENTION_TABLES_CACHE is None:
+        _PAGED_ATTENTION_TABLES_CACHE = suites.paged_attention_tables(PagedAttentionShape)
+    return _PAGED_ATTENTION_TABLES_CACHE
+
+
 def __getattr__(name):
     if name == "GEMM_TABLES":
         return _gemm_tables()
     if name == "ATTENTION_TABLES":
         return _attention_tables()
+    if name == "PAGED_ATTENTION_TABLES":
+        return _paged_attention_tables()
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
@@ -131,6 +192,8 @@ def tables(op):
         return _gemm_tables()
     if op == "attention":
         return _attention_tables()
+    if op == "paged_attention":
+        return _paged_attention_tables()
     raise ValueError(f"unknown op {op!r}; expected one of {OPS}")
 
 
@@ -241,6 +304,10 @@ def shape_record(shape):
     if shape.op == "attention":
         rec["phase"] = shape.phase
         rec["causal"] = shape.causal
+    if shape.op == "paged_attention":
+        rec["causal"] = shape.causal
+        rec["sliding_window"] = shape.sliding_window
+        rec["seq_lens"] = {"q": list(shape.q_lens), "kv": list(shape.kv_lens)}
     if shape.source is not None:
         rec["source"] = shape.source
     return rec

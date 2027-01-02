@@ -163,3 +163,73 @@ def attention(case, outputs):
                     col.compare(ref, case.dtype, _slices(outputs, name, (b, slice(h0, h1))), name)
             del refs, q, k, v
     return col.finish()
+
+
+def paged_attention(case, outputs):
+    """``outputs``: impl -> {"o": packed [total_q, q_heads, D] tensor, the
+    same layout ``case.q`` itself has}. Returns impl -> accuracy.
+
+    The reference is a plain, dense float64 ``scaled_dot_product_attention``
+    per sequence, run against that sequence's own K/V gathered out of the
+    paged cache by ``case.gathered_kv()`` (``kernel_bench.paged_kv.
+    positions_for_sequence``'s own index math, proven separately against
+    hand-built tiny examples in ``tests/unit/test_paged_kv.py`` -- this
+    function only ever calls the already-gathered tensors, never repeats
+    that address math itself). GQA (``kv_heads < q_heads``) is expanded by
+    ``repeat_interleave`` before the call, since ``scaled_dot_product_
+    attention`` has no *numerically* equivalent GQA argument across every
+    torch build this package supports: a group of
+    ``q_heads // kv_heads`` query heads shares one K/V head's own values.
+    ``is_causal`` is never used directly: it assumes a square, top-left-
+    aligned mask (``q_len == kv_len``), which does not hold for a decode
+    step (``q_len`` as small as 1 against a long ``kv_len``) -- an
+    explicit boolean mask is built instead, covering causal masking and
+    an optional sliding window together."""
+    import torch
+
+    s = case.shape
+    sdpa = torch.nn.functional.scaled_dot_product_attention
+    group = s.q_heads // s.kv_heads
+    ks, vs = case.gathered_kv()
+    col = _Collector("float64 scaled_dot_product_attention (math backend) over the gathered, dense KV", outputs)
+    q_bounds = [0]
+    for n in s.q_lens:
+        q_bounds.append(q_bounds[-1] + n)
+    with torch.no_grad():
+        for i, (q_len, kv_len) in enumerate(zip(s.q_lens, s.kv_lens)):
+            q_chunk = case.q[q_bounds[i]:q_bounds[i + 1]].detach().double()  # [q_len, q_heads, D]
+            q = q_chunk.transpose(0, 1).unsqueeze(0)  # [1, q_heads, q_len, D]
+            k = ks[i].detach().double().transpose(0, 1).repeat_interleave(group, dim=0).unsqueeze(0)
+            v = vs[i].detach().double().transpose(0, 1).repeat_interleave(group, dim=0).unsqueeze(0)
+            mask = _attend_mask(q_len, kv_len, s.causal, s.sliding_window, q.device)
+            ref = sdpa(q, k, v, attn_mask=mask, scale=case.scale)  # [1, q_heads, q_len, D]
+            ref = ref[0].transpose(0, 1)  # [q_len, q_heads, D], the packed convention outputs share
+            col.compare(ref, case.dtype, _slices(outputs, "o", slice(q_bounds[i], q_bounds[i + 1])), "o")
+            del q, k, v, ref, q_chunk
+    return col.finish()
+
+
+def _attend_mask(q_len, kv_len, causal, sliding_window, device):
+    """A ``[q_len, kv_len]`` boolean mask (``True`` = attend), built once
+    per sequence instead of relying on ``scaled_dot_product_attention``'s
+    own ``is_causal``, which assumes ``q_len == kv_len`` (a square, top-
+    left-aligned mask) -- not true of a decode step, where ``q_len`` can
+    be as small as 1 against a long ``kv_len`` that already holds every
+    earlier token. Query token ``i`` of this chunk may attend to KV
+    position ``0..prior_len + i`` inclusive (``prior_len = kv_len -
+    q_len``, the context that preceded this call's own new tokens), and
+    no further back than ``sliding_window`` positions when one is set."""
+    import torch
+
+    if not causal and sliding_window is None:
+        return torch.ones(q_len, kv_len, dtype=torch.bool, device=device)
+    prior_len = kv_len - q_len
+    q_idx = torch.arange(q_len, device=device).unsqueeze(1)
+    k_idx = torch.arange(kv_len, device=device).unsqueeze(0)
+    if causal:
+        allowed = k_idx <= (prior_len + q_idx)
+    else:
+        allowed = torch.ones(q_len, kv_len, dtype=torch.bool, device=device)
+    if sliding_window is not None:
+        allowed = allowed & (k_idx > (prior_len + q_idx - sliding_window))
+    return allowed

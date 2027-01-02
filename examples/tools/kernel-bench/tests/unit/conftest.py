@@ -62,6 +62,7 @@ for p in reversed(SEARCH_PATH):
 CPU_MODULES = ("record", "schedule", "shapes", "stats", "inputs", "compare", "third_party",
                "timing", "runner", "cli", "tuned_store",
                "ids", "migrate", "implementation", "backend", "sink", "suites", "known_packages",
+               "paged_kv",
                "backends", "backends.cuda", "backends.cuda.accuracy", "backends.cuda.impls",
                "backends.cuda.envinfo", "backends.cuda.profile",
                "backends.cuda.clocks", "backends.cuda.inputs", "export")

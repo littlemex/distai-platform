@@ -234,15 +234,15 @@ than a fixed field order, so the three can appear in any combination; see
 `test_parse_aten_text_of_a_real_emit_nvtx_capture` for the
 real text this was checked against.
 
-### Known issue: vLLM's own attention kernel never gets a `case_suggestion`
+### Known issue (partially resolved, Issue #184): vLLM's own attention kernel's `case_suggestion`
 
 `aten_op`/`aten_shapes` *are* reported correctly for a real vLLM attention
 kernel (`_vllm_fa2_C::varlen_fwd`) -- its query is packed,
 `[total_tokens, num_heads, head_dim]`, every sequence's tokens
-concatenated along dim 0 -- but `case_suggestion` is always `None` for it,
-with a `case_suggestion_unavailable` reason string in its place (see "How
-to read the derived file" below for where that reason shows up). This is
-confirmed against two real call shapes saved to
+concatenated along dim 0 -- but by shape alone, `case_suggestion` is
+always `None` for it, with a `case_suggestion_unavailable` reason string
+in its place (see "How to read the derived file" below for where that
+reason shows up). This is confirmed against two real call shapes saved to
 `tests/unit/fixtures/real-vllm-varlen-fwd.samples.json`, picked from a
 real vLLM 0.34.0 serving capture with 168 distinct real call shapes
 (`tests/unit/fixtures/README.md`), not a guess: the op's
@@ -258,11 +258,52 @@ BxHxSxD`) or its explicit-query/key-value-length form (`--op attention
 --shapes BxHxSQxSKVxD`): the real call packs between 1 and 256
 independently-sized sequences into one batch, and neither form of
 `kernel_bench`'s case has any way to express that at all, paged cache
-or not. `kernel_bench` would need an attention case that accepts
-real per-sequence lengths and a paged KV cache before this op could ever
-get a suggestion; batch size and head count/dimension are still read from
+or not. Batch size and head count/dimension are still read from
 the call's own `cu_seqlens_q`/`q` shapes and reported in the reason text,
 for a human to see what *was* knowable even without one.
+
+Issue #184 added `kernel_bench`'s own `paged_attention` op (one
+`num_sequences`, per-sequence query/KV lengths, a paged KV cache) for
+exactly this shape, and a second, optional source of the missing
+per-sequence lengths: `accelbench_step`'s own paged-attention hook
+(`../accelbench_step/README.md`'s "The paged-attention per-step
+histogram" section) reads them from the scheduler's own output --
+values, never shapes -- and writes a per-step histogram to
+`artifacts/<replica>-<attempt>/paged-attention-rank<rank>.jsonl`, next to
+the regular step file. Pass every rank's own file to `attribute
+--extractor nsys` with `--paged-attention-steps` (repeatable, one per
+rank):
+
+```bash
+python -m accelbench_attribution attribute --extractor nsys \
+    --run-id RUN --attempt ATTEMPT --out-dir RUN_DIR --sqlite profile.sqlite \
+    --report profile.nsys-rep --paged-attention-steps paged-attention-rank0.jsonl
+```
+
+When a histogram matching this kernel's own `(pid, step)` is found (the
+same real OS pid and step number every `case_suggestion_unavailable`
+reason already names), `case_suggestion` holds a real `paged_attention`
+suggestion instead of `None`, and `case_suggestion_unavailable` goes back
+to `None` too. Unlike `gemm`/`attention`'s own `case_suggestion`, this one
+has no `shapes` token to re-run with directly -- `paged_attention` has no
+`--shapes AxBxCxD`-style inline form at all (a row's `q_lens`/`kv_lens`
+have no short form) -- so the suggestion is a ready-to-paste suite row
+under its own `suite_row` key, plus a `note` explaining two approximations
+the histogram cannot avoid: `q_lens`/`kv_lens` are read back sorted
+ascending, not the scheduler's real per-sequence pairing (a histogram is
+`[[length, count], ...]`, which never carried that order to begin with --
+though `kv_lens[i] >= q_lens[i]` at every index is still guaranteed, since
+every *original* pair had that property before the histogram aggregated
+it); and `kv_heads` is assumed equal to `q_heads` (no GQA), since the real
+kernel's own KV-cache buffer shape never carries a `kv_heads` axis to read
+it from. Paste `suite_row` into a suite file's `rows`
+(`kernel_bench/schemas/suite-v1alpha1.json`) under a row ID of your own,
+correcting `kv_heads` by hand when the real model's own value is known,
+and run it with `--op paged_attention --shapes <that row's own id>`. No
+matching histogram (no `--paged-attention-steps` given, or none of the
+files given cover this kernel's own `(pid, step)`) keeps exactly the
+previous behavior: `case_suggestion_unavailable`'s reason text names this
+explicitly.
 
 ### Known issue: capturing shapes under vLLM needs `--enforce-eager`
 

@@ -15,7 +15,8 @@ import sqlite3
 import pytest
 
 from accelbench_attribution import derived
-from accelbench_attribution.__main__ import main
+from accelbench_attribution.__main__ import _paged_attention_histograms, main
+from accelbench_attribution.stepfiles import StepFileError
 
 PUSH_POP, DOMAIN_CREATE = 900, 901
 
@@ -581,3 +582,56 @@ def test_cli_nsys_reports_a_sqlite_path_that_is_not_a_database_instead_of_a_raw_
                     "--out-dir", str(tmp_path / "run"), "--sqlite", str(sqlite_path), "--report", str(sqlite_path)])
     assert status == 1
     assert "not readable as a SQLite database" in capsys.readouterr().err
+
+
+# ---- --paged-attention-steps (Issue #184) --------------------------------
+
+def _paged_attention_steps_file(path, pid, step, num_sequences, q_hist, kv_hist, rank=0):
+    path.write_text(json.dumps({
+        "schema": "accelbench/paged-attention-step/v1alpha1", "run_id": "run-1", "replica": "0",
+        "attempt": "0", "rank": rank, "pid": pid, "step": step, "num_sequences": num_sequences,
+        "q_lens_histogram": q_hist, "kv_lens_histogram": kv_hist,
+    }) + "\n", encoding="utf-8")
+
+
+def test_paged_attention_histograms_is_none_without_any_paths():
+    assert _paged_attention_histograms(None) is None
+    assert _paged_attention_histograms([]) is None
+
+
+def test_paged_attention_histograms_merges_one_file(tmp_path):
+    path = tmp_path / "paged-attention-rank0.jsonl"
+    _paged_attention_steps_file(path, pid=42, step=7, num_sequences=1, q_hist=[[1, 1]], kv_hist=[[33, 1]])
+    histograms = _paged_attention_histograms([str(path)])
+    assert histograms == {(42, 7): (1, [[1, 1]], [[33, 1]])}
+
+
+def test_paged_attention_histograms_merges_two_files_with_different_pids(tmp_path):
+    path0 = tmp_path / "paged-attention-rank0.jsonl"
+    path1 = tmp_path / "paged-attention-rank1.jsonl"
+    _paged_attention_steps_file(path0, pid=10, step=0, num_sequences=1, q_hist=[[1, 1]], kv_hist=[[1, 1]], rank=0)
+    _paged_attention_steps_file(path1, pid=11, step=0, num_sequences=1, q_hist=[[2, 1]], kv_hist=[[2, 1]], rank=1)
+    histograms = _paged_attention_histograms([str(path0), str(path1)])
+    assert set(histograms) == {(10, 0), (11, 0)}
+
+
+def test_paged_attention_histograms_rejects_two_files_naming_the_same_pid_and_step(tmp_path):
+    path0 = tmp_path / "a.jsonl"
+    path1 = tmp_path / "b.jsonl"
+    _paged_attention_steps_file(path0, pid=10, step=0, num_sequences=1, q_hist=[[1, 1]], kv_hist=[[1, 1]])
+    _paged_attention_steps_file(path1, pid=10, step=0, num_sequences=1, q_hist=[[2, 1]], kv_hist=[[2, 1]])
+    with pytest.raises(StepFileError, match="already seen"):
+        _paged_attention_histograms([str(path0), str(path1)])
+
+
+def test_cli_paged_attention_steps_is_refused_with_extractor_cpu(tmp_path):
+    steps_path = tmp_path / "steps-rank0.jsonl"
+    _steps_file(steps_path, pid=1)
+    perf_path = tmp_path / "perf.script.txt"
+    perf_path.write_text("python 1/2 [000]  0.500000000:  1 task-clock:  7f00 my_function (/bin/x)\n\n")
+    paged_path = tmp_path / "paged-attention-rank0.jsonl"
+    _paged_attention_steps_file(paged_path, pid=1, step=0, num_sequences=1, q_hist=[[1, 1]], kv_hist=[[1, 1]])
+    with pytest.raises(SystemExit):
+        main(["attribute", "--extractor", "cpu", "--run-id", "run-1", "--replica", "0", "--attempt", "0",
+              "--out-dir", str(tmp_path / "run"), "--steps", str(steps_path), "--perf", str(perf_path),
+              "--paged-attention-steps", str(paged_path)])

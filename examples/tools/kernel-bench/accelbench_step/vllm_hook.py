@@ -183,7 +183,100 @@ def _stage_for(engine):
     return "prefill" if waiting else "decode"
 
 
-def patch_engine_core_step(cls, step_fn, phase_fn, name="step", counter=None):
+def _computed_tokens_for(engine, request_ids):
+    """``{request_id: num_computed_tokens}`` for every id in
+    ``request_ids``, read from ``engine.scheduler.requests`` (vLLM v1's
+    own ``{request_id: Request}`` map; each ``Request`` carries its own
+    ``num_computed_tokens`` -- how many tokens were already in its KV
+    cache before this step). A request this map does not carry (an
+    already-finished request's own id lingering in a scheduler-output
+    mapping, or a scheduler shape this module has not seen) is simply
+    left out; ``accelbench_step.paged_attention.
+    sequence_lengths_from_scheduler_output`` already treats a missing
+    entry as 0 computed tokens, the correct answer for a genuinely new
+    request, and the safest fallback for one this function could not
+    read at all. Never raises: this reads several optional attributes of
+    an object this module does not control the shape of, and a read that
+    fails must not turn into the engine's own ``KeyError``/
+    ``AttributeError``, only into a shorter (possibly empty) result."""
+    requests = getattr(getattr(engine, "scheduler", None), "requests", None) or {}
+    out = {}
+    for req_id in request_ids:
+        request = requests.get(req_id)
+        computed = getattr(request, "num_computed_tokens", None)
+        if isinstance(computed, int):
+            out[req_id] = computed
+    return out
+
+
+def _record_paged_attention_lengths(engine, step_n, scheduler_output, hook):
+    """Best-effort glue between one real (or fake) ``SchedulerOutput`` and
+    ``hook`` (``accelbench_step.paged_attention.paged_attention_step`` in
+    production; any ``(num_sequences, q_lens, kv_lens, step_n=...) ->
+    None`` callable in a test). Reads ``scheduler_output.
+    num_scheduled_tokens`` (vLLM v1's own per-request new-token-count
+    mapping) and this engine's own ``num_computed_tokens`` per request
+    (``_computed_tokens_for``), turns them into lengths
+    (``accelbench_step.paged_attention.
+    sequence_lengths_from_scheduler_output``), and calls ``hook`` -- never
+    raising into the real step loop: instrumentation that cannot read
+    this particular scheduler output's shape must not break serving, the
+    same stance ``_install_schedule_capture`` below already takes for the
+    patch itself."""
+    try:
+        num_scheduled_tokens = getattr(scheduler_output, "num_scheduled_tokens", None)
+        if not num_scheduled_tokens:
+            return
+        from .paged_attention import sequence_lengths_from_scheduler_output
+
+        computed_tokens = _computed_tokens_for(engine, num_scheduled_tokens.keys())
+        num_sequences, q_lens, kv_lens = sequence_lengths_from_scheduler_output(
+            num_scheduled_tokens, computed_tokens)
+        hook(num_sequences, q_lens, kv_lens, step_n=step_n)
+    except Exception:  # noqa: BLE001 - instrumentation must never break serving
+        pass
+
+
+def _install_schedule_capture(engine, step_n, hook):
+    """Temporarily wrap ``engine.scheduler.schedule`` (for the duration of
+    one call) so its real return value -- vLLM's own ``SchedulerOutput``,
+    produced fresh inside every ``EngineCore.step``/``step_with_batch_
+    queue`` call and never stored on ``self`` across steps -- reaches
+    ``hook`` the moment it is produced, before the forward pass that
+    consumes it runs. Returns a zero-argument ``restore`` callable that
+    undoes the wrap; always call it, in a ``finally``, even when
+    ``engine.scheduler``/``.schedule`` does not exist at all (then this
+    is a no-op both ways, and ``restore`` does nothing).
+
+    This is the one place this module's own "pinned, not best-effort"
+    stance (the module docstring) does not hold: vLLM's ``Scheduler.
+    schedule`` is not in ``CHECKED_VLLM_VERSIONS``' own guard the way
+    ``EngineCore.step``/``step_with_batch_queue`` are, because wrapping a
+    bound method for one call and restoring it is safe on any object
+    that has one at all, whatever its real signature -- the risk this
+    carries is not "crashes", it is "silently records nothing", which
+    ``_record_paged_attention_lengths``'s own broad ``except`` already
+    accepts as this hook's worst case."""
+    scheduler = getattr(engine, "scheduler", None)
+    original = getattr(scheduler, "schedule", None)
+    if scheduler is None or not callable(original):
+        return lambda: None
+
+    def wrapped_schedule(*args, **kwargs):
+        output = original(*args, **kwargs)
+        _record_paged_attention_lengths(engine, step_n, output, hook)
+        return output
+
+    scheduler.schedule = wrapped_schedule
+
+    def restore():
+        if getattr(scheduler, "schedule", None) is wrapped_schedule:
+            scheduler.schedule = original
+
+    return restore
+
+
+def patch_engine_core_step(cls, step_fn, phase_fn, name="step", counter=None, paged_attention_hook=None):
     """Replace ``cls.<name>`` (default ``"step"``) in place with a
     version that opens ``step_fn(n)`` (an increasing counter, one per
     call) and, nested inside it, ``phase_fn(_stage_for(self))``, around
@@ -204,6 +297,18 @@ def patch_engine_core_step(cls, step_fn, phase_fn, name="step", counter=None):
     own when omitted, so a lone call to this function needs no counter
     of its own to pass in.
 
+    ``paged_attention_hook``: optional, ``(num_sequences, q_lens,
+    kv_lens, step_n=...) -> None`` (Issue #184, RFC #169 section 14's
+    workload-side histogram; ``accelbench_step.paged_attention.
+    paged_attention_step`` in production). When given,
+    ``_install_schedule_capture`` wraps ``self.scheduler.schedule`` for
+    the duration of this one call so the hook sees the real
+    ``SchedulerOutput`` the moment ``self.scheduler.schedule()`` produces
+    it, then restores the original in a ``finally`` -- the wrap/restore
+    never changes what ``original`` itself does or returns. ``None``
+    (the default) leaves this function's behaviour exactly as it was
+    before Issue #184.
+
     Returns ``True`` when it patched ``cls``, ``False`` when ``cls``
     already carried this module's wrapper (nothing to do)."""
     original = getattr(cls, name)
@@ -215,16 +320,21 @@ def patch_engine_core_step(cls, step_fn, phase_fn, name="step", counter=None):
     def wrapped(self, *args, **kwargs):
         n = counter["n"]
         counter["n"] += 1
-        with step_fn(n):
-            with phase_fn(_stage_for(self)):
-                return original(self, *args, **kwargs)
+        restore = _install_schedule_capture(self, n, paged_attention_hook) if paged_attention_hook else None
+        try:
+            with step_fn(n):
+                with phase_fn(_stage_for(self)):
+                    return original(self, *args, **kwargs)
+        finally:
+            if restore is not None:
+                restore()
 
     wrapped._accelbench_wrapped = True
     setattr(cls, name, wrapped)
     return True
 
 
-def patch_engine_core(cls, step_fn, phase_fn):
+def patch_engine_core(cls, step_fn, phase_fn, paged_attention_hook=None):
     """Patch every name in ``STEP_METHOD_NAMES`` that ``cls`` actually
     has (``patch_engine_core_step``, above, for each, sharing one step
     counter -- see its own docstring), instead of ``step`` alone: vLLM
@@ -233,7 +343,9 @@ def patch_engine_core(cls, step_fn, phase_fn):
     both), and its own default config (``async_scheduling=True``) picks
     ``step_with_batch_queue``, not ``step`` -- patching ``step`` alone
     silently instruments nothing on that default (see the module
-    docstring).
+    docstring). ``paged_attention_hook`` -- see
+    ``patch_engine_core_step``'s own docstring -- is shared by every
+    patched name, the same as ``counter`` already is.
 
     Raises ``VllmVersionError`` when ``cls`` has *neither* name: that
     means the installed vllm's ``EngineCore`` has a shape this module has
@@ -249,7 +361,8 @@ def patch_engine_core(cls, step_fn, phase_fn):
         if not hasattr(cls, name):
             continue
         found_any = True
-        if patch_engine_core_step(cls, step_fn, phase_fn, name=name, counter=counter):
+        if patch_engine_core_step(cls, step_fn, phase_fn, name=name, counter=counter,
+                                  paged_attention_hook=paged_attention_hook):
             newly_patched = True
     if not found_any:
         raise VllmVersionError(
@@ -273,7 +386,16 @@ def _v1_multiprocessing_enabled(environ):
     return environ.get("VLLM_ENABLE_V1_MULTIPROCESSING", "1") != "0"
 
 
-def _patch_installed_vllm():
+def _paged_attention_hook_enabled(environ):
+    """``ACCELBENCH_PAGED_ATTENTION_HOOK=1`` (exactly that literal; Issue
+    #184), checked separately from ``ACCELBENCH_VLLM_HOOK``: the
+    histogram hook adds its own overhead (wrapping ``scheduler.schedule``
+    for every step) on top of the step/phase hook's own NVTX ranges, so
+    opting into one must not silently opt into the other."""
+    return environ.get("ACCELBENCH_PAGED_ATTENTION_HOOK") == "1"
+
+
+def _patch_installed_vllm(paged_attention=False):
     """Shared by ``install()`` and ``_general_plugin_entry_point`` (below):
     import the real ``vllm`` package, check its version against
     ``CHECKED_VLLM_VERSIONS``, and patch ``vllm.v1.engine.core.
@@ -285,7 +407,16 @@ def _patch_installed_vllm():
     multiprocessing-start-method awareness of its own (see the module
     docstring's two-route section): the two callers differ on whether
     that question even applies to them, not on how to patch once it is
-    settled."""
+    settled.
+
+    ``paged_attention``: when true, also wires
+    ``accelbench_step.paged_attention.paged_attention_step`` as this
+    patch's own ``paged_attention_hook`` (Issue #184) -- best-effort,
+    not part of this module's pinned-version guarantee (see
+    ``_install_schedule_capture``'s own docstring): a scheduler shape
+    this glue cannot read simply records nothing, it never turns into a
+    ``VllmVersionError`` the way an unrecognized ``EngineCore`` shape
+    does."""
     try:
         import vllm
     except ImportError as e:
@@ -301,17 +432,28 @@ def _patch_installed_vllm():
             "step\" section; serving attribution is not supported on an unchecked version).")
     from accelbench_step import phase, step
 
+    paged_attention_hook = None
+    if paged_attention:
+        from accelbench_step.paged_attention import paged_attention_step
+
+        paged_attention_hook = paged_attention_step
+
     core_mod = importlib.import_module("vllm.v1.engine.core")
-    patch_engine_core(core_mod.EngineCore, step, phase)
+    patch_engine_core(core_mod.EngineCore, step, phase, paged_attention_hook=paged_attention_hook)
 
 
-def install():
+def install(paged_attention=False):
     """Patch ``vllm.v1.engine.core.EngineCore`` in this process directly
     (``_patch_installed_vllm``, above). Call once, any time before the
     engine is constructed (importing ``vllm`` first is not required;
     this imports it). Raises ``VllmVersionError`` when vllm is not
     importable, its version has not been checked, or its ``EngineCore``
     has none of the entry points this module knows about.
+
+    ``paged_attention``: also install the per-step query/KV length
+    histogram hook (Issue #184); see ``_patch_installed_vllm``'s own
+    docstring. Off by default, the same reasoning
+    ``_paged_attention_hook_enabled`` applies to the plugin route below.
 
     Warns (``RuntimeWarning``) rather than refusing when
     ``VLLM_ENABLE_V1_MULTIPROCESSING`` is left enabled (vLLM's own
@@ -341,7 +483,7 @@ def install():
             "accelbench_step/README.md's \"Wrapping a vLLM engine step\" section), which "
             "vLLM itself loads inside every process it starts, fork or spawn alike.",
             RuntimeWarning, stacklevel=2)
-    _patch_installed_vllm()
+    _patch_installed_vllm(paged_attention=paged_attention)
 
 
 def _vllm_hook_enabled(environ):
@@ -373,6 +515,18 @@ def _general_plugin_entry_point():
     by every vLLM process that can find it, whether or not that
     particular run wants it instrumented at all.
 
+    Also checks ``ACCELBENCH_PAGED_ATTENTION_HOOK`` (``_paged_attention_hook_enabled``),
+    a second, independent opt-in gate: when it is ``"1"`` *and*
+    ``ACCELBENCH_VLLM_HOOK=1`` is set, ``_patch_installed_vllm`` additionally
+    captures each step's ``SchedulerOutput`` and records the per-step sequence
+    count and query/KV length histogram (see ``accelbench_step/paged_attention.py``)
+    to a sibling file next to the regular step file, for
+    ``nsys-step-attribution`` to use when suggesting a ``paged_attention`` case
+    for a paged-attention kernel. Leaving it unset (the default) costs nothing
+    beyond the existing step/phase instrumentation: no separate entry point or
+    registration is needed for it, since both gates are read from this same
+    ``_general_plugin_entry_point``/``install()`` call.
+
     Raises ``VllmVersionError`` (propagated from ``_patch_installed_vllm``)
     on an unchecked vllm version or an unrecognized ``EngineCore`` shape,
     same as ``install()``, when the hook *is* enabled: vLLM's own
@@ -385,4 +539,4 @@ def _general_plugin_entry_point():
     unchecked vllm must not silently instrument nothing instead."""
     if not _vllm_hook_enabled(os.environ):
         return
-    _patch_installed_vllm()
+    _patch_installed_vllm(paged_attention=_paged_attention_hook_enabled(os.environ))

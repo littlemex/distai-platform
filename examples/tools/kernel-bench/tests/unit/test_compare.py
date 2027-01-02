@@ -16,7 +16,8 @@ def test_default_baseline_is_still_nvidia_gpu_only_as_the_readme_claims(tmp_path
     # must always pass --baseline explicitly. If a second backend's own
     # entry were ever added here silently, this test (not only a reader
     # of the README) would notice.
-    assert set(compare.DEFAULT_BASELINE) == {("nvidia-gpu", "gemm"), ("nvidia-gpu", "attention")}
+    assert set(compare.DEFAULT_BASELINE) == {
+        ("nvidia-gpu", "gemm"), ("nvidia-gpu", "attention"), ("nvidia-gpu", "paged_attention")}
 
 
 def test_allow_triton_disk_cache_is_still_a_bench_only_cli_flag_as_the_readme_claims():

@@ -189,7 +189,8 @@
       "x-public-allow": {
         "enum": [
           "gemm",
-          "attention"
+          "attention",
+          "paged_attention"
         ],
         "description": "shapes.OPS (test_export.py checks this list stays in sync); an op outside this list is replaced instead of kept."
       }
@@ -265,9 +266,12 @@
               "AX3",
               "AX4",
               "AS1",
-              "AS2"
+              "AS2",
+              "PS1",
+              "PS2",
+              "PS3"
             ],
-            "description": "shapes.py's own built-in GemmShape/AttentionShape rows, every table (paper/extra/smoke), both ops (test_export.py checks this list stays in sync with shapes.all_rows). An id outside this list -- shapes.py's own \"custom-\" prefix for an explicit MxNxK/BxHxSxD token, or any other suite's row -- is replaced instead, the same as a field with no allow list at all."
+            "description": "shapes.py's own built-in GemmShape/AttentionShape/PagedAttentionShape rows, every table (paper/extra/smoke), every op (test_export.py checks this list stays in sync with shapes.all_rows). An id outside this list -- shapes.py's own \"custom-\" prefix for an explicit MxNxK/BxHxSxD token, or any other suite's row -- is replaced instead, the same as a field with no allow list at all."
           },
           "description": "The shape's own label, chosen by whoever wrote the suite row; provenance only, like table and source, not part of the case's identity -- renaming a row's id must not change shape_key/case_id, the same reasoning as table/source. Kept raw only for a row this package's own code is known to have written (above); a user-chosen label read from any other suite is replaced."
         },
@@ -298,9 +302,13 @@
               "H",
               "S_q",
               "S_kv",
-              "D"
+              "D",
+              "num_sequences",
+              "q_heads",
+              "kv_heads",
+              "block_size"
             ],
-            "description": "Every dimension name shapes.py's own GemmShape/AttentionShape ever construct a dims dict with (test_export.py checks this list stays in sync); a key outside this list is dropped, never kept raw or replaced."
+            "description": "Every dimension name shapes.py's own GemmShape/AttentionShape/PagedAttentionShape ever construct a dims dict with (test_export.py checks this list stays in sync); a key outside this list is dropped, never kept raw or replaced."
           },
           "x-public-value-format": "number"
         },
@@ -334,6 +342,57 @@
             "B2": "key"
           },
           "x-public": "keep"
+        },
+        "sliding_window": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "paged_attention rows only (Issue #184); absent/null for gemm and attention. A token window in kv positions, or null for no window.",
+          "x-compare": {
+            "A": "key",
+            "B1": "key",
+            "B2": "key"
+          },
+          "x-public": "keep"
+        },
+        "seq_lens": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "description": "paged_attention rows only (Issue #184); absent/null for gemm and attention. Together with dims, op, dtype and layout: shape_key/case_id (RFC #169 section 4) -- two records with different per-sequence lengths are different cases even when num_sequences/q_heads/kv_heads/D/block_size all agree.",
+          "x-compare": {
+            "A": "key",
+            "B1": "key",
+            "B2": "key"
+          },
+          "x-public": "keep",
+          "properties": {
+            "q": {
+              "type": "array",
+              "items": {"type": "integer", "minimum": 1},
+              "description": "One query length (new tokens this call processes) per sequence.",
+              "x-compare": {
+                "A": "key",
+                "B1": "key",
+                "B2": "key"
+              },
+              "x-public": "keep"
+            },
+            "kv": {
+              "type": "array",
+              "items": {"type": "integer", "minimum": 1},
+              "description": "One KV length (this sequence's own new tokens plus every earlier one it attends to) per sequence.",
+              "x-compare": {
+                "A": "key",
+                "B1": "key",
+                "B2": "key"
+              },
+              "x-public": "keep"
+            }
+          }
         },
         "source": {
           "type": "string",

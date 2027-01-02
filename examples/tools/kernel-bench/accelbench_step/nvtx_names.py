@@ -16,6 +16,12 @@ import re
 
 STEPS_FILE_SCHEMA = "accelbench/steps/v1alpha1"
 
+# accelbench_step.paged_attention's own per-step histogram file (Issue
+# #184, RFC #169 section 14): a separate schema/file from
+# STEPS_FILE_SCHEMA above, not a new "kind" of steps-file line -- see
+# accelbench_step/paged_attention.py's own module docstring for why.
+PAGED_ATTENTION_STEP_SCHEMA = "accelbench/paged-attention-step/v1alpha1"
+
 # Domain names "accelbench.step" and "accelbench.phase.<phase>"; the
 # message stays constant so a by-name summary in an NVTX-aware tool (or
 # `nsys stats`) aggregates across every step/phase instead of getting one

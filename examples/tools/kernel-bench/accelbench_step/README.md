@@ -297,6 +297,61 @@ process, which `install()` alone cannot do (see above). Setting `VLLM_ENABLE_V1_
 question entirely, at the cost of the isolation and restart behavior the
 second process otherwise gives vLLM.
 
+### The paged-attention per-step histogram (Issue #184)
+
+`nsys-step-attribution`'s own `case_suggestion` for vLLM's paged-attention
+kernel (`_vllm_fa2_C::varlen_fwd`) cannot be built from that kernel's real
+call shape alone: its key/value argument is a shared, fixed-size paged
+KV-cache buffer, and the per-sequence context length each call actually
+attends to lives in `block_table`/`cu_seqlens_k`'s own *values*, never in
+any tensor's *shape* -- see
+[`../accelbench_attribution/README.md`](../accelbench_attribution/README.md).
+The scheduler that builds `block_table`/`cu_seqlens_k` already knows those
+lengths; this hook reads them there, at the one place the real values
+exist, and writes a size-bounded histogram instead of the unbounded raw
+per-sequence list:
+
+```python
+vllm_hook.install(paged_attention=True)
+```
+
+or, under the entry-point route:
+
+```bash
+export ACCELBENCH_VLLM_HOOK=1 ACCELBENCH_PAGED_ATTENTION_HOOK=1
+vllm serve Qwen/Qwen2.5-0.5B-Instruct --enforce-eager
+```
+
+`ACCELBENCH_PAGED_ATTENTION_HOOK=1` is read independently of
+`ACCELBENCH_VLLM_HOOK=1`: opting into the step/phase hook never silently
+opts into this one too, since wrapping `scheduler.schedule()` on every
+step is its own added overhead. With both set (or `install
+(paged_attention=True)` called directly), every
+`EngineCore.step`/`step_with_batch_queue` call also wraps
+`self.scheduler.schedule()` for the duration of that one call, reads
+vLLM's own `SchedulerOutput.num_scheduled_tokens` (each request's new
+tokens this step -- its own query length) and each scheduled request's
+own `num_computed_tokens` (tokens already cached -- added to the query
+length gives that sequence's own KV length), and writes one line per step
+to `artifacts/<replica>-<attempt>/paged-attention-rank<rank>.jsonl`, next
+to (never inside) the regular `steps-rank<rank>.jsonl`: `num_sequences`
+and a `[[length, count], ...]` histogram of the query lengths and of the
+KV lengths that step (`kernel_bench.paged_kv.lengths_histogram`), not the
+raw per-sequence lists -- a serving batch can hold thousands of sequences,
+and a `case_suggestion` needs only what `kernel_bench.paged_kv.
+expand_histogram` can rebuild from it, a distribution, not an ordered
+pairing. Reading `scheduler`/`requests`/`SchedulerOutput` this way is
+best-effort, not part of this module's "pinned, not best-effort" stance
+for `step`/`step_with_batch_queue` elsewhere: a scheduler shape this glue
+cannot read simply records nothing for that step, it never raises
+`VllmVersionError` the way an unrecognized `EngineCore` shape does.
+
+This hook never writes the file at all when it is not enabled (no empty
+file, no partial one); when it is enabled but an engine step schedules
+nothing, it writes no line for that step either, matching
+`accelbench_step.paged_attention.paged_attention_step`'s own no-op for
+zero sequences.
+
 ## What it does not do
 
 It does not decide `run_id`, `replica` or `attempt`; those come from the

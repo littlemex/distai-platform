@@ -47,6 +47,11 @@ def _add_case_args(p, mode):
                    help="GEMM: B stored as N x K (nk, default) or K x N (kn) row-major; A is M x K row-major")
     p.add_argument("--attn-layout", choices=("bshd", "bhsd"), default="bshd",
                    help="attention: Q, K, V stored as B x S x H x D (default) or B x H x S x D")
+    p.add_argument("--kv-layout", choices=("vllm",), default="vllm",
+                   help="paged_attention: the paged KV-cache's own memory layout (Issue #184); "
+                        "vllm (default, the only one implemented today): [num_blocks, block_size, "
+                        "2, kv_heads, D], K and V interleaved on one shared buffer, the layout "
+                        "vLLM's own attention backends use")
     p.add_argument("--phase", choices=shapes.PHASES, default="fwd",
                    help="attention rows outside the paper table: forward or backward")
     p.add_argument("--mask", choices=("noncausal", "causal"), default="noncausal",
@@ -347,6 +352,10 @@ def _list(op, backend_name="cuda"):
                     extra = ""
                     if name == "attention" and row.phase:
                         extra = f" {row.phase} {'causal' if row.causal else 'non-causal'}"
+                    elif name == "paged_attention":
+                        extra = f" {'causal' if row.causal else 'non-causal'}"
+                        if row.sliding_window is not None:
+                            extra += f" window={row.sliding_window}"
                     dims = " ".join(f"{k}={v}" for k, v in row.dims().items())
                     print(f"  {table:6s} {row.id:6s} {dims}{extra}")
     except suites.SuiteError as e:

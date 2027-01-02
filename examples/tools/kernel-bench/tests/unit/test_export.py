@@ -621,7 +621,8 @@ def test_shape_id_allow_list_matches_every_built_in_shape_exactly():
     this test before it can silently keep publishing a stale allow list
     or, worse, drop a newly-added built-in id as though it were a
     private, user-chosen one."""
-    real_ids = {s.id for s in shapes.all_rows("gemm")} | {s.id for s in shapes.all_rows("attention")}
+    real_ids = ({s.id for s in shapes.all_rows("gemm")} | {s.id for s in shapes.all_rows("attention")}
+                | {s.id for s in shapes.all_rows("paged_attention")})
     id_schema = record.SCHEMA["properties"]["shape"]["properties"]["id"]
     assert id_schema["x-public"] == "keep"
     schema_ids = set(id_schema["x-public-allow"]["enum"])

@@ -11,6 +11,7 @@ entry-point group; these tests call it directly, the same way vLLM's
 own plugin loader would, rather than installing this package and
 exercising real entry-point discovery."""
 
+import json
 import sys
 import types
 import warnings
@@ -21,8 +22,12 @@ from accelbench_step.vllm_hook import (
     CHECKED_VLLM_VERSIONS,
     STEP_METHOD_NAMES,
     VllmVersionError,
+    _computed_tokens_for,
     _general_plugin_entry_point,
+    _install_schedule_capture,
     _multiprocessing_would_spawn,
+    _paged_attention_hook_enabled,
+    _record_paged_attention_lengths,
     _stage_for,
     _v1_multiprocessing_enabled,
     _vllm_hook_enabled,
@@ -83,6 +88,74 @@ def _make_fake_engine_core_class(methods=("step",)):
     def _make_method(name):
         def method(self):
             self.calls += 1
+            return f"{name}-{self.calls}"
+        return method
+
+    for name in methods:
+        setattr(_EngineCore, name, _make_method(name))
+    return _EngineCore
+
+
+# ---- Issue #184: paged-attention scheduler-output fakes -----------------
+# _FakeScheduler above only has .waiting (_stage_for's own needs);
+# _computed_tokens_for/_install_schedule_capture/_record_paged_attention_
+# lengths also need .requests and a real .schedule(), which these add.
+
+class _FakeRequest:
+    """Stands in for vllm.v1.request.Request: only the one attribute
+    _computed_tokens_for reads."""
+
+    def __init__(self, num_computed_tokens):
+        self.num_computed_tokens = num_computed_tokens
+
+
+class _FakeSchedulerOutput:
+    """Stands in for vllm.v1.core.sched.output.SchedulerOutput: only the
+    one attribute _record_paged_attention_lengths reads."""
+
+    def __init__(self, num_scheduled_tokens):
+        self.num_scheduled_tokens = num_scheduled_tokens
+
+
+class _SchedulingFakeScheduler:
+    """A scheduler with a real ``.schedule()`` (returns one entry of
+    ``outputs`` per call, in order, falling back to an empty
+    ``_FakeSchedulerOutput`` once they run out) and ``.requests`` (a
+    plain ``{request_id: _FakeRequest}`` map) -- the shape
+    ``_install_schedule_capture``/``_record_paged_attention_lengths``
+    need, which ``_FakeScheduler`` (``.waiting`` only, for ``_stage_for``)
+    does not have."""
+
+    def __init__(self, requests=None, outputs=()):
+        self.requests = requests or {}
+        self._outputs = list(outputs)
+        self.waiting = []
+        self.calls = 0
+
+    def schedule(self):
+        output = self._outputs[self.calls] if self.calls < len(self._outputs) else _FakeSchedulerOutput({})
+        self.calls += 1
+        return output
+
+
+def _make_fake_engine_core_class_with_schedule(methods=("step",), outputs=(), requests=None):
+    """Like ``_make_fake_engine_core_class``, but every patched method
+    also calls ``self.scheduler.schedule()`` before returning -- the real
+    ``EngineCore.step``/``step_with_batch_queue`` both call
+    ``self.scheduler.schedule()`` internally, which is exactly the call
+    ``_install_schedule_capture`` means to intercept (see its own
+    docstring); a fake whose step methods never call ``schedule()`` at
+    all could not exercise that interception even once."""
+
+    class _EngineCore:
+        def __init__(self, waiting=()):
+            self.scheduler = _SchedulingFakeScheduler(requests=requests, outputs=outputs)
+            self.calls = 0
+
+    def _make_method(name):
+        def method(self):
+            self.calls += 1
+            self.scheduler.schedule()
             return f"{name}-{self.calls}"
         return method
 
@@ -533,3 +606,297 @@ def test_general_plugin_entry_point_raises_on_an_unchecked_vllm_version_when_ena
     monkeypatch.setitem(sys.modules, "vllm", _fake_vllm_module("0.1.0"))
     with pytest.raises(VllmVersionError, match="0.1.0"):
         _general_plugin_entry_point()
+
+
+# ---- Issue #184: _computed_tokens_for ------------------------------------
+
+def test_computed_tokens_for_reads_each_requests_own_num_computed_tokens():
+    engine = types.SimpleNamespace(scheduler=_SchedulingFakeScheduler(
+        requests={"req-a": _FakeRequest(32), "req-b": _FakeRequest(0)}))
+    assert _computed_tokens_for(engine, ["req-a", "req-b"]) == {"req-a": 32, "req-b": 0}
+
+
+def test_computed_tokens_for_omits_an_id_missing_from_requests():
+    engine = types.SimpleNamespace(scheduler=_SchedulingFakeScheduler(requests={"req-a": _FakeRequest(5)}))
+    assert _computed_tokens_for(engine, ["req-a", "req-missing"]) == {"req-a": 5}
+
+
+def test_computed_tokens_for_never_raises_with_no_scheduler_at_all():
+    engine = types.SimpleNamespace()
+    assert _computed_tokens_for(engine, ["req-a"]) == {}
+
+
+def test_computed_tokens_for_ignores_a_non_int_num_computed_tokens():
+    engine = types.SimpleNamespace(scheduler=_SchedulingFakeScheduler(
+        requests={"req-a": types.SimpleNamespace(num_computed_tokens="not-an-int")}))
+    assert _computed_tokens_for(engine, ["req-a"]) == {}
+
+
+# ---- Issue #184: _record_paged_attention_lengths -------------------------
+
+def test_record_paged_attention_lengths_calls_the_hook_with_resolved_lengths():
+    hook_calls = []
+    engine = types.SimpleNamespace(scheduler=_SchedulingFakeScheduler(
+        requests={"req-a": _FakeRequest(0), "req-b": _FakeRequest(17)}))
+    output = _FakeSchedulerOutput({"req-a": 5, "req-b": 1})
+    _record_paged_attention_lengths(engine, 3, output, lambda *a, **kw: hook_calls.append((a, kw)))
+    assert len(hook_calls) == 1
+    args, kwargs = hook_calls[0]
+    num_sequences, q_lens, kv_lens = args
+    assert num_sequences == 2
+    assert sorted(zip(q_lens, kv_lens)) == sorted([(5, 5), (1, 18)])
+    assert kwargs == {"step_n": 3}
+
+
+def test_record_paged_attention_lengths_is_a_no_op_for_empty_num_scheduled_tokens():
+    calls = []
+    engine = types.SimpleNamespace(scheduler=_SchedulingFakeScheduler())
+    output = _FakeSchedulerOutput({})
+    _record_paged_attention_lengths(engine, 0, output, lambda *a, **kw: calls.append((a, kw)))
+    assert calls == []
+
+
+def test_record_paged_attention_lengths_swallows_any_exception_from_the_hook():
+    # Instrumentation must never break the real step loop.
+    def _raising_hook(*a, **kw):
+        raise RuntimeError("boom")
+
+    engine = types.SimpleNamespace(scheduler=_SchedulingFakeScheduler(requests={"req-a": _FakeRequest(0)}))
+    output = _FakeSchedulerOutput({"req-a": 1})
+    _record_paged_attention_lengths(engine, 0, output, _raising_hook)  # must not raise
+
+
+def test_record_paged_attention_lengths_handles_a_scheduler_output_with_no_num_scheduled_tokens_at_all():
+    # A scheduler-output-shaped object this module has never seen (the
+    # attribute is simply missing) must not raise either.
+    calls = []
+    engine = types.SimpleNamespace(scheduler=_SchedulingFakeScheduler())
+    _record_paged_attention_lengths(engine, 0, types.SimpleNamespace(), lambda *a, **kw: calls.append((a, kw)))
+    assert calls == []
+
+
+# ---- Issue #184: _install_schedule_capture -------------------------------
+
+def test_install_schedule_capture_invokes_the_hook_when_schedule_is_called():
+    hook_calls = []
+    scheduler = _SchedulingFakeScheduler(
+        requests={"req-a": _FakeRequest(0)}, outputs=[_FakeSchedulerOutput({"req-a": 1})])
+    engine = types.SimpleNamespace(scheduler=scheduler)
+    restore = _install_schedule_capture(engine, 7, lambda *a, **kw: hook_calls.append((a, kw)))
+    result = engine.scheduler.schedule()
+    restore()
+    assert len(hook_calls) == 1 and hook_calls[0][1] == {"step_n": 7}
+    assert result is scheduler._outputs[0]  # the real return value passes through unchanged
+
+
+def test_install_schedule_capture_restore_undoes_the_wrap():
+    # Bound methods are not interned (instance.method is a fresh object
+    # on every access, even for the same underlying function/instance),
+    # so this compares with == (which bound methods define as
+    # __self__/__func__ equality), not is.
+    scheduler = _SchedulingFakeScheduler()
+    engine = types.SimpleNamespace(scheduler=scheduler)
+    original = scheduler.schedule
+    restore = _install_schedule_capture(engine, 0, lambda *a, **kw: None)
+    assert scheduler.schedule != original
+    restore()
+    assert scheduler.schedule == original
+
+
+def test_install_schedule_capture_is_a_no_op_with_no_scheduler_at_all():
+    engine = types.SimpleNamespace()
+    restore = _install_schedule_capture(engine, 0, lambda *a, **kw: None)
+    restore()  # must not raise
+
+
+def test_install_schedule_capture_is_a_no_op_when_the_scheduler_has_no_schedule_method():
+    engine = types.SimpleNamespace(scheduler=types.SimpleNamespace())
+    restore = _install_schedule_capture(engine, 0, lambda *a, **kw: None)
+    restore()  # must not raise
+
+
+# ---- Issue #184: patch_engine_core_step/patch_engine_core's own
+# paged_attention_hook wiring (end to end against a fake EngineCore whose
+# step() itself calls scheduler.schedule(), the way the real one does) ----
+
+def test_patch_engine_core_step_calls_the_paged_attention_hook_when_the_step_schedules():
+    hook_calls = []
+    outputs = [_FakeSchedulerOutput({"req-a": 5, "req-b": 1})]
+    requests = {"req-a": _FakeRequest(0), "req-b": _FakeRequest(17)}
+    cls = _make_fake_engine_core_class_with_schedule(outputs=outputs, requests=requests)
+    log = []
+    patch_engine_core_step(cls, _recorder(log, "step"), _recorder(log, "phase"),
+                            paged_attention_hook=lambda *a, **kw: hook_calls.append((a, kw)))
+    engine = cls(waiting=[])
+    engine.step()
+    assert len(hook_calls) == 1
+    args, kwargs = hook_calls[0]
+    num_sequences, q_lens, kv_lens = args
+    assert num_sequences == 2
+    assert sorted(q_lens) == [1, 5]
+    assert kwargs["step_n"] == 0
+
+
+def test_patch_engine_core_step_restores_the_original_schedule_after_the_call():
+    outputs = [_FakeSchedulerOutput({"req-a": 1})]
+    requests = {"req-a": _FakeRequest(0)}
+    cls = _make_fake_engine_core_class_with_schedule(outputs=outputs, requests=requests)
+    log = []
+    patch_engine_core_step(cls, _recorder(log, "step"), _recorder(log, "phase"),
+                            paged_attention_hook=lambda *a, **kw: None)
+    engine = cls(waiting=[])
+    original_schedule = engine.scheduler.schedule
+    engine.step()
+    # Bound methods are not interned, so this compares with == (see
+    # test_install_schedule_capture_restore_undoes_the_wrap's own note),
+    # not is.
+    assert engine.scheduler.schedule == original_schedule  # unwrapped again, not left wrapped
+
+
+def test_patch_engine_core_step_without_a_paged_attention_hook_never_touches_schedule():
+    # paged_attention_hook=None (the default) must leave every existing
+    # call site -- none of which pass this argument at all -- with
+    # exactly the old behaviour: no wrap attempted at all.
+    outputs = [_FakeSchedulerOutput({"req-a": 1})]
+    requests = {"req-a": _FakeRequest(0)}
+    cls = _make_fake_engine_core_class_with_schedule(outputs=outputs, requests=requests)
+    log = []
+    patch_engine_core_step(cls, _recorder(log, "step"), _recorder(log, "phase"))
+    engine = cls(waiting=[])
+    original_schedule = engine.scheduler.schedule
+    engine.step()
+    assert engine.scheduler.schedule == original_schedule  # bound methods are not interned; compare by ==
+
+
+def test_patch_engine_core_threads_the_paged_attention_hook_to_every_patched_name():
+    hook_calls = []
+    outputs = [_FakeSchedulerOutput({"req-a": 1}), _FakeSchedulerOutput({"req-a": 1, "req-b": 1})]
+    requests = {"req-a": _FakeRequest(0), "req-b": _FakeRequest(0)}
+    cls = _make_fake_engine_core_class_with_schedule(methods=STEP_METHOD_NAMES, outputs=outputs, requests=requests)
+    log = []
+    patch_engine_core(cls, _recorder(log, "step"), _recorder(log, "phase"),
+                       paged_attention_hook=lambda *a, **kw: hook_calls.append((a, kw)))
+    engine = cls(waiting=[])
+    engine.step()
+    engine.step_with_batch_queue()
+    assert len(hook_calls) == 2
+    assert hook_calls[0][0][0] == 1  # first step scheduled req-a alone
+    assert hook_calls[1][0][0] == 2  # second step scheduled both
+
+
+# ---- Issue #184: _paged_attention_hook_enabled ---------------------------
+
+def test_paged_attention_hook_enabled_only_by_the_literal_string_one():
+    assert _paged_attention_hook_enabled({"ACCELBENCH_PAGED_ATTENTION_HOOK": "1"}) is True
+    assert _paged_attention_hook_enabled({}) is False
+    assert _paged_attention_hook_enabled({"ACCELBENCH_PAGED_ATTENTION_HOOK": "0"}) is False
+    assert _paged_attention_hook_enabled({"ACCELBENCH_PAGED_ATTENTION_HOOK": "true"}) is False
+
+
+# ---- Issue #184: install(paged_attention=True) end to end, writing a
+# real histogram line via the real accelbench_step.paged_attention ----
+
+def test_install_with_paged_attention_writes_a_real_histogram_line(monkeypatch, tmp_path):
+    checked_version = CHECKED_VLLM_VERSIONS[0]
+    monkeypatch.setitem(sys.modules, "vllm", _fake_vllm_module(checked_version))
+    requests = {"req-a": _FakeRequest(0), "req-b": _FakeRequest(17)}
+    outputs = [_FakeSchedulerOutput({"req-a": 5, "req-b": 1})]
+    core_mod = types.ModuleType("vllm.v1.engine.core")
+    core_mod.EngineCore = _make_fake_engine_core_class_with_schedule(outputs=outputs, requests=requests)
+    monkeypatch.setitem(sys.modules, "vllm.v1.engine.core", core_mod)
+    monkeypatch.setitem(sys.modules, "vllm.v1", types.ModuleType("vllm.v1"))
+    monkeypatch.setitem(sys.modules, "vllm.v1.engine", types.ModuleType("vllm.v1.engine"))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("ACCELBENCH_RUN_ID", "run-1")
+    monkeypatch.setenv("ACCELBENCH_REPLICA", "0")
+    monkeypatch.setenv("ACCELBENCH_ATTEMPT", "a1")
+    monkeypatch.setenv("RANK", "0")
+    import accelbench_step
+    from accelbench_step import paged_attention as pa
+
+    try:
+        install(paged_attention=True)
+        engine = core_mod.EngineCore(waiting=[])
+        engine.step()
+        lines = [json.loads(line) for line in
+                 (tmp_path / "artifacts" / "0-a1" / "paged-attention-rank0.jsonl")
+                 .read_text(encoding="utf-8").splitlines() if line.strip()]
+        assert len(lines) == 1
+        assert lines[0]["num_sequences"] == 2
+        assert sorted(q for q, _count in lines[0]["q_lens_histogram"] for _ in range(_count)) == [1, 5]
+        assert sorted(kv for kv, _count in lines[0]["kv_lens_histogram"] for _ in range(_count)) == [5, 18]
+    finally:
+        accelbench_step.close()
+        pa.close()
+
+
+def test_install_without_paged_attention_writes_no_histogram_file(monkeypatch, tmp_path):
+    # paged_attention=False (the default) must not create the sibling
+    # file at all, not merely leave it empty.
+    checked_version = CHECKED_VLLM_VERSIONS[0]
+    monkeypatch.setitem(sys.modules, "vllm", _fake_vllm_module(checked_version))
+    requests = {"req-a": _FakeRequest(0)}
+    outputs = [_FakeSchedulerOutput({"req-a": 1})]
+    core_mod = types.ModuleType("vllm.v1.engine.core")
+    core_mod.EngineCore = _make_fake_engine_core_class_with_schedule(outputs=outputs, requests=requests)
+    monkeypatch.setitem(sys.modules, "vllm.v1.engine.core", core_mod)
+    monkeypatch.setitem(sys.modules, "vllm.v1", types.ModuleType("vllm.v1"))
+    monkeypatch.setitem(sys.modules, "vllm.v1.engine", types.ModuleType("vllm.v1.engine"))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("ACCELBENCH_RUN_ID", "run-1")
+    monkeypatch.setenv("ACCELBENCH_REPLICA", "0")
+    monkeypatch.setenv("ACCELBENCH_ATTEMPT", "a1")
+    monkeypatch.setenv("RANK", "0")
+    import accelbench_step
+
+    try:
+        install()  # paged_attention=False by default
+        engine = core_mod.EngineCore(waiting=[])
+        engine.step()
+        assert not (tmp_path / "artifacts" / "0-a1" / "paged-attention-rank0.jsonl").exists()
+        assert (tmp_path / "artifacts" / "0-a1" / "steps-rank0.jsonl").exists()
+    finally:
+        accelbench_step.close()
+
+
+def test_general_plugin_entry_point_with_both_env_vars_writes_a_real_histogram_line(monkeypatch, tmp_path):
+    monkeypatch.setenv("ACCELBENCH_VLLM_HOOK", "1")
+    monkeypatch.setenv("ACCELBENCH_PAGED_ATTENTION_HOOK", "1")
+    requests = {"req-a": _FakeRequest(0)}
+    outputs = [_FakeSchedulerOutput({"req-a": 1})]
+    core_mod = _install_with_a_working_fake_engine_core(monkeypatch, tmp_path)
+    core_mod.EngineCore = _make_fake_engine_core_class_with_schedule(outputs=outputs, requests=requests)
+    monkeypatch.setitem(sys.modules, "vllm.v1.engine.core", core_mod)
+    import accelbench_step
+    from accelbench_step import paged_attention as pa
+
+    try:
+        _general_plugin_entry_point()
+        engine = core_mod.EngineCore(waiting=[])
+        engine.step()
+        assert (tmp_path / "artifacts" / "0-a1" / "paged-attention-rank0.jsonl").exists()
+    finally:
+        accelbench_step.close()
+        pa.close()
+
+
+def test_general_plugin_entry_point_with_only_the_vllm_hook_env_var_writes_no_histogram_file(
+        monkeypatch, tmp_path):
+    # ACCELBENCH_PAGED_ATTENTION_HOOK unset: opting into the step/phase
+    # hook alone must not also opt into the histogram hook.
+    monkeypatch.setenv("ACCELBENCH_VLLM_HOOK", "1")
+    monkeypatch.delenv("ACCELBENCH_PAGED_ATTENTION_HOOK", raising=False)
+    requests = {"req-a": _FakeRequest(0)}
+    outputs = [_FakeSchedulerOutput({"req-a": 1})]
+    core_mod = _install_with_a_working_fake_engine_core(monkeypatch, tmp_path)
+    core_mod.EngineCore = _make_fake_engine_core_class_with_schedule(outputs=outputs, requests=requests)
+    monkeypatch.setitem(sys.modules, "vllm.v1.engine.core", core_mod)
+    import accelbench_step
+
+    try:
+        _general_plugin_entry_point()
+        engine = core_mod.EngineCore(waiting=[])
+        engine.step()
+        assert not (tmp_path / "artifacts" / "0-a1" / "paged-attention-rank0.jsonl").exists()
+    finally:
+        accelbench_step.close()

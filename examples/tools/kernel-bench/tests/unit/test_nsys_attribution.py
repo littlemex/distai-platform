@@ -24,6 +24,7 @@ from accelbench_attribution.nsys_attribution import (
     _BENCH_DTYPES,
     NsysAttributionError,
     _case_suggestion,
+    _paged_attention_suggestion_from_histogram,
     _parse_aten_text,
     _pid_of,
     _sweep_aten_ranges,
@@ -1007,6 +1008,108 @@ def test_top_kernels_row_maps_vllm_varlen_fwd_to_no_case_with_a_reason():
     assert top["case_suggestion"] is None
     assert top["case_suggestion_unavailable"] is not None
     assert "total_q=1" in top["case_suggestion_unavailable"]
+
+
+# ---- Issue #184: paged_attention case suggestion from a per-step
+# histogram (attribute()'s own paged_attention_histograms) --------------
+
+def test_attribute_uses_a_matching_histogram_to_build_a_real_case_suggestion():
+    sample = _real_varlen_fwd_samples()["single-sequence-single-token-decode (b=1, s_q=1)"]
+    conn = _base_fixture()
+    _aten_range(conn, 1600, 2000, sample["text"])
+    _runtime_call(conn, correlation_id=1, start=1800, end=1810)
+    _kernel(conn, correlation_id=1, start=0, end=100, name_string_id=3)
+    # _base_fixture's step/phase NVTX ranges are pushed on globalTid=1,
+    # which _pid_of decodes to pid 0; the fixture's own step number is 7
+    # (see _base_fixture's own docstring) -- histograms is keyed by
+    # exactly that (pid, step) pair, the same real identity
+    # PagedAttentionStepWriter.write_step stamps every line with.
+    histograms = {(0, 7): (1, [[1, 1]], [[33, 1]])}
+    data = attribute(conn, paged_attention_histograms=histograms)
+    row = next(r for r in data["per_interval"] if (r["step"], r["phase"]) == (7, "forward"))
+    top = row["top_kernels"][0]
+    assert top["case_suggestion_unavailable"] is None
+    suggestion = top["case_suggestion"]
+    assert suggestion["op"] == "paged_attention"
+    assert suggestion["shapes"] is None  # no inline token for this op
+    row_suggestion = suggestion["suite_row"]
+    assert row_suggestion["num_sequences"] == 1
+    assert row_suggestion["q_lens"] == [1]
+    assert row_suggestion["kv_lens"] == [33]
+    assert row_suggestion["q_heads"] == row_suggestion["kv_heads"] == 14
+    assert row_suggestion["D"] == 64
+
+
+def test_attribute_falls_back_to_the_reason_when_no_histogram_matches_this_pid_and_step():
+    sample = _real_varlen_fwd_samples()["single-sequence-single-token-decode (b=1, s_q=1)"]
+    conn = _base_fixture()
+    _aten_range(conn, 1600, 2000, sample["text"])
+    _runtime_call(conn, correlation_id=1, start=1800, end=1810)
+    _kernel(conn, correlation_id=1, start=0, end=100, name_string_id=3)
+    histograms = {(0, 999): (1, [[1, 1]], [[33, 1]])}  # wrong step -- never matches (0, 7)
+    data = attribute(conn, paged_attention_histograms=histograms)
+    row = next(r for r in data["per_interval"] if (r["step"], r["phase"]) == (7, "forward"))
+    top = row["top_kernels"][0]
+    assert top["case_suggestion"] is None
+    assert "would let this turn into a real" in top["case_suggestion_unavailable"]
+
+
+def test_attribute_without_paged_attention_histograms_keeps_the_old_behaviour():
+    sample = _real_varlen_fwd_samples()["single-sequence-single-token-decode (b=1, s_q=1)"]
+    conn = _base_fixture()
+    _aten_range(conn, 1600, 2000, sample["text"])
+    _runtime_call(conn, correlation_id=1, start=1800, end=1810)
+    _kernel(conn, correlation_id=1, start=0, end=100, name_string_id=3)
+    data = attribute(conn)  # paged_attention_histograms=None, the default
+    row = next(r for r in data["per_interval"] if (r["step"], r["phase"]) == (7, "forward"))
+    assert row["top_kernels"][0]["case_suggestion"] is None
+
+
+# ---- Issue #184: _paged_attention_suggestion_from_histogram directly ----
+
+def test_paged_attention_suggestion_from_histogram_pairs_sorted_ascending():
+    suggestion = _paged_attention_suggestion_from_histogram(
+        (2, [[1, 1], [5, 1]], [[5, 1], [17, 1]]), total_q=6, q_heads=8, head_dim=64, block_size=16, base={})
+    assert suggestion["suite_row"]["q_lens"] == [1, 5]
+    assert suggestion["suite_row"]["kv_lens"] == [5, 17]
+    assert suggestion["suite_row"]["causal"] is True
+    assert suggestion["suite_row"]["sliding_window"] is None
+
+
+def test_paged_attention_suggestion_from_histogram_assumes_no_gqa():
+    suggestion = _paged_attention_suggestion_from_histogram(
+        (1, [[5, 1]], [[5, 1]]), total_q=5, q_heads=8, head_dim=64, block_size=16, base={})
+    assert suggestion["suite_row"]["q_heads"] == suggestion["suite_row"]["kv_heads"] == 8
+
+
+def test_paged_attention_suggestion_from_histogram_is_none_without_a_histogram():
+    assert _paged_attention_suggestion_from_histogram(
+        None, total_q=1, q_heads=1, head_dim=1, block_size=16, base={}) is None
+
+
+def test_paged_attention_suggestion_from_histogram_is_none_without_a_block_size():
+    assert _paged_attention_suggestion_from_histogram(
+        (1, [[1, 1]], [[1, 1]]), total_q=1, q_heads=1, head_dim=1, block_size=None, base={}) is None
+
+
+def test_paged_attention_suggestion_from_histogram_is_none_when_total_q_disagrees():
+    # The histogram's own q_lens sum to 5, not this call's real total_q=1
+    # -- reporting nothing is preferred over a suggestion that disagrees
+    # with the very call it claims to describe.
+    assert _paged_attention_suggestion_from_histogram(
+        (1, [[5, 1]], [[5, 1]]), total_q=1, q_heads=1, head_dim=1, block_size=16, base={}) is None
+
+
+def test_paged_attention_suggestion_from_histogram_is_none_when_num_sequences_disagrees():
+    assert _paged_attention_suggestion_from_histogram(
+        (2, [[5, 1]], [[5, 1]]), total_q=5, q_heads=1, head_dim=1, block_size=16, base={}) is None
+
+
+def test_paged_attention_suggestion_from_histogram_threads_base_through():
+    suggestion = _paged_attention_suggestion_from_histogram(
+        (1, [[5, 1]], [[5, 1]]), total_q=5, q_heads=1, head_dim=1, block_size=16,
+        base={"dtype": "bf16", "layout": None})
+    assert suggestion["dtype"] == "bf16" and suggestion["layout"] is None
 
 
 def test_case_suggestion_is_none_for_an_op_outside_the_mapping():

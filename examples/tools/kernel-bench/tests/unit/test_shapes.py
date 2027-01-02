@@ -151,3 +151,83 @@ def test_shape_key_and_case_id_do_not_change_with_a_rows_origin():
            == record.compute_shape_key("gemm", shapes.shape_record(without_origin), "bf16", layout))
     assert (record.compute_case_id("gemm", shapes.shape_record(with_origin), "bf16", layout, dist)
            == record.compute_case_id("gemm", shapes.shape_record(without_origin), "bf16", layout, dist))
+
+
+# -- PagedAttentionShape (Issue #184) --
+
+PAGED_SMOKE = {r.id: r for r in shapes.PAGED_ATTENTION_TABLES["smoke"]}
+
+
+def test_paged_attention_smoke_table_has_the_three_shipped_rows():
+    assert set(PAGED_SMOKE) == {"PS1", "PS2", "PS3"}
+
+
+def test_paged_attention_ps1_is_a_single_sequence_decode():
+    r = PAGED_SMOKE["PS1"]
+    assert (r.num_sequences, r.q_heads, r.kv_heads, r.D, r.block_size) == (1, 8, 2, 64, 16)
+    assert r.causal is True
+    assert r.sliding_window is None
+    assert r.q_lens == (1,)
+    assert r.kv_lens == (33,)
+
+
+def test_paged_attention_ps2_is_a_mixed_prefill_and_decode_gqa_batch():
+    r = PAGED_SMOKE["PS2"]
+    assert r.num_sequences == 3
+    assert (r.q_heads, r.kv_heads) == (8, 2)
+    assert r.q_lens == (5, 1, 1)
+    assert r.kv_lens == (5, 17, 40)
+
+
+def test_paged_attention_ps3_has_a_sliding_window():
+    r = PAGED_SMOKE["PS3"]
+    assert r.sliding_window == 16
+    assert r.q_heads == r.kv_heads == 4
+
+
+def test_paged_attention_dims():
+    r = PAGED_SMOKE["PS1"]
+    assert r.dims() == {"num_sequences": 1, "q_heads": 8, "kv_heads": 2, "D": 64, "block_size": 16}
+
+
+def test_paged_attention_flops_matches_paged_kv_paged_attention_flops():
+    paged_kv = load("paged_kv")
+    r = PAGED_SMOKE["PS2"]
+    assert r.flops() == paged_kv.paged_attention_flops(
+        list(r.q_lens), list(r.kv_lens), r.q_heads, r.D, r.causal, r.sliding_window)
+
+
+def test_paged_attention_shape_record_carries_causal_window_and_seq_lens():
+    row = shapes.PagedAttentionShape("PSX", 2, 4, 2, 32, 8, True, 16, (1, 3), (10, 12), "smoke")
+    rec = shapes.shape_record(row)
+    assert rec["causal"] is True
+    assert rec["sliding_window"] == 16
+    assert rec["seq_lens"] == {"q": [1, 3], "kv": [10, 12]}
+    assert "phase" not in rec  # attention-only field; paged_attention has no phase/backward
+
+
+def test_paged_attention_shape_record_never_carries_origin():
+    with_origin = shapes.PagedAttentionShape(
+        "PSX", 1, 1, 1, 32, 8, True, None, (1,), (1,), "smoke", origin={"run_id": "wl-1"})
+    without_origin = shapes.PagedAttentionShape("PSX", 1, 1, 1, 32, 8, True, None, (1,), (1,), "smoke", origin=None)
+    assert shapes.shape_record(with_origin) == shapes.shape_record(without_origin)
+    assert "origin" not in shapes.shape_record(with_origin)
+
+
+def test_paged_attention_resolve_by_row_id_and_table_name():
+    assert [r.id for r in shapes.resolve("paged_attention", "PS1")] == ["PS1"]
+    assert {r.id for r in shapes.resolve("paged_attention", "smoke")} == {"PS1", "PS2", "PS3"}
+
+
+def test_paged_attention_resolve_rejects_an_explicit_dimensions_token():
+    # Unlike gemm (MxNxK) and attention (BxHxSxD), paged_attention has no
+    # inline shorthand: q_lens/kv_lens (one entry per sequence) have no
+    # short form a single AxBxCxD-style token could hold. A token that
+    # looks like one is still rejected as "unknown", the same as any
+    # other token that is not a table name or a row ID.
+    with pytest.raises(ValueError):
+        shapes.resolve("paged_attention", "1x8x2x64x16")
+
+
+def test_op_enum_includes_paged_attention():
+    assert shapes.OPS == ("gemm", "attention", "paged_attention")

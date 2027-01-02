@@ -1,0 +1,187 @@
+"""accelbench_step's paged_attention hook (Issue #184, RFC #169 section
+14): writes, per engine step, the sequence count and the query/KV
+length histogram a workload's own scheduler already knows -- never read
+from a tensor shape, which cannot carry it. The motivating example
+(``kernel_bench``'s own Issue #184): vLLM's paged-attention kernel shares
+one fixed-size KV-cache buffer on every call, so a profiler's shapes-only
+capture (``nsys profile --pytorch=autograd-shapes-nvtx``) can see how many
+blocks exist, never how much of them any one sequence actually attends
+to -- that information exists only in the scheduler's own output, in
+values, not shapes.
+
+Two layers, the same split every other ``accelbench_step`` module keeps
+(``vllm_hook.py``'s own module docstring): ``sequence_lengths_from_
+scheduler_output`` below takes plain, duck-typed mappings and imports
+nothing beyond the standard library (plus ``kernel_bench.paged_kv``,
+itself standard-library-only), so a unit test can check it directly, with
+no vllm or torch installed at all, against a fake scheduler output's
+shape; only ``vllm_hook.py``'s own installation glue imports the real
+vllm package.
+
+A separate file, not a new "kind" of line in the existing steps file
+(``accelbench_step/writer.py``'s ``steps-rank<rank>.jsonl``):
+``accelbench_attribution.stepfiles.read_step_file`` already checks every
+non-``clock_pair`` line there has the step/phase interval shape
+(``run_id``/``replica``/``attempt``/``rank``/``step``/``phase``/
+``start_ns``/``end_ns``) and that every line shares one
+``(run_id, replica, attempt, rank, pid)`` identity; mixing in a
+histogram-shaped line would either break that check for every existing
+reader of that file, or need it loosened there just for this one new
+shape. ``paged-attention-rank<rank>.jsonl``, written next to it under the
+same ``artifacts/<replica>-<attempt>/`` directory, keeps both files'
+readers simple.
+"""
+
+import json
+import os
+import threading
+
+from kernel_bench import ids as kb_ids
+from kernel_bench.paged_kv import lengths_histogram
+
+from .nvtx_names import PAGED_ATTENTION_STEP_SCHEMA as SCHEMA
+
+__all__ = ["sequence_lengths_from_scheduler_output", "paged_attention_step", "close"]
+
+
+def sequence_lengths_from_scheduler_output(num_scheduled_tokens, computed_tokens):
+    """``(num_sequences, q_lens, kv_lens)`` read from a vLLM v1
+    ``SchedulerOutput``-shaped pair of mappings, never from a tensor.
+
+    ``num_scheduled_tokens``: ``{request_id: int}``, vLLM's own
+    ``SchedulerOutput.num_scheduled_tokens`` -- how many *new* tokens this
+    step schedules for each request, i.e. that sequence's own ``q_len``
+    this step. ``computed_tokens``: ``{request_id: int}``, read from each
+    scheduled request's own ``num_computed_tokens`` -- how many tokens
+    were already in that sequence's KV cache *before* this step.
+
+    A sequence's own ``kv_len`` is ``computed_tokens.get(request_id, 0) +
+    q_len``: the context it attends to this step, already-cached tokens
+    plus the new ones this step itself writes (the same ``kv_len``
+    convention ``kernel_bench.shapes.PagedAttentionShape`` and
+    ``kernel_bench.paged_kv.paged_attention_flops`` use: it is never
+    smaller than ``q_len``, since it always includes the new tokens
+    themselves). ``computed_tokens`` need not carry an entry for every
+    key of ``num_scheduled_tokens`` -- a request scheduled for the first
+    time has no prior context at all, read as 0, not a ``KeyError``.
+
+    Returns ``(0, [], [])`` for an empty ``num_scheduled_tokens`` (an
+    engine step that scheduled nothing at all -- legal, if unusual; the
+    caller decides whether an empty step is still worth a histogram
+    line, see ``paged_attention_step``)."""
+    q_lens = list(num_scheduled_tokens.values())
+    kv_lens = [computed_tokens.get(req_id, 0) + q_len for req_id, q_len in num_scheduled_tokens.items()]
+    return len(q_lens), q_lens, kv_lens
+
+
+class PagedAttentionStepWriter:
+    """One rank's ``paged-attention-rank<rank>.jsonl`` (see the module
+    docstring for why this is a separate file). Opens (creating parent
+    directories) in append mode; every line is independent (unlike the
+    steps file, there is no required first "clock_pair" line, since a
+    histogram line carries no wall-clock interval to convert between
+    clocks for in the first place) -- but every line still carries this
+    writer's own ``(run_id, replica, attempt, rank)`` identity, the same
+    fields the steps file's own reader checks, so a consumer that joins
+    the two files by identity never has to guess which one wrote which
+    line under which process."""
+
+    def __init__(self, path, run_id, replica, attempt, rank):
+        self.path = path
+        self.run_id, self.replica, self.attempt, self.rank = run_id, replica, attempt, rank
+        parent = os.path.dirname(path)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        self._fh = open(path, "a", encoding="utf-8")
+
+    def write_step(self, step_n, num_sequences, q_lens_histogram, kv_lens_histogram):
+        self._fh.write(json.dumps({
+            "schema": SCHEMA, "run_id": self.run_id, "replica": self.replica, "attempt": self.attempt,
+            "rank": self.rank, "pid": os.getpid(), "step": step_n, "num_sequences": num_sequences,
+            "q_lens_histogram": q_lens_histogram, "kv_lens_histogram": kv_lens_histogram,
+        }, separators=(", ", ": ")) + "\n")
+        self._fh.flush()
+
+    def close(self):
+        self._fh.close()
+
+
+_lock = threading.Lock()
+_state = {"writer": None, "identity": None}
+
+
+def _identity(environ):
+    # Mirrors accelbench_step._writer_for's own identity read
+    # (run_id/attempt validated against the Pod-label-safe id rule,
+    # replica/rank defaulted to 0 when unset) -- the two writers open
+    # under the same identity for the same process, by construction, so
+    # a consumer joining both files by (run_id, replica, attempt, rank)
+    # never sees a mismatch that the steps file's own writer would not
+    # also have produced.
+    from . import _default_attempt, _env_rank, _env_replica  # accelbench_step's own helpers, same package
+
+    raw = kb_ids.env_run_identity(environ)
+    if raw["run_id"] is None:
+        raise kb_ids.RunIdentityError(
+            "ACCELBENCH_RUN_ID is not set; accelbench_step.paged_attention needs it to write the "
+            "paged-attention step file's run_id field (RFC #169 section 14, Issue #184)")
+    kb_ids.validate_run_id(raw["run_id"])
+    attempt = raw["attempt"] if raw["attempt"] is not None else _default_attempt()
+    kb_ids.validate_run_id(attempt)
+    replica = _env_replica(environ)
+    return {"run_id": raw["run_id"], "replica": replica if replica is not None else 0,
+            "attempt": attempt, "rank": _env_rank(environ)}
+
+
+def _writer_for(environ):
+    environ = os.environ if environ is None else environ
+    identity = _identity(environ)
+    with _lock:
+        if _state["writer"] is None or _state["identity"] != identity:
+            path = os.path.join("artifacts", f"{identity['replica']}-{identity['attempt']}",
+                                f"paged-attention-rank{identity['rank']}.jsonl")
+            old = _state["writer"]
+            _state["writer"] = PagedAttentionStepWriter(path, identity["run_id"], identity["replica"],
+                                                         identity["attempt"], identity["rank"])
+            _state["identity"] = identity
+            if old is not None:
+                old.close()
+        return _state["writer"]
+
+
+def close():
+    """Close the process-wide paged-attention step writer, if one was
+    opened (mirrors ``accelbench_step.close``)."""
+    with _lock:
+        if _state["writer"] is not None:
+            _state["writer"].close()
+        _state["writer"] = None
+        _state["identity"] = None
+
+
+def paged_attention_step(num_sequences, q_lens, kv_lens, step_n=None, environ=None):
+    """Write one paged-attention histogram line for the current engine
+    step (RFC #169 section 14, Issue #184): ``num_sequences`` and the
+    ``kernel_bench.paged_kv.lengths_histogram`` of ``q_lens``/``kv_lens``
+    (raw per-sequence lists in, a histogram out -- see that function's
+    own docstring for why a histogram, not the raw lists, is what a later
+    ``nsys-step-attribution`` case suggestion needs).
+
+    ``step_n`` defaults to the innermost enclosing ``accelbench_step.
+    step(...)``'s own number (the same ``contextvars.ContextVar``
+    ``accelbench_step.phase`` already reads for the same purpose), so a
+    caller already inside ``with step(n):`` need not repeat it; pass it
+    explicitly when this is called from outside any enclosing ``step``
+    (for example a hook that reads the scheduler's own output before
+    ``step()``'s own context manager has opened).
+
+    A no-op for ``num_sequences == 0``: an engine step that scheduled
+    nothing at all has no paged_attention shape to suggest and nothing a
+    histogram-to-case conversion could do with an empty list either."""
+    if num_sequences == 0:
+        return
+    from . import _current_step  # accelbench_step's own step-number ContextVar
+
+    resolved_step = step_n if step_n is not None else _current_step.get()
+    writer = _writer_for(environ)
+    writer.write_step(resolved_step, num_sequences, lengths_histogram(q_lens), lengths_histogram(kv_lens))

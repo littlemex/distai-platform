@@ -10,6 +10,14 @@ docstring): ``<out-dir>/derived/<replica>-<attempt>/<n>/
         --run-id RUN --attempt ATTEMPT --out-dir RUN_DIR --sqlite profile.sqlite \\
         --report profile.nsys-rep
 
+    # nsys, with the optional per-step paged-attention histogram (Issue #184):
+    # a _vllm_fa2_C::varlen_fwd kernel's case_suggestion then uses the real
+    # per-step query/KV lengths instead of case_suggestion_unavailable.
+    # Repeat --paged-attention-steps once per rank in a multi-rank capture.
+    python -m accelbench_attribution attribute --extractor nsys \\
+        --run-id RUN --attempt ATTEMPT --out-dir RUN_DIR --sqlite profile.sqlite \\
+        --report profile.nsys-rep --paged-attention-steps paged-attention-rank0.jsonl
+
     python -m accelbench_attribution attribute --extractor cpu \\
         --run-id RUN --out-dir RUN_DIR --steps steps-rank0.jsonl \\
         --perf perf.script --pyspy pyspy.chrometrace.json \\
@@ -59,7 +67,7 @@ import sys
 from kernel_bench import ids as kb_ids
 
 from . import cpu_attribution, derived, nsys_attribution, summary
-from .stepfiles import IntervalIndex, StepFileError, read_step_file
+from .stepfiles import IntervalIndex, StepFileError, read_paged_attention_step_file, read_step_file
 
 EXIT_OK, EXIT_REFUSED, EXIT_ARGS = 0, 1, 2
 
@@ -91,6 +99,13 @@ def _parser():
     a.add_argument("--n", type=int, default=None, help="default: the next unused derived file number")
     a.add_argument("--sqlite", help="nsys: the `nsys export --type sqlite` database")
     a.add_argument("--steps", help="cpu: one rank's steps-rank<rank>.jsonl")
+    a.add_argument("--paged-attention-steps", action="append", default=None,
+                    help="nsys only (Issue #184): one rank's paged-attention-rank<rank>.jsonl "
+                         "(accelbench_step.paged_attention), repeatable for more than one rank in "
+                         "one capture. Lets a _vllm_fa2_C::varlen_fwd-named kernel's "
+                         "case_suggestion use the real per-step query/KV length histogram instead "
+                         "of case_suggestion_unavailable; every other kernel is unaffected. "
+                         "Optional -- omit it to keep the previous, shapes-only behaviour")
     a.add_argument("--perf", help="cpu: perf script output (perf record -e task-clock -k "
                                    "CLOCK_MONOTONIC; perf script -F "
                                    "comm,pid,tid,time,period,event,ip,sym,dso)")
@@ -135,14 +150,44 @@ def _validate_ids(opts, p):
         _validate_id(opts.attempt, p)
 
 
+def _paged_attention_histograms(paths):
+    """``{(pid, step): (num_sequences, q_lens_histogram,
+    kv_lens_histogram)}`` merged from every ``--paged-attention-steps``
+    path given (one file per rank; a capture with several ranks repeats
+    the flag once per rank's own file). ``None``/empty when no such path
+    was given, matching ``nsys_attribution.attribute``'s own default.
+
+    Two different ranks' files naming the same ``(pid, step)`` -- which
+    should never happen, since ``pid`` is each rank's own real OS pid --
+    is refused rather than silently letting the later file's row win:
+    that would hide a real identity mix-up (the same file passed twice,
+    or two ranks that, implausibly, shared a pid) behind an ordinary-
+    looking result."""
+    if not paths:
+        return None
+    out = {}
+    for path in paths:
+        for row in read_paged_attention_step_file(path):
+            key = (row.get("pid"), row.get("step"))
+            if key in out:
+                raise StepFileError(
+                    f"--paged-attention-steps {path!r}: (pid, step) {key!r} was already seen in "
+                    "another --paged-attention-steps file; each rank's own pid is expected to be "
+                    "unique within one capture, so this looks like the same file given twice or "
+                    "two ranks that unexpectedly shared a pid")
+            out[key] = (row.get("num_sequences"), row.get("q_lens_histogram"), row.get("kv_lens_histogram"))
+    return out
+
+
 def _run_nsys(opts, p):
     if not opts.report:
         p.error("--extractor nsys needs --report (the .nsys-rep this --sqlite export came from; "
                 "without it, the derived file's sha256 would silently name the SQLite export "
                 "instead of the report named in the record's artifacts[])")
+    paged_attention_histograms = _paged_attention_histograms(opts.paged_attention_steps)
     conn = sqlite3.connect(f"file:{opts.sqlite}?mode=ro", uri=True)
     try:
-        data = nsys_attribution.attribute(conn, pid=opts.pid)
+        data = nsys_attribution.attribute(conn, pid=opts.pid, paged_attention_histograms=paged_attention_histograms)
     finally:
         conn.close()
     report_sha256 = derived.sha256_of_file(opts.report)
@@ -268,6 +313,9 @@ def main(argv=None):
         p.error("--extractor nsys needs --sqlite")
     if opts.extractor == "cpu" and not opts.steps:
         p.error("--extractor cpu needs --steps")
+    if opts.extractor == "cpu" and opts.paged_attention_steps:
+        p.error("--paged-attention-steps is nsys-only (Issue #184): --extractor cpu attributes "
+                "sampled CPU time, which has no case_suggestion for this to improve")
     if opts.extractor == "nsys" and opts.attempt is None:
         p.error("--extractor nsys needs --attempt explicitly: unlike --extractor cpu, it has no "
                 "step file to read the run's own attempt from, and accelbench_step's own "
@@ -294,7 +342,14 @@ def main(argv=None):
         print(f"{opts.extractor}-step-attribution: {e}", file=sys.stderr)
         return EXIT_REFUSED
     except StepFileError as e:
-        print(f"{opts.extractor}-step-attribution: --steps: {e}", file=sys.stderr)
+        # --extractor cpu's own StepFileError always comes from --steps
+        # (the only step file it reads); --extractor nsys has no --steps
+        # at all, only --paged-attention-steps (Issue #184), whose own
+        # message (_paged_attention_histograms, above) already names the
+        # offending path itself, so it needs no extra "--steps:" prefix
+        # that would misname the flag that actually failed.
+        prefix = "--steps: " if opts.extractor == "cpu" else ""
+        print(f"{opts.extractor}-step-attribution: {prefix}{e}", file=sys.stderr)
         return EXIT_REFUSED
     except ValueError as e:
         # A bad --pyspy-sidecar (wrong schema, cpu_attribution.

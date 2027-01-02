@@ -1,0 +1,44 @@
+{
+  "schema": "accelbench/suite/v1alpha1",
+  "op": "paged_attention",
+  "table": "smoke",
+  "source": null,
+  "rows": [
+    {
+      "id": "PS1",
+      "num_sequences": 1,
+      "q_heads": 8,
+      "kv_heads": 2,
+      "D": 64,
+      "block_size": 16,
+      "causal": true,
+      "sliding_window": null,
+      "q_lens": [1],
+      "kv_lens": [33]
+    },
+    {
+      "id": "PS2",
+      "num_sequences": 3,
+      "q_heads": 8,
+      "kv_heads": 2,
+      "D": 64,
+      "block_size": 16,
+      "causal": true,
+      "sliding_window": null,
+      "q_lens": [5, 1, 1],
+      "kv_lens": [5, 17, 40]
+    },
+    {
+      "id": "PS3",
+      "num_sequences": 2,
+      "q_heads": 4,
+      "kv_heads": 4,
+      "D": 32,
+      "block_size": 8,
+      "causal": true,
+      "sliding_window": 16,
+      "q_lens": [1, 1],
+      "kv_lens": [20, 50]
+    }
+  ]
+}

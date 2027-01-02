@@ -8,6 +8,7 @@ Imports nothing beyond the standard library.
 import bisect
 import json
 
+from accelbench_step.nvtx_names import PAGED_ATTENTION_STEP_SCHEMA
 from accelbench_step.nvtx_names import STEPS_FILE_SCHEMA as SCHEMA
 
 
@@ -79,6 +80,54 @@ def read_step_file(path_or_lines):
     if clock_pair is None:
         raise StepFileError("no clock_pair line found")
     return clock_pair, [obj for _, obj in intervals]
+
+
+def read_paged_attention_step_file(path_or_lines):
+    """Every row of one rank's ``paged-attention-rank<rank>.jsonl``
+    (``accelbench_step.paged_attention.PagedAttentionStepWriter``, Issue
+    #184), in file order: ``{"run_id", "replica", "attempt", "rank",
+    "pid", "step", "num_sequences", "q_lens_histogram",
+    "kv_lens_histogram"}`` each.
+
+    Unlike ``read_step_file``, there is no required first ``clock_pair``
+    line (a histogram line carries no wall-clock interval to convert
+    between clocks for -- see ``paged_attention.py``'s own module
+    docstring), so an empty file is simply zero rows, not an error: an
+    engine that never scheduled a sequence (or was never run at all with
+    ``ACCELBENCH_PAGED_ATTENTION_HOOK=1``) legitimately produces no
+    lines. Raises ``StepFileError`` when a line is not valid JSON, has
+    the wrong ``schema``, or disagrees with an earlier line in this same
+    file on ``(run_id, replica, attempt, rank, pid)`` -- the same "no two
+    writers append to one file" check ``read_step_file`` already makes,
+    for the same reason."""
+    if isinstance(path_or_lines, str):
+        with open(path_or_lines, encoding="utf-8") as f:
+            lines = f.readlines()
+    else:
+        lines = list(path_or_lines)
+    rows = []
+    identity = None
+    for n, raw in enumerate(lines, 1):
+        raw = raw.strip()
+        if not raw:
+            continue
+        try:
+            obj = json.loads(raw)
+        except ValueError as e:
+            raise StepFileError(f"line {n}: not valid JSON: {e}") from e
+        if obj.get("schema") != PAGED_ATTENTION_STEP_SCHEMA:
+            raise StepFileError(
+                f"line {n}: schema is {obj.get('schema')!r}, expected {PAGED_ATTENTION_STEP_SCHEMA!r}")
+        this_identity = (obj.get("run_id"), obj.get("replica"), obj.get("attempt"), obj.get("rank"), obj.get("pid"))
+        if identity is None:
+            identity = this_identity
+        elif this_identity != identity:
+            raise StepFileError(
+                f"line {n}: (run_id, replica, attempt, rank, pid) is {this_identity!r}, but line "
+                f"1's was {identity!r}; this file mixes two writers' identities (RFC #169 section "
+                "7: \"no two writers append to one file\")")
+        rows.append(obj)
+    return rows
 
 
 class IntervalIndex:

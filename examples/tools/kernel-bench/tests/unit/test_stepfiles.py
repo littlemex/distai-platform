@@ -6,6 +6,7 @@ import pytest
 from accelbench_attribution.stepfiles import (
     IntervalIndex,
     StepFileError,
+    read_paged_attention_step_file,
     read_step_file,
 )
 
@@ -326,3 +327,66 @@ def test_split_divides_a_range_at_every_boundary_it_crosses():
 def test_split_of_a_range_entirely_inside_one_interval_is_one_piece():
     index = IntervalIndex([{"step": 1, "phase": None, "start_ns": 0, "end_ns": 100}])
     assert list(index.split(10, 90)) == [(10, 90, 1, None)]
+
+
+# ---- read_paged_attention_step_file (Issue #184) -------------------------
+
+def _paged_line(step, num_sequences, q_hist, kv_hist, run_id="run-1", replica="0", attempt="0", rank=0, pid=1):
+    import json
+
+    return json.dumps({
+        "schema": "accelbench/paged-attention-step/v1alpha1", "run_id": run_id, "replica": replica,
+        "attempt": attempt, "rank": rank, "pid": pid, "step": step, "num_sequences": num_sequences,
+        "q_lens_histogram": q_hist, "kv_lens_histogram": kv_hist,
+    })
+
+
+def test_read_paged_attention_step_file_parses_every_row():
+    lines = [_paged_line(0, 2, [[1, 1], [5, 1]], [[5, 1], [17, 1]]),
+             _paged_line(1, 1, [[1, 1]], [[1, 1]])]
+    rows = read_paged_attention_step_file(lines)
+    assert [r["step"] for r in rows] == [0, 1]
+    assert rows[0]["num_sequences"] == 2
+    assert rows[0]["q_lens_histogram"] == [[1, 1], [5, 1]]
+
+
+def test_read_paged_attention_step_file_has_no_required_first_clock_pair_line():
+    # Unlike read_step_file, there is no clock_pair line at all here.
+    rows = read_paged_attention_step_file([_paged_line(0, 1, [[1, 1]], [[1, 1]])])
+    assert len(rows) == 1
+
+
+def test_read_paged_attention_step_file_of_an_empty_file_is_zero_rows():
+    # An engine that never scheduled a sequence under
+    # ACCELBENCH_PAGED_ATTENTION_HOOK=1 legitimately writes no lines at
+    # all -- this is not an error the way an empty steps file (no
+    # clock_pair) is.
+    assert read_paged_attention_step_file([]) == []
+    assert read_paged_attention_step_file(["\n", "  \n"]) == []
+
+
+def test_read_paged_attention_step_file_rejects_invalid_json():
+    with pytest.raises(StepFileError):
+        read_paged_attention_step_file(["not json"])
+
+
+def test_read_paged_attention_step_file_rejects_the_wrong_schema():
+    with pytest.raises(StepFileError, match="schema"):
+        read_paged_attention_step_file(['{"schema": "accelbench/steps/v1alpha1", "run_id": "run-1", '
+                                         '"replica": "0", "attempt": "0", "rank": 0, "pid": 1, "step": 0, '
+                                         '"num_sequences": 1, "q_lens_histogram": [[1, 1]], '
+                                         '"kv_lens_histogram": [[1, 1]]}'])
+
+
+def test_read_paged_attention_step_file_rejects_two_writers_identities(tmp_path):
+    lines = [_paged_line(0, 1, [[1, 1]], [[1, 1]], rank=0),
+             _paged_line(1, 1, [[1, 1]], [[1, 1]], rank=1)]
+    with pytest.raises(StepFileError, match="two writers"):
+        read_paged_attention_step_file(lines)
+
+
+def test_read_paged_attention_step_file_reads_from_a_real_path(tmp_path):
+    path = tmp_path / "paged-attention-rank0.jsonl"
+    path.write_text(_paged_line(0, 1, [[1, 1]], [[1, 1]]) + "\n", encoding="utf-8")
+    rows = read_paged_attention_step_file(str(path))
+    assert len(rows) == 1 and rows[0]["step"] == 0

@@ -118,11 +118,17 @@ def make_case(op, shape, dtype, layout_token, dist, seed):
     dtype = torch_dtype(dtype)
     if op == "gemm":
         return impls.GemmCase(shape, dtype, layout_token, dist, seed)
+    if op == "paged_attention":
+        return impls.PagedAttentionCase(shape, dtype, layout_token, dist, seed)
     return impls.AttentionCase(shape, dtype, layout_token, dist, seed)
 
 
+_ACCURACY_CHECK_BY_OP = {"gemm": accuracy.gemm, "attention": accuracy.attention,
+                         "paged_attention": accuracy.paged_attention}
+
+
 def accuracy_check(op):
-    return accuracy.gemm if op == "gemm" else accuracy.attention
+    return _ACCURACY_CHECK_BY_OP[op]
 
 
 def accelerator_record(index=0):

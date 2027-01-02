@@ -510,3 +510,133 @@ def test_an_empty_extra_suites_directory_is_rejected_not_silently_ignored(tmp_pa
     monkeypatch.setenv(suites.ENV_EXTRA_SUITES, str(empty_extra))
     with pytest.raises(suites.SuiteError, match="empty_extra"):
         suites.table_names("gemm")
+
+
+# -- paged_attention rows (Issue #184) --
+
+def _paged_row(**overrides):
+    row = {"id": "p1", "num_sequences": 2, "q_heads": 8, "kv_heads": 2, "D": 64, "block_size": 16,
+           "causal": True, "sliding_window": None, "q_lens": [5, 1], "kv_lens": [5, 17]}
+    row.update(overrides)
+    return row
+
+
+def _paged_file(table="pg_test", rows=None, source=None):
+    data = {"schema": "accelbench/suite/v1alpha1", "op": "paged_attention", "table": table,
+            "rows": rows if rows is not None else [_paged_row()]}
+    if source is not None:
+        data["source"] = source
+    return data
+
+
+def test_a_well_formed_paged_attention_suite_loads_and_is_selectable_by_table_name(tmp_path):
+    _write(tmp_path, "a.json", _paged_file())
+    assert suites.table_names("paged_attention") == ("pg_test",)
+
+
+def test_a_paged_attention_row_with_a_gemm_dimension_is_rejected(tmp_path):
+    _write(tmp_path, "a.json", _paged_file(rows=[_paged_row(M=16)]))
+    with pytest.raises(suites.SuiteError, match="gemm dimension"):
+        suites.table_names("paged_attention")
+
+
+def test_a_gemm_row_with_a_paged_attention_dimension_is_rejected(tmp_path):
+    _write(tmp_path, "a.json", _gemm_file(rows=[_row(num_sequences=1)]))
+    with pytest.raises(suites.SuiteError, match="paged_attention dimension"):
+        suites.table_names("gemm")
+
+
+def test_a_paged_attention_row_needs_causal_as_a_real_boolean(tmp_path):
+    # Unlike attention, paged_attention has no phase-pairing fallback: a
+    # missing or null causal must be rejected outright.
+    _write(tmp_path, "a.json", _paged_file(rows=[_paged_row(causal=None)]))
+    with pytest.raises(suites.SuiteError, match="needs 'causal'"):
+        suites.table_names("paged_attention")
+
+
+def test_a_paged_attention_row_rejects_kv_heads_that_do_not_divide_q_heads(tmp_path):
+    _write(tmp_path, "a.json", _paged_file(rows=[_paged_row(q_heads=8, kv_heads=3)]))
+    with pytest.raises(suites.SuiteError, match="must divide q_heads"):
+        suites.table_names("paged_attention")
+
+
+def test_a_paged_attention_row_rejects_kv_heads_larger_than_q_heads(tmp_path):
+    _write(tmp_path, "a.json", _paged_file(rows=[_paged_row(q_heads=2, kv_heads=8)]))
+    with pytest.raises(suites.SuiteError, match="must divide q_heads"):
+        suites.table_names("paged_attention")
+
+
+def test_a_paged_attention_row_with_equal_q_heads_and_kv_heads_is_accepted(tmp_path):
+    # MHA (no GQA): kv_heads == q_heads always divides evenly.
+    _write(tmp_path, "a.json", _paged_file(rows=[_paged_row(q_heads=4, kv_heads=4)]))
+    assert suites.table_names("paged_attention") == ("pg_test",)
+
+
+def test_a_paged_attention_row_rejects_q_lens_length_mismatching_num_sequences(tmp_path):
+    _write(tmp_path, "a.json", _paged_file(rows=[_paged_row(num_sequences=3, q_lens=[1, 1], kv_lens=[1, 1])]))
+    with pytest.raises(suites.SuiteError, match="'q_lens' has 2 entries, num_sequences is 3"):
+        suites.table_names("paged_attention")
+
+
+def test_a_paged_attention_row_rejects_a_non_positive_length_entry(tmp_path):
+    _write(tmp_path, "a.json", _paged_file(rows=[_paged_row(num_sequences=2, q_lens=[0, 1], kv_lens=[5, 17])]))
+    with pytest.raises(suites.SuiteError, match="must be a positive integer"):
+        suites.table_names("paged_attention")
+
+
+def test_a_paged_attention_row_rejects_kv_len_below_q_len(tmp_path):
+    # A sequence's kv_len is its own new tokens plus every earlier one,
+    # so it can never be smaller than q_len.
+    _write(tmp_path, "a.json", _paged_file(rows=[_paged_row(num_sequences=2, q_lens=[5, 20], kv_lens=[5, 17])]))
+    with pytest.raises(suites.SuiteError, match=r"violated at index/indices \[1\]"):
+        suites.table_names("paged_attention")
+
+
+def test_a_paged_attention_row_rejects_a_non_positive_sliding_window(tmp_path):
+    _write(tmp_path, "a.json", _paged_file(rows=[_paged_row(sliding_window=0)]))
+    with pytest.raises(suites.SuiteError, match="'sliding_window' must be a positive integer"):
+        suites.table_names("paged_attention")
+
+
+def test_a_paged_attention_row_accepts_a_null_sliding_window(tmp_path):
+    _write(tmp_path, "a.json", _paged_file(rows=[_paged_row(sliding_window=None)]))
+    assert suites.table_names("paged_attention") == ("pg_test",)
+
+
+def test_a_paged_attention_row_accepts_a_positive_sliding_window(tmp_path):
+    _write(tmp_path, "a.json", _paged_file(rows=[_paged_row(sliding_window=8)]))
+    assert suites.table_names("paged_attention") == ("pg_test",)
+
+
+def test_an_attention_row_with_a_paged_attention_field_is_rejected(tmp_path):
+    attn = {"schema": "accelbench/suite/v1alpha1", "op": "attention", "table": "at_test",
+            "rows": [{"id": "a1", "B": 1, "H": 1, "S_q": 128, "S_kv": 128, "D": 64,
+                     "phase": "fwd", "causal": True, "sliding_window": 8}]}
+    _write(tmp_path, "a.json", attn)
+    with pytest.raises(suites.SuiteError, match="attention row has 'sliding_window'/'q_lens'/'kv_lens'"):
+        suites.table_names("attention")
+
+
+def test_a_gemm_row_with_a_paged_attention_field_is_rejected(tmp_path):
+    _write(tmp_path, "a.json", _gemm_file(rows=[_row(q_lens=[1])]))
+    with pytest.raises(suites.SuiteError, match="gemm row has 'sliding_window'/'q_lens'/'kv_lens'"):
+        suites.table_names("gemm")
+
+
+def test_paged_attention_tables_threads_the_files_own_source_through(tmp_path):
+    shapes = load("shapes")
+    _write(tmp_path, "a.json", _paged_file(table="pg_extra", source="arXiv:9999.00000"))
+    rows = suites.paged_attention_tables(shapes.PagedAttentionShape)["pg_extra"]
+    assert rows[0].source == "arXiv:9999.00000"
+
+
+def test_paged_attention_tables_builds_the_right_shape(tmp_path):
+    shapes = load("shapes")
+    _write(tmp_path, "a.json", _paged_file(table="pg_extra", rows=[_paged_row(id="p9")]))
+    rows = suites.paged_attention_tables(shapes.PagedAttentionShape)["pg_extra"]
+    r = rows[0]
+    assert (r.id, r.num_sequences, r.q_heads, r.kv_heads, r.D, r.block_size) == ("p9", 2, 8, 2, 64, 16)
+    assert r.causal is True
+    assert r.sliding_window is None
+    assert r.q_lens == (5, 1)
+    assert r.kv_lens == (5, 17)

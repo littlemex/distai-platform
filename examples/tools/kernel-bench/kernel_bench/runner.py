@@ -16,7 +16,7 @@ import sys
 from . import ids, record, schedule, timing, tuned_store
 from .inputs import DEFAULT as DEFAULT_DIST
 from .inputs import input_record
-from .shapes import ATTENTION_FLOPS_CONVENTION, GEMM_FLOPS_CONVENTION, shape_record
+from .shapes import ATTENTION_FLOPS_CONVENTION, GEMM_FLOPS_CONVENTION, PAGED_ATTENTION_FLOPS_CONVENTION, shape_record
 from .sink import Writer  # noqa: F401 -- re-exported for callers that did ``from .runner import Writer``
 from .stats import summarize
 
@@ -35,6 +35,16 @@ ERROR_CHARS = 1000
 
 def _err(e):
     return f"{type(e).__name__}: {e}"[:ERROR_CHARS] or type(e).__name__
+
+
+_FLOPS_CONVENTION_BY_OP = {
+    "gemm": GEMM_FLOPS_CONVENTION, "attention": ATTENTION_FLOPS_CONVENTION,
+    "paged_attention": PAGED_ATTENTION_FLOPS_CONVENTION,
+}
+
+
+def _flops_convention(op):
+    return _FLOPS_CONVENTION_BY_OP[op]
 
 
 class Context:
@@ -145,7 +155,7 @@ class Context:
                 "launch_bound": None, "sm_clock": None,
             },
             flops=None, tflops=None, ms_median=None, ms_p10=None, ms_p90=None,
-            flops_convention=(GEMM_FLOPS_CONVENTION if o.op == "gemm" else ATTENTION_FLOPS_CONVENTION),
+            flops_convention=_flops_convention(o.op),
             accuracy=None, warmup=None,
             clock_policy=self.clock_policy, telemetry=self.telemetry, window=[],
             profile=o.profile_info, artifacts=[], harness=self.harness, context=self.context,
@@ -179,8 +189,11 @@ def select(backend, op, names, mode, cc):
     return chosen
 
 
+_LAYOUT_ATTR_BY_OP = {"gemm": "layout", "attention": "attn_layout", "paged_attention": "kv_layout"}
+
+
 def _requested_layout(opts):
-    return {"requested": opts.layout if opts.op == "gemm" else opts.attn_layout}
+    return {"requested": getattr(opts, _LAYOUT_ATTR_BY_OP[opts.op])}
 
 
 def _tensor_layout(t):

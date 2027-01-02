@@ -141,6 +141,7 @@ import sqlite3
 from collections import Counter
 
 from accelbench_step.nvtx_names import PHASE_DOMAIN_PREFIX, STEP_DOMAIN, phase_name_from_domain
+from kernel_bench.paged_kv import expand_histogram
 
 from .stepfiles import IntervalIndex, merge_ranges
 
@@ -619,7 +620,7 @@ def _dtype_hint(kernel_name):
     return None
 
 
-def _case_suggestion(op, shapes, kernel_name):
+def _case_suggestion(op, shapes, kernel_name, histogram=None):
     """``(case_suggestion, unavailable_reason)``: a ``kernel_bench bench``
     case to try next (RFC #169 section 14's loop closing on itself), when
     ``op`` is one this module knows how to turn into one of
@@ -634,9 +635,26 @@ def _case_suggestion(op, shapes, kernel_name):
     ``unavailable_reason`` is set (with ``case_suggestion`` staying
     ``None``) only for an op this module recognizes but has a specific,
     named reason to believe no ``kernel_bench`` case can ever express --
-    currently ``_vllm_fa2_C::varlen_fwd``'s real, paged-KV-cache call
-    shape (see below) -- so a reader can tell "not attempted" from "tried
-    and structurally impossible" apart in the derived data.
+    ``_vllm_fa2_C::varlen_fwd``'s real, paged-KV-cache call shape, unless
+    ``histogram`` resolves it (see below) -- so a reader can tell "not
+    attempted" from "tried and structurally impossible" apart in the
+    derived data.
+
+    ``histogram``: optional ``(num_sequences, q_lens_histogram,
+    kv_lens_histogram)``, the one per-step row (if any)
+    ``attribute()`` found for this kernel's own ``(pid, step)``
+    (``accelbench_step.paged_attention``'s step file, Issue #184,
+    RFC #169 section 14). Only consulted for ``_vllm_fa2_C::varlen_fwd``:
+    its real call shape alone never carries ``s_kv`` (see the reason text
+    built below), but a matching histogram carries the per-sequence
+    query/KV lengths the profiled scheduler actually used that step,
+    which is exactly what a ``paged_attention`` case needs and a shape
+    alone cannot give. ``kernel_bench``'s own ``paged_attention`` case has
+    no ``--shapes AxBxCxD``-style inline token the way ``gemm``/
+    ``attention`` do (a suite row's ``q_lens``/``kv_lens`` arrays have no
+    short form), so the suggestion this builds is a ready-to-paste suite
+    row (``suite_row``), not a ``shapes`` string -- see
+    ``accelbench_attribution/README.md``.
 
     ``--layout`` is deliberately left out (``None``): ``kernel_bench``'s
     own ``nk``/``kn`` names which memory layout the B matrix has, and
@@ -723,8 +741,24 @@ def _case_suggestion(op, shapes, kernel_name):
             # reason text below, for a human to see what *was* knowable
             # even though no case could be built from it.
             total_q, h, d = shapes[0]
+            block_size = shapes[1][1] if len(shapes[1]) >= 2 else None
             d_cache = shapes[1][3] if len(shapes[1]) == 4 else None
             b = shapes[4][0] - 1 if len(shapes) > 4 and len(shapes[4]) == 1 and shapes[4][0] >= 1 else None
+            suggestion = _paged_attention_suggestion_from_histogram(
+                histogram, total_q=total_q, q_heads=h, head_dim=d, block_size=block_size, base=base)
+            if suggestion is not None:
+                return suggestion, None
+            if histogram is None:
+                histogram_note = (
+                    "A matching accelbench_step.paged_attention per-step histogram "
+                    "(ACCELBENCH_PAGED_ATTENTION_HOOK=1; Issue #184) would let this turn into a "
+                    "real paged_attention suite-row suggestion instead -- see "
+                    "accelbench_step/README.md and accelbench_attribution/README.md.")
+            else:
+                histogram_note = (
+                    "A per-step histogram was found for this (pid, step), but it did not hold "
+                    f"together with this call's own total_q={total_q} (see "
+                    "_paged_attention_suggestion_from_histogram), so it was not trusted.")
             reason = (
                 "_vllm_fa2_C::varlen_fwd's key/value are vLLM's paged KV-cache buffer "
                 f"(shape {shapes[1]}), not a per-call tensor: the real per-sequence context "
@@ -736,10 +770,89 @@ def _case_suggestion(op, shapes, kernel_name):
                 (f", b={b} sequences (from cu_seqlens_q)" if b is not None else
                  ", b=? (cu_seqlens_q not found at its expected position)") +
                 ". kernel_bench would need an attention case that accepts real per-sequence "
-                "lengths and a paged KV cache, not a single uniform S across the batch.")
+                "lengths and a paged KV cache, not a single uniform S across the batch. "
+                + histogram_note)
             return None, reason
         return None, None
     return None, None
+
+
+def _paged_attention_suggestion_from_histogram(histogram, *, total_q, q_heads, head_dim, block_size, base):
+    """A ``paged_attention`` suite-row suggestion built from
+    ``_case_suggestion``'s own ``histogram`` argument (see its docstring),
+    or ``None`` when ``histogram`` is absent or does not hold together
+    with this call's own shape -- the caller falls back to the existing
+    ``unavailable_reason`` text either way, never raising: a suggestion
+    from an approximate, best-effort source (see below) must never be
+    worse than reporting nothing.
+
+    ``q_lens``/``kv_lens`` are read back from the histogram with
+    ``kernel_bench.paged_kv.expand_histogram``, which -- by construction
+    (that function's own docstring) -- returns both lists sorted
+    ascending, not in the scheduler's real per-sequence order: the
+    histogram never carried that order to begin with (it is a size-bounded
+    ``[[length, count], ...]``, not a per-sequence list), so pairing
+    ``q_lens[i]`` with ``kv_lens[i]`` after sorting both ascending is
+    already the best this module can do, not a regression from some more
+    precise pairing it could have kept instead. This is noted in the
+    returned suggestion's own ``note`` field, not hidden.
+
+    This re-pairing can never violate ``kernel_bench.suites``'s own
+    ``kv_lens[i] >= q_lens[i]`` row check: every *original* (q, kv) pair
+    the workload-side hook saw already had ``kv >= q``
+    (``sequence_lengths_from_scheduler_output``'s own construction,
+    ``kv_len = computed_tokens + q_len``), which means, for every
+    threshold ``t``, at most as many sequences have ``kv <= t`` as have
+    ``q <= t`` (``kv <= t`` implies ``q <= kv <= t``) -- and that is
+    exactly the condition under which independently sorting both lists
+    ascending keeps ``sorted_kv[i] >= sorted_q[i]`` at every index, even
+    though the *pairing itself* is no longer the real one.
+
+    ``kv_heads`` cannot be read from this call's own shape at all (vLLM's
+    real capture -- see ``_case_suggestion``'s own long comment above --
+    never carries a ``kv_heads`` axis on the paged KV-cache buffer), so it
+    is assumed equal to ``q_heads`` here (no GQA, i.e. MHA) -- the one
+    assumption that is always structurally valid (every model's own
+    ``kv_heads`` divides its ``q_heads``, and ``kv_heads == q_heads`` is
+    the trivial, always-valid case of that), even though many real
+    serving deployments use GQA with fewer KV heads than this names. A
+    human pasting this suggestion into a suite file who knows the real
+    model's own ``kv_heads`` should correct it."""
+    if histogram is None or block_size is None:
+        return None
+    num_sequences, q_hist, kv_hist = histogram
+    try:
+        q_lens = expand_histogram(q_hist)
+        kv_lens = expand_histogram(kv_hist)
+    except ValueError:
+        return None
+    if len(q_lens) != num_sequences or len(kv_lens) != num_sequences or num_sequences == 0:
+        return None
+    if sum(q_lens) != total_q:
+        # This histogram's own num_sequences/q_lens do not add up to this
+        # call's own total_q (wrong (pid, step), or a step that scheduled
+        # more than one varlen_fwd call) -- reporting nothing is preferred
+        # over a shape that silently disagrees with the call it is
+        # supposedly describing.
+        return None
+    row = {
+        "id": "SUGGESTED1", "num_sequences": num_sequences, "q_heads": q_heads, "kv_heads": q_heads,
+        "D": head_dim, "block_size": block_size, "causal": True, "sliding_window": None,
+        "q_lens": q_lens, "kv_lens": kv_lens,
+    }
+    return {
+        "op": "paged_attention", "shapes": None, "suite_row": row,
+        "note": (
+            "paged_attention has no --shapes inline token (q_lens/kv_lens have no short form): "
+            "paste suite_row into a suite file's rows (accelbench_attribution/README.md) and run "
+            "with --op paged_attention --shapes <that row's own id>. q_lens/kv_lens are sorted "
+            "ascending, not the scheduler's real per-sequence pairing (the histogram this was "
+            "built from never carried that order); kv_heads assumes no GQA (kv_heads == q_heads), "
+            "since the real capture's KV-cache shape never carries kv_heads -- correct both by "
+            "hand when the real model's own values are known."
+        ),
+        **base,
+    }
 
 
 def _new_bucket():
@@ -763,10 +876,27 @@ def _new_bucket():
             "by_name_time": Counter(), "by_name_calls": Counter(), "by_name_aten": {}, "by_name_case": {}}
 
 
-def attribute(conn, pid=None):
+def attribute(conn, pid=None, paged_attention_histograms=None):
     """Attribute every kernel/memcpy/memset of ``conn`` (a ``sqlite3``
     connection open on an ``nsys export --type sqlite`` database) to its
     step and phase interval, within the process that launched it.
+
+    ``paged_attention_histograms``: optional ``{(pid, step):
+    (num_sequences, q_lens_histogram, kv_lens_histogram)}`` (Issue #184,
+    RFC #169 section 14) -- the CLI's own merge of every
+    ``accelbench_step.paged_attention.PagedAttentionStepWriter`` row it
+    was given (``accelbench_attribution.stepfiles.
+    read_paged_attention_step_file``), keyed by each row's own real
+    ``pid``/``step`` so it lines up with this function's own ``(pid,
+    step)`` buckets with no further rank/pid translation needed (both are
+    the OS pid of the one profiled process, by construction -- see
+    ``accelbench_step.paged_attention.PagedAttentionStepWriter.
+    write_step``). Only ever consulted for a ``_vllm_fa2_C::varlen_fwd``-
+    named kernel's own ``case_suggestion`` (``_case_suggestion``'s own
+    ``histogram`` argument); every other kernel, and every row of
+    ``unattributed`` (which has no single ``(pid, step)`` of its own),
+    ignores it entirely. ``None`` (the default) is exactly the previous
+    behaviour.
 
     ``pid``, when given, scopes the whole result to that one process: a
     capture that shares one ``nsys profile`` session across several
@@ -825,10 +955,14 @@ def attribute(conn, pid=None):
     ``case_suggestion_unavailable`` is set, with ``case_suggestion``
     staying ``None``, only when this module recognizes the enclosing op
     but has a specific, named reason no ``kernel_bench`` case can ever
-    express it (currently: ``_vllm_fa2_C::varlen_fwd``'s real,
-    paged-KV-cache call shape) -- see ``_case_suggestion``'s own
-    docstring; both are ``None`` together for every other op, mapped or
-    not, with nothing specific to say).
+    express it -- ``_vllm_fa2_C::varlen_fwd``'s real, paged-KV-cache call
+    shape, unless ``paged_attention_histograms`` resolves it for this
+    particular ``(pid, step)`` (Issue #184; see ``_case_suggestion``'s
+    own docstring), in which case ``case_suggestion`` holds a real
+    ``paged_attention`` suite-row suggestion instead and
+    ``case_suggestion_unavailable`` stays ``None``; both are ``None``
+    together for every other op, mapped or not, with nothing specific to
+    say).
     ``unattributed`` has the same ``device_ops``/``kernel_time_ms``/
     ``copy_time_ms``/``top_kernels`` shape, for device ops whose launch
     could not be placed in any step interval of their own process (no
@@ -846,6 +980,7 @@ def attribute(conn, pid=None):
     excluded up front, so an op decoded to a process this capture has no
     ranges for falls through to ``unattributed`` instead, for this same
     underlying reason."""
+    histograms = paged_attention_histograms or {}
     by_pid = load_step_phase_intervals(conn)
     filter_pid = pid
     if filter_pid is not None and filter_pid not in by_pid:
@@ -1098,7 +1233,12 @@ def attribute(conn, pid=None):
             else:
                 target["copy_time_ns"] += duration_ns
 
-    def top_kernels(by_name_time, by_name_calls, by_name_aten, by_name_case):
+    def top_kernels(by_name_time, by_name_calls, by_name_aten, by_name_case, histogram=None):
+        # `histogram`: this bucket's own (pid, step)'s paged-attention
+        # histogram, if any (see `attribute()`'s own `paged_attention_histograms`
+        # docstring) -- `None` for `unattributed` (no single (pid, step) of
+        # its own) and for any other bucket this capture has no matching
+        # row for.
         ranked = sorted(by_name_time.items(), key=lambda kv: kv[1], reverse=True)[:TOP_KERNELS]
         rows = []
         for (name, kind), ns in ranked:
@@ -1119,7 +1259,7 @@ def attribute(conn, pid=None):
             if case_counter:
                 (op, shapes), _ = case_counter.most_common(1)[0]
                 row["case_suggestion"], row["case_suggestion_unavailable"] = \
-                    _case_suggestion(op, [list(s) for s in shapes], name)
+                    _case_suggestion(op, [list(s) for s in shapes], name, histogram=histogram)
             rows.append(row)
         return rows
 
@@ -1136,7 +1276,8 @@ def attribute(conn, pid=None):
             "copy_time_ms": agg["copy_time_ns"] / 1e6, "device_ops": agg["device_ops"],
             "non_kernel_gap_per_execution_ms": gap_ms,
             "top_kernels": top_kernels(
-                agg["by_name_time"], agg["by_name_calls"], agg["by_name_aten"], agg["by_name_case"]),
+                agg["by_name_time"], agg["by_name_calls"], agg["by_name_aten"], agg["by_name_case"],
+                histogram=histograms.get((pid, step_n))),
         })
 
     return {

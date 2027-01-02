@@ -13,7 +13,7 @@
     },
     "op": {
       "type": "string",
-      "enum": ["gemm", "attention"]
+      "enum": ["gemm", "attention", "paged_attention"]
     },
     "table": {
       "type": "string",
@@ -44,6 +44,24 @@
           "S_q": {"type": "integer", "minimum": 1},
           "S_kv": {"type": "integer", "minimum": 1},
           "D": {"type": "integer", "minimum": 1},
+          "num_sequences": {"type": "integer", "minimum": 1},
+          "q_heads": {"type": "integer", "minimum": 1},
+          "kv_heads": {"type": "integer", "minimum": 1},
+          "block_size": {"type": "integer", "minimum": 1},
+          "sliding_window": {
+            "type": ["integer", "null"],
+            "description": "paged_attention rows only (Issue #184); a token window in kv positions, or null for no window."
+          },
+          "q_lens": {
+            "type": "array",
+            "items": {"type": "integer", "minimum": 1},
+            "description": "paged_attention rows only: one query length (new tokens this call processes) per sequence, length num_sequences. Checked against num_sequences and against kv_lens in kernel_bench.suites, not here (record._walk has no cross-field/array-length keyword)."
+          },
+          "kv_lens": {
+            "type": "array",
+            "items": {"type": "integer", "minimum": 1},
+            "description": "paged_attention rows only: one KV length (this sequence's own new tokens plus every earlier one it attends to) per sequence, length num_sequences."
+          },
           "phase": {
             "type": ["string", "null"],
             "enum": ["fwd", "bwd", null],
